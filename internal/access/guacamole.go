@@ -3,6 +3,7 @@ package access
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -362,7 +363,7 @@ func (gc *GuacamoleClient) UpdateConnection(connID, name, protocol, hostname str
 func (gc *GuacamoleClient) GetConnectionURLForClient(connID, clientIP string) string {
 	if clientIP != "" {
 		if token, err := gc.mintSessionToken(clientIP); err == nil && token != "" {
-			return fmt.Sprintf("%s/#/client/%s?token=%s", gc.publicBaseURL, connID, token)
+			return fmt.Sprintf("%s/#/client/%s?token=%s", gc.publicBaseURL, gc.clientIdentifier(connID), token)
 		} else if err != nil {
 			gc.logger.Warn("GetConnectionURLForClient: token mint failed; using shared token",
 				zap.Error(err))
@@ -421,14 +422,28 @@ func (gc *GuacamoleClient) GetConnectionURLForUser(connID, guacUser, guacPasswor
 			zap.String("guac_user", guacUser), zap.Error(err))
 		return ""
 	}
-	return fmt.Sprintf("%s/#/client/%s?token=%s", gc.publicBaseURL, connID, tok)
+	return fmt.Sprintf("%s/#/client/%s?token=%s", gc.publicBaseURL, gc.clientIdentifier(connID), tok)
 }
 
 // GetConnectionURL returns the URL to open a Guacamole connection in the browser
 func (gc *GuacamoleClient) GetConnectionURL(connID string) string {
-	// The Guacamole client URL format: /#/client/{base64(connID + \0 + c + \0 + dataSource)}
-	// Simplified: just return the base URL with connection reference
-	return fmt.Sprintf("%s/#/client/%s?token=%s", gc.publicBaseURL, connID, gc.authToken)
+	return fmt.Sprintf("%s/#/client/%s?token=%s", gc.publicBaseURL, gc.clientIdentifier(connID), gc.authToken)
+}
+
+// clientIdentifier is the form the Guacamole web client wants after #/client/:
+// base64url(id NUL "c" NUL dataSource), unpadded.
+//
+// A bare id only appears to work. The client tries to base64-decode the
+// segment and falls back to "this is a raw connection id" only when the decode
+// throws; "1" does, "86" does not (it decodes to one junk byte with no type), and
+// the tunnel is then refused with "Illegal identifier - unknown type". So every
+// connection from id 10 up was unlaunchable and the first nine looked fine.
+func (gc *GuacamoleClient) clientIdentifier(connID string) string {
+	ds := gc.dataSource
+	if ds == "" {
+		ds = "postgresql"
+	}
+	return base64.RawURLEncoding.EncodeToString([]byte(connID + "\x00c\x00" + ds))
 }
 
 // ---- Database operations for tracking Guacamole connections ----
