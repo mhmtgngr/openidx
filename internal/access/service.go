@@ -681,6 +681,7 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		// operator's reading of a support code a user gave over the phone
 		// (my_diagnose.go).
 		api.POST("/my/diagnose", svc.handleMyDiagnose)
+		api.POST("/my/diagnose/target", svc.handleMyDiagnoseTarget)
 		api.POST("/my/assist/messages", svc.handleAssistMessage)
 		api.POST("/assist/operator/messages", operatorTier, svc.handleOperatorAssist)
 		api.POST("/diagnose/decode", operatorTier, svc.handleDecodeSupportCode)

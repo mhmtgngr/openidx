@@ -7040,6 +7040,52 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
 
+  /api/v1/access/my/diagnose/target:
+    post:
+      tags: [My Access]
+      summary: Why can I not reach this place
+      description: >-
+        Walks the fixed ladder (network, agent, tunnel, device trust, person, entitlement, service) for one place on the signed-in person's own map, or for every place in one of its folders (at most 50). The device's rungs are judged once; the person's, the entitlement's and the service's for each place. Each rung is pass, fail, skipped (a rung below failed) or unknown (nothing to judge it by). For a folder, the places are listed only when no device rung fails. A place or folder that is not on the person's map answers 404 exactly like one that does not exist. For a privileged entry reached directly, the service rung may include one bounded TCP check of the target (2 s, remembered 5 minutes per address, 20 fresh checks per person per 10 minutes).
+      operationId: myDiagnoseTarget
+      x-openidx-handler: internal/access.(*Service).handleMyDiagnoseTarget
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Exactly one of target and group.
+              properties:
+                target:
+                  type: string
+                  description: A place id from /my/destinations, such as pam:<uuid>.
+                group:
+                  type: array
+                  items:
+                    type: string
+                  description: A folder path from /my/destinations, outermost first.
+                agent_id:
+                  type: string
+                  description: One of the person's own devices; the most recently reporting one when omitted.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
   /api/v1/access/my/destinations:
     get:
       tags: [My Access]
