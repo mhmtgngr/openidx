@@ -566,6 +566,15 @@ const en = {
       failed: 'The question could not be sent. Try again in a moment.',
     },
     noBundleHint: 'This answer comes from what the server knows. For a more exact one, open the OpenIDX tray icon on the device and choose "Why can\'t I connect?", or run `openidx-agent doctor` there.',
+    stage: {
+      network: 'Network',
+      agent: 'Agent',
+      tunnel: 'Tunnel',
+      device_trust: 'Device trust',
+      person: 'You',
+      entitlement: 'Access',
+      service: 'The server',
+    },
     cause: {
       DEVICE_REVOKED: {
         title: 'An administrator has removed this device\'s access.',
@@ -662,6 +671,22 @@ const en = {
       POLICY_GAP: {
         title: 'The network rules do not yet let your device reach this application.',
         action: 'Nothing is wrong on your side. Tell IT which application does not open.',
+      },
+      APPROVAL_REQUIRED: {
+        title: 'This connection needs approval before each session.',
+        action: 'Ask for access; the session can start once an approver says yes.',
+      },
+      MODERATOR_REQUIRED: {
+        title: 'A moderator has to join this session.',
+        action: 'Start the session and wait; it opens when a moderator joins.',
+      },
+      TARGET_PORT_CLOSED: {
+        title: 'The server is not accepting this kind of connection right now.',
+        action: 'Tell IT: the remote access service on that server is off or blocked by its own firewall.',
+      },
+      CREDENTIAL_MISSING: {
+        title: 'No sign-in details are set up for this connection.',
+        action: 'Tell IT; they add the account this connection signs in with.',
       },
       UNKNOWN: {
         title: 'We could not tell what is wrong from here.',

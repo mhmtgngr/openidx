@@ -52,6 +52,11 @@ type DeviceFacts struct {
 type AccessFacts struct {
 	Assigned       bool
 	StepUpRequired bool
+	// ApprovalRequired says each session waits for an approver, and
+	// ModeratorRequired that it waits for a moderator to join. Both matter
+	// only to someone who is assigned.
+	ApprovalRequired  bool
+	ModeratorRequired bool
 	// DeviceTrustRequired says the resource needs a trusted device, which a
 	// non-compliant one is not.
 	DeviceTrustRequired bool
@@ -63,6 +68,11 @@ type ServiceFacts struct {
 	HasTerminator bool
 	// DialAllowed says a dial policy covers this device's identity.
 	DialAllowed bool
+	// CredentialMissing says the entry has no account to sign in with.
+	CredentialMissing bool
+	// PortOpen is whether the target takes the connection; nil when nobody
+	// looked, which is not a finding.
+	PortOpen *bool
 }
 
 // Cause is one reason, with what addresses it.
@@ -81,6 +91,9 @@ type Verdict struct {
 	Causes  []Cause `json:"causes"`
 	// BundleStale says the device's report was too old to be used.
 	BundleStale bool `json:"bundle_stale,omitempty"`
+	// Ladder is the same findings as rungs in their fixed order: which rung
+	// fails first, which were never the question, which nobody could see.
+	Ladder []Rung `json:"ladder"`
 }
 
 // Primary is the leading cause code, or "" when healthy.
@@ -193,8 +206,16 @@ func Evaluate(ev Evidence) Verdict {
 	if a := ev.Access; a != nil {
 		if !a.Assigned {
 			add(CauseNotAssigned, "server")
-		} else if a.StepUpRequired {
-			add(CauseStepUpRequired, "server")
+		} else {
+			if a.StepUpRequired {
+				add(CauseStepUpRequired, "server")
+			}
+			if a.ApprovalRequired {
+				add(CauseApprovalRequired, "server")
+			}
+			if a.ModeratorRequired {
+				add(CauseModeratorRequired, "server")
+			}
 		}
 	}
 
@@ -206,11 +227,18 @@ func Evaluate(ev Evidence) Verdict {
 		case !s.DialAllowed && !seen[CausePostureFail]:
 			add(CausePolicyGap, "server")
 		}
+		if s.PortOpen != nil && !*s.PortOpen {
+			add(CauseTargetPortClosed, "server")
+		}
+		if s.CredentialMissing {
+			add(CauseCredentialMissing, "server")
+		}
 	}
 
 	sort.SliceStable(v.Causes, func(i, j int) bool {
 		return catalog[v.Causes[i].Code].rank < catalog[v.Causes[j].Code].rank
 	})
+	v.Ladder = ladder(ev, bundle, v.Causes)
 	if len(v.Causes) > 0 {
 		return v
 	}
