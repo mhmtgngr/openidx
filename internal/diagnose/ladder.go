@@ -25,13 +25,19 @@ func Stages() []Stage {
 type StageState string
 
 // The states. Unknown is "nothing was seen", which is never read as pass;
-// skipped is "a rung below failed, so this one was not the question yet".
+// skipped is "a rung below failed, so this one was not the question yet";
+// advisory is "something is wrong here, and this place does not need it".
 const (
-	StatePass    StageState = "pass"
-	StateFail    StageState = "fail"
-	StateSkipped StageState = "skipped"
-	StateUnknown StageState = "unknown"
+	StatePass     StageState = "pass"
+	StateFail     StageState = "fail"
+	StateSkipped  StageState = "skipped"
+	StateUnknown  StageState = "unknown"
+	StateAdvisory StageState = "advisory"
 )
+
+// DeviceStages are the rungs about the person's device rather than about the
+// place.
+var DeviceStages = map[Stage]bool{StageNetwork: true, StageAgent: true, StageTunnel: true, StageDeviceTrust: true}
 
 // Rung is one rung with what was found on it. Causes are listed even on a
 // skipped rung: they are still true, they are just not the first thing to fix.
@@ -95,6 +101,8 @@ func ladder(ev Evidence, bundle *Bundle, causes []Cause) []Rung {
 		switch {
 		case failed:
 			r.State = StateSkipped
+		case len(r.Causes) > 0 && ev.DeviceNotNeeded && DeviceStages[st]:
+			r.State = StateAdvisory
 		case len(r.Causes) > 0:
 			r.State, failed = StateFail, true
 		case judged[st]:

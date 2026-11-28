@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"sort"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -101,8 +102,15 @@ func (s *Service) handleMyDiagnoseTarget(c *gin.Context) {
 	}
 	// about adds what is known of one place to the device's evidence.
 	var evidenceErr error
+	external, err := externalid.IsExternal(ctx, s.db.Pool, org.ID, userID)
+	if err != nil {
+		s.logger.Error("diagnose target: external check failed", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to gather evidence"})
+		return
+	}
 	about := func(n connectassist.Node) func(*diagnose.Evidence) {
 		return func(ev *diagnose.Evidence) {
+			ev.DeviceNotNeeded = !s.placeNeedsDevice(n, external)
 			acc, svc, ok, err := s.targetEvidence(c, org.ID, userID, n.ID)
 			if err != nil {
 				evidenceErr = err
@@ -148,12 +156,6 @@ func (s *Service) handleMyDiagnoseTarget(c *gin.Context) {
 	// A folder: the device's side once, judged as a single place would judge
 	// it: a device that fails posture fails the rung only when a privileged
 	// launch asks for a trusted device, and never for an external account.
-	external, err := externalid.IsExternal(ctx, s.db.Pool, org.ID, userID)
-	if err != nil {
-		s.logger.Error("diagnose target: external check failed", zap.Error(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to gather evidence"})
-		return
-	}
 	trust := &diagnose.AccessFacts{DeviceTrustRequired: !external && s.pamDeviceGateEnforced()}
 	dev, ev, err := s.myDiagnosisFor(ctx, org.ID, userID, body.AgentID, devices,
 		func(ev *diagnose.Evidence) { ev.Access = trust })
@@ -180,10 +182,19 @@ func (s *Service) handleMyDiagnoseTarget(c *gin.Context) {
 	if len(targets) > maxGroupTargets {
 		targets = targets[:maxGroupTargets]
 	}
-	// A device that cannot get there makes every place's answer the same one:
-	// show that one and not a list of places repeating it.
+	// A device that cannot get there makes the answer the same for every place
+	// that needs it: when every place of the folder does, show that one answer
+	// and not a list repeating it. A place that opens without the device is
+	// judged on its own either way.
+	everyNeedsDevice := true
+	for _, n := range targets {
+		if !s.placeNeedsDevice(n, external) {
+			everyNeedsDevice = false
+			break
+		}
+	}
 	judged := []diagnosedTarget{}
-	if !deviceFails {
+	if !deviceFails || !everyNeedsDevice {
 		for _, n := range targets {
 			one := ev
 			about(n)(&one)
@@ -219,4 +230,19 @@ func underPath(group, path []string) bool {
 		}
 	}
 	return true
+}
+
+// placeNeedsDevice says whether a place opens only through the person's own
+// device. A dark application does (it is reached through the agent's tunnel);
+// a privileged entry does only when the device gate enforces, and never for an
+// external account (refuseNoLiveDevice); a browser application or a link does
+// not.
+func (s *Service) placeNeedsDevice(n connectassist.Node, external bool) bool {
+	switch {
+	case n.Reach == reachAgent:
+		return true
+	case strings.HasPrefix(n.ID, "pam:"):
+		return !external && s.pamDeviceGateEnforced()
+	}
+	return false
 }
