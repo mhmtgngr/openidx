@@ -159,6 +159,21 @@ func (s *Service) pamEntryAllowed(ctx context.Context, orgID, entryID, userID st
 	return pamgrant.Holds(ctx, s.db.Pool, orgID, entryID, userID, roles, action)
 }
 
+// pamGrantVisibleSQL is the " AND EXISTS (...)" clause that keeps pam_entries
+// e to the entries the user (parameter $userIdx) holds an unexpired grant on,
+// directly, through a role ($rolesIdx) or through a group ($groupsIdx). The
+// entry list, My Network and the connect assistant's map all ask it, so none of
+// them can show more than the others.
+func pamGrantVisibleSQL(userIdx, rolesIdx, groupsIdx int) string {
+	return fmt.Sprintf(`
+		   AND EXISTS (SELECT 1 FROM pam_entry_grants g
+		                WHERE g.entry_id = e.id
+		                  AND (g.expires_at IS NULL OR g.expires_at > NOW())
+		                  AND ((g.principal_type = 'user' AND g.principal_id = $%d)
+		                    OR (g.principal_type = 'role' AND g.principal_id = ANY($%d))
+		                    OR (g.principal_type = 'group' AND g.principal_id = ANY($%d))))`, userIdx, rolesIdx, groupsIdx)
+}
+
 // userGroupIDs returns the group IDs (as strings) the user belongs to in the
 // org, so group-principal grants expand alongside user/role grants.
 // group_memberships.group_id is UUID; cast to text since pam_entry_grants /
@@ -755,13 +770,7 @@ func (s *Service) handlePamListEntries(c *gin.Context) {
 		rolesIdx := len(args)
 		args = append(args, groups)
 		groupsIdx := len(args)
-		query += fmt.Sprintf(`
-		   AND EXISTS (SELECT 1 FROM pam_entry_grants g
-		                WHERE g.entry_id = e.id
-		                  AND (g.expires_at IS NULL OR g.expires_at > NOW())
-		                  AND ((g.principal_type = 'user' AND g.principal_id = $2)
-		                    OR (g.principal_type = 'role' AND g.principal_id = ANY($%d))
-		                    OR (g.principal_type = 'group' AND g.principal_id = ANY($%d))))`, rolesIdx, groupsIdx)
+		query += pamGrantVisibleSQL(2, rolesIdx, groupsIdx)
 	}
 
 	if folderID := c.Query("folder_id"); folderID != "" {
