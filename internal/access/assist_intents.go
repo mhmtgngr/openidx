@@ -1,6 +1,7 @@
 package access
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -98,7 +99,7 @@ func (s *Service) offerCard(c *gin.Context, orgID, userID, sessionID, kind, node
 		if !isPam {
 			return nil, errNoCard
 		}
-		acc, _, ok, err := s.targetEvidence(c, orgID, userID, node.ID)
+		acc, ok, err := s.targetAccess(c, orgID, userID, node.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -277,7 +278,21 @@ func (s *Service) handleAssistCards(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "kind must be connect or request_access"})
 		return
 	}
+	// The assistant's own stops apply to its cards too: the organization's
+	// kill switch and an effective mode of off (the deployment's AGENTIC_MODE
+	// can only lower it) answer exactly like ASSIST_CONNECT=off.
 	mode := s.config.AssistConnectMode()
+	if mode != "off" {
+		set, err := loadAgenticSettings(c.Request.Context(), s.db, org.ID, s.agenticCap())
+		if err != nil {
+			s.logger.Error("assist cards: settings failed", zap.Error(err))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to prepare the card"})
+			return
+		}
+		if set.KillSwitch || set.Effective == modeOff {
+			mode = "off"
+		}
+	}
 	if mode == "off" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not available"})
 		return
@@ -297,5 +312,23 @@ func (s *Service) handleAssistCards(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"cards": []assistCard{}, "observe": true})
 	default:
 		c.JSON(http.StatusOK, gin.H{"cards": []*assistCard{card}})
+	}
+}
+
+// intentRetention is how long an offered card is kept after it could last
+// have been used. The audit log (assist.intent.*) is the lasting record.
+const intentRetention = 30 * 24 * time.Hour
+
+// expireAssistIntents removes cards past their retention, with the other
+// assistant sweeps.
+func (h *AgentAPIHandler) expireAssistIntents(ctx context.Context) {
+	if h.db == nil || h.db.Pool == nil {
+		return
+	}
+	if _, err := h.db.Pool.Exec(ctx,
+		//orgscope:ignore install-wide sweep: retention is a property of each row's own expires_at
+		`DELETE FROM agentic_intents WHERE expires_at < NOW() - make_interval(secs => $1)`,
+		intentRetention.Seconds()); err != nil {
+		h.logger.Debug("expire assistant cards failed", zap.Error(err))
 	}
 }

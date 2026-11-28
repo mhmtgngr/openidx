@@ -291,9 +291,78 @@ func TestAssistCardsEndpoint(t *testing.T) {
 			t.Errorf("another person was held to this one's count: %d", code)
 		}
 	})
+	t.Run("KillSwitchAndCapStopCards", func(t *testing.T) {
+		s.config = &config.Config{AssistConnect: "on"}
+		s.assistCardBudget = assistBudget{}
+		ctx := orgctx.WithBypassRLS(context.Background())
+		if _, err := s.db.Pool.Exec(ctx, `
+			INSERT INTO org_agentic_settings (org_id, mode, kill_switch) VALUES ($1, 'observe', true)
+			ON CONFLICT (org_id) DO UPDATE SET kill_switch = true`, assistOrgA); err != nil {
+			t.Fatal(err)
+		}
+		before := intentCount(t, s)
+		if code, _, raw := postCards(s, assistUser, granted); code != 404 || !strings.Contains(raw, "not available") {
+			t.Errorf("kill switch: %d %s", code, raw)
+		}
+		if _, err := s.db.Pool.Exec(ctx, `UPDATE org_agentic_settings SET kill_switch = false WHERE org_id = $1`, assistOrgA); err != nil {
+			t.Fatal(err)
+		}
+		s.config = &config.Config{AssistConnect: "on", AgenticMode: "off"}
+		if code, _, raw := postCards(s, assistUser, granted); code != 404 || !strings.Contains(raw, "not available") {
+			t.Errorf("AGENTIC_MODE=off: %d %s", code, raw)
+		}
+		if intentCount(t, s) != before {
+			t.Errorf("a stopped assistant recorded an offer")
+		}
+		s.config = &config.Config{AssistConnect: "on"}
+		if code, _, raw := postCards(s, assistUser, granted); code != 200 {
+			t.Errorf("released again: %d %s", code, raw)
+		}
+	})
+	t.Run("RequestCardDialsNothing", func(t *testing.T) {
+		s.config = &config.Config{AssistConnect: "on"}
+		s.assistCardBudget = assistBudget{}
+		f := &fakeProbe{open: true}
+		s.assistProbe = assistProbes{probe: f.probe}
+		if code, _, raw := postCards(s, assistUser, `{"target":"pam:`+entApproval+`","kind":"request_access"}`); code != 200 {
+			t.Fatalf("%d %s", code, raw)
+		}
+		if f.total() != 0 {
+			t.Errorf("minting a card dialed the target %d times", f.total())
+		}
+	})
 	t.Run("Unauthenticated", func(t *testing.T) {
 		if code, _, _ := postCards(s, "", granted); code != 401 {
 			t.Errorf("no user: %d", code)
 		}
 	})
+}
+
+// Offered cards are kept for 30 days after they could last be used, then go:
+// the audit log is the lasting record.
+func TestExpireAssistIntents(t *testing.T) {
+	s, cleanup := newAssistService(t)
+	defer cleanup()
+	ctx := orgctx.WithBypassRLS(context.Background())
+	recent, err := offer(t, s, assistUser, []string{"user"}, "connect", "pam:"+entGranted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := offer(t, s, assistUser, []string{"user"}, "connect", "pam:"+entGranted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Pool.Exec(ctx, `UPDATE agentic_intents SET expires_at = NOW() - interval '31 days' WHERE id = $1`, old.IntentID); err != nil {
+		t.Fatal(err)
+	}
+	h := &AgentAPIHandler{db: s.db, logger: s.logger}
+	h.expireAssistIntents(ctx)
+	var n int
+	if err := s.db.Pool.QueryRow(ctx, `SELECT count(*) FROM agentic_intents WHERE id = ANY($1::uuid[])`,
+		[]string{recent.IntentID, old.IntentID}).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || intentStatus(t, s, recent.IntentID) != "offered" {
+		t.Errorf("after the sweep %d of 2 cards remain; want only the recent one", n)
+	}
 }

@@ -11,6 +11,8 @@
   runs, a successful launch or request spends it, and a launch records it on
   its session (`pam_entry_sessions.assist_intent_id`). Offers, uses and expired
   cards are audited (`assist.intent.offered|used|expired`). `ASSIST_CONNECT`
-  decides whether cards are shown: `off`, `observe` (the default: offers are
+  decides whether cards are shown, and the organization's assistant kill switch or
+  `AGENTIC_MODE=off` turns them off too: `off`, `observe` (the default: offers are
   recorded, no card is shown) or `on`; any other value stops the service.
+  Offered cards are deleted 30 days after they expire; the audit log stays.
   `applications.aliases` is added for the assistant's search.

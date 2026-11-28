@@ -133,6 +133,17 @@ var dialedTypes = map[string]bool{"rdp": true, "ssh": true, "vnc": true, "telnet
 // this only answers about it, and it dials a target only for someone who may
 // connect to it.
 func (s *Service) targetEvidence(c *gin.Context, orgID, userID, nodeID string) (*diagnose.AccessFacts, *diagnose.ServiceFacts, bool, error) {
+	return s.targetEvidenceProbing(c, orgID, userID, nodeID, true)
+}
+
+// targetAccess is targetEvidence without the target check: what the launch
+// would decide about the person, and nothing that touches the network.
+func (s *Service) targetAccess(c *gin.Context, orgID, userID, nodeID string) (*diagnose.AccessFacts, bool, error) {
+	acc, _, ok, err := s.targetEvidenceProbing(c, orgID, userID, nodeID, false)
+	return acc, ok, err
+}
+
+func (s *Service) targetEvidenceProbing(c *gin.Context, orgID, userID, nodeID string, probe bool) (*diagnose.AccessFacts, *diagnose.ServiceFacts, bool, error) {
 	entryID, isPam := strings.CutPrefix(nodeID, "pam:")
 	if !isPam {
 		return nil, nil, false, nil
@@ -194,7 +205,7 @@ func (s *Service) targetEvidence(c *gin.Context, orgID, userID, nodeID string) (
 	if dialedTypes[typ] {
 		svc.CredentialMissing = username == "" && !hasSecret && !hasLinked
 		svc.Partial = true // until the target has been looked at
-		if acc.Assigned && reach == "direct" && host != "" && port > 0 {
+		if probe && acc.Assigned && reach == "direct" && host != "" && port > 0 {
 			if open, looked := s.assistProbe.look(ctx, userID, host, port); looked {
 				svc.PortOpen, svc.Partial = &open, false
 			}
