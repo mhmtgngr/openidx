@@ -35,6 +35,9 @@ type Node struct {
 	// Host is matched so that someone who knows the address can find the
 	// place by it. It never leaves the server.
 	Host string `json:"-"`
+	// URL is where a place that opens in the browser opens ("" for a brokered
+	// one). It goes out only on a card the server minted for this person.
+	URL string `json:"-"`
 }
 
 // Map is everything one person may reach.

@@ -34,13 +34,13 @@ func (s *Service) assistMap(c *gin.Context, orgID, userID string) (connectassist
 	for _, r := range s.browserResources(ctx, orgID, c) {
 		m.Nodes = append(m.Nodes, connectassist.Node{
 			ID: "route:" + r.ID, Name: r.Name, Kind: connectassist.KindWeb,
-			Reach: r.How, Status: r.Status, Host: r.To,
+			Reach: r.How, Status: r.Status, Host: r.To, URL: r.Action.URL,
 		})
 	}
 	for _, r := range s.agentResources(ctx, orgID, userID) {
 		m.Nodes = append(m.Nodes, connectassist.Node{
 			ID: "app:" + r.ID, Name: r.Name, Kind: connectassist.Kind(r.Kind),
-			Reach: r.How, Status: r.Status, Host: r.To,
+			Reach: r.How, Status: r.Status, Host: r.To, URL: r.Action.URL,
 		})
 	}
 
@@ -79,7 +79,7 @@ func (s *Service) assistPamNodes(c *gin.Context, orgID, userID string) ([]connec
 	// it a place the person can open.
 	query := `
 		SELECT e.id::text, e.name, e.entry_type, COALESCE(e.folder_id::text, ''),
-		       COALESCE(e.hostname, ''), e.tags, e.require_approval, true AS may_connect
+		       COALESCE(e.hostname, ''), COALESCE(e.url, ''), e.tags, e.require_approval, true AS may_connect
 		  FROM pam_entries e
 		 WHERE e.org_id = $1 AND e.entry_type = ANY($2)`
 	args := []interface{}{orgID, pamDestinationTypes}
@@ -95,7 +95,7 @@ func (s *Service) assistPamNodes(c *gin.Context, orgID, userID string) ([]connec
 		args = append(args, userID, roles, groups)
 		query = `
 		SELECT e.id::text, e.name, e.entry_type, COALESCE(e.folder_id::text, ''),
-		       COALESCE(e.hostname, ''), e.tags, e.require_approval,
+		       COALESCE(e.hostname, ''), COALESCE(e.url, ''), e.tags, e.require_approval,
 		       EXISTS (SELECT 1 FROM pam_entry_grants c
 		                WHERE c.entry_id = e.id AND 'connect' = ANY(c.actions)
 		                  AND (c.expires_at IS NULL OR c.expires_at > NOW())
@@ -114,10 +114,10 @@ func (s *Service) assistPamNodes(c *gin.Context, orgID, userID string) ([]connec
 	defer rows.Close()
 	var out []connectassist.Node
 	for rows.Next() {
-		var id, name, typ, folderID, host string
+		var id, name, typ, folderID, host, url string
 		var tags []string
 		var entryAsksApproval, mayConnect bool
-		if err := rows.Scan(&id, &name, &typ, &folderID, &host, &tags, &entryAsksApproval, &mayConnect); err != nil {
+		if err := rows.Scan(&id, &name, &typ, &folderID, &host, &url, &tags, &entryAsksApproval, &mayConnect); err != nil {
 			return nil, fmt.Errorf("pam scan: %w", err)
 		}
 		n := connectassist.Node{
@@ -126,7 +126,7 @@ func (s *Service) assistPamNodes(c *gin.Context, orgID, userID string) ([]connec
 			Status: pamNodeStatus(admin, external, mayConnect, entryAsksApproval, orgAsksApproval),
 		}
 		if typ == "website" {
-			n.Kind, n.Reach = connectassist.KindWeb, "url"
+			n.Kind, n.Reach, n.URL = connectassist.KindWeb, "url", url
 		}
 		out = append(out, n)
 	}
@@ -213,7 +213,7 @@ func (s *Service) assistLinkNodes(c *gin.Context, orgID string) ([]connectassist
 		}
 		out = append(out, connectassist.Node{
 			ID: "link:" + id, Name: title, Kind: connectassist.KindLink,
-			Reach: "url", Status: statusReady, Host: linkHost(url),
+			Reach: "url", Status: statusReady, Host: linkHost(url), URL: url,
 		})
 	}
 	return out, rows.Err()
