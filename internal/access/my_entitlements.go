@@ -99,8 +99,17 @@ func (s *Service) handleMyEntitlements(c *gin.Context) {
 		fail("grants", err)
 		return
 	}
+	// ends tracks, per entry, when the access that matters stops: the grants
+	// that let the person connect when any does, otherwise all of them. The
+	// longest-lasting of those decides, and one with no end means it does not
+	// end. A permanent grant to view must not hide a grant to connect that
+	// runs out tomorrow.
+	type ending struct {
+		connect, forever bool
+		at               *time.Time
+	}
 	byEntry := map[string]*entitlementPrivileged{}
-	forever := map[string]bool{}
+	ends := map[string]*ending{}
 	for rows.Next() {
 		var id, name, via string
 		var actions []string
@@ -114,19 +123,26 @@ func (s *Service) handleMyEntitlements(c *gin.Context) {
 		if p == nil {
 			p = &entitlementPrivileged{ID: "pam:" + id, Name: name, Via: via}
 			byEntry[id] = p
+			ends[id] = &ending{}
 		}
 		if viaRank[via] > viaRank[p.Via] {
 			p.Via = via
 		}
 		p.Actions = unionStrings(p.Actions, actions)
-		// The grant that lasts longest decides when access ends; one with no
-		// end means it does not end.
+
+		e := ends[id]
+		connects := containsString(actions, "connect")
+		if e.connect && !connects {
+			continue // a connect grant already decides; this one cannot
+		}
+		if connects && !e.connect {
+			*e = ending{connect: true} // start over on the grants that matter
+		}
 		switch {
 		case expires == nil:
-			forever[id] = true
-			p.ExpiresAt = nil
-		case !forever[id] && (p.ExpiresAt == nil || expires.After(*p.ExpiresAt)):
-			p.ExpiresAt = expires
+			e.forever, e.at = true, nil
+		case !e.forever && (e.at == nil || expires.After(*e.at)):
+			e.at = expires
 		}
 	}
 	rows.Close()
@@ -136,7 +152,8 @@ func (s *Service) handleMyEntitlements(c *gin.Context) {
 	}
 	privileged := make([]entitlementPrivileged, 0, len(byEntry))
 	now := time.Now()
-	for _, p := range byEntry {
+	for id, p := range byEntry {
+		p.ExpiresAt = ends[id].at
 		sort.Strings(p.Actions)
 		p.ExpiresSoon = p.ExpiresAt != nil && p.ExpiresAt.Sub(now) <= expiresSoonWindow
 		privileged = append(privileged, *p)
@@ -172,6 +189,15 @@ func (s *Service) handleMyEntitlements(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"applications": apps, "privileged": privileged, "requests": requests})
+}
+
+func containsString(list []string, want string) bool {
+	for _, x := range list {
+		if x == want {
+			return true
+		}
+	}
+	return false
 }
 
 // unionStrings adds the members of b that a does not have yet.

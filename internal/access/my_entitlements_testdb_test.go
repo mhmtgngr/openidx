@@ -60,6 +60,13 @@ func TestMyEntitlements(t *testing.T) {
 	exec(`INSERT INTO pam_entry_access_requests (org_id, entry_id, requester_id, reason, status)
 	      VALUES ($1,$2,$3,'someone else','pending')`, assistOrgA, entHidden, assistOther)
 
+	const entMixed = "44444444-0000-0000-0000-0000000000c3"
+	exec(`INSERT INTO pam_entries (id, org_id, name, entry_type, hostname) VALUES ($1,$2,'Mixed Server','ssh','198.51.100.32')`, entMixed, assistOrgA)
+	exec(`INSERT INTO pam_entry_grants (org_id, entry_id, principal_type, principal_id, actions, expires_at)
+	      VALUES ($1,$2,'user',$3,ARRAY['connect']::text[],$4)`, assistOrgA, entMixed, assistUser, time.Now().Add(24*time.Hour))
+	exec(`INSERT INTO pam_entry_grants (org_id, entry_id, principal_type, principal_id, actions)
+	      VALUES ($1,$2,'group',$3,ARRAY['view']::text[])`, assistOrgA, entMixed, assistGroup)
+
 	body := getEntitlements(t, s, assistUser)
 	priv := privilegedByID(body)
 
@@ -81,6 +88,12 @@ func TestMyEntitlements(t *testing.T) {
 		}
 		if p := priv["pam:"+entLater]; p == nil || p["expires_soon"] != false {
 			t.Errorf("30 days = %v", p)
+		}
+	})
+	t.Run("ConnectEndingSoonIsNotHiddenByAPermanentView", func(t *testing.T) {
+		p := priv["pam:"+entMixed]
+		if p == nil || p["expires_soon"] != true || p["expires_at"] == nil {
+			t.Errorf("connect ends tomorrow, view never: %v", p)
 		}
 	})
 	t.Run("OmitsExpired", func(t *testing.T) {

@@ -5,7 +5,7 @@
   privileged entries they hold an unexpired grant on, and the quick links at
   or below their role) by name, tag, folder or address, in either Turkish or
   plain spelling ("IK" finds "İK Portalı"), and returns at most eight places,
-  or the folder itself when the question names one. A place the person may not
+  or the folders themselves when the question names one (every folder of that name, when several share it). A place the person may not
   see answers exactly like one that does not exist, and addresses, tags and
   descriptions are never returned. `GET /api/v1/access/my/entitlements` lists
   the applications assigned to them, the privileged entries they hold with how

@@ -28,6 +28,9 @@ const (
 	entByGroup  = "44444444-0000-0000-0000-0000000000a4" // grant to assistGroup
 	entOtherOrg = "44444444-0000-0000-0000-0000000000b1" // org B, user grant
 	entNote     = "44444444-0000-0000-0000-0000000000a5" // a credential entry, granted: not a destination
+	entViewOnly = "44444444-0000-0000-0000-0000000000a6" // granted, but only to view
+	entByRole   = "44444444-0000-0000-0000-0000000000a7" // granted to the operator role
+	entApproval = "44444444-0000-0000-0000-0000000000a8" // granted, require_approval
 
 	folderServers = "55555555-0000-0000-0000-0000000000a1"
 	folderTT      = "55555555-0000-0000-0000-0000000000a2"
@@ -85,6 +88,10 @@ func seedAssist(t *testing.T, s *Service) {
 	entry(entByGroup, assistOrgA, "", "Group Server", "ssh", "198.51.100.20", "{}")
 	entry(entOtherOrg, assistOrgB, "", "Other Org Server", "rdp", "198.51.100.21", "{}")
 	entry(entNote, assistOrgA, "", "Domain Admin Login", "credential", "", "{}")
+	entry(entViewOnly, assistOrgA, "", "View Only Server", "rdp", "198.51.100.22", "{}")
+	entry(entByRole, assistOrgA, "", "Role Server", "ssh", "198.51.100.23", "{}")
+	entry(entApproval, assistOrgA, "", "Approval Server", "rdp", "198.51.100.24", "{}")
+	exec(`UPDATE pam_entries SET require_approval = true WHERE id = $1`, entApproval)
 
 	grant := func(entryID, org, ptype, pid, expires string) {
 		exec(`INSERT INTO pam_entry_grants (org_id, entry_id, principal_type, principal_id, actions, expires_at)
@@ -95,6 +102,10 @@ func seedAssist(t *testing.T, s *Service) {
 	grant(entByGroup, assistOrgA, "group", assistGroup, "")
 	grant(entOtherOrg, assistOrgB, "user", assistUser, "")
 	grant(entNote, assistOrgA, "user", assistUser, "")
+	grant(entByRole, assistOrgA, "role", "operator", "")
+	grant(entApproval, assistOrgA, "user", assistUser, "")
+	exec(`INSERT INTO pam_entry_grants (org_id, entry_id, principal_type, principal_id, actions)
+	      VALUES ($1,$2,'user',$3,ARRAY['view']::text[])`, assistOrgA, entViewOnly, assistUser)
 
 	exec(`INSERT INTO quick_links (org_id, title, type, url, min_role) VALUES ($1,'Wiki','external','https://wiki.example.org','user')`, assistOrgA)
 	exec(`INSERT INTO quick_links (org_id, title, type, url, min_role) VALUES ($1,'Admin Panel','external','https://admin.example.org','admin')`, assistOrgA)
@@ -197,6 +208,77 @@ func TestAssistMap(t *testing.T) {
 			t.Errorf("PRTG appears %d times", count)
 		}
 	})
+	t.Run("StatusFollowsTheLaunchGates", func(t *testing.T) {
+		if n := nodes["pam:"+entGranted]; n.Status != statusReady {
+			t.Errorf("connect grant, no approval: %q", n.Status)
+		}
+		if n, ok := nodes["pam:"+entViewOnly]; !ok || n.Status != statusRequestAccess {
+			t.Errorf("view-only grant must not read ready: %+v (on map %v)", n, ok)
+		}
+		if n := nodes["pam:"+entApproval]; n.Status != statusRequestAccess {
+			t.Errorf("entry that asks approval: %q", n.Status)
+		}
+	})
+	t.Run("RoleGrant", func(t *testing.T) {
+		if _, ok := nodes["pam:"+entByRole]; ok {
+			t.Errorf("a role the person does not hold put an entry on their map")
+		}
+		op := buildAssistMap(t, s, assistOther, []string{"operator"})
+		if n, ok := op["pam:"+entByRole]; !ok || n.Status != statusReady {
+			t.Errorf("operator role grant: %+v (on map %v)", n, ok)
+		}
+	})
+	t.Run("AdminSeesAllAndNeedsNoApproval", func(t *testing.T) {
+		adm := buildAssistMap(t, s, assistOther, []string{"admin"})
+		for _, id := range []string{entGranted, entHidden, entExpired, entApproval, entViewOnly} {
+			if n, ok := adm["pam:"+id]; !ok || n.Status != statusReady {
+				t.Errorf("admin, entry %s: %+v (on map %v)", id, n, ok)
+			}
+		}
+		if _, ok := adm["pam:"+entOtherOrg]; ok {
+			t.Errorf("admin sees another organization's entry")
+		}
+	})
+	t.Run("ExternalWithAdminRoleIsStillGrantFiltered", func(t *testing.T) {
+		ctx := orgctx.WithBypassRLS(context.Background())
+		var vendor, ext string
+		if err := s.db.Pool.QueryRow(ctx, `INSERT INTO vendor_organizations (org_id, name) VALUES ($1,'Acme assist') RETURNING id::text`, assistOrgA).Scan(&vendor); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.db.Pool.QueryRow(ctx, `
+			INSERT INTO users (org_id, username, email, user_type, vendor_org_id, sponsor_user_id, account_expires_at)
+			VALUES ($1,'assist-vendor','assist-vendor@supplier.example.test','external',$2,$3, NOW() + interval '30 days')
+			RETURNING id::text`, assistOrgA, vendor, assistUser).Scan(&ext); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Pool.Exec(ctx, `INSERT INTO pam_entry_grants (org_id, entry_id, principal_type, principal_id, actions)
+			VALUES ($1,$2,'user',$3,ARRAY['connect']::text[])`, assistOrgA, entGranted, ext); err != nil {
+			t.Fatal(err)
+		}
+		x := buildAssistMap(t, s, ext, []string{"admin"})
+		if _, ok := x["pam:"+entHidden]; ok {
+			t.Errorf("an external account with an admin role claim sees an entry it holds no grant on")
+		}
+		if n, ok := x["pam:"+entGranted]; !ok || n.Status != statusRequestAccess {
+			t.Errorf("external, granted entry: %+v (on map %v)", n, ok)
+		}
+	})
+	t.Run("OrgPolicyAsksApproval", func(t *testing.T) {
+		ctx := orgctx.WithBypassRLS(context.Background())
+		if _, err := s.db.Pool.Exec(ctx, `
+			INSERT INTO org_pam_policy (org_id, require_approval_internal) VALUES ($1, true)
+			ON CONFLICT (org_id) DO UPDATE SET require_approval_internal = true`, assistOrgA); err != nil {
+			t.Fatal(err)
+		}
+		again := buildAssistMap(t, s, assistUser, []string{"user"})
+		if n := again["pam:"+entGranted]; n.Status != statusRequestAccess {
+			t.Errorf("organization asks approval of everyone: %q", n.Status)
+		}
+		adm := buildAssistMap(t, s, assistOther, []string{"admin"})
+		if n := adm["pam:"+entGranted]; n.Status != statusReady {
+			t.Errorf("an administrator spends no approval: %q", n.Status)
+		}
+	})
 }
 
 func getDestinations(s *Service, rawQuery, userID string) (int, map[string]interface{}, string) {
@@ -250,9 +332,12 @@ func TestMyDestinations(t *testing.T) {
 	})
 	t.Run("Group", func(t *testing.T) {
 		_, body, raw := getDestinations(s, "q=t%C3%BCrk+telekom", assistUser)
-		g, _ := body["group"].(map[string]interface{})
+		groups, _ := body["groups"].([]interface{})
 		// Only the granted entry is in the person's Türk Telekom; the hidden one is not on their map.
-		if g == nil || g["count"] != float64(1) || g["ready"] != float64(1) {
+		if len(groups) != 1 {
+			t.Fatalf("groups = %v (%s)", groups, raw)
+		}
+		if g := groups[0].(map[string]interface{}); g["count"] != float64(1) || g["ready"] != float64(1) {
 			t.Fatalf("group = %v (%s)", g, raw)
 		}
 	})

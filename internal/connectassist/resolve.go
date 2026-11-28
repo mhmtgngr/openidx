@@ -24,15 +24,18 @@ type Group struct {
 	Members []Node   `json:"members"`
 }
 
-// Result is the answer to one question.
+// Result is the answer to one question. Groups holds every folder the
+// question names: two folders called Test under different parents are both
+// meant until the person says which.
 type Result struct {
 	Matches []Match
-	Group   *Group
+	Groups  []Group
 }
 
-// Scores, highest first. A place matching only by its folder's words scores
-// scoreWords; when the question named that folder outright, the folder is the
-// answer and those matches are left out so the members do not crowd the list.
+// Scores, highest first. A place that matches only through its folder's words
+// scores scoreAny; when the question named that folder outright the folder is
+// the answer, and its members are left out of the list so they do not crowd
+// it. A place outside those folders keeps its match.
 const (
 	scoreExact  = 100
 	scoreAlias  = 90
@@ -55,11 +58,17 @@ func Resolve(query string, m Map) Result {
 	rawHost := strings.ToLower(strings.TrimSpace(query))
 
 	var res Result
-	res.Group = groupNamed(q, m)
+	res.Groups = groupsNamed(q, m)
+	inGroup := map[string]bool{}
+	for _, g := range res.Groups {
+		for _, n := range g.Members {
+			inGroup[n.ID] = true
+		}
+	}
 
 	for _, n := range m.Nodes {
 		s := score(n, q, qWords, rawHost)
-		if s == 0 || (res.Group != nil && s == scoreAny) {
+		if s == 0 || (s == scoreAny && inGroup[n.ID]) {
 			continue
 		}
 		res.Matches = append(res.Matches, Match{Node: n, Score: s})
@@ -138,35 +147,37 @@ func everyPrefixes(qWords, words []string) bool {
 	return true
 }
 
-// groupNamed returns the folder the question names, by its own name or by its
-// whole path, with every place under it.
-func groupNamed(q string, m Map) *Group {
-	var path []string
+// groupsNamed returns every folder the question names, by its own name or by
+// its whole path, each with the places under it, in path order.
+func groupsNamed(q string, m Map) []Group {
+	found := map[string][]string{}
 	for _, n := range m.Nodes {
-		if len(n.Group) == 0 {
-			continue
-		}
 		for i := range n.Group {
 			p := n.Group[:i+1]
 			if Fold(p[i]) == q || Fold(strings.Join(p, " ")) == q {
-				path = append([]string{}, p...)
-				break
+				found[strings.Join(p, "\x00")] = append([]string{}, p...)
 			}
 		}
-		if path != nil {
-			break
-		}
 	}
-	if path == nil {
+	if len(found) == 0 {
 		return nil
 	}
-	g := &Group{Path: path}
-	for _, n := range m.Nodes {
-		if len(n.Group) >= len(path) && equalPath(n.Group[:len(path)], path) {
-			g.Members = append(g.Members, n)
-		}
+	keys := make([]string, 0, len(found))
+	for k := range found {
+		keys = append(keys, k)
 	}
-	return g
+	sort.Strings(keys)
+	out := make([]Group, 0, len(keys))
+	for _, k := range keys {
+		g := Group{Path: found[k]}
+		for _, n := range m.Nodes {
+			if len(n.Group) >= len(g.Path) && equalPath(n.Group[:len(g.Path)], g.Path) {
+				g.Members = append(g.Members, n)
+			}
+		}
+		out = append(out, g)
+	}
+	return out
 }
 
 func equalPath(a, b []string) bool {

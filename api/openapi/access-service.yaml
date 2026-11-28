@@ -7045,7 +7045,7 @@ paths:
       tags: [My Access]
       summary: Find where I can go
       description: >-
-        Searches the signed-in person's own map (My Network rows, PAM entries they hold an unexpired grant on, quick links at or below their role) for the places a question means. At most 8 matches; naming a folder also returns that folder as a group. A place the person may not see answers exactly like one that does not exist. Addresses, tags and descriptions are matched but never returned.
+        Searches the signed-in person's own map (My Network rows, PAM entries they hold an unexpired grant on, quick links at or below their role) for the places a question means. At most 8 matches; naming a folder also returns every folder of that name as a group. A place the person may not see answers exactly like one that does not exist. Addresses, tags and descriptions are matched but never returned.
       operationId: myDestinations
       x-openidx-handler: internal/access.(*Service).handleMyDestinations
       parameters:

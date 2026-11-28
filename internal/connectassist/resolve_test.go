@@ -75,8 +75,8 @@ func TestResolveSameNameTwoFolders(t *testing.T) {
 
 func TestResolveGroup(t *testing.T) {
 	r := Resolve("türk telekom", fixture())
-	if r.Group == nil || strings.Join(r.Group.Path, "/") != "Servers/Türk Telekom" || len(r.Group.Members) != 3 {
-		t.Fatalf("got %+v", r.Group)
+	if len(r.Groups) != 1 || strings.Join(r.Groups[0].Path, "/") != "Servers/Türk Telekom" || len(r.Groups[0].Members) != 3 {
+		t.Fatalf("got %+v", r.Groups)
 	}
 }
 
@@ -88,7 +88,7 @@ func TestResolveCapsAtEight(t *testing.T) {
 
 func TestResolveEmptyAndPunctuation(t *testing.T) {
 	for _, q := range []string{"", "   ", "!!!"} {
-		if r := Resolve(q, fixture()); len(r.Matches) != 0 || r.Group != nil {
+		if r := Resolve(q, fixture()); len(r.Matches) != 0 || len(r.Groups) != 0 {
 			t.Errorf("%q: got %+v", q, r)
 		}
 	}
@@ -96,7 +96,7 @@ func TestResolveEmptyAndPunctuation(t *testing.T) {
 
 func TestResolveOverlongQuery(t *testing.T) {
 	q := strings.Repeat("p", MaxQueryRunes+1)
-	if r := Resolve(q, fixture()); len(r.Matches) != 0 || r.Group != nil || MaxQueryRunes != 200 {
+	if r := Resolve(q, fixture()); len(r.Matches) != 0 || len(r.Groups) != 0 || MaxQueryRunes != 200 {
 		t.Fatalf("got %+v", r)
 	}
 }
@@ -109,5 +109,27 @@ func TestResolveReadyFirstOnTie(t *testing.T) {
 	r := Resolve("alpha", m)
 	if len(r.Matches) != 2 || r.Matches[0].Node.ID != "b" || r.Matches[0].Score != 70 || r.Matches[1].Score != 70 {
 		t.Fatalf("got %+v", r.Matches)
+	}
+}
+
+// Two folders called Test under different parents: naming "test" must give
+// both, and a place that only carries the word in a tag must not vanish
+// because a folder happened to share it.
+func TestResolveAmbiguousFolderReturnsEvery(t *testing.T) {
+	m := Map{Nodes: []Node{
+		{ID: "a", Name: "Alpha", Group: []string{"Lab", "Test"}, Status: "ready"},
+		{ID: "b", Name: "Beta", Group: []string{"Servers", "Test"}, Status: "ready"},
+		{ID: "c", Name: "Gamma", Aliases: []string{"test env"}, Status: "ready"},
+	}}
+	r := Resolve("test", m)
+	var paths []string
+	for _, g := range r.Groups {
+		paths = append(paths, strings.Join(g.Path, "/"))
+	}
+	if strings.Join(paths, "|") != "Lab/Test|Servers/Test" {
+		t.Fatalf("groups = %v", paths)
+	}
+	if got := names(r); strings.Join(got, "|") != "Gamma" {
+		t.Fatalf("matches = %v, want the tagged place kept and the folders' members left to their groups", got)
 	}
 }

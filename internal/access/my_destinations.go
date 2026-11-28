@@ -69,13 +69,21 @@ func (s *Service) assistPamNodes(c *gin.Context, orgID, userID string) ([]connec
 		return nil, err
 	}
 
+	// An administrator of the organization sees every entry and spends no
+	// approval; an external account never has that view, whatever its roles.
+	admin := !external && s.pamCallerIsAdmin(c)
+	orgAsksApproval := s.pamPolicyFor(ctx, orgID).RequireApprovalInternal
+
+	// may_connect is the launch's own question (a grant carrying "connect"),
+	// asked per row: a grant to view puts an entry on the map without making
+	// it a place the person can open.
 	query := `
 		SELECT e.id::text, e.name, e.entry_type, COALESCE(e.folder_id::text, ''),
-		       COALESCE(e.hostname, ''), e.tags, e.require_approval
+		       COALESCE(e.hostname, ''), e.tags, e.require_approval, true AS may_connect
 		  FROM pam_entries e
 		 WHERE e.org_id = $1 AND e.entry_type = ANY($2)`
 	args := []interface{}{orgID, pamDestinationTypes}
-	if external || !s.pamCallerIsAdmin(c) {
+	if !admin {
 		roles := pamCallerRoles(c)
 		if roles == nil {
 			roles = []string{}
@@ -85,7 +93,17 @@ func (s *Service) assistPamNodes(c *gin.Context, orgID, userID string) ([]connec
 			return nil, fmt.Errorf("groups: %w", err)
 		}
 		args = append(args, userID, roles, groups)
-		query += pamGrantVisibleSQL(3, 4, 5)
+		query = `
+		SELECT e.id::text, e.name, e.entry_type, COALESCE(e.folder_id::text, ''),
+		       COALESCE(e.hostname, ''), e.tags, e.require_approval,
+		       EXISTS (SELECT 1 FROM pam_entry_grants c
+		                WHERE c.entry_id = e.id AND 'connect' = ANY(c.actions)
+		                  AND (c.expires_at IS NULL OR c.expires_at > NOW())
+		                  AND ((c.principal_type = 'user' AND c.principal_id = $3)
+		                    OR (c.principal_type = 'role' AND c.principal_id = ANY($4))
+		                    OR (c.principal_type = 'group' AND c.principal_id = ANY($5)))) AS may_connect
+		  FROM pam_entries e
+		 WHERE e.org_id = $1 AND e.entry_type = ANY($2)` + pamGrantVisibleSQL(3, 4, 5)
 	}
 	query += ` ORDER BY e.name LIMIT 2000`
 
@@ -98,23 +116,36 @@ func (s *Service) assistPamNodes(c *gin.Context, orgID, userID string) ([]connec
 	for rows.Next() {
 		var id, name, typ, folderID, host string
 		var tags []string
-		var approval bool
-		if err := rows.Scan(&id, &name, &typ, &folderID, &host, &tags, &approval); err != nil {
+		var entryAsksApproval, mayConnect bool
+		if err := rows.Scan(&id, &name, &typ, &folderID, &host, &tags, &entryAsksApproval, &mayConnect); err != nil {
 			return nil, fmt.Errorf("pam scan: %w", err)
 		}
 		n := connectassist.Node{
 			ID: "pam:" + id, Name: name, Group: folders[folderID], Aliases: tags, Host: host,
-			Kind: connectassist.Kind(kindForEntryType(typ)), Reach: reachBroker, Status: statusReady,
+			Kind: connectassist.Kind(kindForEntryType(typ)), Reach: reachBroker,
+			Status: pamNodeStatus(admin, external, mayConnect, entryAsksApproval, orgAsksApproval),
 		}
 		if typ == "website" {
 			n.Kind, n.Reach = connectassist.KindWeb, "url"
 		}
-		if approval || external {
-			n.Status = statusRequestAccess
-		}
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+// pamNodeStatus says whether a click would open the entry or would first have
+// to ask, by the rules the launch applies (connectPamEntry): an administrator
+// passes every gate; an external account always needs an approval; anyone else
+// needs a grant to connect, and an approval when the entry or the organization
+// asks one.
+func pamNodeStatus(admin, external, mayConnect, entryAsksApproval, orgAsksApproval bool) string {
+	switch {
+	case admin:
+		return statusReady
+	case external || !mayConnect || entryAsksApproval || orgAsksApproval:
+		return statusRequestAccess
+	}
+	return statusReady
 }
 
 // assistFolderPaths maps every PAM folder of the organization to its path,
@@ -253,14 +284,18 @@ func (s *Service) handleMyDestinations(c *gin.Context) {
 			Reach: n.Reach, Status: n.Status, Score: mt.Score})
 	}
 	body := gin.H{"matches": matches, "total_visible": len(m.Nodes)}
-	if g := res.Group; g != nil {
-		dg := destinationGroup{Path: g.Path, Count: len(g.Members)}
-		for _, n := range g.Members {
-			if n.Status == statusReady {
-				dg.Ready++
+	if len(res.Groups) > 0 {
+		groups := make([]destinationGroup, 0, len(res.Groups))
+		for _, g := range res.Groups {
+			dg := destinationGroup{Path: g.Path, Count: len(g.Members)}
+			for _, n := range g.Members {
+				if n.Status == statusReady {
+					dg.Ready++
+				}
 			}
+			groups = append(groups, dg)
 		}
-		body["group"] = dg
+		body["groups"] = groups
 	}
 	c.JSON(http.StatusOK, body)
 }
