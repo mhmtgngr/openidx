@@ -7040,6 +7040,39 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
 
+  /api/v1/access/my/destinations:
+    get:
+      tags: [My Access]
+      summary: Find where I can go
+      description: >-
+        Searches the signed-in person's own map (My Network rows, PAM entries they hold an unexpired grant on, quick links at or below their role) for the places a question means. At most 8 matches; naming a folder also returns that folder as a group. A place the person may not see answers exactly like one that does not exist. Addresses, tags and descriptions are matched but never returned.
+      operationId: myDestinations
+      x-openidx-handler: internal/access.(*Service).handleMyDestinations
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: What the person is looking for, up to 200 characters.
+          schema:
+            type: string
+            maxLength: 200
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
   /api/v1/access/my/vendor:
     get:
       tags: [My Access]

@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -194,6 +195,78 @@ func TestAssistMap(t *testing.T) {
 		}
 		if count != 1 {
 			t.Errorf("PRTG appears %d times", count)
+		}
+	})
+}
+
+func getDestinations(s *Service, rawQuery, userID string) (int, map[string]interface{}, string) {
+	c, w := assistContext("/api/v1/access/my/destinations?"+rawQuery, userID, []string{"user"})
+	s.handleMyDestinations(c)
+	var body map[string]interface{}
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	return w.Code, body, w.Body.String()
+}
+
+// TestMyDestinations holds the GET /my/destinations contract over one seeded
+// database.
+func TestMyDestinations(t *testing.T) {
+	s, cleanup := newAssistService(t)
+	defer cleanup()
+
+	t.Run("FindsGranted", func(t *testing.T) {
+		code, body, raw := getDestinations(s, "q=prtg", assistUser)
+		matches, _ := body["matches"].([]interface{})
+		if code != 200 || len(matches) != 1 {
+			t.Fatalf("%d %s", code, raw)
+		}
+		m := matches[0].(map[string]interface{})
+		if !strings.HasPrefix(m["id"].(string), "pam:") || m["name"] != "PRTG Server 1" || m["score"] == nil {
+			t.Errorf("match = %v", m)
+		}
+	})
+	t.Run("HidesUngranted", func(t *testing.T) {
+		code, body, raw := getDestinations(s, "q=secret+server", assistUser)
+		if matches, _ := body["matches"].([]interface{}); code != 200 || len(matches) != 0 {
+			t.Fatalf("%d %s", code, raw)
+		}
+	})
+	t.Run("SameAsMissing", func(t *testing.T) {
+		_, _, hidden := getDestinations(s, "q=secret+server", assistUser)
+		_, _, missing := getDestinations(s, "q=nowhere+server", assistUser)
+		if hidden != missing {
+			t.Errorf("hidden entry answered differently from a missing one:\n%s\n%s", hidden, missing)
+		}
+	})
+	t.Run("NoHostInBody", func(t *testing.T) {
+		_, _, raw := getDestinations(s, "q=198.51.100.17", assistUser)
+		if !strings.Contains(raw, "PRTG Server 1") {
+			t.Fatalf("address search found nothing: %s", raw)
+		}
+		for _, leak := range []string{"198.51.100.17", "izleme", "ignore previous", "description", "aliases"} {
+			if strings.Contains(raw, leak) {
+				t.Errorf("body carries %q: %s", leak, raw)
+			}
+		}
+	})
+	t.Run("Group", func(t *testing.T) {
+		_, body, raw := getDestinations(s, "q=t%C3%BCrk+telekom", assistUser)
+		g, _ := body["group"].(map[string]interface{})
+		// Only the granted entry is in the person's Türk Telekom; the hidden one is not on their map.
+		if g == nil || g["count"] != float64(1) || g["ready"] != float64(1) {
+			t.Fatalf("group = %v (%s)", g, raw)
+		}
+	})
+	t.Run("BadQuery", func(t *testing.T) {
+		if code, _, _ := getDestinations(s, "", assistUser); code != 400 {
+			t.Errorf("no q: %d", code)
+		}
+		if code, _, _ := getDestinations(s, "q="+strings.Repeat("a", 201), assistUser); code != 400 {
+			t.Errorf("201 runes: %d", code)
+		}
+	})
+	t.Run("Unauthenticated", func(t *testing.T) {
+		if code, _, _ := getDestinations(s, "q=prtg", ""); code != 401 {
+			t.Errorf("no user: %d", code)
 		}
 	})
 }

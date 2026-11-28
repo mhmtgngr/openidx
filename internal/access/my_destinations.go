@@ -3,10 +3,14 @@ package access
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
+	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/connectassist"
 	"github.com/openidx/openidx/internal/externalid"
 )
@@ -191,4 +195,72 @@ func linkHost(u string) string {
 		u = u[:i]
 	}
 	return u
+}
+
+// destination is one answer of GET /my/destinations: a place on the person's
+// map and how well it matched. It carries no address, tags or description.
+type destination struct {
+	ID     string             `json:"id"`
+	Name   string             `json:"name"`
+	Kind   connectassist.Kind `json:"kind"`
+	Group  []string           `json:"group"`
+	Reach  string             `json:"reach"`
+	Status string             `json:"status"`
+	Score  int                `json:"score"`
+}
+
+// destinationGroup is a folder the question named.
+type destinationGroup struct {
+	Path  []string `json:"path"`
+	Count int      `json:"count"`
+	Ready int      `json:"ready"`
+}
+
+// handleMyDestinations — GET /my/destinations?q= (any signed-in person).
+// Finds the places on the caller's own map that the question means. A place
+// the caller may not see answers exactly as one that does not exist.
+func (s *Service) handleMyDestinations(c *gin.Context) {
+	org, err := orgctx.From(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "organization context required"})
+		return
+	}
+	userID := c.GetString("user_id")
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
+		return
+	}
+	q := c.Query("q")
+	if strings.TrimSpace(q) == "" || utf8.RuneCountInString(q) > connectassist.MaxQueryRunes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "send a search of up to 200 characters"})
+		return
+	}
+	m, err := s.assistMap(c, org.ID, userID)
+	if err != nil {
+		s.logger.Error("my-destinations: map failed", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load your destinations"})
+		return
+	}
+	res := connectassist.Resolve(q, m)
+	matches := make([]destination, 0, len(res.Matches))
+	for _, mt := range res.Matches {
+		n := mt.Node
+		group := n.Group
+		if group == nil {
+			group = []string{}
+		}
+		matches = append(matches, destination{ID: n.ID, Name: n.Name, Kind: n.Kind, Group: group,
+			Reach: n.Reach, Status: n.Status, Score: mt.Score})
+	}
+	body := gin.H{"matches": matches, "total_visible": len(m.Nodes)}
+	if g := res.Group; g != nil {
+		dg := destinationGroup{Path: g.Path, Count: len(g.Members)}
+		for _, n := range g.Members {
+			if n.Status == statusReady {
+				dg.Ready++
+			}
+		}
+		body["group"] = dg
+	}
+	c.JSON(http.StatusOK, body)
 }
