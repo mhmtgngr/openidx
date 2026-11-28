@@ -698,6 +698,7 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		// language (no overlay vocabulary). Deliberately not adminOnly.
 		api.GET("/my/resources", svc.handleMyResources)
 		api.GET("/my/destinations", svc.handleMyDestinations)
+		api.GET("/my/entitlements", svc.handleMyEntitlements)
 
 		// Self-service: the OpenZiti (zero-trust) apps the caller can reach,
 		// enriched with connection details. Deliberately not adminOnly.
