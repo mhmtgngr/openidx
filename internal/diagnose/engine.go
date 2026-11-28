@@ -57,6 +57,10 @@ type AccessFacts struct {
 	// only to someone who is assigned.
 	ApprovalRequired  bool
 	ModeratorRequired bool
+	// Partial says the decision could not be modelled in full: a rule the
+	// launch applies was not looked at. What was found still stands; a rung
+	// with nothing found is then "unknown", not "pass".
+	Partial bool
 	// DeviceTrustRequired says the resource needs a trusted device, which a
 	// non-compliant one is not.
 	DeviceTrustRequired bool
@@ -73,6 +77,10 @@ type ServiceFacts struct {
 	// PortOpen is whether the target takes the connection; nil when nobody
 	// looked, which is not a finding.
 	PortOpen *bool
+	// Partial says the service's side was looked at only in part (the target
+	// could not be probed, or it is reached a way nobody examined here). A
+	// rung with nothing found is then "unknown", not "pass".
+	Partial bool
 }
 
 // Cause is one reason, with what addresses it.

@@ -12,6 +12,7 @@ import (
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/connectassist"
 	"github.com/openidx/openidx/internal/diagnose"
+	"github.com/openidx/openidx/internal/externalid"
 )
 
 // maxGroupTargets is how many places of one folder a single answer judges.
@@ -144,11 +145,22 @@ func (s *Service) handleMyDiagnoseTarget(c *gin.Context) {
 		return
 	}
 
-	// A folder: the device's side once.
-	dev, ev, err := s.myDiagnosisFor(ctx, org.ID, userID, body.AgentID, devices, nil)
+	// A folder: the device's side once, judged as a single place would judge
+	// it: a device that fails posture fails the rung only when a privileged
+	// launch asks for a trusted device, and never for an external account.
+	external, err := externalid.IsExternal(ctx, s.db.Pool, org.ID, userID)
+	if err != nil {
+		s.logger.Error("diagnose target: external check failed", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to gather evidence"})
+		return
+	}
+	trust := &diagnose.AccessFacts{DeviceTrustRequired: !external && s.pamDeviceGateEnforced()}
+	dev, ev, err := s.myDiagnosisFor(ctx, org.ID, userID, body.AgentID, devices,
+		func(ev *diagnose.Evidence) { ev.Access = trust })
 	if fail(err) {
 		return
 	}
+	ev.Access = nil // each place brings its own decision
 	deviceLadder := make([]diagnose.Rung, 0, len(deviceStages))
 	deviceFails := false
 	for _, r := range dev.Verdict.Ladder {

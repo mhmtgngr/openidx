@@ -3,24 +3,27 @@ package access
 import (
 	"context"
 	"fmt"
+	"net"
 	"testing"
 
+	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/diagnose"
 )
 
 // fakeProbe answers every probe with open and counts the calls per address.
+// blind makes it answer "could not look".
 type fakeProbe struct {
-	open  bool
-	calls map[string]int
+	open, blind bool
+	calls       map[string]int
 }
 
-func (f *fakeProbe) probe(_ context.Context, host string, port int) bool {
+func (f *fakeProbe) probe(_ context.Context, host string, port int) (bool, bool) {
 	if f.calls == nil {
 		f.calls = map[string]int{}
 	}
 	f.calls[fmt.Sprintf("%s:%d", host, port)]++
-	return f.open
+	return f.open, !f.blind
 }
 
 func (f *fakeProbe) total() int {
@@ -85,10 +88,67 @@ func TestTargetEvidence(t *testing.T) {
 			t.Errorf("no grant, yet assigned")
 		}
 	})
-	t.Run("ViewOnlyIsNotAssigned", func(t *testing.T) {
-		fresh(true)
-		if acc, _, _ := evidenceFor(t, s, assistUser, []string{"user"}, "pam:"+entViewOnly); acc.Assigned {
+	t.Run("ViewOnlyIsNotAssignedAndNotProbed", func(t *testing.T) {
+		f := fresh(true)
+		acc, svc, _ := evidenceFor(t, s, assistUser, []string{"user"}, "pam:"+entViewOnly)
+		if acc.Assigned {
 			t.Errorf("a grant to view is not a grant to connect")
+		}
+		if f.total() != 0 || svc.PortOpen != nil {
+			t.Errorf("the server dialed a target the person may not connect to (%d probes)", f.total())
+		}
+	})
+	t.Run("CouldNotLookIsPartialAndNotRemembered", func(t *testing.T) {
+		f := fresh(true)
+		f.blind = true
+		for i := 0; i < 2; i++ {
+			if _, svc, _ := evidenceFor(t, s, assistUser, []string{"user"}, "pam:"+entGranted); svc.PortOpen != nil || !svc.Partial {
+				t.Fatalf("a probe that could not look reported %v partial=%v", svc.PortOpen, svc.Partial)
+			}
+		}
+		if f.calls["198.51.100.17:3389"] != 2 {
+			t.Errorf("a failed look was remembered: %d calls", f.calls["198.51.100.17:3389"])
+		}
+	})
+	t.Run("StepUpFailsOnlyWhereTheLaunchWouldRefuse", func(t *testing.T) {
+		fresh(true)
+		defer func() { s.config = nil }()
+		s.config = &config.Config{StepUpGate: "observe"}
+		if acc, _, _ := evidenceFor(t, s, assistUser, []string{"user"}, "pam:"+entGranted); acc.StepUpRequired {
+			t.Errorf("observe lets the launch through, yet the rung fails")
+		}
+		s.config = &config.Config{StepUpGate: "enforce"}
+		if acc, _, _ := evidenceFor(t, s, assistUser, []string{"user"}, "pam:"+entGranted); !acc.StepUpRequired {
+			t.Errorf("enforce refuses a caller with no fresh factor, yet the rung passes")
+		}
+	})
+	t.Run("ZTNAEnforcedDirectEntryIsNotCalledFine", func(t *testing.T) {
+		fresh(true)
+		defer func() { s.config = nil }()
+		s.config = &config.Config{PAMRequireZTNA: "enforce"}
+		if acc, _, _ := evidenceFor(t, s, assistUser, []string{"user"}, "pam:"+entGranted); !acc.Partial {
+			t.Errorf("a direct entry under an enforced overlay rule reads as fully judged")
+		}
+	})
+	t.Run("ExternalCallerIsNotCalledFine", func(t *testing.T) {
+		fresh(true)
+		defer func() { s.config = nil }()
+		s.config = &config.Config{PAMDeviceGate: "enforce"}
+		var vendor, ext string
+		if err := s.db.Pool.QueryRow(ctx, `INSERT INTO vendor_organizations (org_id, name) VALUES ($1,'Acme evidence') RETURNING id::text`, assistOrgA).Scan(&vendor); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.db.Pool.QueryRow(ctx, `
+			INSERT INTO users (org_id, username, email, user_type, vendor_org_id, sponsor_user_id, account_expires_at)
+			VALUES ($1,'evidence-vendor','evidence-vendor@supplier.example.test','external',$2,$3, NOW() + interval '30 days')
+			RETURNING id::text`, assistOrgA, vendor, assistUser).Scan(&ext); err != nil {
+			t.Fatal(err)
+		}
+		exec(`INSERT INTO pam_entry_grants (org_id, entry_id, principal_type, principal_id, actions)
+		      VALUES ($1,$2,'user',$3,ARRAY['connect']::text[])`, assistOrgA, entGranted, ext)
+		acc, _, _ := evidenceFor(t, s, ext, []string{"user"}, "pam:"+entGranted)
+		if !acc.Assigned || !acc.ApprovalRequired || !acc.Partial || acc.DeviceTrustRequired {
+			t.Errorf("external = %+v", acc)
 		}
 	})
 	t.Run("AdminBypass", func(t *testing.T) {
@@ -136,7 +196,7 @@ func TestTargetEvidence(t *testing.T) {
 			id := add("ssh", fmt.Sprintf("198.51.100.%d", 100+i), "", "")
 			_, last, _ = evidenceFor(t, s, assistUser, []string{"user"}, id)
 		}
-		if last.PortOpen != nil || f.total() != maxProbesPerUser || maxProbesPerUser != 20 {
+		if last.PortOpen != nil || !last.Partial || f.total() != maxProbesPerUser || maxProbesPerUser != 20 {
 			t.Errorf("after the limit: PortOpen=%v probes=%d", last.PortOpen, f.total())
 		}
 		// Someone else is not held to this person's count.
@@ -147,14 +207,14 @@ func TestTargetEvidence(t *testing.T) {
 	t.Run("ZitiReachIsNotProbed", func(t *testing.T) {
 		f := fresh(true)
 		id := add("ssh", "198.51.100.42", ", reach_mode", ", 'ziti'")
-		if _, svc, _ := evidenceFor(t, s, assistUser, []string{"user"}, id); svc.PortOpen != nil || f.total() != 0 {
-			t.Errorf("overlay entry probed: %v, %d calls", svc.PortOpen, f.total())
+		if _, svc, _ := evidenceFor(t, s, assistUser, []string{"user"}, id); svc.PortOpen != nil || f.total() != 0 || !svc.Partial {
+			t.Errorf("overlay entry: probed=%v partial=%v, %d calls", svc.PortOpen, svc.Partial, f.total())
 		}
 	})
 	t.Run("WebsiteHasNothingToDialOrSignIn", func(t *testing.T) {
 		f := fresh(false)
 		id := add("website", "", ", url", ", 'https://intranet.example.org'")
-		if _, svc, _ := evidenceFor(t, s, assistUser, []string{"user"}, id); svc.CredentialMissing || svc.PortOpen != nil || f.total() != 0 {
+		if _, svc, _ := evidenceFor(t, s, assistUser, []string{"user"}, id); svc.CredentialMissing || svc.PortOpen != nil || svc.Partial || f.total() != 0 {
 			t.Errorf("website = %+v, %d probes", svc, f.total())
 		}
 	})
@@ -168,4 +228,29 @@ func TestTargetEvidence(t *testing.T) {
 			t.Errorf("an entry of another organization answered")
 		}
 	})
+}
+
+// The real probe: an open port is open, a refused one is closed, and a look
+// that was cut short is not an answer at all.
+func TestDialProbe(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	if open, looked := dialProbe(context.Background(), "127.0.0.1", port); !open || !looked {
+		t.Errorf("listening port: open=%v looked=%v", open, looked)
+	}
+	ln.Close()
+	if open, looked := dialProbe(context.Background(), "127.0.0.1", port); open || !looked {
+		t.Errorf("refused port: open=%v looked=%v", open, looked)
+	}
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, looked := dialProbe(gone, "127.0.0.1", port); looked {
+		t.Errorf("a cancelled look counted as an answer")
+	}
+	if _, looked := dialProbe(context.Background(), "no-such-host.invalid", 22); looked {
+		t.Errorf("a name that does not resolve counted as a closed port")
+	}
 }

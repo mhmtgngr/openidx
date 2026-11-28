@@ -186,3 +186,22 @@ func TestCausesOrderUnchanged(t *testing.T) {
 		t.Fatalf("causes = %v", codes)
 	}
 }
+
+// A side that could only be looked at in part is not a pass: a rung nobody
+// finished examining says so, unless what was seen is already a finding.
+func TestLadderPartialEvidenceIsUnknown(t *testing.T) {
+	svc := goodService()
+	svc.PortOpen, svc.Partial = nil, true
+	v := Evaluate(Evidence{
+		Bundle: BundleFromCodes(nil), Device: goodDevice(),
+		Access: &AccessFacts{Assigned: true, Partial: true}, Service: svc,
+	})
+	if got := ladderString(v); !strings.HasSuffix(got, "person=pass entitlement=unknown service=unknown") {
+		t.Fatalf("ladder = %s", got)
+	}
+	svc.CredentialMissing = true
+	v = Evaluate(Evidence{Bundle: BundleFromCodes(nil), Device: goodDevice(), Access: &AccessFacts{Assigned: true}, Service: svc})
+	if got := ladderString(v); !strings.HasSuffix(got, "service=fail[CREDENTIAL_MISSING]") {
+		t.Fatalf("a finding on a partly seen side is still a finding: %s", got)
+	}
+}

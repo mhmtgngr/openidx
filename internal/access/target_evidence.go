@@ -29,8 +29,10 @@ const (
 	maxProbesPerUser = 20
 )
 
-// portProber says whether host:port takes a TCP connection.
-type portProber func(ctx context.Context, host string, port int) bool
+// portProber says whether host:port takes a TCP connection. looked is false
+// when the probe could not tell (the look was cut short, the name does not
+// resolve): that is not an answer and is never reported or remembered as one.
+type portProber func(ctx context.Context, host string, port int) (open, looked bool)
 
 // assistProbes is the cache and the per-person budget of the port probe. The
 // zero value is ready; probe is replaced in tests.
@@ -46,15 +48,25 @@ type probeResult struct {
 	at   time.Time
 }
 
-func dialProbe(ctx context.Context, host string, port int) bool {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+func dialProbe(ctx context.Context, host string, port int) (bool, bool) {
+	dctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
-	if err != nil {
-		return false
+	conn, err := (&net.Dialer{}).DialContext(dctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err == nil {
+		_ = conn.Close()
+		return true, true
 	}
-	_ = conn.Close()
-	return true
+	// The person went away mid-look: nothing was learned about the target.
+	if ctx.Err() != nil {
+		return false, false
+	}
+	// A name that does not resolve was never dialed at all.
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return false, false
+	}
+	// Refused, timed out or unreachable: the target does not take the connection.
+	return false, true
 }
 
 // look answers from the cache, or probes when the person still has budget. The
@@ -89,7 +101,10 @@ func (p *assistProbes) look(ctx context.Context, userID, host string, port int) 
 	if probe == nil {
 		probe = dialProbe
 	}
-	open := probe(ctx, host, port) // outside the lock: it can take probeTimeout
+	open, looked := probe(ctx, host, port) // outside the lock: it can take probeTimeout
+	if !looked {
+		return false, false // not an answer: nothing to remember, the look is still spent
+	}
 
 	p.mu.Lock()
 	if p.results == nil {
@@ -107,12 +122,16 @@ var dialedTypes = map[string]bool{"rdp": true, "ssh": true, "vnc": true, "telnet
 // targetEvidence gathers what the ladder needs to know about one privileged
 // entry: whether the person may connect and what each session still waits
 // for, and whether the entry can be opened at all (an account to sign in with,
-// a target that takes the connection). It reports what the launch itself would
-// decide (connectPamEntry), so the two cannot disagree.
+// a target that takes the connection). It asks the questions the launch asks
+// (connectPamEntry) where it can; where it cannot — an external account's
+// closed list and engagement, an enforced overlay-only rule, an entry reached
+// over the overlay — it marks the answer Partial, so the rung reads "unknown"
+// and never "pass".
 //
 // ok is false for an id that is not a privileged entry of this organization.
 // The caller decides whether the person may see the entry at all (their map);
-// this only answers about it.
+// this only answers about it, and it dials a target only for someone who may
+// connect to it.
 func (s *Service) targetEvidence(c *gin.Context, orgID, userID, nodeID string) (*diagnose.AccessFacts, *diagnose.ServiceFacts, bool, error) {
 	entryID, isPam := strings.CutPrefix(nodeID, "pam:")
 	if !isPam {
@@ -143,10 +162,17 @@ func (s *Service) targetEvidence(c *gin.Context, orgID, userID, nodeID string) (
 	}
 	admin := !external && s.pamCallerIsAdmin(c)
 
+	protocol := pamEntryTypeByName[typ].Protocol
+	overlayOnly, _, _ := pamReachIsOverlayOnly(reach, protocol)
 	acc := &diagnose.AccessFacts{
-		Assigned:            admin,
-		ModeratorRequired:   asksModerator,
-		DeviceTrustRequired: s.config != nil && strings.EqualFold(s.config.PAMDeviceGate, "enforce"),
+		Assigned:          admin,
+		ModeratorRequired: asksModerator,
+		// The device gate is asked of internal people only (refuseNoLiveDevice).
+		DeviceTrustRequired: !external && s.pamDeviceGateEnforced(),
+		// An external account's launch also passes a closed list, an
+		// engagement and an overlay-only rule, and an enforced overlay rule
+		// refuses a direct entry to anyone: none of that is judged here.
+		Partial: external || (s.pamZTNAMode() == ztnaEnforce && !overlayOnly),
 	}
 	if !admin {
 		acc.Assigned, err = s.pamEntryAllowed(ctx, orgID, entryID, userID, pamCallerRoles(c), "connect")
@@ -158,19 +184,27 @@ func (s *Service) targetEvidence(c *gin.Context, orgID, userID, nodeID string) (
 	if mode := s.stepUpMode(); mode != stepup.ModeOff {
 		caller := stepUpCaller(c)
 		caller.OrgID = orgID
-		acc.StepUpRequired = stepup.Gate(ctx, s.db, mode, stepup.MaxAge(ctx, s.db, s.config.StepUpMaxAge), caller).Required
+		// Only a refusal fails the rung: under observe the launch goes through.
+		acc.StepUpRequired = !stepup.Gate(ctx, s.db, mode, stepup.MaxAge(ctx, s.db, s.config.StepUpMaxAge), caller).Allowed
 	}
 
 	// A direct entry involves no overlay service, so the overlay's questions
-	// are answered yes; an overlay entry's are not asked here yet.
+	// are answered yes. An overlay entry's are not asked here, and say so.
 	svc := &diagnose.ServiceFacts{Exists: true, HasTerminator: true, DialAllowed: true}
 	if dialedTypes[typ] {
 		svc.CredentialMissing = username == "" && !hasSecret && !hasLinked
-		if reach == "direct" && host != "" && port > 0 {
+		svc.Partial = true // until the target has been looked at
+		if acc.Assigned && reach == "direct" && host != "" && port > 0 {
 			if open, looked := s.assistProbe.look(ctx, userID, host, port); looked {
-				svc.PortOpen = &open
+				svc.PortOpen, svc.Partial = &open, false
 			}
 		}
 	}
 	return acc, svc, true, nil
+}
+
+// pamDeviceGateEnforced says whether a privileged launch is refused without a
+// live, compliant device behind the person.
+func (s *Service) pamDeviceGateEnforced() bool {
+	return s.config != nil && strings.EqualFold(s.config.PAMDeviceGate, "enforce")
 }

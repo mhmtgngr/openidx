@@ -79,8 +79,8 @@ func ladder(ev Evidence, bundle *Bundle, causes []Cause) []Rung {
 		StageDeviceTrust: d != nil &&
 			(d.Compliant != nil || (a != nil && !a.DeviceTrustRequired)),
 		StagePerson:      a != nil,
-		StageEntitlement: a != nil,
-		StageService:     ev.Service != nil,
+		StageEntitlement: a != nil && !a.Partial,
+		StageService:     ev.Service != nil && !ev.Service.Partial,
 	}
 	found := map[Stage][]string{}
 	for _, c := range causes {

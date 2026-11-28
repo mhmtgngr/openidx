@@ -189,6 +189,20 @@ func TestDiagnoseTarget(t *testing.T) {
 			t.Errorf("ladder = %s", got)
 		}
 	})
+	t.Run("FolderJudgesTheDeviceLikeASingleTarget", func(t *testing.T) {
+		// A device that fails posture, with no rule asking for a trusted
+		// device: one place passes device_trust, so the folder must too.
+		exec(`UPDATE enrolled_agents SET compliance_status = 'non_compliant' WHERE agent_id = 'agent-assist'`)
+		defer exec(`UPDATE enrolled_agents SET compliance_status = 'compliant' WHERE agent_id = 'agent-assist'`)
+		_, one, raw1 := postDiagnoseTarget(s, assistUser, []string{"user"}, `{"target":"pam:`+entGranted+`"}`)
+		if one["first_failing_stage"] != "service" {
+			t.Fatalf("single target: %s", raw1)
+		}
+		_, body, raw := postDiagnoseTarget(s, assistUser, []string{"user"}, groupBody)
+		if targets, _ := body["targets"].([]interface{}); len(targets) != 1 {
+			t.Errorf("the folder hid its places behind a device rung a single place passes: %s", raw)
+		}
+	})
 	t.Run("SomeoneElsesDeviceIs404", func(t *testing.T) {
 		code, _, _ := postDiagnoseTarget(s, assistOther, []string{"admin"}, `{"target":"pam:`+entGranted+`","agent_id":"agent-assist"}`)
 		if code != 404 {
