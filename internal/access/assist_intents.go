@@ -4,12 +4,14 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/connectassist"
 )
 
@@ -203,5 +205,97 @@ func (s *Service) spendIntentOnSession(c *gin.Context, orgID, intentID, sessionI
 		`UPDATE pam_entry_sessions SET assist_intent_id = $1 WHERE id = $2 AND org_id = $3`,
 		intentID, sessionID, orgID); err != nil {
 		s.logger.Warn("assist intent: could not note the card on the session", zap.Error(err))
+	}
+}
+
+// One person may ask for maxCardsPerUser cards in cardWindow; a refused ask
+// counts too, so the endpoint cannot be used to probe the map quickly.
+const (
+	maxCardsPerUser = 30
+	cardWindow      = 10 * time.Minute
+)
+
+// assistBudget is a per-person allowance over a sliding window. The zero
+// value is ready.
+type assistBudget struct {
+	mu    sync.Mutex
+	spent map[string][]time.Time
+}
+
+// take spends one of the person's max uses in window, or reports there is
+// none left.
+func (b *assistBudget) take(userID string, max int, window time.Duration) bool {
+	now := time.Now()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.spent == nil {
+		b.spent = map[string][]time.Time{}
+	}
+	recent := b.spent[userID][:0]
+	for _, t := range b.spent[userID] {
+		if now.Sub(t) < window {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) >= max {
+		b.spent[userID] = recent
+		return false
+	}
+	b.spent[userID] = append(recent, now)
+	return true
+}
+
+// handleAssistCards — POST /my/assist/cards (any signed-in person). Asks for
+// a card for one place on the caller's own map: {"target":"pam:<uuid>",
+// "kind":"connect"|"request_access"}. ASSIST_CONNECT decides what comes back:
+// off answers that cards are not available and records nothing; observe
+// records the offer and returns no card; on returns it. A place the caller may
+// not see answers exactly like one that does not exist.
+func (s *Service) handleAssistCards(c *gin.Context) {
+	org, err := orgctx.From(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "organization context required"})
+		return
+	}
+	userID := c.GetString("user_id")
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
+		return
+	}
+	var body struct {
+		Target string `json:"target"`
+		Kind   string `json:"kind"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.Target == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name a target"})
+		return
+	}
+	if body.Kind == "" {
+		body.Kind = intentConnect
+	}
+	if body.Kind != intentConnect && body.Kind != intentRequestAccess {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "kind must be connect or request_access"})
+		return
+	}
+	mode := s.config.AssistConnectMode()
+	if mode == "off" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not available"})
+		return
+	}
+	if !s.assistCardBudget.take(userID, maxCardsPerUser, cardWindow) {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many cards asked for; try again in a few minutes"})
+		return
+	}
+	card, err := s.offerCard(c, org.ID, userID, "", body.Kind, body.Target)
+	switch {
+	case errors.Is(err, errNoCard):
+		c.JSON(http.StatusNotFound, gin.H{"error": "no card for this place"})
+	case err != nil:
+		s.logger.Error("assist cards: offer failed", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to prepare the card"})
+	case mode == "observe":
+		c.JSON(http.StatusOK, gin.H{"cards": []assistCard{}, "observe": true})
+	default:
+		c.JSON(http.StatusOK, gin.H{"cards": []*assistCard{card}})
 	}
 }

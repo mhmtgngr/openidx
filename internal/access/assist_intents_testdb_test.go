@@ -2,12 +2,14 @@ package access
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
@@ -203,4 +205,95 @@ func TestAssistIntentHeaderName(t *testing.T) {
 		t.Errorf("header = %q", assistIntentHeader)
 	}
 	_ = httptest.NewRecorder
+}
+
+func postCards(s *Service, userID, body string) (int, map[string]interface{}, string) {
+	c, w := assistContext("/api/v1/access/my/assist/cards", userID, []string{"user"})
+	req := httptest.NewRequest("POST", "/api/v1/access/my/assist/cards", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	c.Request = req.WithContext(orgctx.With(req.Context(), orgctx.Org{ID: assistOrgA}))
+	s.handleAssistCards(c)
+	var out map[string]interface{}
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out, w.Body.String()
+}
+
+func TestAssistCardsEndpoint(t *testing.T) {
+	s, cleanup := newAssistService(t)
+	defer cleanup()
+	granted := `{"target":"pam:` + entGranted + `"}`
+
+	t.Run("On", func(t *testing.T) {
+		s.config = &config.Config{AssistConnect: "on"}
+		code, body, raw := postCards(s, assistUser, granted)
+		cards, _ := body["cards"].([]interface{})
+		if code != 200 || len(cards) != 1 {
+			t.Fatalf("%d %s", code, raw)
+		}
+		card := cards[0].(map[string]interface{})
+		if card["kind"] != "connect" || card["name"] != "PRTG Server 1" || card["intent_id"] == "" {
+			t.Errorf("card = %v", card)
+		}
+		if strings.Contains(raw, "198.51.100.17") {
+			t.Errorf("the card carries the address: %s", raw)
+		}
+	})
+	t.Run("ObserveReturnsNoCard", func(t *testing.T) {
+		s.config = &config.Config{AssistConnect: "observe"}
+		before := intentCount(t, s)
+		code, body, raw := postCards(s, assistUser, granted)
+		cards, _ := body["cards"].([]interface{})
+		if code != 200 || len(cards) != 0 || body["observe"] != true || strings.Contains(raw, "intent_id") {
+			t.Fatalf("%d %s", code, raw)
+		}
+		if intentCount(t, s) != before+1 {
+			t.Errorf("observe did not record the offer")
+		}
+	})
+	t.Run("OffStoresNothing", func(t *testing.T) {
+		s.config = &config.Config{AssistConnect: "off"}
+		before := intentCount(t, s)
+		if code, _, raw := postCards(s, assistUser, granted); code != 404 || !strings.Contains(raw, "not available") {
+			t.Fatalf("%d %s", code, raw)
+		}
+		if intentCount(t, s) != before {
+			t.Errorf("off recorded an offer")
+		}
+	})
+	t.Run("HiddenSameAsMissing", func(t *testing.T) {
+		s.config = &config.Config{AssistConnect: "on"}
+		c1, _, hidden := postCards(s, assistUser, `{"target":"pam:`+entHidden+`"}`)
+		c2, _, missing := postCards(s, assistUser, `{"target":"pam:99999999-0000-0000-0000-000000000000"}`)
+		if c1 != 404 || c2 != 404 || hidden != missing {
+			t.Errorf("%d %q vs %d %q", c1, hidden, c2, missing)
+		}
+	})
+	t.Run("BadKind", func(t *testing.T) {
+		s.config = &config.Config{AssistConnect: "on"}
+		for _, b := range []string{`{"target":"pam:` + entGranted + `","kind":"fix"}`, `{}`, `nope`} {
+			if code, _, _ := postCards(s, assistUser, b); code != 400 {
+				t.Errorf("%s: %d", b, code)
+			}
+		}
+	})
+	t.Run("RateLimited", func(t *testing.T) {
+		s.config = &config.Config{AssistConnect: "on"}
+		s.assistCardBudget = assistBudget{}
+		for i := 0; i < maxCardsPerUser; i++ {
+			if code, _, raw := postCards(s, assistOther, `{"target":"pam:`+entGranted+`"}`); code != 404 {
+				t.Fatalf("card %d: %d %s", i, code, raw) // assistOther holds no grant: 404, still counted
+			}
+		}
+		if code, _, _ := postCards(s, assistOther, granted); code != 429 || maxCardsPerUser != 30 {
+			t.Errorf("31st: %d", code)
+		}
+		if code, _, _ := postCards(s, assistUser, granted); code != 200 {
+			t.Errorf("another person was held to this one's count: %d", code)
+		}
+	})
+	t.Run("Unauthenticated", func(t *testing.T) {
+		if code, _, _ := postCards(s, "", granted); code != 401 {
+			t.Errorf("no user: %d", code)
+		}
+	})
 }
