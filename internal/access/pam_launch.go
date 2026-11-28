@@ -414,8 +414,27 @@ func (e *pamLaunchEntry) dialTarget() (host string, port int) {
 // pushes it into the per-entry Guacamole connection, and returns only the
 // connect URL. Website entries return their URL (no brokering). 403s when a
 // required approval is missing — the UI then offers "request access".
+//
+// A click that came from an assistant card names the card (X-Assist-Intent):
+// a card that is not the caller's own, offered and unexpired card for this
+// entry is refused before any gate runs, and a launch that succeeds spends it
+// and records it on the session. The card authorizes nothing; every gate
+// below applies to it as to any click.
 func (s *Service) handlePamConnect(c *gin.Context) {
-	s.connectPamEntry(c, c.Param("id"), pamConnectHooks{})
+	entryID := c.Param("id")
+	hooks := pamConnectHooks{}
+	if org, err := orgctx.From(c.Request.Context()); err == nil {
+		intent, ok := s.checkIntent(c, org.ID, c.GetString("user_id"), intentConnect, "pam:"+entryID)
+		if !ok {
+			return
+		}
+		if intent != "" {
+			spend := func(c *gin.Context, sessionID string) { s.spendIntentOnSession(c, org.ID, intent, sessionID) }
+			hooks.AfterLaunch = func(c *gin.Context, _ *pamLaunchEntry, res *pamSessionResult) { spend(c, res.SessionID) }
+			hooks.AfterURL = spend
+		}
+	}
+	s.connectPamEntry(c, entryID, hooks)
 }
 
 // pamConnectHooks let a caller that reaches the entry path from elsewhere (the
@@ -428,6 +447,9 @@ type pamConnectHooks struct {
 	BeforeLaunch func(c *gin.Context, entry *pamLaunchEntry) bool
 	// AfterLaunch runs once the session is brokered and ledgered.
 	AfterLaunch func(c *gin.Context, entry *pamLaunchEntry, res *pamSessionResult)
+	// AfterURL runs when a website entry's launch is recorded, before its URL
+	// is handed back (that branch brokers nothing, so AfterLaunch never runs).
+	AfterURL func(c *gin.Context, sessionID string)
 	// Response is merged into the success body.
 	Response gin.H
 }
@@ -524,7 +546,10 @@ func (s *Service) connectPamEntry(c *gin.Context, entryID string, hooks pamConne
 	// Website entries: no brokering — hand back the URL. The password (if
 	// any) stays in the vault, retrievable only via the audited reveal path.
 	if typeInfo.Protocol == "" {
-		s.recordPamLaunch(c, org.ID, &entry, "", "", false, "", "")
+		sessionID := s.recordPamLaunch(c, org.ID, &entry, "", "", false, "", "")
+		if hooks.AfterURL != nil {
+			hooks.AfterURL(c, sessionID)
+		}
 		c.JSON(http.StatusOK, gin.H{"launch_type": "url", "url": entry.URL, "entry_id": entryID})
 		return
 	}
@@ -970,8 +995,23 @@ func (s *Service) checkAndConsumePamApproval(ctx context.Context, entryID, userI
 // handlePamRequestAccess — POST /pam/entries/:id/request {reason}.
 // The requester must hold the connect grant (or be admin — pointless but
 // harmless); the approval is an additional, single-use gate on top.
+//
+// A request that came from an assistant card names it (X-Assist-Intent), as
+// on the connect endpoint; a filed request spends the card.
 func (s *Service) handlePamRequestAccess(c *gin.Context) {
-	s.createPamAccessRequest(c, c.Param("id"))
+	entryID := c.Param("id")
+	var orgID, intent string
+	if org, err := orgctx.From(c.Request.Context()); err == nil {
+		var ok bool
+		orgID = org.ID
+		if intent, ok = s.checkIntent(c, orgID, c.GetString("user_id"), intentRequestAccess, "pam:"+entryID); !ok {
+			return
+		}
+	}
+	s.createPamAccessRequest(c, entryID)
+	if intent != "" && c.Writer.Status() == http.StatusCreated {
+		s.markIntentUsed(c, orgID, intent)
+	}
 }
 
 // createPamAccessRequest files a pending pam_entry_access_requests row for the

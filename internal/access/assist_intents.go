@@ -192,3 +192,16 @@ func (s *Service) markIntentUsed(c *gin.Context, orgID, intentID string) bool {
 	s.logAuditEvent(c, "assist.intent.used", intentID, "agentic_intent", map[string]interface{}{"intent_id": intentID})
 	return true
 }
+
+// spendIntentOnSession spends the card a launch came from and writes it on the
+// session the launch recorded.
+func (s *Service) spendIntentOnSession(c *gin.Context, orgID, intentID, sessionID string) {
+	if !s.markIntentUsed(c, orgID, intentID) || sessionID == "" {
+		return
+	}
+	if _, err := s.db.Pool.Exec(c.Request.Context(),
+		`UPDATE pam_entry_sessions SET assist_intent_id = $1 WHERE id = $2 AND org_id = $3`,
+		intentID, sessionID, orgID); err != nil {
+		s.logger.Warn("assist intent: could not note the card on the session", zap.Error(err))
+	}
+}
