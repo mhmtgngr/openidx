@@ -4,12 +4,12 @@ import "testing"
 
 func TestFold(t *testing.T) {
 	cases := map[string]string{
-		"İK Portalı":        "ik portali",
-		"IK":                "ik",
-		"ık":                "ik",
+		"İK Portalı":         "ik portali",
+		"IK":                 "ik",
+		"ık":                 "ik",
 		"  PRTG   Server 1 ": "prtg server 1",
-		"Türk-Telekom/ŞUBE": "turk telekom sube",
-		"!!!":               "",
+		"Türk-Telekom/ŞUBE":  "turk telekom sube",
+		"!!!":                "",
 	}
 	for in, want := range cases {
 		if got := Fold(in); got != want {
