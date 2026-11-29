@@ -120,6 +120,23 @@ function Ladder({ ladder, label }: { ladder: Rung[]; label: string }) {
   )
 }
 
+/**
+ * Opens an address in a new tab only when it is http or https. A card's URL
+ * and a website entry's come from what an administrator typed or imported; a
+ * javascript: or data: address must never run.
+ */
+function openHttpUrl(u: string): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(u, window.location.origin)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+  window.open(parsed.href, '_blank', 'noopener,noreferrer')
+  return true
+}
+
 function errorStatus(e: unknown): number | undefined {
   return (e as { response?: { status?: number } })?.response?.status
 }
@@ -149,8 +166,7 @@ function PlaceRow({ place }: { place: Destination }) {
         if (errorStatus(e) !== 404) throw e
       }
       if (card?.action.method === 'GET' && card.action.url) {
-        window.open(card.action.url, '_blank', 'noopener')
-        return 'opened'
+        return openHttpUrl(card.action.url) ? 'opened' : 'unsafe'
       }
       const path = card?.action.path ?? (entryId ? `/api/v1/access/pam/entries/${entryId}/${kind === 'connect' ? 'connect' : 'request'}` : null)
       if (!path) return 'elsewhere'
@@ -161,14 +177,14 @@ function PlaceRow({ place }: { place: Destination }) {
       }
       const res = await api.post<PamConnectResult>(path, {}, cfg)
       if (res?.launch_type === 'url' && res.url) {
-        window.open(res.url, '_blank', 'noopener')
-        return 'opened'
+        return openHttpUrl(res.url) ? 'opened' : 'unsafe'
       }
       return openPamSessionWindow(res, place.name) ? 'opened' : 'nothing'
     },
     onSuccess: (r) => setNote(
       r === 'requested' ? t('connectAssistant.requested')
         : r === 'elsewhere' ? t('connectAssistant.openFromList')
+          : r === 'unsafe' ? t('connectAssistant.unsafeAddress')
           : r === 'nothing' ? t('connectAssistant.nothingToOpen') : null,
     ),
     onError: (e) => setNote(errorStatus(e) === 409 ? t('connectAssistant.cardExpired')

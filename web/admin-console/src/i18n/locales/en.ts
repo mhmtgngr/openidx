@@ -502,6 +502,7 @@ const en = {
     requestReason: 'Requested from the connect assistant',
     requested: 'Your request was sent. You will be able to connect once it is approved.',
     openFromList: 'Open it from the list on this page.',
+    unsafeAddress: 'This address cannot be opened from here. Ask IT to check it.',
     nothingToOpen: 'There was nothing to open for this place.',
     cardExpired: 'This button is no longer valid. Press it again.',
     tooMany: 'Too many attempts in a short time. Try again in a few minutes.',

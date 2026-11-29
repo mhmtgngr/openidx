@@ -165,4 +165,16 @@ describe('ConnectAssistant', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Connect to PRTG Server 1' }))
     expect(await screen.findByText(/no longer valid/i)).toBeInTheDocument()
   })
+
+  it('never opens an address that is not http or https', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    get.mockResolvedValue({ matches: [{ ...PRTG, id: 'link:1', name: 'Bad link', reach: 'url' }], total_visible: 1 } as never)
+    post.mockResolvedValue({ cards: [{ intent_id: 'i-4', kind: 'connect', target_id: 'link:1', name: 'Bad link', what: 'link', group: [], action: { method: 'GET', url: 'javascript:alert(1)' }, expires_at: '' }] } as never)
+    mount()
+    await search('bad')
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect to Bad link' }))
+    expect(await screen.findByText(/cannot be opened from here/i)).toBeInTheDocument()
+    expect(open).not.toHaveBeenCalled()
+    open.mockRestore()
+  })
 })

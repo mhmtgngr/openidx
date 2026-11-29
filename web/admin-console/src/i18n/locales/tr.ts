@@ -499,6 +499,7 @@ const tr: typeof en = {
     requestReason: 'Bağlan asistanından istendi',
     requested: 'İsteğiniz gönderildi. Onaylandığında bağlanabileceksiniz.',
     openFromList: 'Bu sayfadaki listeden açın.',
+    unsafeAddress: 'Bu adres buradan açılamaz. BT\'den kontrol etmesini isteyin.',
     nothingToOpen: 'Bu yer için açılacak bir şey yoktu.',
     cardExpired: 'Bu düğme artık geçerli değil. Tekrar basın.',
     tooMany: 'Kısa sürede çok fazla deneme. Birkaç dakika sonra tekrar deneyin.',
