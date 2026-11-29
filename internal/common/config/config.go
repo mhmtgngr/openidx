@@ -433,6 +433,12 @@ type Config struct {
 	// organization's own setting then decides (default observe). It can only
 	// lower an organization's mode, never raise it.
 	AgenticMode string `mapstructure:"agentic_mode"`
+	// AssistConnect decides what the connect assistant does with the cards it
+	// offers (a place on the person's own map, one click to open it): off
+	// offers none, observe records each offer but shows none, on shows them.
+	// Empty means observe. A card authorizes nothing either way: the click
+	// goes through the endpoint it names and every gate that endpoint has.
+	AssistConnect string `mapstructure:"assist_connect"`
 	// AgenticDenyPrivateModelHosts makes the assistant refuse a self-hosted
 	// model whose address is loopback or private. Off by default: a model
 	// server on the organization's own network is the usual setup. Turn it on
@@ -1563,6 +1569,7 @@ func bindEnvVars(v *viper.Viper) {
 		"agent_downloads_dir":                 "AGENT_DOWNLOADS_DIR",
 		"access_request_max_duration_hours":   "ACCESS_REQUEST_MAX_DURATION_HOURS",
 		"agentic_mode":                        "AGENTIC_MODE",
+		"assist_connect":                      "ASSIST_CONNECT",
 		"anthropic_api_key":                   "ANTHROPIC_API_KEY",
 		"agentic_deny_private_model_hosts":    "AGENTIC_DENY_PRIVATE_MODEL_HOSTS",
 		"selfheal_state_dir":                  "SELFHEAL_STATE_DIR",
@@ -1816,6 +1823,9 @@ func validate(cfg *Config) error {
 	}
 	if err := validateTriStateSettings(cfg); err != nil {
 		return err
+	}
+	if _, ok := assistConnectModes[normalizedAssistConnect(cfg.AssistConnect)]; !ok {
+		return fmt.Errorf("unrecognised value for ASSIST_CONNECT=%q: must be off, observe or on", cfg.AssistConnect)
 	}
 	if _, err := parseAgentLivenessTimeout(cfg.AgentLivenessTimeout); err != nil {
 		return err
@@ -2425,4 +2435,27 @@ func valueOrOff(v string) string {
 // This replaces the unsafe IsDevelopment() check for OTP exposure.
 func (c *Config) DebugOTPsEnabled() bool {
 	return c.DebugOTPInResponse
+}
+
+// assistConnectModes are the values ASSIST_CONNECT accepts.
+var assistConnectModes = map[string]bool{"off": true, "observe": true, "on": true}
+
+func normalizedAssistConnect(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if v == "" {
+		return "observe"
+	}
+	return v
+}
+
+// AssistConnectMode is ASSIST_CONNECT as off, observe or on. With no config
+// (a test service) it is observe, the default.
+func (c *Config) AssistConnectMode() string {
+	if c == nil {
+		return "observe"
+	}
+	if m := normalizedAssistConnect(c.AssistConnect); assistConnectModes[m] {
+		return m
+	}
+	return "off" // unreachable after validate; never show cards on a value nobody chose
 }

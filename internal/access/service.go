@@ -159,6 +159,7 @@ type ProxySession struct {
 type Service struct {
 	agentic              agenticTools // the assistants' tool registry (agentic_tools.go)
 	assistProbe          assistProbes // port probes for "why can't I connect" (target_evidence.go)
+	assistCardBudget     assistBudget // per-person allowance of assistant cards (assist_intents.go)
 	db                   *database.PostgresDB
 	redis                *database.RedisClient
 	config               *config.Config
@@ -700,6 +701,7 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		// language (no overlay vocabulary). Deliberately not adminOnly.
 		api.GET("/my/resources", svc.handleMyResources)
 		api.GET("/my/destinations", svc.handleMyDestinations)
+		api.POST("/my/assist/cards", svc.handleAssistCards)
 		api.GET("/my/entitlements", svc.handleMyEntitlements)
 
 		// Self-service: the OpenZiti (zero-trust) apps the caller can reach,

@@ -1889,5 +1889,12 @@ func allMigrations() []*Migration {
 			UpSQL:       loginAddressesUp,
 			DownSQL:     loginAddressesDown,
 		},
+		{
+			Version:     267,
+			Name:        "assist_intents",
+			Description: "Cards the connect assistant offered (agentic_intents): one per offered card, owned by one organization and one person, naming its kind (connect, request_access, fix, step_up, enroll_device) and the place (a map node id), living five minutes and used once. It authorizes nothing: the endpoint a card drives applies all of its own gates, and the card only ties the click to the offer. Adds applications.aliases (other names people use for an application) and pam_entry_sessions.assist_intent_id (the card a session came from). Row level security forced. Nothing is backfilled.",
+			UpSQL:       assistIntentsUp,
+			DownSQL:     assistIntentsDown,
+		},
 	}
 }

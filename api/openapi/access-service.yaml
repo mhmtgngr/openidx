@@ -7086,6 +7086,50 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
 
+  /api/v1/access/my/assist/cards:
+    post:
+      tags: [My Access]
+      summary: A card for a place on my map
+      description: >-
+        Mints a card for one place on the signed-in person's own map: a connect card for a place that is ready (the endpoint to POST, or the address a browser place opens), or a request_access card for a privileged entry they may connect to whose sessions wait for an approval. Name, kind and folder come from the map. The card lives five minutes and is used once; its click sends it back in the X-Assist-Intent header to the endpoint it names, which applies every one of its own gates, refuses (409) a card that is not the caller's own, offered and unexpired card for that entry and action, and spends it on success. ASSIST_CONNECT decides the answer, and the organization's assistant kill switch or an effective assistant mode of off (AGENTIC_MODE can only lower it) answers as off: off → 404, nothing recorded; observe (the default) → the offer is recorded and audited and no card is returned; on → the card. A place the caller may not see answers exactly like one that does not exist. At most 30 asks per person per 10 minutes.
+      operationId: myAssistCards
+      x-openidx-handler: internal/access.(*Service).handleAssistCards
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              properties:
+                target:
+                  type: string
+                  description: A place id from /my/destinations, such as pam:<uuid>.
+                kind:
+                  type: string
+                  enum: [connect, request_access]
+                  default: connect
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          description: Too many cards asked for
+        '500':
+          $ref: '#/components/responses/ServerError'
+
   /api/v1/access/my/destinations:
     get:
       tags: [My Access]
