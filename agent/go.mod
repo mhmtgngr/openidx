@@ -7,7 +7,7 @@ toolchain go1.26.11
 require (
 	github.com/Microsoft/go-winio v0.6.2
 	github.com/getlantern/systray v1.2.2
-	github.com/gorilla/websocket v1.5.3
+	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/kbinani/screenshot v0.0.0-20250624051815-089614a94018
 	github.com/openziti/sdk-golang v1.7.0
 	github.com/pion/mediadevices v0.10.0
