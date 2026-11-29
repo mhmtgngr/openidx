@@ -64,7 +64,7 @@ func (s *Service) handleMyEntitlements(c *gin.Context) {
 	}
 	body, err := s.myEntitlements(c, org.ID, userID)
 	if err != nil {
-		s.logger.Error("my-entitlements: "+err.Error(), zap.Error(err))
+		s.logger.Error("my-entitlements: failed to load", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load your access"})
 		return
 	}
