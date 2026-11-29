@@ -40,7 +40,11 @@ type fakeProbes struct {
 	// dnsAnswers makes an address nobody owns answer a DNS question, as a VPN
 	// client that hijacks UDP/53 does.
 	dnsAnswers bool
+	// link is what the operating system says about the network.
+	link LinkState
 }
+
+func (f fakeProbes) Link(context.Context) LinkState { return f.link }
 
 func (f fakeProbes) DNSQuery(context.Context, string, string) (DNSAnswer, error) {
 	if f.dnsAnswers {

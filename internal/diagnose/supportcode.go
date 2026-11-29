@@ -24,6 +24,7 @@ var doctorCodes = []string{
 	"IDENTITY_EXPIRED", "IDENTITY_EXPIRING", "IDENTITY_INVALID",
 	"SERVICE_NOT_RUNNING", "TUNNEL_DOWN", "TUNNEL_NOT_INSTALLED",
 	"TUNNEL_OFF", "INTERNAL", "DNS_INTERCEPTED",
+	"NO_NETWORK", "NO_INTERNET", "CAPTIVE_PORTAL",
 }
 
 // ErrSupportCode is wrapped by every reason a support code is refused.

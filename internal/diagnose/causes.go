@@ -27,6 +27,12 @@ const (
 	// tunnel (a VPN client that enforces its own DNS). Addresses still work,
 	// names of tunneled applications do not.
 	CauseDNSIntercepted = "DNS_INTERCEPTED"
+	// What the device's own system says about its network: no network at
+	// all, a network that does not reach the internet, or one that holds the
+	// way out behind a sign-in page.
+	CauseNoNetwork     = "NO_NETWORK"
+	CauseNoInternet    = "NO_INTERNET"
+	CauseCaptivePortal = "CAPTIVE_PORTAL"
 
 	// The tunnel.
 	CauseTunnelDown         = "TUNNEL_DOWN"
@@ -124,6 +130,9 @@ var catalog = map[string]causeSpec{
 	CauseServiceNotRunning: {20, []Fix{fx(FixRestartAgent, TierUser)}},
 	CauseDeviceOffline:     {21, []Fix{fx(FixTurnDeviceOn, TierUser)}},
 
+	CauseNoNetwork:      {27, []Fix{fx(FixChangeNetwork, TierUser)}},
+	CauseCaptivePortal:  {28, []Fix{fx(FixSignInToNetwork, TierUser)}},
+	CauseNoInternet:     {29, []Fix{fx(FixChangeNetwork, TierUser), fx(FixContactIT, TierUser)}},
 	CauseClockSkew:      {30, []Fix{fx(FixSetClock, TierUser)}},
 	CauseDNSFail:        {31, []Fix{fx(FixChangeNetwork, TierUser)}},
 	CauseTLSIntercepted: {32, []Fix{fx(FixSignInToNetwork, TierUser), fx(FixContactIT, TierUser)}},

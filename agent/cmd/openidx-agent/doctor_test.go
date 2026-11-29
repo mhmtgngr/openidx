@@ -28,7 +28,10 @@ type okProbes struct{}
 func (okProbes) Resolve(context.Context, string) ([]string, error) {
 	return []string{"198.51.100.7"}, nil
 }
-func (okProbes) DialTCP(context.Context, string) error              { return nil }
+func (okProbes) DialTCP(context.Context, string) error { return nil }
+func (okProbes) Link(context.Context) doctor.LinkState {
+	return doctor.LinkState{Network: doctor.NetworkUp, Internet: doctor.InternetFull}
+}
 func (okProbes) TLSHandshake(context.Context, string, string) error { return nil }
 func (okProbes) HTTPGet(context.Context, string) (doctor.HTTPResult, error) {
 	return doctor.HTTPResult{Status: 401, Date: time.Now()}, nil

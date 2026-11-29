@@ -24,6 +24,9 @@ func (okProbes) Resolve(context.Context, string) ([]string, error) {
 	return []string{"198.51.100.7"}, nil
 }
 func (okProbes) DialTCP(context.Context, string) error { return nil }
+func (okProbes) Link(context.Context) doctor.LinkState {
+	return doctor.LinkState{Network: doctor.NetworkUp, Internet: doctor.InternetFull}
+}
 func (okProbes) DNSQuery(context.Context, string, string) (doctor.DNSAnswer, error) {
 	return doctor.DNSAnswer{}, context.DeadlineExceeded
 }

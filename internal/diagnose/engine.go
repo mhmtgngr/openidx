@@ -163,6 +163,9 @@ var bundleCauses = map[string]string{
 	"TUNNEL_DOWN":          CauseTunnelDown,
 	"TUNNEL_NOT_INSTALLED": CauseTunnelNotInstalled,
 	"DNS_INTERCEPTED":      CauseDNSIntercepted,
+	"NO_NETWORK":           CauseNoNetwork,
+	"NO_INTERNET":          CauseNoInternet,
+	"CAPTIVE_PORTAL":       CauseCaptivePortal,
 }
 
 // warningCauses are doctor codes that the device reports as warnings (the
