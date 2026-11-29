@@ -266,11 +266,21 @@ func (s *Service) handleMyDestinations(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "send a search of up to 200 characters"})
 		return
 	}
-	m, err := s.assistMap(c, org.ID, userID)
+	body, err := s.myDestinations(c, org.ID, userID, q)
 	if err != nil {
 		s.logger.Error("my-destinations: map failed", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load your destinations"})
 		return
+	}
+	c.JSON(http.StatusOK, body)
+}
+
+// myDestinations is the answer of GET /my/destinations for one question: the
+// page and the assistant's find_my_destinations both read it.
+func (s *Service) myDestinations(c *gin.Context, orgID, userID, q string) (gin.H, error) {
+	m, err := s.assistMap(c, orgID, userID)
+	if err != nil {
+		return nil, err
 	}
 	res := connectassist.Resolve(q, m)
 	matches := make([]destination, 0, len(res.Matches))
@@ -297,5 +307,5 @@ func (s *Service) handleMyDestinations(c *gin.Context) {
 		}
 		body["groups"] = groups
 	}
-	c.JSON(http.StatusOK, body)
+	return body, nil
 }
