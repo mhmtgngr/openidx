@@ -297,6 +297,20 @@ func FirstSigningKey(jwksURL string) (*rsa.PublicKey, error) {
 // forwarded bearer). Any verification failure returns an error; callers MUST
 // treat a non-nil error as "unauthenticated" and build no session from it.
 func VerifyBearerToken(jwksURL, tokenString string) (map[string]interface{}, error) {
+	claims, err := verifyAccessToken(jwksURL, tokenString)
+	if err != nil {
+		return nil, err
+	}
+	if !HasAPIAccess(claims) {
+		return nil, ErrNoAPIAccess
+	}
+	return claims, nil
+}
+
+// verifyAccessToken is everything VerifyBearerToken checks but API access:
+// the signature, an unexpired exp, that it is an access token and that it
+// names its organization.
+func verifyAccessToken(jwksURL, tokenString string) (map[string]interface{}, error) {
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
 		alg, ok := token.Header["alg"].(string)
 		if !ok || alg == "" {
@@ -336,9 +350,6 @@ func VerifyBearerToken(jwksURL, tokenString string) (map[string]interface{}, err
 	}
 	if _, err := TokenOrgID(claims); err != nil {
 		return nil, err
-	}
-	if !HasAPIAccess(claims) {
-		return nil, ErrNoAPIAccess
 	}
 	return claims, nil
 }

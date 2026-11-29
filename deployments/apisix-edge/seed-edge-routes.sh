@@ -140,6 +140,12 @@ put openidx-wellknown        "{$H,\"uri\":\"/.well-known/*\",\"priority\":30,\"p
 # TIER 1 — self-service + SPA (public in off/tier2, dark in tier1).
 # ===========================================================================
 if [ "$DARK_MODE" = "off" ] || [ "$DARK_MODE" = "tier2" ]; then
+  # OpenIDX's MCP endpoint, for an outside AI client acting for one person. It
+  # authenticates every request itself (a token minted for it, RFC 8707, and
+  # the organization's client allowlist) and answers 404 unless
+  # MCP_RESOURCE_URL is set. Self-service, so this tier, above the off-mode
+  # /api/v1/access/* catch-all.
+  put openidx-api-mcp          "{$H,\"uri\":\"/api/v1/access/mcp\",\"priority\":45,\"plugins\":{$LC_ISSUE},\"upstream\":{\"type\":\"roundrobin\",\"nodes\":{\"127.0.0.1:8007\":1}}}"
   put openidx-api-identity     "{$H,\"uri\":\"/api/v1/identity/*\",\"priority\":30,\"plugins\":{$LC_ISSUE},\"upstream\":{\"type\":\"roundrobin\",\"nodes\":{\"127.0.0.1:8001\":1}}}"
   # enable_websocket: this /* catch-all fronts nginx :8443, which serves the
   # Guacamole PAM console at /guacamole/*. Guacamole's session tunnel is a

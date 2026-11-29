@@ -1910,5 +1910,12 @@ func allMigrations() []*Migration {
 			UpSQL:       resourceIndicatorsUp,
 			DownSQL:     resourceIndicatorsDown,
 		},
+		{
+			Version:     270,
+			Name:        "mcp_client_allowlist",
+			Description: "The MCP client allowlist: ai_agents gains oauth_client_id (unique per organization when set). An outside AI client may use the MCP endpoint for an organization's people only while an active agent of that organization names its client_id; none is named by default.",
+			UpSQL:       mcpClientAllowlistUp,
+			DownSQL:     mcpClientAllowlistDown,
+		},
 	}
 }
