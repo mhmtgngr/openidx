@@ -25,6 +25,7 @@ import { MyAppsSection } from '../components/my-apps-section'
 import { MyWindowsAppsSection } from '../components/my-windows-apps-section'
 import { QuickLinksSection } from '../components/quick-links-section'
 import { MyPrivilegedAccessSection } from '../components/my-privileged-access-section'
+import { ConnectAssistant } from '../components/connect-assistant'
 
 // The user-facing contract. It deliberately describes a journey (from -> to on a
 // port) and one action; nothing about how the connection is carried underneath.
@@ -179,6 +180,10 @@ export function MyNetworkPage() {
         <h1 className="text-3xl font-bold tracking-tight">{t('nav.items.myAppsNetwork')}</h1>
         <p className="text-muted-foreground">{t('pages.myNetwork.subtitle')}</p>
       </div>
+
+      {/* Where do you want to go: finds a place on the person's own map, says
+          why it does not open, and opens it through the normal endpoints. */}
+      <ConnectAssistant />
 
       {/* One search box filters both the apps section and the network resources. */}
       <div className="relative max-w-md">
