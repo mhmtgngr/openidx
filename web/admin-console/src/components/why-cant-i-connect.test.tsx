@@ -160,4 +160,28 @@ describe('WhyCantIConnect', () => {
     await screen.findAllByRole('listitem')
     expect(screen.queryByLabelText('Ask the assistant')).not.toBeInTheDocument()
   })
+
+  it('names the posture checks a device failed, in words, with what to do', async () => {
+    post.mockResolvedValue({
+      agent_id: 'agent-1', generated_at: '2026-11-16T14:05:00Z',
+      verdict: {
+        healthy: false,
+        causes: [{ code: 'POSTURE_FAIL', source: 'server', fixes: [], details: [
+          { check: 'antivirus', state: 'blocking' },
+          { check: 'disk_encryption', state: 'grace' },
+          { check: 'something_new', state: 'blocking' },
+        ] }],
+      },
+    } as never)
+    mount()
+    await userEvent.click(screen.getByRole('button', { name: 'Check my device' }))
+    const list = await screen.findByRole('list', { name: 'Checks this device failed' })
+    expect(list).toHaveTextContent('No working antivirus')
+    expect(list).toHaveTextContent('Turn on Windows Security or install your organisation')
+    expect(list).toHaveTextContent('Disk encryption is off')
+    expect(list).toHaveTextContent('fix soon')
+    // A check this build has no words for is still listed, without a raw code.
+    expect(list).toHaveTextContent('Another security check failed')
+    expect(list).not.toHaveTextContent('something_new')
+  })
 })

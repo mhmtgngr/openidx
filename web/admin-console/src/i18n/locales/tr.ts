@@ -606,6 +606,77 @@ const tr: typeof en = {
       failed: 'Soru gönderilemedi. Birazdan tekrar deneyin.',
     },
     noBundleHint: 'Bu yanıt sunucunun bildiklerine dayanıyor. Daha kesin bir yanıt için cihazda OpenIDX tepsi simgesini açıp "Neden bağlanamıyorum?"u seçin ya da orada `openidx-agent doctor` çalıştırın.',
+    posture: {
+      listLabel: 'Bu cihazın kaldığı denetimler',
+      blocking: 'erişimi engelliyor',
+      grace: 'yakında düzeltin',
+      check: {
+        antivirus: {
+          title: 'Çalışan bir antivirüs bulunamadı.',
+          action: 'Windows Güvenliği’ni açın ya da kurumunuzun antivirüsünü kurun, ardından tekrar denetleyin.',
+        },
+        firewall: {
+          title: 'Güvenlik duvarı kapalı.',
+          action: 'Sistem ayarlarından güvenlik duvarını yeniden açın, ardından tekrar denetleyin.',
+        },
+        disk_encryption: {
+          title: 'Disk şifreleme kapalı.',
+          action: 'BitLocker (Windows), FileVault (macOS) ya da cihaz şifrelemesini açın veya BT’den isteyin.',
+        },
+        os_version: {
+          title: 'İşletim sistemi çok eski.',
+          action: 'Son sistem güncellemesini kurun, yeniden başlatın ve tekrar denetleyin.',
+        },
+        patch_level: {
+          title: 'Güvenlik güncellemeleri eksik.',
+          action: 'Bekleyen güncellemeleri kurun, yeniden başlatın ve tekrar denetleyin.',
+        },
+        screen_lock: {
+          title: 'Ekran kilitlenmiyor.',
+          action: 'Sistem ayarlarından parola ya da PIN ile ekran kilidi ayarlayın.',
+        },
+        domain_joined: {
+          title: 'Bilgisayar şirket etki alanına katılmamış.',
+          action: 'Bu bilgisayarın etki alanına katılması için BT’ye başvurun.',
+        },
+        agent_version: {
+          title: 'OpenIDX ajanı güncel değil.',
+          action: 'OpenIDX ajanını güncelleyin (genelde kendisi güncellenir; olmadıysa yeniden başlatın).',
+        },
+        integrity: {
+          title: 'Bir sistem dosyası denetimi başarısız oldu.',
+          action: 'Bu cihaza bakması için BT’ye başvurun.',
+        },
+        process_running: {
+          title: 'Gerekli bir güvenlik programı çalışmıyor.',
+          action: 'Güvenlik yazılımınızı başlatın ya da hangi programın gerektiğini BT’ye sorun.',
+        },
+        enterprise_managed: {
+          title: 'Telefon kurumunuz tarafından yönetilmiyor.',
+          action: 'Telefonu kurumunuzun cihaz yönetimine kaydedin ya da BT’ye başvurun.',
+        },
+        developer_options: {
+          title: 'Geliştirici seçenekleri açık.',
+          action: 'Telefon ayarlarından geliştirici seçeneklerini kapatın.',
+        },
+        unknown_sources: {
+          title: 'Bilinmeyen kaynaklardan uygulama yüklemeye izin veriliyor.',
+          action: 'Telefon ayarlarından bilinmeyen kaynaklardan yüklemeyi kapatın.',
+        },
+        play_integrity: {
+          title: 'Telefon Google bütünlük denetiminden geçmedi.',
+          action: 'Değiştirilmemiş, güncel bir telefon kullanın ya da BT’ye başvurun.',
+        },
+        accessibility_audit: {
+          title: 'Bir erişilebilirlik hizmeti ekranı okuyor olabilir.',
+          action: 'Gerekmeyen erişilebilirlik hizmetlerini kapatın ya da BT’ye başvurun.',
+        },
+        other: {
+          title: 'Başka bir güvenlik denetimi başarısız oldu.',
+          action: 'Bu cihazın hangi gereksinimi karşılamadığını BT’ye sorun.',
+        },
+      },
+    },
     stage: {
       network: 'Ağ',
       agent: 'Ajan',

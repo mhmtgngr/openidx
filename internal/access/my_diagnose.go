@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 
+	"github.com/openidx/openidx/internal/access/posturevocab"
 	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/diagnose"
@@ -128,6 +130,11 @@ func (s *Service) myDiagnosisFor(ctx context.Context, orgID, uid, agentID string
 		}
 		ev.Device.TunnelState = tunnelState
 		ev.Bundle = bundle
+		failed, err := s.failedPostureChecks(ctx, orgID, device.AgentID)
+		if err != nil {
+			return MyDiagnosis{}, diagnose.Evidence{}, err
+		}
+		ev.Device.FailedChecks = failed
 	}
 	if about != nil {
 		about(&ev)
@@ -301,4 +308,56 @@ func (s *Service) handleDecodeSupportCode(c *gin.Context) {
 		Device: &diagnose.DeviceFacts{Status: diagnose.DeviceActive, Live: true},
 	})
 	c.JSON(http.StatusOK, gin.H{"doctor_codes": codes, "verdict": verdict})
+}
+
+// knownPostureChecks are the check types the platform defines; a result under
+// any other name is not said.
+var knownPostureChecks = func() map[string]bool {
+	m := map[string]bool{}
+	for _, c := range posturevocab.AgentChecks() {
+		m[c.Type] = true
+	}
+	return m
+}()
+
+// failedPostureChecks is what the server acted on in a device's latest
+// posture results: for each check its newest unexpired result, kept when the
+// server revoked trust for it (blocking) or started a grace period (grace).
+// Only the check's type and that state are returned: the device's own message
+// and details, and the check's thresholds, are not.
+func (s *Service) failedPostureChecks(ctx context.Context, orgID, agentID string) ([]diagnose.PostureCheck, error) {
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT check_type, COALESCE(enforcement_action, '') FROM (
+			SELECT DISTINCT ON (check_type) check_type, enforcement_action
+			  FROM agent_posture_results
+			 WHERE org_id = $1 AND agent_id = $2 AND expires_at > NOW()
+			 ORDER BY check_type, reported_at DESC
+		) latest`, orgID, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []diagnose.PostureCheck
+	for rows.Next() {
+		var check, action string
+		if err := rows.Scan(&check, &action); err != nil {
+			return nil, err
+		}
+		if !knownPostureChecks[check] {
+			continue
+		}
+		switch action {
+		case "revoke":
+			out = append(out, diagnose.PostureCheck{Check: check, State: diagnose.PostureBlocking})
+		case "grace":
+			out = append(out, diagnose.PostureCheck{Check: check, State: diagnose.PostureGrace})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].State != out[j].State {
+			return out[i].State == diagnose.PostureBlocking
+		}
+		return out[i].Check < out[j].Check
+	})
+	return out, rows.Err()
 }
