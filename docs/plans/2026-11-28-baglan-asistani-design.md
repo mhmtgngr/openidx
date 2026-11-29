@@ -294,9 +294,9 @@ Her dilim önce testle yazılır. Birleştirme ve kutuya kurulum için her sefer
 - **Uygulama talebi:** aynı ad için ikinci talep yeni kayıt açmaz; operatörün "mevcut uygulamaya bağla" eylemi talebi erişim isteğine çevirir; talepteki adres için sunucudan hiçbir ağ çağrısı çıkmaz (sahte çevirici ile doğrulanır).
 - **Yetki denetimi:** `my_entitlements` çıktısı, aynı kişi için `accessdecision.Evaluate` ve `pamEntryAllowed` sonuçlarıyla uygulama uygulama eşleşir.
 - **Korumalar:** `internal/access/public_surface_test.go`, sorgu parametresi sayımı, kiracı yalıtımı işi, `tools/sqlprepare`.
-- **Kutuda uçtan uca (sağlayıcı `none`):** "PRTG" yaz → kart → Bağlan → `pam_entry_sessions` satırında niyet kimliği. Kimlik bilgisi olmayan girişte `CREDENTIAL_MISSING`, `10.10.12.204` için `TARGET_PORT_CLOSED`.
+- **Kutuda uçtan uca (sağlayıcı `none`):** "PRTG" yaz → kart → Bağlan → `pam_entry_sessions` satırında niyet kimliği. Kimlik bilgisi olmayan girişte `CREDENTIAL_MISSING`, RDP portu kapalı bir host için `TARGET_PORT_CLOSED`.
 - **Kutuda uçtan uca (model seçili):** aynı senaryolar doğal dille, Türkçe ve İngilizce.
-- **Postür (test cihazı 10.10.2.22):** bir denetimi geçici olarak zorunlu kılıp (ör. `screen_lock`) teşhisin o denetimi adıyla söylediğini, düzeltip "Yeniden denetle" sonrası nedenin kalktığını doğrula. `edr` için: listede olmayan bir ürün seçilince `POSTURE_FAIL` + `edr: missing`, cihazdaki gerçek ürün seçilince geçer. Kullanıcının kendi makinesinde servis durdurma gibi müdahaleci testler yapılmaz.
+- **Postür (kutudaki test cihazında):** bir denetimi geçici olarak zorunlu kılıp (ör. `screen_lock`) teşhisin o denetimi adıyla söylediğini, düzeltip "Yeniden denetle" sonrası nedenin kalktığını doğrula. `edr` için: listede olmayan bir ürün seçilince `POSTURE_FAIL` + `edr: missing`, cihazdaki gerçek ürün seçilince geçer. Kullanıcının kendi makinesinde servis durdurma gibi müdahaleci testler yapılmaz.
 - **Temel bağlantı:** sahte yoklayıcılarla (`Probes` arayüzü) dört durumun her biri için birim testi; test cihazında `openidx-agent doctor --json` çıktısında yeni kodların görünmesi. Gerçek ağ kesme testi kullanıcının kendi makinesinde yapılmaz; Linux'ta ağ ad alanında yapılır.
 - **MCP:** MCP Inspector ile araç listesi, kapsam reddi, URL kipinde onay akışı; izinli listede olmayan istemcinin reddi.
 
