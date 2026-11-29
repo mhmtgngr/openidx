@@ -6686,6 +6686,104 @@ paths:
         '429':
           description: Too many questions in a short time
 
+  /api/v1/access/my/app-requests:
+    get:
+      tags: [My Access]
+      summary: My own application requests and what became of them
+      operationId: myAppRequests
+      x-openidx-handler: internal/access.(*Service).handleMyAppRequests
+      responses:
+        '200':
+          description: The caller's requests, newest first (never who else asked)
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [My Access]
+      summary: Ask IT for an application my map does not have
+      description: >
+        Records a request, or adds the caller to a pending request for the same
+        name (names are compared folded). The answer is the same whatever exists,
+        so it tells nothing about applications the caller cannot see. The address
+        is stored and shown to operators, never fetched by the server. Three a day
+        per person. With X-Assist-Intent it is the click of an assistant card and
+        spends the card.
+      operationId: createMyAppRequest
+      x-openidx-handler: internal/access.(*Service).handleMyAppRequestCreate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, minLength: 2, maxLength: 100}
+                url: {type: string, maxLength: 500, description: 'http or https only'}
+                reason: {type: string, maxLength: 500}
+      responses:
+        '202':
+          description: Received
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: The card named in X-Assist-Intent is not valid
+        '429':
+          description: Three requests a day already
+
+  /api/v1/access/app-requests:
+    get:
+      tags: [Applications]
+      summary: Requested applications (operator)
+      description: Pending requests and those decided in the last 30 days, most asked-for first, with who asked and why.
+      operationId: appRequestQueue
+      x-openidx-handler: internal/access.(*Service).handleAppRequestQueue
+      responses:
+        '200':
+          description: The queue
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/access/app-requests/{id}/decide:
+    post:
+      tags: [Applications]
+      summary: Resolve or reject an application request (operator)
+      description: >
+        resolve closes a pending request with the application that answers it
+        (published for it, or one that already existed); reject turns it down.
+        Every requester sees the outcome in their own requests.
+      operationId: decideAppRequest
+      x-openidx-handler: internal/access.(*Service).handleAppRequestDecide
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: {type: string, enum: [resolve, reject]}
+                application_id: {type: string, format: uuid, description: 'required for resolve'}
+                note: {type: string, maxLength: 500}
+      responses:
+        '200':
+          description: Decided
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Already decided
+        '422':
+          description: The application is not one of this organization
+
   /api/v1/access/assist/operator/messages:
     post:
       tags: [Agent Fleet]

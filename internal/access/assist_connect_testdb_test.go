@@ -260,6 +260,37 @@ func TestConnectAssistantTools(t *testing.T) {
 		}
 	})
 
+	// When the map has nothing, the assistant can hand the person a card that
+	// asks IT for the application, in the person's own words; pressing it
+	// records the request and spends the card.
+	t.Run("AppRequestCard", func(t *testing.T) {
+		s.config = on
+		prov := script(find("t1", "bordro"),
+			agentic.CallTool("t2", "offer_app_request", `{"name":"Bordro","reason":"payslips"}`), agentic.Say("I can ask IT."))
+		s.agentic.providerOverride = prov
+		_, out := chat(t, s, map[string]any{"message": "bordro", "mode": "connect"})
+		if len(out.Cards) != 1 {
+			t.Fatalf("cards: %+v / %s", out.Cards, toolResult(t, prov, 2))
+		}
+		card := out.Cards[0]
+		if card.Kind != intentAppRequest || card.Name != "Bordro" || card.Action.Path != "/api/v1/access/my/app-requests" ||
+			card.Body["name"] != "Bordro" || card.Body["reason"] != "payslips" || card.TargetID != appRequestKey("Bordro") {
+			t.Errorf("card = %+v", card)
+		}
+		raw, _ := json.Marshal(card.Body)
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		req := httptest.NewRequest(http.MethodPost, card.Action.Path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(assistIntentHeader, card.IntentID)
+		c.Request = req.WithContext(orgctx.With(req.Context(), orgctx.Org{ID: assistOrgA}))
+		c.Set("user_id", assistUser)
+		s.handleMyAppRequestCreate(c)
+		if w.Code != http.StatusAccepted || intentStatus(t, s, card.IntentID) != "used" {
+			t.Errorf("pressing the card: %d %s, card %s", w.Code, w.Body.String(), intentStatus(t, s, card.IntentID))
+		}
+	})
+
 	t.Run("MyEntitlements", func(t *testing.T) {
 		prov := script(agentic.CallTool("t1", "my_entitlements", `{}`), agentic.Say("ok"))
 		s.agentic.providerOverride = prov

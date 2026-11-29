@@ -1896,5 +1896,12 @@ func allMigrations() []*Migration {
 			UpSQL:       assistIntentsUp,
 			DownSQL:     assistIntentsDown,
 		},
+		{
+			Version:     268,
+			Name:        "app_requests",
+			Description: "Application requests: agentic_proposals gains the kind app_request (a person asks IT for an application their map does not have; target_id is the normalized name, so the existing pending-per-target index merges a second request for the same name into the first), and agentic_intents gains app_request for the assistant's card. Nothing is backfilled.",
+			UpSQL:       appRequestsUp,
+			DownSQL:     appRequestsDown,
+		},
 	}
 }
