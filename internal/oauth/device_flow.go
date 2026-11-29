@@ -295,6 +295,12 @@ func (s *Service) loadDeviceCodeByHash(ctx context.Context, hash, orgID string) 
 // until the user approves, denies, or the code expires.
 func (s *Service) handleDeviceCodeGrant(c *gin.Context) {
 	ctx := c.Request.Context()
+	// The device authorization request takes no resource, so neither does its
+	// token request.
+	if !s.grantResource(c, "") {
+		refuseTarget(c)
+		return
+	}
 
 	org, err := orgctx.From(ctx)
 	if err != nil {

@@ -76,7 +76,8 @@ func ssoSetupDB(t *testing.T) (*Service, *database.PostgresDB) {
 			code_challenge_method VARCHAR(10),
 			expires_at TIMESTAMPTZ NOT NULL,
 			created_at TIMESTAMPTZ DEFAULT NOW(),
-			org_id UUID NOT NULL
+			org_id UUID NOT NULL,
+			resource TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE TABLE applications (
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

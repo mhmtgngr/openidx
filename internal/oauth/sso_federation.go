@@ -194,6 +194,15 @@ func (s *Service) ssoOriginalParams(ctx context.Context, q authorizeParams, logi
 				out[k] = v
 			}
 		}
+		// Straight from the request, so judged here; a stored login carries
+		// only a resource handleAuthorize already judged.
+		resource, ok := s.requestedResource(q.All(paramResource))
+		if !ok {
+			return nil, false
+		}
+		if resource != "" {
+			out[paramResource] = resource
+		}
 		if v := out[paramACRValues]; v != "" {
 			out[paramACRValues] = normalizedACRValues(v)
 		}
@@ -207,7 +216,7 @@ func (s *Service) ssoOriginalParams(ctx context.Context, q authorizeParams, logi
 	if json.Unmarshal([]byte(raw), &stored) != nil || stored["client_id"] == "" || stored["redirect_uri"] == "" {
 		return nil, false
 	}
-	for _, k := range keys {
+	for _, k := range append(keys, paramResource) {
 		if v := stored[k]; v != "" {
 			out[k] = v
 		}
@@ -468,6 +477,7 @@ func (s *Service) handleCallback(c *gin.Context) {
 		Nonce:               originalParams["nonce"],
 		CodeChallenge:       originalParams["code_challenge"],
 		CodeChallengeMethod: originalParams["code_challenge_method"],
+		Resource:            originalParams[paramResource],
 	}
 	if err := s.CreateAuthorizationCode(ctx, authCode); err != nil {
 		writeServerOrUnavailable(c, err)

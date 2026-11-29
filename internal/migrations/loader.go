@@ -1903,5 +1903,12 @@ func allMigrations() []*Migration {
 			UpSQL:       appRequestsUp,
 			DownSQL:     appRequestsDown,
 		},
+		{
+			Version:     269,
+			Name:        "resource_indicators",
+			Description: "Resource indicators (RFC 8707): oauth_authorization_codes and oauth_refresh_tokens gain resource (text, default ''), the one resource a grant is bound to, so a token asked for the MCP endpoint carries it as aud through the code exchange and every refresh. Existing rows are unbound.",
+			UpSQL:       resourceIndicatorsUp,
+			DownSQL:     resourceIndicatorsDown,
+		},
 	}
 }

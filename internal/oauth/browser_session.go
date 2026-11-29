@@ -444,6 +444,7 @@ func (s *Service) authorizeFromBrowserSession(c *gin.Context, oauthParams map[st
 		Nonce:               oauthParams["nonce"],
 		CodeChallenge:       oauthParams["code_challenge"],
 		CodeChallengeMethod: oauthParams["code_challenge_method"],
+		Resource:            oauthParams[paramResource],
 	}
 	if err := s.CreateAuthorizationCode(ctx, authCode); err != nil {
 		writeServerOrUnavailable(c, err)

@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/openidx/openidx/internal/agentic"
@@ -246,4 +247,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		fail(w, http.StatusNotFound, req.ID, codeMethodNotFound, "method not found", nil)
 	}
+}
+
+// ScopeAssistRead is the scope a token needs for the read tools.
+const ScopeAssistRead = "assist:read"
+
+// EndpointPath is where access-service serves MCP.
+const EndpointPath = "/api/v1/access/mcp"
+
+// MetadataPath is where protected resource metadata lives (RFC 9728 §3).
+const MetadataPath = "/.well-known/oauth-protected-resource"
+
+// MetadataURL is the metadata address of a resource: the well-known path
+// inserted between its origin and its path (RFC 9728 §3.1).
+func MetadataURL(resource string) string {
+	u, err := url.Parse(resource)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host + MetadataPath + strings.TrimRight(u.Path, "/")
 }

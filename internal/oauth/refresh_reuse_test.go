@@ -38,7 +38,9 @@ CREATE TABLE oauth_refresh_tokens (
     agent_id    VARCHAR(64),
     -- v187. Not a copy of created_at: created_at moves on every rotation and
     -- this does not, which is the whole reason the family cap can bind.
-    family_started_at TIMESTAMPTZ
+    family_started_at TIMESTAMPTZ,
+    -- v269: the resource (RFC 8707) the chain is bound to.
+    resource    TEXT NOT NULL DEFAULT ''
 );`
 
 const (

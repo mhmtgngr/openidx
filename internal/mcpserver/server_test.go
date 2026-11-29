@@ -206,3 +206,16 @@ func TestBounds(t *testing.T) {
 		t.Errorf("a large body answered %d", w.Code)
 	}
 }
+
+func TestMetadataURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://idp.example.test/api/v1/access/mcp":  "https://idp.example.test/.well-known/oauth-protected-resource/api/v1/access/mcp",
+		"https://idp.example.test/api/v1/access/mcp/": "https://idp.example.test/.well-known/oauth-protected-resource/api/v1/access/mcp",
+		"https://idp.example.test":                    "https://idp.example.test/.well-known/oauth-protected-resource",
+		"not a url":                                   "",
+	} {
+		if got := MetadataURL(in); got != want {
+			t.Errorf("MetadataURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	apperrors "github.com/openidx/openidx/internal/common/errors"
 	"github.com/openidx/openidx/internal/common/validation"
+	"github.com/openidx/openidx/internal/mcpserver"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
@@ -166,17 +167,20 @@ func (c *OAuthClient) EffectiveAccessTokenLifetime() int {
 
 // AuthorizationCode represents an OAuth authorization code
 type AuthorizationCode struct {
-	Code                string    `json:"code"`
-	ClientID            string    `json:"client_id"`
-	UserID              string    `json:"user_id"`
-	RedirectURI         string    `json:"redirect_uri"`
-	Scope               string    `json:"scope"`
-	State               string    `json:"state,omitempty"`
-	Nonce               string    `json:"nonce,omitempty"`
-	CodeChallenge       string    `json:"code_challenge,omitempty"`
-	CodeChallengeMethod string    `json:"code_challenge_method,omitempty"`
-	ExpiresAt           time.Time `json:"expires_at"`
-	CreatedAt           time.Time `json:"created_at"`
+	Code                string `json:"code"`
+	ClientID            string `json:"client_id"`
+	UserID              string `json:"user_id"`
+	RedirectURI         string `json:"redirect_uri"`
+	Scope               string `json:"scope"`
+	State               string `json:"state,omitempty"`
+	Nonce               string `json:"nonce,omitempty"`
+	CodeChallenge       string `json:"code_challenge,omitempty"`
+	CodeChallengeMethod string `json:"code_challenge_method,omitempty"`
+	// Resource is the RFC 8707 resource the grant is bound to ("" for none);
+	// see resource_indicator.go.
+	Resource  string    `json:"resource,omitempty"`
+	ExpiresAt time.Time `json:"expires_at"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // AccessToken represents an OAuth access token
@@ -218,6 +222,9 @@ type RefreshToken struct {
 	// written by a binary that predates the column, which only happens mid
 	// rolling-upgrade — the grant reads CreatedAt in that case.
 	FamilyStartedAt time.Time `json:"family_started_at,omitempty"`
+	// Resource is the RFC 8707 resource the chain is bound to, carried by
+	// every rotation ("" for none).
+	Resource string `json:"resource,omitempty"`
 }
 
 // TokenResponse represents an OAuth token response
@@ -678,11 +685,11 @@ func (s *Service) CreateAuthorizationCode(ctx context.Context, code *Authorizati
 	_, err = s.db.Pool.Exec(ctx, `
 		INSERT INTO oauth_authorization_codes (
 			code, client_id, user_id, redirect_uri, scope, state, nonce,
-			code_challenge, code_challenge_method, expires_at, created_at, org_id
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+			code_challenge, code_challenge_method, expires_at, created_at, org_id, resource
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 	`, code.Code, code.ClientID, code.UserID, code.RedirectURI, code.Scope,
 		code.State, code.Nonce, code.CodeChallenge, code.CodeChallengeMethod,
-		code.ExpiresAt, code.CreatedAt, org.ID)
+		code.ExpiresAt, code.CreatedAt, org.ID, code.Resource)
 
 	return err
 }
@@ -698,12 +705,12 @@ func (s *Service) GetAuthorizationCode(ctx context.Context, code string) (*Autho
 
 	err = s.db.Pool.QueryRow(ctx, `
 		SELECT code, client_id, user_id, redirect_uri, scope, state, nonce,
-		       code_challenge, code_challenge_method, expires_at, created_at
+		       code_challenge, code_challenge_method, expires_at, created_at, resource
 		FROM oauth_authorization_codes WHERE code = $1 AND org_id = $2
 	`, code, org.ID).Scan(
 		&authCode.Code, &authCode.ClientID, &authCode.UserID, &authCode.RedirectURI,
 		&authCode.Scope, &authCode.State, &authCode.Nonce, &authCode.CodeChallenge,
-		&authCode.CodeChallengeMethod, &authCode.ExpiresAt, &authCode.CreatedAt,
+		&authCode.CodeChallengeMethod, &authCode.ExpiresAt, &authCode.CreatedAt, &authCode.Resource,
 	)
 
 	if err != nil {
@@ -729,11 +736,11 @@ func (s *Service) ConsumeAuthorizationCode(ctx context.Context, code string) (*A
 	err = s.db.Pool.QueryRow(ctx, `
 		DELETE FROM oauth_authorization_codes WHERE code = $1 AND org_id = $2
 		RETURNING code, client_id, user_id, redirect_uri, scope, state, nonce,
-		          code_challenge, code_challenge_method, expires_at, created_at
+		          code_challenge, code_challenge_method, expires_at, created_at, resource
 	`, code, org.ID).Scan(
 		&authCode.Code, &authCode.ClientID, &authCode.UserID, &authCode.RedirectURI,
 		&authCode.Scope, &authCode.State, &authCode.Nonce, &authCode.CodeChallenge,
-		&authCode.CodeChallengeMethod, &authCode.ExpiresAt, &authCode.CreatedAt,
+		&authCode.CodeChallengeMethod, &authCode.ExpiresAt, &authCode.CreatedAt, &authCode.Resource,
 	)
 	if err != nil {
 		return nil, err
@@ -817,9 +824,9 @@ func (s *Service) CreateRefreshToken(ctx context.Context, token *RefreshToken) e
 	}
 
 	_, err = s.db.Pool.Exec(ctx, `
-		INSERT INTO oauth_refresh_tokens (token, client_id, user_id, scope, session_id, expires_at, created_at, org_id, family_id, agent_id, family_started_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-	`, token.Token, token.ClientID, token.UserID, token.Scope, sessionID, token.ExpiresAt, token.CreatedAt, org.ID, familyID, agentID, token.FamilyStartedAt)
+		INSERT INTO oauth_refresh_tokens (token, client_id, user_id, scope, session_id, expires_at, created_at, org_id, family_id, agent_id, family_started_at, resource)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+	`, token.Token, token.ClientID, token.UserID, token.Scope, sessionID, token.ExpiresAt, token.CreatedAt, org.ID, familyID, agentID, token.FamilyStartedAt, token.Resource)
 
 	return err
 }
@@ -840,12 +847,12 @@ func (s *Service) GetRefreshToken(ctx context.Context, token string) (*RefreshTo
 	var familyID, agentID *string
 	var familyStartedAt *time.Time
 	err = s.db.Pool.QueryRow(ctx, `
-		SELECT token, client_id, user_id, scope, session_id, expires_at, created_at, family_id, used_at, agent_id, family_started_at
+		SELECT token, client_id, user_id, scope, session_id, expires_at, created_at, family_id, used_at, agent_id, family_started_at, resource
 		FROM oauth_refresh_tokens WHERE token = $1 AND org_id = $2 AND revoked_at IS NULL
 	`, token, org.ID).Scan(
 		&refreshToken.Token, &refreshToken.ClientID, &refreshToken.UserID,
 		&refreshToken.Scope, &sessionID, &refreshToken.ExpiresAt, &refreshToken.CreatedAt,
-		&familyID, &refreshToken.UsedAt, &agentID, &familyStartedAt,
+		&familyID, &refreshToken.UsedAt, &agentID, &familyStartedAt, &refreshToken.Resource,
 	)
 
 	if err != nil {
@@ -1315,9 +1322,13 @@ func (s *Service) GenerateJWT(ctx context.Context, userID, clientID, scope strin
 	// it always has: the token then asserts less, never more.
 	roleNames, groupNames, permStrings, _ := s.authorizationClaims(ctx, userID, org.ID)
 
+	audience := clientID
+	if resource := audienceFrom(ctx); resource != "" {
+		audience = resource
+	}
 	claims := jwt.MapClaims{
 		"sub":       userID,
-		"aud":       clientID,
+		"aud":       audience,
 		"client_id": clientID,
 		"scope":     scope,
 		"iss":       s.issuerForOrg(org),
@@ -1378,7 +1389,11 @@ func (s *Service) GenerateJWT(ctx context.Context, userID, clientID, scope strin
 	}
 
 	kid, signKey := s.signingKey()
-	return newAccessToken(claims, kid, org.ID, s.clientMayCallAPI(ctx, clientID)).SignedString(signKey)
+	// A token bound to a resource is good there only. OpenIDX's own APIs do
+	// not read aud, so it must not say it may call them, whatever the client
+	// may do with its other tokens (resource_indicator.go).
+	apiAccess := audience == clientID && s.clientMayCallAPI(ctx, clientID)
+	return newAccessToken(claims, kid, org.ID, apiAccess).SignedString(signKey)
 }
 
 // GenerateIDToken generates an OIDC ID token.
@@ -1616,6 +1631,10 @@ func RegisterRoutes(router *gin.Engine, svc *Service, clientMgmtAuth gin.Handler
 	router.GET("/.well-known/openid-configuration", svc.handleDiscovery)
 	router.OPTIONS("/.well-known/openid-configuration", svc.handleDiscovery)
 	router.GET("/.well-known/jwks.json", svc.handleJWKS)
+	// The MCP endpoint's protected resource metadata (RFC 9728); 404 unless
+	// MCP_RESOURCE_URL is set.
+	router.GET(mcpserver.MetadataPath, svc.handleProtectedResourceMetadata)
+	router.GET(mcpserver.MetadataPath+mcpserver.EndpointPath, svc.handleProtectedResourceMetadata)
 	router.OPTIONS("/.well-known/jwks.json", svc.handleJWKS)
 
 	// Mobile app domain-association (opt-in via config): binds the native iOS /
@@ -2100,6 +2119,18 @@ func (s *Service) handleAuthorize(c *gin.Context) {
 		s.redirectAuthorizeError(c, oauthParams["redirect_uri"], oauthParams["state"],
 			ErrorInvalidRequest, err.Error())
 		return
+	}
+
+	// The resource the token will be for (RFC 8707), decided here, once, and
+	// carried by the code: resource_indicator.go.
+	resource, resourceOK := s.requestedResource(q.All(paramResource))
+	if !resourceOK {
+		s.redirectAuthorizeError(c, oauthParams["redirect_uri"], oauthParams["state"],
+			errorInvalidTarget, "the requested resource is not one this server issues tokens for")
+		return
+	}
+	if resource != "" {
+		oauthParams[paramResource] = resource
 	}
 
 	// prompt and max_age (OIDC Core §3.1.2.1) — parsed here, after the
@@ -2906,6 +2937,7 @@ func (s *Service) issueAuthorizationCode(c *gin.Context, oauthParams map[string]
 		Nonce:               oauthParams["nonce"],
 		CodeChallenge:       oauthParams["code_challenge"],
 		CodeChallengeMethod: oauthParams["code_challenge_method"],
+		Resource:            oauthParams[paramResource],
 	}
 
 	if err := s.CreateAuthorizationCode(c.Request.Context(), authCode); err != nil {
@@ -3778,8 +3810,14 @@ func (s *Service) handleAuthorizationCodeGrant(c *gin.Context) {
 	// revocation cutoff: a code issued before a logout yields a token that the
 	// logout's marker revokes, however late it is exchanged.
 	// A token that carries a time-bound role ends with it (§6.5).
+	// The resource was decided at /authorize; the token request may repeat
+	// it, not change it (resource_indicator.go).
+	if !s.grantResource(c, authCode.Resource) {
+		refuseTarget(c)
+		return
+	}
 	lifetime := s.accessTokenLifetime(c.Request.Context(), authCode.UserID, client.EffectiveAccessTokenLifetime())
-	accessToken, _ := s.GenerateJWT(withGrantedAt(c.Request.Context(), authCode.CreatedAt), authCode.UserID, clientID, authCode.Scope, lifetime, sessionID)
+	accessToken, _ := s.GenerateJWT(withAudience(withGrantedAt(c.Request.Context(), authCode.CreatedAt), authCode.Resource), authCode.UserID, clientID, authCode.Scope, lifetime, sessionID)
 
 	response := TokenResponse{
 		AccessToken: accessToken,
@@ -3809,6 +3847,7 @@ func (s *Service) handleAuthorizationCodeGrant(c *gin.Context) {
 			Scope:     authCode.Scope,
 			SessionID: sessionID,
 			AgentID:   agentID,
+			Resource:  authCode.Resource,
 			ExpiresAt: time.Now().Add(time.Duration(client.RefreshTokenLifetime) * time.Second),
 		}); err != nil {
 			// Don't hand the client a token we couldn't persist — every
@@ -3999,8 +4038,13 @@ func (s *Service) handleRefreshTokenGrant(c *gin.Context) {
 	// this grant began, to the microsecond: a per-user revocation earlier in
 	// the same second must not refuse a token the grant mints after it.
 	// A token that carries a time-bound role ends with it (§6.5).
+	// Before the rotation below: a refused request leaves the chain as it was.
+	if !s.grantResource(c, token.Resource) {
+		refuseTarget(c)
+		return
+	}
 	lifetime := s.accessTokenLifetime(c.Request.Context(), token.UserID, client.EffectiveAccessTokenLifetime())
-	accessToken, _ := s.GenerateJWT(withGrantedAt(c.Request.Context(), grantedAt), token.UserID, clientID, token.Scope, lifetime, token.SessionID)
+	accessToken, _ := s.GenerateJWT(withAudience(withGrantedAt(c.Request.Context(), grantedAt), token.Resource), token.UserID, clientID, token.Scope, lifetime, token.SessionID)
 
 	response := TokenResponse{
 		AccessToken: accessToken,
@@ -4062,6 +4106,8 @@ func (s *Service) handleRefreshTokenGrant(c *gin.Context) {
 			// the clock on every refresh — which is exactly the defect v187
 			// exists to fix, reintroduced one line below the fix.
 			FamilyStartedAt: token.FamilyStartedAt,
+			// And the resource: a rotation never unbinds a chain.
+			Resource: token.Resource,
 		}); err != nil {
 			s.logger.Error("failed to persist rotated refresh token",
 				zap.String("client_id", logsafe.Clean(clientID)),
@@ -4076,6 +4122,11 @@ func (s *Service) handleRefreshTokenGrant(c *gin.Context) {
 }
 
 func (s *Service) handleClientCredentialsGrant(c *gin.Context) {
+	// No user, so no MCP token: this grant is bound to no resource.
+	if !s.grantResource(c, "") {
+		refuseTarget(c)
+		return
+	}
 	scope := c.PostForm("scope")
 
 	// RFC 6749 §4.4: this grant is for confidential clients only. It used to
@@ -4406,8 +4457,7 @@ func (s *Service) handleUserInfo(c *gin.Context) {
 	// The access token carries the raw user id (that is what the lookup above
 	// needs), so the client-facing subject is derived here from the token's
 	// audience rather than stored.
-	aud, _ := claims["aud"].(string)
-	userInfo.Sub = s.subjectFor(userID, aud)
+	userInfo.Sub = s.subjectFor(userID, tokenClientID(claims))
 
 	// §5.4: the claims this endpoint returns are the ones the presented token's
 	// scope grants. The scope travels in the access token's own `scope` claim,
@@ -5076,8 +5126,8 @@ func (s *Service) handleSessionInfo(c *gin.Context) {
 		return
 	}
 
-	// Get client_id from aud claim
-	clientID, _ := claims["aud"].(string)
+	// The token's client: client_id, or aud on a token older than that claim.
+	clientID := tokenClientID(claims)
 	policy := s.getEffectiveSessionPolicy(c.Request.Context(), clientID)
 
 	c.JSON(200, gin.H{
