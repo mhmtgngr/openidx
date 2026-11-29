@@ -90,6 +90,10 @@ type Param struct {
 	Max int `json:"max,omitempty"`
 	// OneOf, for a string list, is the only values its entries may take.
 	OneOf []string `json:"one_of,omitempty"`
+	// Identifiers, for a string list, holds its entries to service and
+	// process names: a letter or digit first, then letters, digits, dots,
+	// dashes and underscores. Nothing that reads as an option or a path.
+	Identifiers bool `json:"identifiers,omitempty"`
 }
 
 // AgentCheck describes one device agent check type.
@@ -160,7 +164,7 @@ var agentChecks = []AgentCheck{
 	// names one the list lacks, exactly as it runs.
 	{Type: "edr", Platforms: desktops, Params: []Param{
 		{Name: "products", Kind: ParamStringList, Max: len(edrProducts), OneOf: edrProducts},
-		{Name: "services", Kind: ParamStringList, Max: 16},
+		{Name: "services", Kind: ParamStringList, Max: 16, Identifiers: true},
 	}, RequireAny: []string{"products", "services"}},
 	{Type: "enterprise_managed", Platforms: androidOnly},
 	{Type: "firewall", Platforms: desktops},
@@ -286,6 +290,9 @@ const maxListEntryLen = 256
 
 var versionPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
 
+// identifierPattern is a service or process name.
+var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
 // ValidateAgentCheck reports the first thing wrong with an agent check row, or
 // nil when GET /agent/config can serve it as written. The order is fixed so a
 // client sees the same error for the same input.
@@ -404,6 +411,10 @@ func validateParam(p Param, v interface{}) *Error {
 			if !ok || strings.TrimSpace(s) == "" || len(s) > maxListEntryLen {
 				return fail(CodeInvalidParam, field,
 					"every entry of %s must be a non-empty name of at most %d characters", p.Name, maxListEntryLen)
+			}
+			if p.Identifiers && !identifierPattern.MatchString(s) {
+				return fail(CodeInvalidParam, field,
+					"%q is not a service or process name (letters, digits, dots, dashes, underscores)", s)
 			}
 			if len(p.OneOf) > 0 && !contains(p.OneOf, s) {
 				return fail(CodeInvalidParam, field,

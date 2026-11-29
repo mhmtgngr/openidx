@@ -3,6 +3,7 @@ package checks
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -59,7 +60,12 @@ func (c *EDRCheck) Run(ctx context.Context, params map[string]interface{}) *Chec
 		look = edrRunning
 	}
 	products := stringList(params["products"])
-	services := stringList(params["services"])
+	var services []string
+	for _, n := range stringList(params["services"]) {
+		if serviceName.MatchString(n) {
+			services = append(services, n)
+		}
+	}
 
 	var want []string
 	var unknown []string
@@ -99,6 +105,10 @@ func (c *EDRCheck) Run(ctx context.Context, params map[string]interface{}) *Chec
 		Remediation: "Start or reinstall your organization's endpoint protection, or ask IT.",
 	}
 }
+
+// serviceName is what a named service may look like (the server enforces the
+// same): nothing that reads as an option or a path.
+var serviceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // stringList reads a JSON list of strings, ignoring anything else.
 func stringList(v interface{}) []string {

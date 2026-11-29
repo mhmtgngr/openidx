@@ -38,6 +38,7 @@ func TestEDRCheck(t *testing.T) {
 		{"custom service not running", map[string]interface{}{"services": []interface{}{"acme-edr"}}, running(), StatusFail, false},
 		{"a product with no names here", map[string]interface{}{"products": []interface{}{"cortex_xdr"}}, running(), StatusWarn, true},
 		{"nothing named", map[string]interface{}{}, running(), StatusWarn, true},
+		{"a service name that reads as an option is ignored", map[string]interface{}{"services": []interface{}{"-U", "../x"}}, running("-U", "../x"), StatusWarn, true},
 		{"the lookup failed", map[string]interface{}{"products": []interface{}{"crowdstrike"}},
 			func(context.Context, []string) (map[string]bool, error) { return nil, errors.New("access denied") }, StatusError, false},
 	} {

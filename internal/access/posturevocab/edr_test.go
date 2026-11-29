@@ -17,6 +17,8 @@ func TestEDRCheck(t *testing.T) {
 		{"an unknown product", `{"products":["acme"]}`, CodeInvalidParam, "parameters.products"},
 		{"neither", `{}`, CodeMissingParam, "parameters.products"},
 		{"empty lists", `{"products":[],"services":[]}`, CodeMissingParam, "parameters.products"},
+		{"a service name that reads as an option", `{"services":["-U"]}`, CodeInvalidParam, "parameters.services"},
+		{"a service name with a path", `{"services":["../bin/x"]}`, CodeInvalidParam, "parameters.services"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := ValidateAgentCheck("EDR", "edr", params(t, tc.params), "critical", []string{"windows"})
