@@ -84,6 +84,8 @@ func checkLabel(check string) string {
 		return "Firewall"
 	case "antivirus":
 		return "Antivirus"
+	case "edr":
+		return "Endpoint protection"
 	case "os_version":
 		return "Windows version"
 	case "patch_level":

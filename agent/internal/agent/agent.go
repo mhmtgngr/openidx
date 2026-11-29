@@ -183,6 +183,7 @@ func builtinChecks() map[string]checks.Check {
 		"patch_level":     &checks.PatchLevelCheck{},
 		"integrity":       &checks.IntegrityCheck{},
 		"agent_version":   &checks.AgentVersionCheck{},
+		"edr":             &checks.EDRCheck{},
 	}
 }
 

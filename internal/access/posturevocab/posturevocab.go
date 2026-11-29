@@ -88,6 +88,8 @@ type Param struct {
 	// it may hold.
 	Min int `json:"min,omitempty"`
 	Max int `json:"max,omitempty"`
+	// OneOf, for a string list, is the only values its entries may take.
+	OneOf []string `json:"one_of,omitempty"`
 }
 
 // AgentCheck describes one device agent check type.
@@ -101,6 +103,9 @@ type AgentCheck struct {
 	// is refused: the agent would ignore it, and an administrator who typed
 	// it believes it does something.
 	Params []Param `json:"params"`
+	// RequireAny names params of which at least one must be a non-empty list:
+	// a check that names nothing to look for would pass on every device.
+	RequireAny []string `json:"require_any,omitempty"`
 }
 
 // Device platforms, as normalizePlatform in internal/access stores them in
@@ -150,6 +155,13 @@ var agentChecks = []AgentCheck{
 	{Type: "developer_options", Platforms: androidOnly},
 	{Type: "disk_encryption", Platforms: desktopsAndDroid},
 	{Type: "domain_joined", Platforms: desktops},
+	// edr: an endpoint detection product is installed and running. Products
+	// come from a fixed list the agent knows the service names of; services
+	// names one the list lacks, exactly as it runs.
+	{Type: "edr", Platforms: desktops, Params: []Param{
+		{Name: "products", Kind: ParamStringList, Max: len(edrProducts), OneOf: edrProducts},
+		{Name: "services", Kind: ParamStringList, Max: 16},
+	}, RequireAny: []string{"products", "services"}},
 	{Type: "enterprise_managed", Platforms: androidOnly},
 	{Type: "firewall", Platforms: desktops},
 	{Type: "integrity", Platforms: linuxOnly},
@@ -171,6 +183,13 @@ var agentChecks = []AgentCheck{
 	{Type: "screen_lock", Platforms: desktopsAndDroid},
 	{Type: "unknown_sources", Platforms: androidOnly},
 }
+
+// edrProducts are the endpoint detection products the agent can recognise by
+// their service or process names.
+var edrProducts = []string{"defender_for_endpoint", "crowdstrike", "sentinelone", "elastic_defend", "cortex_xdr"}
+
+// EDRProducts lists the products an edr check may name.
+func EDRProducts() []string { return append([]string(nil), edrProducts...) }
 
 var agentByType = func() map[string]AgentCheck {
 	m := make(map[string]AgentCheck, len(agentChecks))
@@ -323,6 +342,18 @@ func validateParams(spec AgentCheck, params map[string]interface{}) *Error {
 				"%s does not read %q; it takes %s", spec.Type, k, strings.Join(names, ", "))
 		}
 	}
+	if len(spec.RequireAny) > 0 {
+		named := false
+		for _, n := range spec.RequireAny {
+			if l, ok := params[n].([]interface{}); ok && len(l) > 0 {
+				named = true
+			}
+		}
+		if !named {
+			return fail(CodeMissingParam, "parameters."+spec.RequireAny[0],
+				"%s needs at least one of %s", spec.Type, strings.Join(spec.RequireAny, ", "))
+		}
+	}
 	for _, p := range spec.Params {
 		v, present := params[p.Name]
 		if !present || v == nil {
@@ -373,6 +404,10 @@ func validateParam(p Param, v interface{}) *Error {
 			if !ok || strings.TrimSpace(s) == "" || len(s) > maxListEntryLen {
 				return fail(CodeInvalidParam, field,
 					"every entry of %s must be a non-empty name of at most %d characters", p.Name, maxListEntryLen)
+			}
+			if len(p.OneOf) > 0 && !contains(p.OneOf, s) {
+				return fail(CodeInvalidParam, field,
+					"%q is not one of %s", s, strings.Join(p.OneOf, ", "))
 			}
 		}
 	default:

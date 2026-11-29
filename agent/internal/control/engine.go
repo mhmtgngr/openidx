@@ -517,6 +517,7 @@ func (e *Engine) Posture() (string, error) {
 	registry.Register("patch_level", &checks.PatchLevelCheck{})
 	registry.Register("integrity", &checks.IntegrityCheck{})
 	registry.Register("agent_version", &checks.AgentVersionCheck{})
+	registry.Register("edr", &checks.EDRCheck{})
 
 	eng := checks.NewEngine(registry)
 	cfg := agent.DefaultServerConfig()
