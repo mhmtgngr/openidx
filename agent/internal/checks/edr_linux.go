@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
 // edrRunning looks in the process table for a root-owned process with
@@ -16,29 +15,37 @@ func edrRunning(_ context.Context, names []string) (map[string]bool, error) {
 	if _, err := os.Stat("/proc"); err != nil {
 		return nil, err
 	}
-	return scanProcForEDR("/proc", names, procOwner), nil
+	return scanProcForEDR("/proc", names), nil
 }
 
-// procOwner is the uid that owns a /proc/<pid> directory: the process's.
-func procOwner(path string) (uint32, bool) {
-	fi, err := os.Stat(path)
+// runsAsRoot reads a process's own credentials (the Uid: line of
+// /proc/<pid>/status: real, effective, saved, filesystem) and says whether its
+// real and effective uids are both 0. Who owns the /proc directory is not
+// asked: a user's process that makes itself non-dumpable shows a root-owned
+// directory.
+func runsAsRoot(dir string) bool {
+	raw, err := os.ReadFile(filepath.Join(dir, "status"))
 	if err != nil {
-		return 0, false
+		return false
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, false
+	for _, line := range strings.Split(string(raw), "\n") {
+		rest, ok := strings.CutPrefix(line, "Uid:")
+		if !ok {
+			continue
+		}
+		f := strings.Fields(rest)
+		return len(f) >= 2 && f[0] == "0" && f[1] == "0"
 	}
-	return st.Uid, true
+	return false
 }
 
 // commLen is how much of a name the kernel keeps in /proc/<pid>/comm.
 const commLen = 15
 
-// scanProcForEDR finds which names run as a process owned by root, matching
+// scanProcForEDR finds which names run as a root process, matching
 // /proc/<pid>/comm exactly. Anyone may start a process with a product's name;
-// only root can own one, which is what an installed product's daemon is.
-func scanProcForEDR(root string, names []string, owner func(string) (uint32, bool)) map[string]bool {
+// only root can run one as uid 0, which is what an installed daemon is.
+func scanProcForEDR(root string, names []string) map[string]bool {
 	want := map[string]string{}
 	for _, n := range names {
 		c := n
@@ -65,7 +72,7 @@ func scanProcForEDR(root string, names []string, owner func(string) (uint32, boo
 		if !ok {
 			continue
 		}
-		if uid, ok := owner(dir); ok && uid == 0 {
+		if runsAsRoot(dir) {
 			out[name] = true
 		}
 	}
