@@ -14,3 +14,8 @@
   and redaction apply, and every call is audited with the acting client. The
   edge seeds the path in `off` and `tier2`. 404 unless `MCP_RESOURCE_URL` is
   set.
+- **Allow an MCP client from the AI Agents page.** An agent's detail panel
+  names the OAuth client it allows to use the MCP endpoint, or says none is
+  allowed; `oauth_client_id` on create and update of
+  `/api/v1/ai-agents` (a client of this organization, at most one agent per
+  client: 400 and 409 otherwise; empty clears it).

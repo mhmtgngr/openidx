@@ -9588,6 +9588,17 @@ const tr: typeof en = {
       },
     },
     aiAgents: {
+      mcp: {
+        title: 'MCP istemcisi',
+        help: 'Dışarıdaki bir AI istemcisi (ör. bir masaüstü asistanı) OpenIDX\'in MCP uç noktasını bu kuruluşun kişileri için ancak etkin bir ajan onun OAuth istemcisini adlandırdığı sürece kullanabilir. Yalnızca okuyabilir: kişinin kendi haritası, erişimi ve cihazları.',
+        none: 'Bu ajan üzerinden hiçbir istemci MCP uç noktasını kullanamaz.',
+        label: 'OAuth istemci kimliği',
+        placeholder: 'AI istemcisinin client_id değeri',
+        allow: 'İzin ver',
+        stop: 'İzni kaldır',
+        saved: 'MCP istemcisi kaydedildi',
+        failed: 'MCP istemcisi kaydedilemedi. Bu kuruluşun, başka bir ajanın adlandırmadığı bir istemcisi olmalı.',
+      },
       title: 'AI Ajan Yönetimi',
       subtitle: 'AI ajan kimliklerini, kimlik bilgilerini ve izinleri yönetin',
       resource: 'AI ajanları',

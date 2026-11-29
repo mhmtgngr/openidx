@@ -5,11 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/orgctx"
@@ -38,9 +41,12 @@ type AIAgent struct {
 	AllowedScopes []string        `json:"allowed_scopes"`
 	IPAllowlist   []string        `json:"ip_allowlist"`
 	Metadata      json.RawMessage `json:"metadata"`
-	LastActiveAt  *time.Time      `json:"last_active_at"`
-	CreatedAt     time.Time       `json:"created_at"`
-	UpdatedAt     time.Time       `json:"updated_at"`
+	// OAuthClientID is the OAuth client this agent allows to use OpenIDX's
+	// MCP endpoint for the organization's people (v270); nil for none.
+	OAuthClientID *string    `json:"oauth_client_id"`
+	LastActiveAt  *time.Time `json:"last_active_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
 // AIAgentCredential represents authentication credentials for an agent
@@ -137,7 +143,7 @@ func (s *Service) handleListAIAgents(c *gin.Context) {
 	query := `SELECT a.id, a.name, a.description, a.agent_type, a.owner_id,
 		COALESCE(u.email, ''), a.status, a.capabilities, a.trust_level,
 		a.rate_limits, a.allowed_scopes, a.ip_allowlist, a.metadata,
-		a.last_active_at, a.created_at, a.updated_at
+		a.oauth_client_id, a.last_active_at, a.created_at, a.updated_at
 		FROM ai_agents a LEFT JOIN users u ON a.owner_id = u.id AND u.org_id = a.org_id
 		WHERE a.org_id = $1`
 	args := []interface{}{org.ID}
@@ -168,7 +174,7 @@ func (s *Service) handleListAIAgents(c *gin.Context) {
 		err := rows.Scan(&a.ID, &a.Name, &a.Description, &a.AgentType, &a.OwnerID,
 			&a.OwnerEmail, &a.Status, &a.Capabilities, &a.TrustLevel,
 			&a.RateLimits, &a.AllowedScopes, &a.IPAllowlist, &a.Metadata,
-			&a.LastActiveAt, &a.CreatedAt, &a.UpdatedAt)
+			&a.OAuthClientID, &a.LastActiveAt, &a.CreatedAt, &a.UpdatedAt)
 		if err != nil {
 			s.logger.Error("failed to scan agent", zap.Error(err))
 			continue
@@ -200,6 +206,7 @@ func (s *Service) handleCreateAIAgent(c *gin.Context) {
 		AllowedScopes []string        `json:"allowed_scopes"`
 		IPAllowlist   []string        `json:"ip_allowlist"`
 		Metadata      json.RawMessage `json:"metadata"`
+		OAuthClientID *string         `json:"oauth_client_id"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -225,6 +232,10 @@ func (s *Service) handleCreateAIAgent(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "owner_id is not a user in this organization"})
 		return
 	}
+	mcpClient, ok := s.mcpClientValue(c, req.OAuthClientID, org.ID)
+	if !ok {
+		return
+	}
 
 	// The agent row and its initial API key are one unit: an agent without a
 	// stored credential cannot authenticate, and the api_key in the response
@@ -243,15 +254,19 @@ func (s *Service) handleCreateAIAgent(c *gin.Context) {
 
 	var agent AIAgent
 	err = tx.QueryRow(ctx, `
-		INSERT INTO ai_agents (org_id, name, description, agent_type, owner_id, capabilities, trust_level, rate_limits, allowed_scopes, ip_allowlist, metadata)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		RETURNING id, name, description, agent_type, owner_id, status, capabilities, trust_level, rate_limits, allowed_scopes, ip_allowlist, metadata, last_active_at, created_at, updated_at`,
+		INSERT INTO ai_agents (org_id, name, description, agent_type, owner_id, capabilities, trust_level, rate_limits, allowed_scopes, ip_allowlist, metadata, oauth_client_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		RETURNING id, name, description, agent_type, owner_id, status, capabilities, trust_level, rate_limits, allowed_scopes, ip_allowlist, metadata, oauth_client_id, last_active_at, created_at, updated_at`,
 		org.ID, req.Name, req.Description, req.AgentType, req.OwnerID, req.Capabilities,
-		req.TrustLevel, req.RateLimits, req.AllowedScopes, req.IPAllowlist, req.Metadata,
+		req.TrustLevel, req.RateLimits, req.AllowedScopes, req.IPAllowlist, req.Metadata, mcpClient,
 	).Scan(&agent.ID, &agent.Name, &agent.Description, &agent.AgentType, &agent.OwnerID,
 		&agent.Status, &agent.Capabilities, &agent.TrustLevel, &agent.RateLimits,
-		&agent.AllowedScopes, &agent.IPAllowlist, &agent.Metadata, &agent.LastActiveAt,
+		&agent.AllowedScopes, &agent.IPAllowlist, &agent.Metadata, &agent.OAuthClientID, &agent.LastActiveAt,
 		&agent.CreatedAt, &agent.UpdatedAt)
+	if isUniqueViolation(err) {
+		c.JSON(http.StatusConflict, gin.H{"error": "another agent already names this client, or the name is taken"})
+		return
+	}
 	if err != nil {
 		s.logger.Error("failed to create AI agent", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create agent"})
@@ -294,13 +309,13 @@ func (s *Service) handleGetAIAgent(c *gin.Context) {
 		SELECT a.id, a.name, a.description, a.agent_type, a.owner_id,
 			COALESCE(u.email, ''), a.status, a.capabilities, a.trust_level,
 			a.rate_limits, a.allowed_scopes, a.ip_allowlist, a.metadata,
-			a.last_active_at, a.created_at, a.updated_at
+			a.oauth_client_id, a.last_active_at, a.created_at, a.updated_at
 		FROM ai_agents a LEFT JOIN users u ON a.owner_id = u.id AND u.org_id = a.org_id
 		WHERE a.id = $1 AND a.org_id = $2`, id, org.ID,
 	).Scan(&agent.ID, &agent.Name, &agent.Description, &agent.AgentType, &agent.OwnerID,
 		&agent.OwnerEmail, &agent.Status, &agent.Capabilities, &agent.TrustLevel,
 		&agent.RateLimits, &agent.AllowedScopes, &agent.IPAllowlist, &agent.Metadata,
-		&agent.LastActiveAt, &agent.CreatedAt, &agent.UpdatedAt)
+		&agent.OAuthClientID, &agent.LastActiveAt, &agent.CreatedAt, &agent.UpdatedAt)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "agent not found"})
 		return
@@ -345,6 +360,7 @@ func (s *Service) handleUpdateAIAgent(c *gin.Context) {
 		AllowedScopes *[]string        `json:"allowed_scopes"`
 		IPAllowlist   *[]string        `json:"ip_allowlist"`
 		Metadata      *json.RawMessage `json:"metadata"`
+		OAuthClientID *string          `json:"oauth_client_id"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -410,6 +426,15 @@ func (s *Service) handleUpdateAIAgent(c *gin.Context) {
 		args = append(args, *req.Metadata)
 		argIdx++
 	}
+	if req.OAuthClientID != nil {
+		mcpClient, ok := s.mcpClientValue(c, req.OAuthClientID, org.ID)
+		if !ok {
+			return
+		}
+		sets = append(sets, fmt.Sprintf("oauth_client_id = $%d", argIdx))
+		args = append(args, mcpClient)
+		argIdx++
+	}
 
 	if len(sets) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "no fields to update"})
@@ -424,6 +449,10 @@ func (s *Service) handleUpdateAIAgent(c *gin.Context) {
 
 	var updatedID string
 	err := s.db.Pool.QueryRow(ctx, query, args...).Scan(&updatedID)
+	if isUniqueViolation(err) {
+		c.JSON(http.StatusConflict, gin.H{"error": "another agent already names this client, or the name is taken"})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "agent not found"})
 		return
@@ -757,4 +786,27 @@ func joinStrings(strs []string, sep string) string {
 		result += s
 	}
 	return result
+}
+
+// mcpClientValue judges the OAuth client an agent is to name (v270): nil or
+// "" is none (SQL NULL); anything else must be a client of this organization.
+// It answers the request itself when the value is refused.
+func (s *Service) mcpClientValue(c *gin.Context, raw *string, orgID string) (interface{}, bool) {
+	if raw == nil || strings.TrimSpace(*raw) == "" {
+		return nil, true
+	}
+	id := strings.TrimSpace(*raw)
+	var one int
+	err := s.db.Pool.QueryRow(c.Request.Context(),
+		"SELECT 1 FROM oauth_clients WHERE client_id = $1 AND org_id = $2", id, orgID).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "oauth_client_id is not a client of this organization"})
+		return nil, false
+	}
+	if err != nil {
+		s.logger.Error("failed to look up the agent's OAuth client", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check the client"})
+		return nil, false
+	}
+	return id, true
 }
