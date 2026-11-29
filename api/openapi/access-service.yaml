@@ -7040,6 +7040,108 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
 
+  /api/v1/access/my/diagnose/target:
+    post:
+      tags: [My Access]
+      summary: Why can I not reach this place
+      description: >-
+        Walks the fixed ladder (network, agent, tunnel, device trust, person, entitlement, service) for one place on the signed-in person's own map, or for every place in one of its folders (at most 50). The device's rungs are judged once; the person's, the entitlement's and the service's for each place. Each rung is pass, fail, skipped (a rung below failed) or unknown (nothing to judge it by). For a folder, the places are listed only when no device rung fails. A place or folder that is not on the person's map answers 404 exactly like one that does not exist. For a privileged entry reached directly, the service rung may include one bounded TCP check of the target, made from the access service and only for someone who may connect to the entry (2 s, remembered 5 minutes per address, 20 fresh checks per person per 10 minutes). Where a rule the launch applies is not judged here (an external account, an enforced overlay-only rule, an entry reached over the overlay, a target that could not be checked) the rung reads unknown, never pass.
+      operationId: myDiagnoseTarget
+      x-openidx-handler: internal/access.(*Service).handleMyDiagnoseTarget
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Exactly one of target and group.
+              properties:
+                target:
+                  type: string
+                  description: A place id from /my/destinations, such as pam:<uuid>.
+                group:
+                  type: array
+                  items:
+                    type: string
+                  description: A folder path from /my/destinations, outermost first.
+                agent_id:
+                  type: string
+                  description: One of the person's own devices; the most recently reporting one when omitted.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/access/my/destinations:
+    get:
+      tags: [My Access]
+      summary: Find where I can go
+      description: >-
+        Searches the signed-in person's own map (My Network rows, PAM entries they hold an unexpired grant on, quick links at or below their role) for the places a question means. At most 8 matches; naming a folder also returns every folder of that name as a group. A place the person may not see answers exactly like one that does not exist. Addresses, tags and descriptions are matched but never returned.
+      operationId: myDestinations
+      x-openidx-handler: internal/access.(*Service).handleMyDestinations
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: What the person is looking for, up to 200 characters.
+          schema:
+            type: string
+            maxLength: 200
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/access/my/entitlements:
+    get:
+      tags: [My Access]
+      summary: What I am entitled to
+      description: >-
+        The signed-in person's own access: applications assigned to them (directly or through a group), privileged entries they hold an unexpired grant on with the actions, how it reaches them (user, group or role, the most direct one), when it ends and whether that is within 7 days, and their own access requests (newest first, at most 50).
+      operationId: myEntitlements
+      x-openidx-handler: internal/access.(*Service).handleMyEntitlements
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
   /api/v1/access/my/vendor:
     get:
       tags: [My Access]

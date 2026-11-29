@@ -36,10 +36,19 @@ const (
 	CausePostureFail    = "POSTURE_FAIL"
 	CauseNotAssigned    = "NOT_ASSIGNED"
 	CauseStepUpRequired = "STEPUP_REQUIRED"
+	// The person is assigned, and each session still waits for someone.
+	CauseApprovalRequired  = "APPROVAL_REQUIRED"
+	CauseModeratorRequired = "MODERATOR_REQUIRED"
 
 	// The service's own side: nothing the person or the device can fix.
 	CauseServiceNoTerminator = "SERVICE_NO_TERMINATOR"
 	CausePolicyGap           = "POLICY_GAP"
+	// TARGET_PORT_CLOSED: the broker reaches the machine and the machine does
+	// not take this kind of connection (the service is off, or its own
+	// firewall refuses it).
+	CauseTargetPortClosed = "TARGET_PORT_CLOSED"
+	// CREDENTIAL_MISSING: the entry has no account to sign in with.
+	CauseCredentialMissing = "CREDENTIAL_MISSING"
 
 	// Evidence was gathered and nothing in it explains the failure.
 	CauseUnknown = "UNKNOWN"
@@ -81,6 +90,9 @@ const (
 	FixServiceHosting  = "fix_service_hosting"
 	FixServicePolicy   = "fix_service_policy"
 	FixContactIT       = "contact_it"
+	FixWaitModerator   = "wait_for_moderator"
+	FixTargetService   = "fix_target_service"
+	FixEntryCredential = "set_entry_credential"
 )
 
 // Fix is one thing that addresses a cause.
@@ -125,12 +137,16 @@ var catalog = map[string]causeSpec{
 	CauseTunnelDown:         {42, []Fix{fx(FixRestartTunnel, TierSafeFix), fx(FixCollectLogs, TierSafeFix)}},
 	CauseAgentOutdated:      {43, []Fix{fx(FixUpdateAgent, TierSafeFix)}},
 
-	CausePostureFail:    {50, []Fix{fx(FixPosture, TierUser)}},
-	CauseNotAssigned:    {51, []Fix{fx(FixRequestAccess, TierApproval)}},
-	CauseStepUpRequired: {52, []Fix{fx(FixStepUp, TierUser)}},
+	CausePostureFail:       {50, []Fix{fx(FixPosture, TierUser)}},
+	CauseNotAssigned:       {51, []Fix{fx(FixRequestAccess, TierApproval)}},
+	CauseStepUpRequired:    {52, []Fix{fx(FixStepUp, TierUser)}},
+	CauseApprovalRequired:  {53, []Fix{fx(FixRequestAccess, TierApproval)}},
+	CauseModeratorRequired: {54, []Fix{fx(FixWaitModerator, TierUser)}},
 
 	CauseServiceNoTerminator: {60, []Fix{fx(FixServiceHosting, TierApproval)}},
 	CausePolicyGap:           {61, []Fix{fx(FixServicePolicy, TierApproval)}},
+	CauseTargetPortClosed:    {62, []Fix{fx(FixTargetService, TierApproval)}},
+	CauseCredentialMissing:   {63, []Fix{fx(FixEntryCredential, TierApproval)}},
 
 	CauseUnknown: {99, []Fix{fx(FixCollectLogs, TierSafeFix), fx(FixContactIT, TierUser)}},
 }

@@ -101,9 +101,20 @@ var errNoSuchDevice = errors.New("no such device")
 // answer to their own devices. The assistant's tools call it too, so a chat
 // answer and the card on the page can never disagree.
 func (s *Service) myDiagnosis(ctx context.Context, orgID, uid, agentID string, devices []UserDeviceEntry) (MyDiagnosis, error) {
+	out, _, err := s.myDiagnosisFor(ctx, orgID, uid, agentID, devices, nil)
+	return out, err
+}
+
+// myDiagnosisFor is myDiagnosis with a say in the evidence: about is called
+// with the device's side already gathered and may add what is known about the
+// thing the person wants to reach (the access decision, the service's side).
+// It returns the evidence too, so one device's side can be judged against
+// many targets without being gathered again.
+func (s *Service) myDiagnosisFor(ctx context.Context, orgID, uid, agentID string, devices []UserDeviceEntry,
+	about func(*diagnose.Evidence)) (MyDiagnosis, diagnose.Evidence, error) {
 	device := pickDevice(devices, agentID)
 	if agentID != "" && device == nil {
-		return MyDiagnosis{}, errNoSuchDevice
+		return MyDiagnosis{}, diagnose.Evidence{}, errNoSuchDevice
 	}
 	now := time.Now().UTC()
 	out := MyDiagnosis{GeneratedAt: now}
@@ -113,10 +124,13 @@ func (s *Service) myDiagnosis(ctx context.Context, orgID, uid, agentID string, d
 		ev.Device = s.deviceFacts(device, now)
 		tunnelState, bundle, err := s.deviceDiagnosticState(ctx, orgID, device.AgentID)
 		if err != nil {
-			return MyDiagnosis{}, err
+			return MyDiagnosis{}, diagnose.Evidence{}, err
 		}
 		ev.Device.TunnelState = tunnelState
 		ev.Bundle = bundle
+	}
+	if about != nil {
+		about(&ev)
 	}
 	out.Verdict = diagnose.Evaluate(ev)
 	if ev.Bundle != nil && !out.Verdict.BundleStale {
@@ -128,7 +142,7 @@ func (s *Service) myDiagnosis(ctx context.Context, orgID, uid, agentID string, d
 	if device != nil && out.BundleAt == nil && ev.Device.Live && ev.Device.Status == diagnose.DeviceActive {
 		out.BundleRequested = s.requestDeviceBundle(ctx, orgID, device.AgentID, uid)
 	}
-	return out, nil
+	return out, ev, nil
 }
 
 // requestDeviceBundle queues a "diagnose" command for a device unless one is

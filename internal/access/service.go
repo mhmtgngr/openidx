@@ -158,6 +158,7 @@ type ProxySession struct {
 // Service provides access proxy operations
 type Service struct {
 	agentic              agenticTools // the assistants' tool registry (agentic_tools.go)
+	assistProbe          assistProbes // port probes for "why can't I connect" (target_evidence.go)
 	db                   *database.PostgresDB
 	redis                *database.RedisClient
 	config               *config.Config
@@ -680,6 +681,7 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		// operator's reading of a support code a user gave over the phone
 		// (my_diagnose.go).
 		api.POST("/my/diagnose", svc.handleMyDiagnose)
+		api.POST("/my/diagnose/target", svc.handleMyDiagnoseTarget)
 		api.POST("/my/assist/messages", svc.handleAssistMessage)
 		api.POST("/assist/operator/messages", operatorTier, svc.handleOperatorAssist)
 		api.POST("/diagnose/decode", operatorTier, svc.handleDecodeSupportCode)
@@ -697,6 +699,8 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		// Self-service: "My Network" — what the caller can reach, in plain
 		// language (no overlay vocabulary). Deliberately not adminOnly.
 		api.GET("/my/resources", svc.handleMyResources)
+		api.GET("/my/destinations", svc.handleMyDestinations)
+		api.GET("/my/entitlements", svc.handleMyEntitlements)
 
 		// Self-service: the OpenZiti (zero-trust) apps the caller can reach,
 		// enriched with connection details. Deliberately not adminOnly.

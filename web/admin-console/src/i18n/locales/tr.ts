@@ -563,6 +563,15 @@ const tr: typeof en = {
       failed: 'Soru gönderilemedi. Birazdan tekrar deneyin.',
     },
     noBundleHint: 'Bu yanıt sunucunun bildiklerine dayanıyor. Daha kesin bir yanıt için cihazda OpenIDX tepsi simgesini açıp "Neden bağlanamıyorum?"u seçin ya da orada `openidx-agent doctor` çalıştırın.',
+    stage: {
+      network: 'Ağ',
+      agent: 'Ajan',
+      tunnel: 'Tünel',
+      device_trust: 'Cihaz güveni',
+      person: 'Kimlik',
+      entitlement: 'Yetki',
+      service: 'Sunucu tarafı',
+    },
     cause: {
       DEVICE_REVOKED: {
         title: 'Bir yönetici bu cihazın erişimini kaldırmış.',
@@ -659,6 +668,22 @@ const tr: typeof en = {
       POLICY_GAP: {
         title: 'Ağ kuralları cihazınızın bu uygulamaya ulaşmasına henüz izin vermiyor.',
         action: 'Sizin tarafınızda bir sorun yok. Hangi uygulamanın açılmadığını BT\'ye bildirin.',
+      },
+      APPROVAL_REQUIRED: {
+        title: 'Bu bağlantı her oturumdan önce onay istiyor.',
+        action: 'Erişim isteyin; onaylayan kabul edince oturum başlayabilir.',
+      },
+      MODERATOR_REQUIRED: {
+        title: 'Bu oturuma bir gözetmenin katılması gerekiyor.',
+        action: 'Oturumu başlatıp bekleyin; gözetmen katılınca açılır.',
+      },
+      TARGET_PORT_CLOSED: {
+        title: 'Sunucu şu an bu tür bağlantıyı kabul etmiyor.',
+        action: 'BT\'ye bildirin: o sunucudaki uzak erişim hizmeti kapalı ya da sunucunun kendi güvenlik duvarı engelliyor.',
+      },
+      CREDENTIAL_MISSING: {
+        title: 'Bu bağlantı için oturum açma bilgisi tanımlı değil.',
+        action: 'BT\'ye bildirin; bu bağlantının kullanacağı hesabı onlar ekler.',
       },
       UNKNOWN: {
         title: 'Sorunun ne olduğunu buradan anlayamadık.',
