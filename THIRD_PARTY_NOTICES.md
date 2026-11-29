@@ -15,7 +15,7 @@ are reported by the same CI job as the `npm-licenses` artifact and are not liste
 
 | Licence | Count |
 |---------|-------|
-| Apache-2.0 | 93 |
+| Apache-2.0 | 94 |
 | MIT | 71 |
 | BSD-3-Clause | 33 |
 | BSD-2-Clause | 7 |
@@ -23,7 +23,7 @@ are reported by the same CI job as the `npm-licenses` artifact and are not liste
 | BSD-2-Clause-FreeBSD | 1 |
 | BSL-1.0 | 1 |
 | MPL-2.0 | 1 |
-| **Total** | **209** |
+| **Total** | **210** |
 
 ## Modules and packages
 
@@ -99,11 +99,11 @@ are reported by the same CI job as the `npm-licenses` artifact and are not liste
 | [github.com/go-openapi/swag/cmdutils](https://pkg.go.dev/github.com/go-openapi/swag/cmdutils?tab=licenses) | Apache-2.0 |
 | [github.com/go-openapi/swag/conv](https://pkg.go.dev/github.com/go-openapi/swag/conv?tab=licenses) | Apache-2.0 |
 | [github.com/go-openapi/swag/fileutils](https://pkg.go.dev/github.com/go-openapi/swag/fileutils?tab=licenses) | Apache-2.0 |
-| [github.com/go-openapi/swag/jsonname](https://pkg.go.dev/github.com/go-openapi/swag/jsonname?tab=licenses) | Apache-2.0 |
 | [github.com/go-openapi/swag/jsonutils](https://pkg.go.dev/github.com/go-openapi/swag/jsonutils?tab=licenses) | Apache-2.0 |
 | [github.com/go-openapi/swag/loading](https://pkg.go.dev/github.com/go-openapi/swag/loading?tab=licenses) | Apache-2.0 |
 | [github.com/go-openapi/swag/mangling](https://pkg.go.dev/github.com/go-openapi/swag/mangling?tab=licenses) | Apache-2.0 |
 | [github.com/go-openapi/swag/netutils](https://pkg.go.dev/github.com/go-openapi/swag/netutils?tab=licenses) | Apache-2.0 |
+| [github.com/go-openapi/swag/pools](https://pkg.go.dev/github.com/go-openapi/swag/pools?tab=licenses) | Apache-2.0 |
 | [github.com/go-openapi/swag/stringutils](https://pkg.go.dev/github.com/go-openapi/swag/stringutils?tab=licenses) | Apache-2.0 |
 | [github.com/go-openapi/swag/typeutils](https://pkg.go.dev/github.com/go-openapi/swag/typeutils?tab=licenses) | Apache-2.0 |
 | [github.com/go-openapi/swag/yamlutils](https://pkg.go.dev/github.com/go-openapi/swag/yamlutils?tab=licenses) | Apache-2.0 |
@@ -214,6 +214,7 @@ are reported by the same CI job as the `npm-licenses` artifact and are not liste
 | [go.opentelemetry.io/otel/exporters/otlp/otlptrace](https://pkg.go.dev/go.opentelemetry.io/otel/exporters/otlp/otlptrace?tab=licenses) | Apache-2.0 |
 | [go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc](https://pkg.go.dev/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc?tab=licenses) | Apache-2.0 |
 | [go.opentelemetry.io/otel/exporters/stdout/stdouttrace](https://pkg.go.dev/go.opentelemetry.io/otel/exporters/stdout/stdouttrace?tab=licenses) | Apache-2.0 |
+| [go.opentelemetry.io/otel/log](https://pkg.go.dev/go.opentelemetry.io/otel/log?tab=licenses) | Apache-2.0 |
 | [go.opentelemetry.io/otel/metric](https://pkg.go.dev/go.opentelemetry.io/otel/metric?tab=licenses) | Apache-2.0 |
 | [go.opentelemetry.io/otel/sdk](https://pkg.go.dev/go.opentelemetry.io/otel/sdk?tab=licenses) | Apache-2.0 |
 | [go.opentelemetry.io/otel/trace](https://pkg.go.dev/go.opentelemetry.io/otel/trace?tab=licenses) | Apache-2.0 |
