@@ -105,29 +105,57 @@ func (s *Service) handleMyAppRequestCreate(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var recent int
-	if err := s.db.Pool.QueryRow(ctx, `
-		SELECT count(*) FROM agentic_proposals p, jsonb_array_elements(p.params->'requesters') r
-		 WHERE p.org_id = $1 AND p.kind = 'app_request' AND r->>'user_id' = $2
-		   AND (r->>'at')::timestamptz > NOW() - INTERVAL '24 hours'`, org.ID, userID).Scan(&recent); err != nil {
-		s.logger.Error("app request: count failed", zap.Error(err))
+	id, status, err := s.recordAppRequest(c, org.ID, userID, key, in)
+	switch {
+	case err != nil:
+		s.logger.Error("app request: record failed", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to record the request"})
 		return
-	}
-	if recent >= appRequestsPerDay {
+	case status == http.StatusTooManyRequests:
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "you can ask for three applications a day; try again tomorrow"})
 		return
+	case id != "":
+		s.logAuditEvent(c, "app_request.received", id, "app_request", map[string]interface{}{"request_id": id})
+	}
+	s.markIntentUsed(c, org.ID, intentID)
+	c.JSON(http.StatusAccepted, gin.H{"status": "received"})
+}
+
+// recordAppRequest counts the person's requests of the last day and records
+// this one, in one transaction that holds a lock for the person, so requests
+// sent at once cannot all pass the count before any is written. It returns
+// the request's id ("" when the person was already among its requesters) or
+// 429 when the day's allowance is spent.
+func (s *Service) recordAppRequest(c *gin.Context, orgID, userID, key string, in appRequestInput) (string, int, error) {
+	ctx := c.Request.Context()
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return "", 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('app_request:' || $1::text || ':' || $2::text))`, orgID, userID); err != nil {
+		return "", 0, err
+	}
+	var recent int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FROM agentic_proposals p, jsonb_array_elements(p.params->'requesters') r
+		 WHERE p.org_id = $1 AND p.kind = 'app_request' AND r->>'user_id' = $2
+		   AND (r->>'at')::timestamptz > NOW() - INTERVAL '24 hours'`, orgID, userID).Scan(&recent); err != nil {
+		return "", 0, err
+	}
+	if recent >= appRequestsPerDay {
+		return "", http.StatusTooManyRequests, nil
 	}
 	// A request nobody decided in its time lapses, so the same name can be
 	// asked for afresh.
-	if _, err := s.db.Pool.Exec(ctx, `
+	if _, err := tx.Exec(ctx, `
 		UPDATE agentic_proposals SET status = 'expired'
-		 WHERE org_id = $1 AND kind = 'app_request' AND status = 'pending' AND expires_at < NOW()`, org.ID); err != nil {
-		s.logger.Warn("app request: could not lapse old requests", zap.Error(err))
+		 WHERE org_id = $1 AND kind = 'app_request' AND status = 'pending' AND expires_at < NOW()`, orgID); err != nil {
+		return "", 0, err
 	}
 	requester, _ := json.Marshal([]map[string]any{{"user_id": userID, "reason": in.Reason, "at": time.Now().UTC()}})
 	var id string
-	err = s.db.Pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO agentic_proposals (org_id, kind, target_type, target_id, params, base_hash, expires_at)
 		VALUES ($1, 'app_request', 'app_name', $2,
 		        jsonb_build_object('name', $3::text, 'url', $4::text, 'requesters', $5::jsonb),
@@ -137,19 +165,14 @@ func (s *Service) handleMyAppRequestCreate(c *gin.Context) {
 		                  (agentic_proposals.params->'requesters') || (EXCLUDED.params->'requesters'))
 		 WHERE NOT (agentic_proposals.params->'requesters' @> jsonb_build_array(jsonb_build_object('user_id', $7::text)))
 		RETURNING id::text`,
-		org.ID, key, in.Name, in.URL, string(requester), appRequestLife.Seconds(), userID).Scan(&id)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		// Already among the requesters: nothing to add.
-	case err != nil:
-		s.logger.Error("app request: record failed", zap.Error(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to record the request"})
-		return
-	default:
-		s.logAuditEvent(c, "app_request.received", id, "app_request", map[string]interface{}{"request_id": id})
+		orgID, key, in.Name, in.URL, string(requester), appRequestLife.Seconds(), userID).Scan(&id)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", 0, err
 	}
-	s.markIntentUsed(c, org.ID, intentID)
-	c.JSON(http.StatusAccepted, gin.H{"status": "received"})
+	if err := tx.Commit(ctx); err != nil {
+		return "", 0, err
+	}
+	return id, 0, nil
 }
 
 type myAppRequest struct {

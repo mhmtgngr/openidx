@@ -216,4 +216,29 @@ func TestAppRequests(t *testing.T) {
 			t.Errorf("another organization's request answered %d", code)
 		}
 	})
+
+	// The daily allowance holds under a burst: requests sent at once cannot all
+	// pass the count before any is written.
+	t.Run("ThreeADayUnderABurst", func(t *testing.T) {
+		const burstUser = "33333333-0000-0000-0000-0000000000a9"
+		if _, err := s.db.Pool.Exec(ctx, `INSERT INTO users (id, org_id, username, email) VALUES ($1, $2, 'burst', 'burst@example.org')`, burstUser, assistOrgA); err != nil {
+			t.Fatal(err)
+		}
+		codes := make(chan int, 8)
+		for i := 0; i < 8; i++ {
+			go func(i int) {
+				code, _ := askForApp(s, burstUser, map[string]any{"name": "Burst app " + string(rune('A'+i))})
+				codes <- code
+			}(i)
+		}
+		accepted := 0
+		for i := 0; i < 8; i++ {
+			if <-codes == http.StatusAccepted {
+				accepted++
+			}
+		}
+		if accepted != appRequestsPerDay {
+			t.Errorf("%d of 8 simultaneous requests were accepted, want %d", accepted, appRequestsPerDay)
+		}
+	})
 }
