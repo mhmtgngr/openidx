@@ -10,13 +10,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/openidx/openidx/internal/common/config"
+	"github.com/openidx/openidx/internal/common/database"
 	"github.com/openidx/openidx/internal/common/middleware"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/mcpserver"
+	"github.com/openidx/openidx/internal/revocation"
 )
 
 const (
@@ -33,6 +37,7 @@ func mcpBearer(t *testing.T, edit func(jwt.MapClaims)) string {
 		"sub": assistUser, "client_id": mcpTestClient, "aud": mcpTestResource,
 		"scope": "openid " + mcpserver.ScopeAssistRead, "roles": []interface{}{"user"},
 		middleware.OrgIDClaim: assistOrgA, "exp": time.Now().Add(time.Hour).Unix(),
+		"iat": time.Now().Add(-time.Minute).Unix(),
 	}
 	if edit != nil {
 		edit(claims)
@@ -50,6 +55,11 @@ func mcpBearer(t *testing.T, edit func(jwt.MapClaims)) string {
 // mcpCall sends one MCP request with the request-metadata headers this
 // protocol version requires and returns the status, the headers and the body.
 func mcpCall(s *Service, method, bearer, rpcMethod, toolName string, args any) (int, http.Header, map[string]any) {
+	return mcpCallIn(s, assistOrgA, method, bearer, rpcMethod, toolName, args)
+}
+
+// mcpCallIn is mcpCall for a request resolved to org ("" for none).
+func mcpCallIn(s *Service, org, method, bearer, rpcMethod, toolName string, args any) (int, http.Header, map[string]any) {
 	params := map[string]any{"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": mcpserver.ProtocolVersion}}
 	if toolName != "" {
 		params["name"] = toolName
@@ -68,7 +78,10 @@ func mcpCall(s *Service, method, bearer, rpcMethod, toolName string, args any) (
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
-	c.Request = req.WithContext(orgctx.With(req.Context(), orgctx.Org{ID: assistOrgA}))
+	c.Request = req
+	if org != "" {
+		c.Request = req.WithContext(orgctx.With(req.Context(), orgctx.Org{ID: org}))
+	}
 	s.handleMCPEndpoint(c)
 	out := map[string]any{}
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
@@ -90,6 +103,8 @@ func TestTheMCPEndpoint(t *testing.T) {
 	defer cleanup()
 	s.oauthJWKSURL = bearerJWKS(t)
 	s.config = &config.Config{}
+	mini := miniredis.RunT(t)
+	s.redis = &database.RedisClient{Client: goredis.NewClient(&goredis.Options{Addr: mini.Addr()})}
 	ctx := orgctx.WithBypassRLS(context.Background())
 	exec := func(q string, args ...interface{}) {
 		t.Helper()
@@ -152,6 +167,15 @@ func TestTheMCPEndpoint(t *testing.T) {
 		code, _, _ := mcpCall(s, http.MethodPost, mcpBearer(t, func(c jwt.MapClaims) { c[middleware.OrgIDClaim] = assistOrgB }), "tools/list", "", nil)
 		if code != http.StatusForbidden {
 			t.Errorf("a token of another organization: %d, want 403", code)
+		}
+		// A platform administrator's token is held to its own organization
+		// here too, and a request that resolved to none is refused.
+		admin := mcpBearer(t, func(c jwt.MapClaims) { c["roles"] = []interface{}{"super_admin"} })
+		if code, _, _ := mcpCallIn(s, assistOrgB, http.MethodPost, admin, "tools/list", "", nil); code != http.StatusForbidden {
+			t.Errorf("a platform administrator's token in another organization: %d, want 403", code)
+		}
+		if code, _, _ := mcpCallIn(s, "", http.MethodPost, mcpBearer(t, nil), "tools/list", "", nil); code != http.StatusForbidden {
+			t.Errorf("a request in no organization: %d, want 403", code)
 		}
 	})
 
@@ -246,6 +270,28 @@ func TestTheMCPEndpoint(t *testing.T) {
 		result, _ := body["result"].(map[string]any)
 		if code != http.StatusOK || result["isError"] != true {
 			t.Errorf("a call under the kill switch: %d %v, want a refusal", code, body)
+		}
+	})
+
+	t.Run("ARevokedTokenIsRefused", func(t *testing.T) {
+		tok := mcpBearer(t, nil)
+		if code, _, _ := mcpCall(s, http.MethodPost, tok, "tools/list", "", nil); code != http.StatusOK {
+			t.Fatalf("before the revocation: %d", code)
+		}
+		if err := revocation.RevokeUserTokens(context.Background(), s.redis.RevocationDB(), assistUser); err != nil {
+			t.Fatal(err)
+		}
+		code, h, _ := mcpCall(s, http.MethodPost, tok, "tools/list", "", nil)
+		if code != http.StatusUnauthorized {
+			t.Fatalf("after signing out everywhere: %d, want 401", code)
+		}
+		challenge(t, h, `error="invalid_token"`)
+		// With nothing to check revocation against, nothing is served.
+		saved := s.redis
+		s.redis = nil
+		defer func() { s.redis = saved }()
+		if code, _, _ := mcpCall(s, http.MethodPost, mcpBearer(t, func(c jwt.MapClaims) { c["iat"] = time.Now().Add(time.Minute).Unix() }), "tools/list", "", nil); code != http.StatusServiceUnavailable {
+			t.Errorf("no revocation store: %d, want 503", code)
 		}
 	})
 

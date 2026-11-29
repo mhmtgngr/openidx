@@ -199,6 +199,12 @@ func (h *AuthorizeHandler) parseAuthorizeRequest(c *gin.Context) (*AuthorizeRequ
 		ACRValues:           normalizedACRValues(c.Query("acr_values")),
 	}
 
+	// This endpoint cannot carry a resource (RFC 8707) to the code; it refuses
+	// one rather than mint an unbound token (resource_indicator.go).
+	if len(c.QueryArray(paramResource)) > 0 {
+		return nil, fmt.Errorf("resource is not supported on this endpoint; use /oauth/authorize")
+	}
+
 	// Validate required parameters
 	if req.ClientID == "" {
 		return nil, fmt.Errorf("client_id is required")

@@ -247,6 +247,36 @@ func TestAResourceBindsTheToken(t *testing.T) {
 		}
 	})
 
+	// The flows that cannot carry a resource refuse one, rather than mint the
+	// unbound token a client that asked for a bound one would not expect.
+	t.Run("TheFlowsThatCannotCarryAResourceRefuseOne", func(t *testing.T) {
+		w := call(f.svc.handleDeviceAuthorization, http.MethodPost,
+			creds(f.clientID, f.secret, "scope", "openid", "resource", mcp))
+		if body := decode(w); w.Code != http.StatusBadRequest || body["error"] != "invalid_target" {
+			t.Errorf("device authorization with a resource: %d %v", w.Code, body)
+		}
+
+		wc := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(wc)
+		raw, _ := json.Marshal(map[string]string{"client_id": f.clientID, "redirect_uri": "https://rp.example.test/cb",
+			"response_type": "code", "scope": "openid", "resource": mcp})
+		req := httptest.NewRequest(http.MethodPost, "/oauth/authorize", strings.NewReader(string(raw)))
+		req.Header.Set("Content-Type", "application/json")
+		c.Request = req.WithContext(f.orgCtx)
+		c.Set("user_id", user)
+		f.svc.handleAuthorizeConsent(c)
+		if body := decode(wc); wc.Code != http.StatusBadRequest || body["error"] != "invalid_target" {
+			t.Errorf("the JSON consent endpoint with a resource: %d %v", wc.Code, body)
+		}
+
+		wv := httptest.NewRecorder()
+		cv, _ := gin.CreateTestContext(wv)
+		cv.Request = httptest.NewRequest(http.MethodGet, "/oauth/authorize/v2?client_id=x&redirect_uri=https://rp.example.test/cb&response_type=code&resource="+url.QueryEscape(mcp), nil)
+		if _, err := (&AuthorizeHandler{}).parseAuthorizeRequest(cv); err == nil {
+			t.Error("/oauth/authorize/v2 took a resource it cannot carry")
+		}
+	})
+
 	t.Run("WithNoMCPResourceConfiguredEveryResourceIsRefused", func(t *testing.T) {
 		f.cfg.MCPResourceURL = ""
 		defer func() { f.cfg.MCPResourceURL = mcp }()

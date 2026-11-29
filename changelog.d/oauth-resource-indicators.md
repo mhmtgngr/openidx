@@ -10,3 +10,8 @@
   resource metadata (RFC 9728) is at
   `/.well-known/oauth-protected-resource/api/v1/access/mcp`. Migration 269
   adds `resource` to authorization codes and refresh tokens.
+  Set `MCP_RESOURCE_URL` only once every oauth-service replica runs this
+  release: an older replica that exchanges a bound code or rotates a bound
+  refresh token does not know the column and mints an unbound token.
+  `/oauth/authorize/v2`, the JSON consent endpoint and device authorization
+  cannot carry a resource and refuse one.

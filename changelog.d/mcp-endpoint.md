@@ -10,7 +10,10 @@
   active AI agent whose `oauth_client_id` is the client's (migration 270; none
   by default). Without a usable token it answers 401 with
   `WWW-Authenticate: Bearer resource_metadata="…"` (RFC 9728). The person's
-  role adds no operator tools; the organization's assistant mode, kill switch
+  role adds no operator tools; the token's organization must be the
+  request's exactly (no platform-administrator crossing), and a revoked token
+  (sign out everywhere, deprovisioning, the kill switch, `/oauth/revoke`) is
+  refused at its next call; the organization's assistant mode, kill switch
   and redaction apply, and every call is audited with the acting client. The
   edge seeds the path in `off` and `tier2`. 404 unless `MCP_RESOURCE_URL` is
   set.

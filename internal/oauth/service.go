@@ -1392,7 +1392,7 @@ func (s *Service) GenerateJWT(ctx context.Context, userID, clientID, scope strin
 	// A token bound to a resource is good there only. OpenIDX's own APIs do
 	// not read aud, so it must not say it may call them, whatever the client
 	// may do with its other tokens (resource_indicator.go).
-	apiAccess := audience == clientID && s.clientMayCallAPI(ctx, clientID)
+	apiAccess := audienceFrom(ctx) == "" && s.clientMayCallAPI(ctx, clientID)
 	return newAccessToken(claims, kid, org.ID, apiAccess).SignedString(signKey)
 }
 
@@ -3451,10 +3451,17 @@ func (s *Service) handleAuthorizeConsent(c *gin.Context) {
 		Nonce               string `json:"nonce"`
 		CodeChallenge       string `json:"code_challenge"`
 		CodeChallengeMethod string `json:"code_challenge_method"`
+		// Read only to be refused: this endpoint cannot carry a resource
+		// (RFC 8707) to the code (resource_indicator.go).
+		Resource string `json:"resource"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(400, gin.H{"error": "invalid_request"})
+		return
+	}
+	if strings.TrimSpace(req.Resource) != "" {
+		refuseTarget(c)
 		return
 	}
 

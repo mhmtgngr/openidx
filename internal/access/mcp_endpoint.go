@@ -11,8 +11,10 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/agentic"
+	"github.com/openidx/openidx/internal/common/jwksverify"
 	"github.com/openidx/openidx/internal/common/middleware"
 	"github.com/openidx/openidx/internal/mcpserver"
+	"github.com/openidx/openidx/internal/revocation"
 )
 
 // OpenIDX's own MCP endpoint, POST /api/v1/access/mcp: the connect
@@ -108,8 +110,29 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 		mcpRefuse(c, resource, http.StatusUnauthorized, "invalid_token", "the token names no person or no client")
 		return
 	}
-	if _, err := middleware.CheckTokenOrg(c, claims); err != nil {
-		mcpRefuse(c, resource, http.StatusForbidden, "invalid_token", "the token belongs to another organization")
+	// The token's organization is the request's, exactly: no platform
+	// administrator crosses into another organization through this door, and
+	// a request that resolved to no organization serves none.
+	tokenOrg, _ := jwksverify.TokenOrgID(claims)
+	if orgID := orgIDFrom(c.Request.Context()); orgID == "" || tokenOrg != orgID {
+		mcpRefuse(c, resource, http.StatusForbidden, "access_denied", "the token belongs to another organization")
+		return
+	}
+	// Signed out everywhere, deprovisioned, stopped by the kill switch, or
+	// this token revoked: the markers the OAuth service honours, honoured
+	// here. Without a store to read them from nothing is served.
+	if s.redis == nil {
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "temporarily_unavailable"})
+		return
+	}
+	revoked, err := revocation.IsAccessTokenRevoked(c.Request.Context(), s.redis.RevocationDB(), bearer, subject, issuedAt(claims))
+	if err != nil {
+		s.logger.Warn("mcp: cannot read the revocation markers", zap.Error(err))
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "temporarily_unavailable"})
+		return
+	}
+	if revoked {
+		mcpRefuse(c, resource, http.StatusUnauthorized, "invalid_token", "the token has been revoked")
 		return
 	}
 	scope, _ := claims["scope"].(string)
@@ -118,8 +141,7 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	orgID := orgIDFrom(ctx)
-	allowed, err := s.mcpClientAllowed(ctx, orgID, clientID)
+	allowed, err := s.mcpClientAllowed(ctx, tokenOrg, clientID)
 	if err != nil {
 		s.logger.Error("mcp: cannot read the client allowlist", zap.Error(err))
 		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "temporarily_unavailable"})
@@ -132,7 +154,7 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 
 	// From here the request is the person's, as the client presents it.
 	c.Set("user_id", subject)
-	c.Set("roles", claimStrings(claims["roles"]))
+	middleware.BindSubjectClaims(c, claims)
 	p, err := s.agenticPrincipal(c)
 	if err != nil {
 		s.logger.Error("mcp: cannot resolve the person", zap.Error(err))
@@ -195,4 +217,16 @@ func (s *Service) mcpClientAllowed(ctx context.Context, orgID, clientID string) 
 		                WHERE org_id = $1 AND oauth_client_id = $2 AND status = 'active')`,
 		orgID, clientID).Scan(&ok)
 	return ok, err
+}
+
+// issuedAt is what a verified token says about when it dates from.
+func issuedAt(claims map[string]interface{}) revocation.IssuedAt {
+	var t revocation.IssuedAt
+	if iat, ok := claims["iat"].(float64); ok {
+		t.Seconds = int64(iat)
+	}
+	if us, ok := claims[revocation.GrantedAtClaim].(float64); ok && us > 0 {
+		t.GrantedMicros = int64(us)
+	}
+	return t
 }

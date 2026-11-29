@@ -173,6 +173,12 @@ func (s *Service) handleDeviceAuthorization(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "invalid_request", "error_description": "organization context required"})
 		return
 	}
+	// The device grant carries no resource (resource_indicator.go): refused
+	// here, not ignored into an unbound token.
+	if !s.grantResource(c, "") {
+		refuseTarget(c)
+		return
+	}
 
 	clientID, clientSecret, credsOK := clientCredentials(c)
 	if !credsOK {
