@@ -58,6 +58,7 @@ func (s *Service) agenticRegistry() *agentic.Registry {
 			Run:         s.toolRecentActions,
 		})
 		s.registerOperatorTools(r)
+		s.registerConnectTools(r)
 		s.agentic.reg = r
 	})
 	return s.agentic.reg
