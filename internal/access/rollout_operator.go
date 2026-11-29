@@ -129,7 +129,7 @@ func (h *AgentAPIHandler) assessRollout(ctx context.Context, orgID string) (roll
 	rows, err := h.db.Pool.Query(ctx, `
 		SELECT id::text, kind, params, reasons, created_at, expires_at
 		  FROM agentic_proposals
-		 WHERE org_id = $1 AND status = 'pending' AND expires_at > NOW()
+		 WHERE org_id = $1 AND kind IN ('rollout_pause', 'rollout_advance') AND status = 'pending' AND expires_at > NOW()
 		 ORDER BY created_at DESC`, orgID)
 	if err != nil {
 		return a, err
@@ -185,7 +185,8 @@ func (h *AgentAPIHandler) syncRolloutProposal(ctx context.Context, orgID string,
 	// Anything pending that is not the wanted step is out of date.
 	if _, err := h.db.Pool.Exec(ctx, `
 		UPDATE agentic_proposals SET status = 'superseded', decided_at = NOW()
-		 WHERE org_id = $1 AND status = 'pending' AND (kind <> $2 OR params <> $3::jsonb OR base_hash <> $4)`,
+		 WHERE org_id = $1 AND kind IN ('rollout_pause', 'rollout_advance') AND status = 'pending'
+		   AND (kind <> $2 OR params <> $3::jsonb OR base_hash <> $4)`,
 		orgID, want, nullJSON(params), settingsHash(a.Settings)); err != nil {
 		h.logger.Warn("rollout: could not retire old proposals", zap.Error(err))
 		return
@@ -245,7 +246,8 @@ func (h *AgentAPIHandler) HandleApproveRolloutProposal(c *gin.Context) {
 	var params []byte
 	err := h.db.Pool.QueryRow(ctx, `
 		SELECT kind, params, base_hash FROM agentic_proposals
-		 WHERE id = $1::uuid AND org_id = $2 AND status = 'pending' AND expires_at > NOW()`, id, orgID).
+		 WHERE id = $1::uuid AND org_id = $2 AND kind IN ('rollout_pause', 'rollout_advance')
+		   AND status = 'pending' AND expires_at > NOW()`, id, orgID).
 		Scan(&kind, &params, &baseHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "no such proposal, or it is no longer pending"})
@@ -317,7 +319,7 @@ func (h *AgentAPIHandler) HandleRejectRolloutProposal(c *gin.Context) {
 	}
 	tag, err := h.db.Pool.Exec(ctx, `
 		UPDATE agentic_proposals SET status = 'rejected', decided_by = $3::uuid, decided_at = NOW()
-		 WHERE id = $1::uuid AND org_id = $2 AND status = 'pending'`, id, orgID, decidedBy)
+		 WHERE id = $1::uuid AND org_id = $2 AND kind IN ('rollout_pause', 'rollout_advance') AND status = 'pending'`, id, orgID, decidedBy)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to reject the proposal"})
 		return
