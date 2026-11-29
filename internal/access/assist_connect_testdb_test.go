@@ -121,6 +121,54 @@ func TestConnectAssistantTools(t *testing.T) {
 		}
 	})
 
+	// The conversation's size is counted in questions: tool calls and their
+	// results are stored too, and must not end a conversation after a few
+	// questions.
+	t.Run("AConversationHoldsManyToolTurns", func(t *testing.T) {
+		s.config = on
+		if _, err := s.db.Pool.Exec(ctx, `DELETE FROM agentic_messages WHERE org_id = $1`, assistOrgA); err != nil {
+			t.Fatal(err)
+		}
+		sid := ""
+		for i := 0; i < 9; i++ {
+			s.agentic.providerOverride = script(find("t1", "prtg"), offerConnect("t2", granted), agentic.Say("Here."))
+			body := map[string]any{"message": "prtg", "mode": "connect"}
+			if sid != "" {
+				body["session_id"] = sid
+			}
+			code, out := chat(t, s, body)
+			if code != http.StatusOK || !out.Assistant {
+				t.Fatalf("question %d in one conversation: %d %+v", i+1, code, out)
+			}
+			sid = out.SessionID
+		}
+		if _, err := s.db.Pool.Exec(ctx, `DELETE FROM agentic_messages WHERE org_id = $1`, assistOrgA); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	// A model that keeps asking (a loop, or a place name that tells it to)
+	// cannot spend the person's card allowance in one question: the page's
+	// cards share it.
+	t.Run("OffersPerQuestionAreBounded", func(t *testing.T) {
+		s.config = on
+		s.assistCardBudget = assistBudget{}
+		answers := []agentic.Response{find("t0", "prtg")}
+		for i := 1; i <= 6; i++ {
+			answers = append(answers, offerConnect("t"+string(rune('0'+i)), granted))
+		}
+		prov := script(append(answers, agentic.Say("ok"))...)
+		s.agentic.providerOverride = prov
+		_, out := chat(t, s, map[string]any{"message": "prtg", "mode": "connect"})
+		if len(out.Cards) != maxOffersPerQuestion {
+			t.Errorf("one question made %d cards, want %d", len(out.Cards), maxOffersPerQuestion)
+		}
+		if said := toolResult(t, prov, 6); !strings.Contains(said, "too_many") {
+			t.Errorf("the offer past the bound told the model %s", said)
+		}
+		s.assistCardBudget = assistBudget{}
+	})
+
 	t.Run("AnUnseenTargetGetsNoCard", func(t *testing.T) {
 		s.config = on
 		before := intentCount(t, s)

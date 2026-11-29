@@ -6681,6 +6681,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: The conversation is full (20 questions); start a new one
         '429':
           description: Too many questions in a short time
 

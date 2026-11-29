@@ -24,8 +24,9 @@ const (
 	// window: a model call costs money and time.
 	assistRatePerWindow = 20
 	assistRateWindow    = 10 * time.Minute
-	// assistSessionMessages caps one conversation.
-	assistSessionMessages = 40
+	// assistSessionQuestions caps one conversation, in questions asked: the
+	// tool calls and results a question brings are stored too and do not count.
+	assistSessionQuestions = 20
 	// assistHistoryLoaded is how many recent turns go back to the model.
 	assistHistoryLoaded = 20
 )
@@ -216,8 +217,12 @@ func (s *Service) assistTurn(c *gin.Context, p agentic.Principal, sessionID, age
 		out.Degraded = true
 		return out, 0, ""
 	}
-	sid, history, ok := s.assistSession(ctx, p, sessionID, agentID)
-	if !ok {
+	sid, history, status := s.assistSession(ctx, p, sessionID, agentID)
+	switch status {
+	case 0:
+	case http.StatusConflict:
+		return out, status, "this conversation is full; start a new one"
+	default:
 		return out, http.StatusNotFound, "no such conversation"
 	}
 	// Mark the attempt before the model is called, then count again: a burst
@@ -318,21 +323,21 @@ func (s *Service) auditAssist(c *gin.Context, e agentic.Event) {
 }
 
 // assistSession opens the person's conversation or starts one, and returns the
-// history to send back to the model. A conversation that is not theirs, or is
-// full, is "no such conversation".
-func (s *Service) assistSession(ctx context.Context, p agentic.Principal, id, agentID string) (string, []agentic.Message, bool) {
+// history to send back to the model. A conversation that is not theirs is
+// 404 ("no such conversation"); one that is full is 409. 0 means go on.
+func (s *Service) assistSession(ctx context.Context, p agentic.Principal, id, agentID string) (string, []agentic.Message, int) {
 	if id == "" {
 		var nid string
 		if err := s.db.Pool.QueryRow(ctx, `
 			INSERT INTO agentic_sessions (org_id, user_id, agent_id) VALUES ($1, $2::uuid, $3) RETURNING id::text`,
 			p.OrgID, p.UserID, agentID).Scan(&nid); err != nil {
 			s.logger.Error("assistant: cannot start a conversation", zap.Error(err))
-			return "", nil, false
+			return "", nil, http.StatusNotFound
 		}
-		return nid, nil, true
+		return nid, nil, 0
 	}
 	if _, err := uuid.Parse(id); err != nil {
-		return "", nil, false
+		return "", nil, http.StatusNotFound
 	}
 	rows, err := s.db.Pool.Query(ctx, `
 		SELECT m.blocks, m.role FROM agentic_messages m JOIN agentic_sessions s ON s.id = m.session_id
@@ -340,7 +345,7 @@ func (s *Service) assistSession(ctx context.Context, p agentic.Principal, id, ag
 		   AND jsonb_array_length(m.blocks) > 0
 		 ORDER BY m.seq`, id, p.OrgID, p.UserID)
 	if err != nil {
-		return "", nil, false
+		return "", nil, http.StatusNotFound
 	}
 	defer rows.Close()
 	var all []agentic.Message
@@ -348,19 +353,28 @@ func (s *Service) assistSession(ctx context.Context, p agentic.Principal, id, ag
 		var raw []byte
 		var role string
 		if err := rows.Scan(&raw, &role); err != nil {
-			return "", nil, false
+			return "", nil, http.StatusNotFound
 		}
 		var blocks []agentic.Block
 		if json.Unmarshal(raw, &blocks) != nil {
-			return "", nil, false
+			return "", nil, http.StatusNotFound
 		}
 		all = append(all, agentic.Message{Role: agentic.Role(role), Blocks: blocks})
 	}
 	var owned bool
 	if err := s.db.Pool.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM agentic_sessions WHERE id = $1::uuid AND org_id = $2 AND user_id = $3::uuid)`,
-		id, p.OrgID, p.UserID).Scan(&owned); err != nil || !owned || len(all) >= assistSessionMessages {
-		return "", nil, false
+		id, p.OrgID, p.UserID).Scan(&owned); err != nil || !owned {
+		return "", nil, http.StatusNotFound
+	}
+	questions := 0
+	for _, m := range all {
+		if m.Role == agentic.RoleUser && len(m.Blocks) > 0 && m.Blocks[0].Type == agentic.BlockText {
+			questions++
+		}
+	}
+	if questions >= assistSessionQuestions {
+		return "", nil, http.StatusConflict
 	}
 	// Send only the recent turns, starting at a user's own turn so a tool
 	// result is never separated from the call it answers.
@@ -370,7 +384,7 @@ func (s *Service) assistSession(ctx context.Context, p agentic.Principal, id, ag
 			all = all[1:]
 		}
 	}
-	return id, all, true
+	return id, all, 0
 }
 
 // assistStore appends the turns a question added. seq continues from what is

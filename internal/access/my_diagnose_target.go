@@ -3,6 +3,7 @@ package access
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -243,8 +244,38 @@ func (s *Service) placeNeedsDevice(n connectassist.Node, external bool) bool {
 	switch {
 	case n.Reach == reachAgent:
 		return true
+	case n.Reach == "url" && n.URL != "" && hostLooksInternal(linkHost(n.URL)):
+		// Opened by the browser itself: an address only the network knows is
+		// reached through the tunnel.
+		return true
 	case strings.HasPrefix(n.ID, "pam:"):
 		return !external && s.pamDeviceGateEnforced()
+	}
+	return false
+}
+
+// internalSuffixes are name endings that only resolve inside a network.
+var internalSuffixes = []string{".local", ".lan", ".internal", ".intranet", ".corp", ".home.arpa", ".localdomain"}
+
+// hostLooksInternal says whether a browser could reach host only from inside
+// the network: a private, loopback or link-local address, a name with no dot,
+// or a name under a suffix used only inside networks. It errs toward "needs
+// the device": the cost of that is advice that names the device too.
+func hostLooksInternal(host string) bool {
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if host == "" {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()
+	}
+	if !strings.Contains(host, ".") {
+		return true
+	}
+	for _, suf := range internalSuffixes {
+		if strings.HasSuffix(host, suf) {
+			return true
+		}
 	}
 	return false
 }

@@ -56,9 +56,10 @@ type assistTurnState struct {
 	sessionID string
 	connect   string
 
-	mu    sync.Mutex
-	shown map[string]bool
-	cards []*assistCard
+	mu     sync.Mutex
+	shown  map[string]bool
+	cards  []*assistCard
+	offers int
 }
 
 type assistTurnKey struct{}
@@ -99,6 +100,20 @@ func (st *assistTurnState) wasShown(id string) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return st.shown[id]
+}
+
+// maxOffersPerQuestion bounds the cards one question can ask for.
+const maxOffersPerQuestion = 3
+
+// takeOffer counts one offer of this turn, or says the turn has had its share.
+func (st *assistTurnState) takeOffer() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.offers >= maxOffersPerQuestion {
+		return false
+	}
+	st.offers++
+	return true
 }
 
 func (st *assistTurnState) addCard(card *assistCard) {
@@ -258,7 +273,7 @@ func (s *Service) offerTool(kind string) func(context.Context, agentic.Principal
 			return map[string]any{"result": "not_available", "note": "buttons are switched off here; tell the person where to open it themselves"}, nil
 		case !st.wasShown(in.Target):
 			return map[string]any{"result": "not_found_in_this_conversation", "note": "find the place with find_my_destinations first"}, nil
-		case !s.assistCardBudget.take(p.UserID, maxCardsPerUser, cardWindow):
+		case !st.takeOffer() || !s.assistCardBudget.take(p.UserID, maxCardsPerUser, cardWindow):
 			return map[string]any{"result": "too_many", "note": "too many buttons asked for; the person can try again in a few minutes"}, nil
 		}
 		card, err := s.offerCard(st.request(ctx), p.OrgID, p.UserID, st.sessionID, kind, in.Target)
