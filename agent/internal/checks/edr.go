@@ -131,10 +131,9 @@ func stringList(v interface{}) []string {
 
 // edrNotMeasured is the answer when the check has nothing to look for: no
 // product or service is named for this system. That is a gap in what the
-// administrator configured, not in the platform (the GOOS switch at the top
-// of Run is the platform's), so it lives outside Run, where the posture
-// coverage map (tools/posturevocab) reads only platform declines. It is still
-// Unsupported: nothing was measured, and a gap must not count as a pass.
+// administrator configured, not in the platform, so it is not Unsupported
+// (which only a missing platform implementation may claim); it is an error:
+// the check could not run, and the device is not called compliant on it.
 func edrNotMeasured(msg string, details map[string]interface{}) *CheckResult {
-	return &CheckResult{Status: StatusWarn, Score: 0.5, Unsupported: true, Message: msg, Details: details}
+	return &CheckResult{Status: StatusError, Message: msg, Details: details}
 }
