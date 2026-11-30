@@ -8,7 +8,9 @@ import (
 
 // The edr check passes when any named product, or any named service, is
 // running; it never says more than it saw: a product it has no names for on
-// this system is not a failure, and a lookup that failed is an error.
+// this system is not a failure but a check that could not run (an error, so
+// the device is not called compliant on it), and a lookup that failed is an
+// error.
 func TestEDRCheck(t *testing.T) {
 	running := func(names ...string) func(context.Context, []string) (map[string]bool, error) {
 		return func(_ context.Context, want []string) (map[string]bool, error) {
@@ -36,9 +38,9 @@ func TestEDRCheck(t *testing.T) {
 		{"named product not running", map[string]interface{}{"products": []interface{}{"crowdstrike"}}, running(), StatusFail, false},
 		{"custom service running", map[string]interface{}{"services": []interface{}{"acme-edr"}}, running("acme-edr"), StatusPass, false},
 		{"custom service not running", map[string]interface{}{"services": []interface{}{"acme-edr"}}, running(), StatusFail, false},
-		{"a product with no names here", map[string]interface{}{"products": []interface{}{"cortex_xdr"}}, running(), StatusWarn, true},
-		{"nothing named", map[string]interface{}{}, running(), StatusWarn, true},
-		{"a service name that reads as an option is ignored", map[string]interface{}{"services": []interface{}{"-U", "../x"}}, running("-U", "../x"), StatusWarn, true},
+		{"a product with no names here", map[string]interface{}{"products": []interface{}{"cortex_xdr"}}, running(), StatusError, false},
+		{"nothing named", map[string]interface{}{}, running(), StatusError, false},
+		{"a service name that reads as an option is ignored", map[string]interface{}{"services": []interface{}{"-U", "../x"}}, running("-U", "../x"), StatusError, false},
 		{"the lookup failed", map[string]interface{}{"products": []interface{}{"crowdstrike"}},
 			func(context.Context, []string) (map[string]bool, error) { return nil, errors.New("access denied") }, StatusError, false},
 	} {
