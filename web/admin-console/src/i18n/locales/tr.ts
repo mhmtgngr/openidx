@@ -731,6 +731,18 @@ const tr: typeof en = {
         title: 'Cihazdaki başka bir yazılım (genellikle bir VPN istemcisi) güvenli tünele giden DNS sorularını kendisi cevaplıyor.',
         action: 'Adresle açılan uygulamalar çalışmaya devam eder. Adlar için BT\'den VPN istemcisinin DNS zorlamasında tünelin DNS aralığı (100.64.0.0/10) için istisna tanımlamasını isteyin.',
       },
+      NO_NETWORK: {
+        title: 'Cihaz hiçbir ağa bağlı değil.',
+        action: 'Wi-Fi\'yi açın ya da ağ kablosunu takın, sonra tekrar denetleyin.',
+      },
+      NO_INTERNET: {
+        title: 'Cihaz bir ağa bağlı, ama bu ağın internet bağlantısı yok.',
+        action: 'Başka bir ağ deneyin (örneğin telefon hotspot\'u) ya da modemi yeniden başlatın. Aynı ağdaki başkalarında da sorun varsa ağı yöneten kişiye bildirin.',
+      },
+      CAPTIVE_PORTAL: {
+        title: 'Ağ, otel ve misafir Wi-Fi\'larında olduğu gibi önce bir web sayfasında oturum açmanızı istiyor.',
+        action: 'Bir tarayıcı açın, gösterdiği sayfada oturum açın, sonra tekrar denetleyin.',
+      },
       TLS_INTERCEPTED: {
         title: 'Ağ güvenli bağlantının arasına giriyor ya da önce oturum açmanızı istiyor.',
         action: 'Cihazda bir tarayıcı açıp varsa Wi-Fi giriş sayfasını tamamlayın. Şirket ağındaysanız BT\'ye TLS denetimini sorun.',

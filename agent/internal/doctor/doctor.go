@@ -40,12 +40,22 @@ func Run(ctx context.Context, in Inputs, p Probes, opt Options) Bundle {
 	add(CheckConfig, func() Check { return checkConfig(in) })
 	add(CheckCredentials, func() Check { return checkCredentials(in) })
 
+	link, linkState := guardedLink(ctx, p)
+	linkAt := len(b.Checks)
+	b.Checks = append(b.Checks, link)
+
 	t, terr := parseServer(in.ServerURL)
-	if in.ServerURL == "" || terr != nil {
+	switch {
+	case in.ServerURL == "" || terr != nil:
 		for _, id := range []string{CheckDNS, CheckTCP, CheckTLS, CheckHTTP, CheckClock} {
 			skip(id, "no server configured")
 		}
-	} else {
+	case link.Code == CodeNoNetwork:
+		// No network: every server check would fail for that one reason.
+		for _, id := range []string{CheckDNS, CheckTCP, CheckTLS, CheckHTTP, CheckClock} {
+			skip(id, "no network")
+		}
+	default:
 		b.Net.ProxyMode, b.Net.ProxyHost = proxyInfo(in.ProxyURL, p.Proxy(in.ServerURL))
 		viaProxy := b.Net.ProxyMode != "none"
 
@@ -84,6 +94,13 @@ func Run(ctx context.Context, in Inputs, p Probes, opt Options) Bundle {
 			b.ClockSkewS = skew
 			return c
 		})
+		serverFailed := false
+		for _, c := range b.Checks[linkAt+1:] {
+			if c.ID != CheckClock && c.Status == StatusFail {
+				serverFailed = true
+			}
+		}
+		b.Checks[linkAt] = linkAfterServer(b.Checks[linkAt], linkState, serverFailed)
 	}
 
 	add(CheckIdentity, func() Check {
@@ -95,6 +112,17 @@ func Run(ctx context.Context, in Inputs, p Probes, opt Options) Bundle {
 	add(CheckTunnel, func() Check { return checkTunnel(in) })
 	add(CheckNames, func() Check { return checkNames(ctx, p, in) })
 	return b
+}
+
+// guardedLink runs checkLink like any guarded check, keeping the state it read.
+func guardedLink(ctx context.Context, p Probes) (Check, LinkState) {
+	var st LinkState
+	c := guarded(CheckLink, func() Check {
+		c, s := checkLink(ctx, p)
+		st = s
+		return c
+	})
+	return c, st
 }
 
 // guarded times a check and turns a panic into a failed check, so one broken

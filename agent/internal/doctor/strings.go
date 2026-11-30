@@ -53,7 +53,7 @@ var tables = map[Lang]*ui{
 			CheckConfig: "Agent setup", CheckCredentials: "Device sign-in", CheckDNS: "Name lookup",
 			CheckTCP: "Connection to server", CheckTLS: "Secure connection", CheckHTTP: "Server answer",
 			CheckClock: "Clock", CheckIdentity: "Network identity", CheckService: "Agent service",
-			CheckTunnel: "Secure tunnel", CheckNames: "Tunnel name lookup",
+			CheckTunnel: "Secure tunnel", CheckNames: "Tunnel name lookup", CheckLink: "Network",
 		},
 		outcomes: map[string]string{
 			OutcomePlanned: "would be tried with --fix", OutcomeApplied: "done",
@@ -88,6 +88,9 @@ var tables = map[Lang]*ui{
 			CodeTunnelOff:          {"The secure tunnel is turned off for this device.", "This is normal if your organization does not use it. Otherwise ask IT to enable it."},
 			CodeInternal:           {"One of the checks could not be completed.", "Send this output to IT."},
 			CodeDNSIntercepted:     {"Other software on this device (usually a VPN client) answers DNS questions meant for the secure tunnel, so names of tunneled applications will not resolve.", "Applications reached by address still work. For names, tell IT: the VPN client blocks DNS to other servers, and the tunnel's DNS range (100.64.0.0/10) needs an exception."},
+			CodeNoNetwork:          {"This device is not connected to any network.", "Turn on Wi-Fi or plug in the network cable, then try again."},
+			CodeNoInternet:         {"This device is connected to a network, but the network does not reach the internet.", "Try another network (for example a phone hotspot), or restart the modem. If others on this network have the same problem, tell whoever runs it."},
+			CodeCaptivePortal:      {"This network wants you to sign in on a web page first (as hotel and guest Wi-Fi do).", "Open a browser, sign in on the page it shows, then try again."},
 		},
 	},
 	LangTR: {
@@ -103,7 +106,7 @@ var tables = map[Lang]*ui{
 			CheckConfig: "Ajan kurulumu", CheckCredentials: "Cihaz oturumu", CheckDNS: "Ad çözümleme",
 			CheckTCP: "Sunucuya bağlantı", CheckTLS: "Güvenli bağlantı", CheckHTTP: "Sunucu yanıtı",
 			CheckClock: "Saat", CheckIdentity: "Ağ kimliği", CheckService: "Ajan servisi",
-			CheckTunnel: "Güvenli tünel", CheckNames: "Tünel ad çözümleme",
+			CheckTunnel: "Güvenli tünel", CheckNames: "Tünel ad çözümleme", CheckLink: "Ağ",
 		},
 		outcomes: map[string]string{
 			OutcomePlanned: "--fix ile denenir", OutcomeApplied: "yapıldı",
@@ -138,6 +141,9 @@ var tables = map[Lang]*ui{
 			CodeTunnelOff:          {"Güvenli tünel bu cihaz için kapalı.", "Kurumunuz tünel kullanmıyorsa bu normaldir. Kullanıyorsa BT'den açmasını isteyin."},
 			CodeInternal:           {"Kontrollerden biri tamamlanamadı.", "Bu çıktıyı BT'ye gönderin."},
 			CodeDNSIntercepted:     {"Bu cihazdaki başka bir yazılım (genellikle bir VPN istemcisi) güvenli tünele giden DNS sorularını kendisi cevaplıyor; bu yüzden tünelden açılan uygulamaların adları çözülmez.", "Adresle ulaşılan uygulamalar çalışmaya devam eder. Adlar için BT'ye söyleyin: VPN istemcisi diğer sunuculara giden DNS'i engelliyor, tünelin DNS aralığı (100.64.0.0/10) için istisna gerekiyor."},
+			CodeNoNetwork:          {"Bu cihaz hiçbir ağa bağlı değil.", "Wi-Fi'yi açın ya da ağ kablosunu takın, sonra tekrar deneyin."},
+			CodeNoInternet:         {"Bu cihaz bir ağa bağlı, ama bu ağın internet bağlantısı yok.", "Başka bir ağ deneyin (örneğin telefon hotspot'u) ya da modemi yeniden başlatın. Bu ağdaki başkalarında da aynı sorun varsa ağı yöneten kişiye bildirin."},
+			CodeCaptivePortal:      {"Bu ağ önce bir web sayfasında oturum açmanızı istiyor (otel ve misafir Wi-Fi'larında olduğu gibi).", "Bir tarayıcı açın, gösterdiği sayfada oturum açın, sonra tekrar deneyin."},
 		},
 	},
 }

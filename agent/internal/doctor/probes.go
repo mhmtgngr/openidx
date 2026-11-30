@@ -37,6 +37,8 @@ type Probes interface {
 	// DNSQuery sends one UDP DNS question for an A record to server (host:port)
 	// and returns what, if anything, answered. A timeout is (zero, error).
 	DNSQuery(ctx context.Context, server, name string) (DNSAnswer, error)
+	// Link is what the operating system says about the network.
+	Link(ctx context.Context) LinkState
 }
 
 type realProbes struct{}

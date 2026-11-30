@@ -734,6 +734,18 @@ const en = {
         title: 'Other software on the device (usually a VPN client) answers DNS questions meant for the secure tunnel.',
         action: 'Applications opened by address still work. For names, ask IT to exempt the tunnel\'s DNS range (100.64.0.0/10) in the VPN client\'s DNS enforcement.',
       },
+      NO_NETWORK: {
+        title: 'The device is not connected to any network.',
+        action: 'Turn on Wi-Fi or plug in the network cable, then check again.',
+      },
+      NO_INTERNET: {
+        title: 'The device is on a network, but that network does not reach the internet.',
+        action: 'Try another network (a phone hotspot, for example) or restart the modem. If others on the same network have the same problem, tell whoever runs it.',
+      },
+      CAPTIVE_PORTAL: {
+        title: 'The network wants you to sign in on a web page first, as hotel and guest Wi-Fi do.',
+        action: 'Open a browser, sign in on the page it shows, then check again.',
+      },
       TLS_INTERCEPTED: {
         title: 'The network is intercepting the secure connection, or wants you to sign in first.',
         action: 'Open a browser on the device and complete any Wi-Fi sign-in page. On a company network, ask IT about TLS inspection.',

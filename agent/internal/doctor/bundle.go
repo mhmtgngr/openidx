@@ -41,11 +41,13 @@ const (
 	CheckService     = "service"
 	CheckTunnel      = "tunnel"
 	CheckNames       = "names"
+	// CheckLink is the system's own view of the network, asked first.
+	CheckLink = "link"
 )
 
 // CheckOrder is every check ID in bundle order.
 var CheckOrder = []string{
-	CheckConfig, CheckCredentials, CheckDNS, CheckTCP, CheckTLS,
+	CheckConfig, CheckCredentials, CheckLink, CheckDNS, CheckTCP, CheckTLS,
 	CheckHTTP, CheckClock, CheckIdentity, CheckService, CheckTunnel, CheckNames,
 }
 
@@ -78,6 +80,10 @@ const (
 	// CodeDNSIntercepted is appended after CodeInternal on purpose: AllCodes is
 	// append-only (support codes address it by position).
 	CodeDNSIntercepted = "DNS_INTERCEPTED"
+	// The network as the system sees it, appended for the same reason.
+	CodeNoNetwork     = "NO_NETWORK"
+	CodeNoInternet    = "NO_INTERNET"
+	CodeCaptivePortal = "CAPTIVE_PORTAL"
 )
 
 // AllCodes lists every code; the string tables are checked against it.
@@ -89,6 +95,7 @@ var AllCodes = []string{
 	CodeIdentityExpired, CodeIdentityExpiring, CodeIdentityInvalid,
 	CodeServiceNotRunning, CodeTunnelDown, CodeTunnelNotInstalled,
 	CodeTunnelOff, CodeInternal, CodeDNSIntercepted,
+	CodeNoNetwork, CodeNoInternet, CodeCaptivePortal,
 }
 
 // Repair IDs and outcomes.

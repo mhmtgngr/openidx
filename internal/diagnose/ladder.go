@@ -52,6 +52,7 @@ type Rung struct {
 var stageOf = map[string]Stage{
 	CauseClockSkew: StageNetwork, CauseDNSFail: StageNetwork, CauseTLSIntercepted: StageNetwork,
 	CauseProxyBlock: StageNetwork, CauseNetworkBlocked: StageNetwork, CauseServerError: StageNetwork,
+	CauseNoNetwork: StageNetwork, CauseNoInternet: StageNetwork, CauseCaptivePortal: StageNetwork,
 
 	CauseNoDevice: StageAgent, CauseNotEnrolled: StageAgent, CauseAuthInvalid: StageAgent,
 	CauseServiceNotRunning: StageAgent, CauseDeviceOffline: StageAgent,
