@@ -1,0 +1,3 @@
+### Added
+
+- MCP: the person's places, access and devices, and the cards a client prepared, are resources (`openidx://my/map`, `openidx://my/entitlements`, `openidx://my/devices`, `openidx://my/cards/{id}`), masked at the organization's redaction level. A client can listen for changes (`subscriptions/listen`): it is told when a request is decided or the person confirms a card. A listen ends after 10 minutes, at the token's expiry, or as soon as the token is revoked, the client is no longer allowed or the assistant is stopped; a person has at most two open. Tool calls report progress to clients that ask for it.

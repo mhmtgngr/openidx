@@ -158,10 +158,11 @@ type ProxySession struct {
 
 // Service provides access proxy operations
 type Service struct {
-	agentic              agenticTools // the assistants' tool registry (agentic_tools.go)
-	assistProbe          assistProbes // port probes for "why can't I connect" (target_evidence.go)
-	assistCardBudget     assistBudget // per-person allowance of assistant cards (assist_intents.go)
-	assistCompleteBudget assistBudget // per-person allowance of MCP completions (mcp_prompts.go)
+	agentic              agenticTools     // the assistants' tool registry (agentic_tools.go)
+	assistProbe          assistProbes     // port probes for "why can't I connect" (target_evidence.go)
+	assistCardBudget     assistBudget     // per-person allowance of assistant cards (assist_intents.go)
+	assistCompleteBudget assistBudget     // per-person allowance of MCP completions (mcp_prompts.go)
+	mcpListens           mcpListenLimiter // open MCP listens per person (mcp_resources.go)
 	db                   *database.PostgresDB
 	redis                *database.RedisClient
 	config               *config.Config

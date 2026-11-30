@@ -218,8 +218,28 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 				audit(agentic.Event{Kind: agentic.EventToolDenied, Tool: call.Name, OrgID: p.OrgID, UserID: p.UserID, Reason: "no such tool"})
 				return mcpserver.Outcome{Result: agentic.Result{Content: "refused: no such tool", IsError: true}}
 			}
-			return mcpserver.Outcome{Result: reg.Dispatch(callCtx, p, mode, level,
-				agentic.Block{Type: agentic.BlockToolUse, Name: call.Name, Input: call.Args}, audit)}
+			call.Progress(0, 1, "running "+call.Name)
+			res := reg.Dispatch(callCtx, p, mode, level,
+				agentic.Block{Type: agentic.BlockToolUse, Name: call.Name, Input: call.Args}, audit)
+			call.Progress(1, 1, "done")
+			return mcpserver.Outcome{Result: res}
+		},
+		Resources: func(context.Context) []mcpserver.Resource { return mcpResources() },
+		Templates: mcpTemplates(),
+		Read: func(readCtx context.Context, uri string) (string, bool) {
+			return s.readResource(readCtx, mcpResourceEnv{turn: turn, p: p, clientID: clientID, level: level, off: mode == string(modeOff)}, uri)
+		},
+		PollEvery: mcpPollEvery,
+		ListenFor: listenFor(claims),
+		Alive: func(aliveCtx context.Context) bool {
+			return s.mcpStillAllowed(aliveCtx, bearer, claims, tokenOrg, clientID)
+		},
+		BeginListen: func() (func(), bool) {
+			release, ok := s.mcpListens.begin(p.UserID)
+			if ok {
+				audit(agentic.Event{Kind: agentic.EventToolCalled, Tool: "subscriptions/listen", OrgID: p.OrgID, UserID: p.UserID})
+			}
+			return release, ok
 		},
 		Prompts: mcpPrompts(),
 		Complete: func(callCtx context.Context, prompt, argument, value string) []string {
@@ -232,6 +252,21 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 		},
 	}
 	srv.ServeHTTP(c.Writer, c.Request)
+}
+
+// listenFor is how long a listen may last: mcpListenFor, and never past the
+// token's expiry.
+func listenFor(claims map[string]interface{}) time.Duration {
+	d := mcpListenFor
+	if exp, ok := claims["exp"].(float64); ok {
+		if left := time.Until(time.Unix(int64(exp), 0)); left < d {
+			d = left
+		}
+	}
+	if d <= 0 {
+		d = time.Millisecond
+	}
+	return d
 }
 
 // mcpClientAllowed says whether the organization has an active agent that
