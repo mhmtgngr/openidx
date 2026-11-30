@@ -4,10 +4,15 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/openidx/openidx/internal/agentic"
 )
@@ -379,5 +384,353 @@ func TestNoPromptsNoCompletion(t *testing.T) {
 	}
 	if _, out := send(t, s, rpc{method: "completion/complete", body: body(2, "completion/complete", `{}`)}); errCode(out) != -32601 {
 		t.Errorf("completion without a completer: %v", out)
+	}
+}
+
+func resourceServer(content *atomic.Value, alive *atomic.Bool) *Server {
+	return &Server{
+		Name: "openidx", Version: "test",
+		Resources: func(context.Context) []Resource {
+			return []Resource{{URI: "openidx://my/map", Name: "my-map", Title: "My map", MimeType: "application/json"}}
+		},
+		Templates: []ResourceTemplate{{URITemplate: "openidx://my/cards/{id}", Name: "card", MimeType: "application/json"}},
+		Read: func(_ context.Context, uri string) (string, bool) {
+			if uri == "openidx://my/map" || strings.HasPrefix(uri, "openidx://my/cards/") {
+				return content.Load().(string), true
+			}
+			return "", false
+		},
+		PollEvery: 10 * time.Millisecond,
+		ListenFor: 300 * time.Millisecond,
+		Alive:     func(context.Context) bool { return alive.Load() },
+	}
+}
+
+func TestResources(t *testing.T) {
+	var content atomic.Value
+	content.Store(`{"nodes":[]}`)
+	var alive atomic.Bool
+	alive.Store(true)
+	s := resourceServer(&content, &alive)
+
+	_, out := send(t, s, rpc{method: "server/discover", body: body(1, "server/discover", "")})
+	caps := out["result"].(map[string]any)["capabilities"].(map[string]any)
+	if r, _ := caps["resources"].(map[string]any); r["subscribe"] != true {
+		t.Errorf("resources capability = %v", caps["resources"])
+	}
+
+	_, out = send(t, s, rpc{method: "resources/list", body: body(2, "resources/list", "")})
+	list := out["result"].(map[string]any)["resources"].([]any)
+	if r := list[0].(map[string]any); len(list) != 1 || r["uri"] != "openidx://my/map" || r["mimeType"] != "application/json" {
+		t.Errorf("resources = %v", list)
+	}
+	_, out = send(t, s, rpc{method: "resources/templates/list", body: body(3, "resources/templates/list", "")})
+	tpl := out["result"].(map[string]any)["resourceTemplates"].([]any)
+	if r := tpl[0].(map[string]any); r["uriTemplate"] != "openidx://my/cards/{id}" {
+		t.Errorf("templates = %v", tpl)
+	}
+
+	_, out = send(t, s, rpc{method: "resources/read", name: "openidx://my/map", body: body(4, "resources/read", `{"uri":"openidx://my/map"}`)})
+	c := out["result"].(map[string]any)["contents"].([]any)[0].(map[string]any)
+	if c["uri"] != "openidx://my/map" || c["text"] != `{"nodes":[]}` || c["mimeType"] != "application/json" {
+		t.Errorf("read = %v", c)
+	}
+	if _, out := send(t, s, rpc{method: "resources/read", name: "openidx://nope", body: body(5, "resources/read", `{"uri":"openidx://nope"}`)}); errCode(out) != -32602 {
+		t.Errorf("an unknown resource: %v", out)
+	}
+	if w, _ := send(t, s, rpc{method: "resources/read", body: body(6, "resources/read", `{"uri":"openidx://my/map"}`)}); w.Code != 400 {
+		t.Errorf("resources/read without Mcp-Name: %d", w.Code)
+	}
+}
+
+// sseMessages splits an SSE body into its JSON-RPC messages.
+func sseMessages(t *testing.T, raw string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, line := range strings.Split(raw, "\n") {
+		if data, ok := strings.CutPrefix(line, "data: "); ok {
+			var m map[string]any
+			if err := json.Unmarshal([]byte(data), &m); err != nil {
+				t.Fatalf("bad event %q: %v", data, err)
+			}
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// A listen is acknowledged, then told when a subscribed resource changes,
+// and ends with a complete result when its time is up.
+func TestSubscriptionsListen(t *testing.T) {
+	var content atomic.Value
+	content.Store(`v1`)
+	var alive atomic.Bool
+	alive.Store(true)
+	s := resourceServer(&content, &alive)
+	go func() {
+		time.Sleep(60 * time.Millisecond)
+		content.Store(`v2`)
+	}()
+	w, _ := send(t, s, rpc{method: "subscriptions/listen", body: body(9, "subscriptions/listen",
+		`{"notifications":{"resourceSubscriptions":["openidx://my/map","openidx://nope"],"toolsListChanged":true}}`)})
+	if w.Header().Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("listen answered %q: %s", w.Header().Get("Content-Type"), w.Body.String())
+	}
+	msgs := sseMessages(t, w.Body.String())
+	if len(msgs) < 3 {
+		t.Fatalf("messages = %v", msgs)
+	}
+	ack := msgs[0]
+	params := ack["params"].(map[string]any)
+	agreed := params["notifications"].(map[string]any)
+	subs, _ := agreed["resourceSubscriptions"].([]any)
+	if ack["method"] != "notifications/subscriptions/acknowledged" ||
+		params["_meta"].(map[string]any)["io.modelcontextprotocol/subscriptionId"] != float64(9) ||
+		len(subs) != 1 || subs[0] != "openidx://my/map" || agreed["toolsListChanged"] == true {
+		t.Errorf("ack = %v", ack)
+	}
+	upd := msgs[1]
+	if upd["method"] != "notifications/resources/updated" || upd["params"].(map[string]any)["uri"] != "openidx://my/map" {
+		t.Errorf("update = %v", upd)
+	}
+	updates := 0
+	for _, m := range msgs {
+		if m["method"] == "notifications/resources/updated" {
+			updates++
+		}
+	}
+	if updates != 1 {
+		t.Errorf("%d updates for one change", updates)
+	}
+	last := msgs[len(msgs)-1]
+	if last["id"] != float64(9) || last["result"].(map[string]any)["resultType"] != "complete" {
+		t.Errorf("last = %v", last)
+	}
+}
+
+// A listener whose authority ends is ended, and a server without a reader
+// offers no subscriptions.
+func TestListenEndsWhenNotAlive(t *testing.T) {
+	var content atomic.Value
+	content.Store(`v1`)
+	var alive atomic.Bool
+	alive.Store(true)
+	s := resourceServer(&content, &alive)
+	s.ListenFor = 10 * time.Second
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		alive.Store(false)
+	}()
+	start := time.Now()
+	w, _ := send(t, s, rpc{method: "subscriptions/listen", body: body(3, "subscriptions/listen", `{"notifications":{"resourceSubscriptions":["openidx://my/map"]}}`)})
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("the listen outlived its authority")
+	}
+	msgs := sseMessages(t, w.Body.String())
+	if last := msgs[len(msgs)-1]; last["method"] != "notifications/cancelled" {
+		t.Errorf("an ended listen closes with %v", last)
+	}
+	if _, out := send(t, testServer(), rpc{method: "subscriptions/listen", body: body(4, "subscriptions/listen", `{}`)}); errCode(out) != -32601 {
+		t.Errorf("listen without resources: %v", out)
+	}
+}
+
+func TestListenIsBounded(t *testing.T) {
+	var content atomic.Value
+	content.Store(`v1`)
+	var alive atomic.Bool
+	alive.Store(true)
+	s := resourceServer(&content, &alive)
+	s.BeginListen = func() (func(), bool) { return nil, false }
+	w, out := send(t, s, rpc{method: "subscriptions/listen", body: body(5, "subscriptions/listen", `{"notifications":{"resourceSubscriptions":["openidx://my/map"]}}`)})
+	if w.Code != http.StatusTooManyRequests || errCode(out) == 0 {
+		t.Errorf("a listen past the limit: %d %v", w.Code, out)
+	}
+}
+
+// With a progress token and a client that reads a stream, a tool call
+// reports its progress before its result, on the same response.
+func TestProgress(t *testing.T) {
+	s := &Server{Call: func(_ context.Context, call ToolCall) Outcome {
+		call.Progress(0, 2, "checking the network")
+		call.Progress(1, 2, "checking the tunnel")
+		return Outcome{Result: agentic.Result{Content: "ok"}}
+	}}
+	w, _ := send(t, s, rpc{method: "tools/call", name: "explain_my_access",
+		body: body(8, "tools/call", `{"name":"explain_my_access","arguments":{},"_meta":{"progressToken":"p1"}}`)})
+	if w.Header().Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("progress answered %q", w.Header().Get("Content-Type"))
+	}
+	msgs := sseMessages(t, w.Body.String())
+	if len(msgs) != 3 {
+		t.Fatalf("messages = %v", msgs)
+	}
+	p := msgs[1]["params"].(map[string]any)
+	if msgs[0]["method"] != "notifications/progress" || p["progressToken"] != "p1" || p["progress"] != float64(1) || p["total"] != float64(2) || p["message"] != "checking the tunnel" {
+		t.Errorf("progress = %v", msgs[:2])
+	}
+	if msgs[2]["id"] != float64(8) || msgs[2]["result"].(map[string]any)["content"] == nil {
+		t.Errorf("result = %v", msgs[2])
+	}
+	// Without a token the answer is plain JSON and Progress does nothing.
+	w, _ = send(t, s, rpc{method: "tools/call", name: "explain_my_access", body: body(9, "tools/call", `{"name":"explain_my_access","arguments":{}}`)})
+	if w.Header().Get("Content-Type") != "application/json" {
+		t.Errorf("no token answered %q", w.Header().Get("Content-Type"))
+	}
+}
+
+// A quiet listen still writes now and then, so a proxy between the client
+// and this server does not close it as idle.
+func TestListenKeepsAlive(t *testing.T) {
+	var content atomic.Value
+	content.Store(`v1`)
+	var alive atomic.Bool
+	alive.Store(true)
+	s := resourceServer(&content, &alive)
+	w, _ := send(t, s, rpc{method: "subscriptions/listen", body: body(2, "subscriptions/listen", `{"notifications":{"resourceSubscriptions":["openidx://my/map"]}}`)})
+	if !strings.Contains(w.Body.String(), "\n: keep-alive\n") {
+		t.Errorf("no keep-alive in a quiet listen: %q", w.Body.String())
+	}
+}
+
+// A listen reads at most maxListenURIs of the resources it is asked for,
+// found or not, once each.
+func TestListenReadsABoundedList(t *testing.T) {
+	var reads atomic.Int64
+	s := &Server{
+		Read:      func(context.Context, string) (string, bool) { reads.Add(1); return "", false },
+		ListenFor: time.Millisecond,
+	}
+	uris := make([]string, 0, 1000)
+	for i := 0; i < 1000; i++ {
+		uris = append(uris, fmt.Sprintf("openidx://nope/%d", i%50))
+	}
+	raw, _ := json.Marshal(map[string]any{"notifications": map[string]any{"resourceSubscriptions": uris}})
+	send(t, s, rpc{method: "subscriptions/listen", body: body(1, "subscriptions/listen", string(raw))})
+	if n := reads.Load(); n > maxListenURIs {
+		t.Errorf("%d reads for one listen", n)
+	}
+}
+
+// deadlineWriter is a ResponseWriter whose connection has a write deadline,
+// like the access service's (WriteTimeout), and that fails once it passes.
+type deadlineWriter struct {
+	*httptest.ResponseRecorder
+	mu       sync.Mutex
+	deadline time.Time
+	lifted   bool
+}
+
+func (d *deadlineWriter) SetWriteDeadline(t time.Time) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.deadline = t
+	if t.IsZero() {
+		d.lifted = true
+	}
+	return nil
+}
+
+func (d *deadlineWriter) Write(b []byte) (int, error) {
+	d.mu.Lock()
+	past := !d.deadline.IsZero() && time.Now().After(d.deadline)
+	d.mu.Unlock()
+	if past {
+		return 0, errors.New("i/o timeout")
+	}
+	return d.ResponseRecorder.Write(b)
+}
+
+func (d *deadlineWriter) WriteString(s string) (int, error) { return d.Write([]byte(s)) }
+
+func listenRequest(id int) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body(id, "subscriptions/listen",
+		`{"notifications":{"resourceSubscriptions":["openidx://my/map"]}}`)))
+	req.Header.Set("MCP-Protocol-Version", ProtocolVersion)
+	req.Header.Set("Mcp-Method", "subscriptions/listen")
+	return req
+}
+
+// A listen outlives the server's write timeout: before each write it moves
+// the deadline a short way ahead, never clears it, so a client that stops
+// reading cannot hold the listen open.
+func TestListenLiftsTheWriteDeadline(t *testing.T) {
+	var content atomic.Value
+	content.Store(`v1`)
+	var alive atomic.Bool
+	alive.Store(true)
+	s := resourceServer(&content, &alive)
+	w := &deadlineWriter{ResponseRecorder: httptest.NewRecorder(), deadline: time.Now().Add(20 * time.Millisecond)}
+	s.ServeHTTP(w, listenRequest(4))
+	if w.lifted {
+		t.Fatal("the listen cleared its write deadline: a client that stops reading would hold it open")
+	}
+	w.mu.Lock()
+	last := w.deadline
+	w.mu.Unlock()
+	if !last.After(time.Now()) || time.Until(last) > streamWriteTimeout+time.Second {
+		t.Errorf("the last write deadline is %v from now, want a short one ahead", time.Until(last))
+	}
+	msgs := sseMessages(t, w.Body.String())
+	if last := msgs[len(msgs)-1]; last["id"] != float64(4) {
+		t.Errorf("the listen did not reach its end: %v", last)
+	}
+}
+
+// failingWriter fails every write after the first n.
+type failingWriter struct {
+	*httptest.ResponseRecorder
+	n atomic.Int64
+}
+
+func (f *failingWriter) Write(b []byte) (int, error) {
+	if f.n.Add(-1) < 0 {
+		return 0, errors.New("broken pipe")
+	}
+	return f.ResponseRecorder.Write(b)
+}
+
+func (f *failingWriter) WriteString(s string) (int, error) { return f.Write([]byte(s)) }
+
+// A listen whose writes fail stops at once and gives its place back.
+func TestListenStopsWhenItCannotWrite(t *testing.T) {
+	var content atomic.Value
+	content.Store(`v1`)
+	var alive atomic.Bool
+	alive.Store(true)
+	s := resourceServer(&content, &alive)
+	s.ListenFor = 10 * time.Second
+	released := make(chan struct{}, 1)
+	s.BeginListen = func() (func(), bool) { return func() { released <- struct{}{} }, true }
+	w := &failingWriter{ResponseRecorder: httptest.NewRecorder()}
+	w.n.Store(1)
+	start := time.Now()
+	s.ServeHTTP(w, listenRequest(5))
+	if time.Since(start) > 2*time.Second {
+		t.Fatal("a listen that cannot write kept going")
+	}
+	select {
+	case <-released:
+	default:
+		t.Error("the listen's place was not given back")
+	}
+}
+
+// Only an explicit resources/read is reported to OnRead, never a poll.
+func TestOnReadIsForExplicitReads(t *testing.T) {
+	var content atomic.Value
+	content.Store(`v1`)
+	var alive atomic.Bool
+	alive.Store(true)
+	s := resourceServer(&content, &alive)
+	var reads []string
+	var mu sync.Mutex
+	s.OnRead = func(_ context.Context, uri string) { mu.Lock(); reads = append(reads, uri); mu.Unlock() }
+	send(t, s, rpc{method: "resources/read", name: "openidx://my/map", body: body(1, "resources/read", `{"uri":"openidx://my/map"}`)})
+	send(t, s, rpc{method: "subscriptions/listen", body: body(2, "subscriptions/listen", `{"notifications":{"resourceSubscriptions":["openidx://my/map"]}}`)})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reads) != 1 || reads[0] != "openidx://my/map" {
+		t.Errorf("OnRead saw %v", reads)
 	}
 }

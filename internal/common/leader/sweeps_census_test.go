@@ -192,6 +192,7 @@ var tickerCensus = map[string]sweep{
 	"internal/metrics/db.go":               {how: coordPerProcess, reason: "samples THIS process's pool gauges; the numbers are per-pod by definition"},
 	"internal/audit/stream.go":             {how: coordPerProcess, reason: "websocket keepalive for one client connection, not a sweep"},
 	"internal/access/ws_connect.go":        {how: coordPerProcess, reason: "one browser terminal watching its own ledger row, not a sweep: only the replica holding the connection can close it, and the watcher returns with the connection"},
+	"internal/mcpserver/server.go":         {how: coordPerProcess, reason: "one MCP client's open subscriptions/listen re-reading its own resources, not a sweep: only the replica holding the stream can write to it, and the ticker stops with the listen"},
 	"internal/oauth/signer.go": {how: coordPerProcess, reason: "refreshes this process's signing-key cache, and gating it would be the defect: eleven of twelve " +
 		"oauth-service replicas would serve a stale JWKS. READ TWICE, because the tick is not only a read -- it also " +
 		"calls signingkeys.PruneExpired, a DELETE of retired keys past their grace, which is a predicate delete and " +

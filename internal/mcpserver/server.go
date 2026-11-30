@@ -12,12 +12,16 @@ package mcpserver
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/openidx/openidx/internal/agentic"
 )
@@ -97,6 +101,20 @@ type ToolCall struct {
 	Caps      ClientCaps
 	Responses map[string]InputResponse
 	State     string
+	// Progress reports how far the call has come. It reaches the client
+	// only when the request carried a progress token and the client reads a
+	// stream; otherwise it does nothing. progress must increase.
+	Progress func(progress, total float64, message string)
+}
+
+// Resource is one resource a client may read.
+type Resource struct {
+	URI, Name, Title, Description, MimeType string
+}
+
+// ResourceTemplate names a family of resources by an RFC 6570 template.
+type ResourceTemplate struct {
+	URITemplate, Name, Title, Description, MimeType string
 }
 
 // ElicitURL asks the person to open a page in their own browser.
@@ -143,6 +161,79 @@ type Server struct {
 	// Complete suggests values for a prompt's argument; nil offers no
 	// completion.
 	Complete func(ctx context.Context, prompt, argument, value string) []string
+
+	// Resources lists the resources; Read reads one (found=false for a URI
+	// this person has no resource at). Templates are listed as they are.
+	Resources func(ctx context.Context) []Resource
+	Templates []ResourceTemplate
+	Read      func(ctx context.Context, uri string) (text string, found bool)
+	// OnRead, when set, is told of each resources/read a client asks for
+	// (not of a listen's polls), to audit it.
+	OnRead func(ctx context.Context, uri string)
+
+	// A subscriptions/listen stream re-reads its resources every PollEvery
+	// and says when one changed. It ends after ListenFor, or as soon as Alive
+	// says the caller's authority has ended. BeginListen, when set, admits a
+	// listen (and returns its release) or refuses it as too many.
+	PollEvery   time.Duration
+	ListenFor   time.Duration
+	Alive       func(ctx context.Context) bool
+	BeginListen func() (release func(), ok bool)
+}
+
+// stream is a response sent as Server-Sent Events: the messages that belong
+// to one request, then its result.
+type stream struct {
+	w       http.ResponseWriter
+	mu      sync.Mutex
+	started bool
+	// ahead moves the write deadline streamWriteTimeout ahead before each
+	// write, for a stream that outlives the server's own write timeout.
+	ahead bool
+}
+
+// streamWriteTimeout bounds one write of a long-lived stream.
+const streamWriteTimeout = 30 * time.Second
+
+func (e *stream) extend() {
+	if e.ahead {
+		_ = http.NewResponseController(e.w).SetWriteDeadline(time.Now().Add(streamWriteTimeout))
+	}
+}
+
+func (e *stream) send(msg any) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.started {
+		e.w.Header().Set("Content-Type", "text/event-stream")
+		e.w.Header().Set("Cache-Control", "no-store")
+		e.w.Header().Set("X-Accel-Buffering", "no")
+		e.w.WriteHeader(http.StatusOK)
+		e.started = true
+	}
+	raw, _ := json.Marshal(msg)
+	e.extend()
+	if _, err := fmt.Fprintf(e.w, "event: message\ndata: %s\n\n", raw); err != nil {
+		return err
+	}
+	return http.NewResponseController(e.w).Flush()
+}
+
+// keepAlive writes an SSE comment, which a client ignores and a proxy
+// counts as traffic.
+func (e *stream) keepAlive() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.extend()
+	if _, err := io.WriteString(e.w, ": keep-alive\n\n"); err != nil {
+		return err
+	}
+	return http.NewResponseController(e.w).Flush()
+}
+
+// acceptsStream says whether the client reads an event stream.
+func acceptsStream(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "text/event-stream")
 }
 
 type request struct {
@@ -249,7 +340,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Meta           map[string]any           `json:"_meta"`
 		InputResponses map[string]InputResponse `json:"inputResponses"`
 		RequestState   string                   `json:"requestState"`
-		Ref            struct {
+		URI            string                   `json:"uri"`
+		Notifications  struct {
+			ResourceSubscriptions []string `json:"resourceSubscriptions"`
+		} `json:"notifications"`
+		Ref struct {
 			Type string `json:"type"`
 			Name string `json:"name"`
 		} `json:"ref"`
@@ -273,8 +368,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		mismatch("Mcp-Method")
 		return
 	}
-	if req.Method == "tools/call" || req.Method == "prompts/get" {
-		if n, okName := headerValue(r, "Mcp-Name"); !okName || n == "" || n != params.Name {
+	if req.Method == "tools/call" || req.Method == "prompts/get" || req.Method == "resources/read" {
+		want := params.Name
+		if req.Method == "resources/read" {
+			want = params.URI
+		}
+		if n, okName := headerValue(r, "Mcp-Name"); !okName || n == "" || n != want {
 			mismatch("Mcp-Name")
 			return
 		}
@@ -307,6 +406,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s.Complete != nil {
 			caps["completions"] = map[string]any{}
 		}
+		if s.Read != nil {
+			caps["resources"] = map[string]any{"subscribe": true, "listChanged": false}
+		}
 		ok(w, req.ID, map[string]any{
 			"resultType":        "complete",
 			"supportedVersions": []string{ProtocolVersion},
@@ -336,19 +438,37 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(args) == 0 {
 			args = json.RawMessage(`{}`)
 		}
+		var events *stream
+		progress := func(float64, float64, string) {}
+		if token, has := params.Meta["progressToken"]; has && token != nil && acceptsStream(r) {
+			events = &stream{w: w}
+			progress = func(done, total float64, message string) {
+				p := map[string]any{"progressToken": token, "progress": done}
+				if total > 0 {
+					p["total"] = total
+				}
+				if message != "" {
+					p["message"] = message
+				}
+				_ = events.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/progress", "params": p})
+			}
+		}
 		out := s.Call(ctx, ToolCall{Name: params.Name, Args: args, Caps: clientCaps(params.Meta),
-			Responses: params.InputResponses, State: params.RequestState})
+			Responses: params.InputResponses, State: params.RequestState, Progress: progress})
+		if events != nil && events.started {
+			if len(out.Input) > 0 {
+				_ = events.send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": inputRequired(out)})
+				return
+			}
+			_ = events.send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+				"resultType": "complete",
+				"content":    []map[string]any{{"type": "text", "text": out.Result.Content}},
+				"isError":    out.Result.IsError,
+			}})
+			return
+		}
 		if len(out.Input) > 0 {
-			reqs := map[string]any{}
-			for key, e := range out.Input {
-				reqs[key] = map[string]any{"method": "elicitation/create",
-					"params": map[string]any{"mode": "url", "url": e.URL, "message": e.Message}}
-			}
-			result := map[string]any{"resultType": "input_required", "inputRequests": reqs}
-			if out.State != "" {
-				result["requestState"] = out.State
-			}
-			ok(w, req.ID, result)
+			ok(w, req.ID, inputRequired(out))
 			return
 		}
 		ok(w, req.ID, map[string]any{
@@ -368,6 +488,42 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ok(w, req.ID, map[string]any{"resultType": "complete", "prompts": prompts})
 	case "prompts/get":
 		s.getPrompt(w, req.ID, params.Name, params.Arguments)
+	case "resources/list", "resources/templates/list", "resources/read", "subscriptions/listen":
+		if s.Read == nil {
+			fail(w, http.StatusNotFound, req.ID, codeMethodNotFound, "method not found", nil)
+			return
+		}
+		switch req.Method {
+		case "resources/list":
+			list := []map[string]any{}
+			if s.Resources != nil {
+				for _, res := range s.Resources(ctx) {
+					list = append(list, dropEmpty(map[string]any{"uri": res.URI, "name": res.Name, "title": res.Title,
+						"description": res.Description, "mimeType": res.MimeType}))
+				}
+			}
+			ok(w, req.ID, map[string]any{"resultType": "complete", "resources": list})
+		case "resources/templates/list":
+			list := []map[string]any{}
+			for _, t := range s.Templates {
+				list = append(list, dropEmpty(map[string]any{"uriTemplate": t.URITemplate, "name": t.Name, "title": t.Title,
+					"description": t.Description, "mimeType": t.MimeType}))
+			}
+			ok(w, req.ID, map[string]any{"resultType": "complete", "resourceTemplates": list})
+		case "resources/read":
+			if s.OnRead != nil {
+				s.OnRead(ctx, params.URI)
+			}
+			text, found := s.Read(ctx, params.URI)
+			if !found {
+				fail(w, http.StatusOK, req.ID, codeInvalidParams, "no such resource", map[string]any{"uri": params.URI})
+				return
+			}
+			ok(w, req.ID, map[string]any{"resultType": "complete",
+				"contents": []map[string]any{{"uri": params.URI, "mimeType": "application/json", "text": text}}})
+		default:
+			s.listen(ctx, w, req.ID, params.Notifications.ResourceSubscriptions)
+		}
 	case "completion/complete":
 		if s.Complete == nil {
 			fail(w, http.StatusNotFound, req.ID, codeMethodNotFound, "method not found", nil)
@@ -389,6 +545,135 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		fail(w, http.StatusNotFound, req.ID, codeMethodNotFound, "method not found", nil)
 	}
+}
+
+func inputRequired(out Outcome) map[string]any {
+	reqs := map[string]any{}
+	for key, e := range out.Input {
+		reqs[key] = map[string]any{"method": "elicitation/create",
+			"params": map[string]any{"mode": "url", "url": e.URL, "message": e.Message}}
+	}
+	result := map[string]any{"resultType": "input_required", "inputRequests": reqs}
+	if out.State != "" {
+		result["requestState"] = out.State
+	}
+	return result
+}
+
+func dropEmpty(m map[string]any) map[string]any {
+	for k, v := range m {
+		if v == "" {
+			delete(m, k)
+		}
+	}
+	return m
+}
+
+// maxListenURIs bounds the resources one listen watches.
+const maxListenURIs = 20
+
+// listen answers subscriptions/listen: an event stream that is acknowledged
+// with the subscriptions agreed to (only resources this person has; no list
+// changes, since lists here do not change), then carries one
+// notifications/resources/updated each time a watched resource reads
+// differently. It ends with a complete result after ListenFor, with
+// notifications/cancelled when Alive says the caller may no longer listen,
+// and quietly when the client goes away.
+func (s *Server) listen(ctx context.Context, w http.ResponseWriter, id json.RawMessage, uris []string) {
+	if s.BeginListen != nil {
+		release, admitted := s.BeginListen()
+		if !admitted {
+			fail(w, http.StatusTooManyRequests, id, codeInvalidRequest, "too many listens; close one first", nil)
+			return
+		}
+		if release != nil {
+			defer release()
+		}
+	}
+	var subID any
+	_ = json.Unmarshal(id, &subID)
+	meta := map[string]any{"io.modelcontextprotocol/subscriptionId": subID}
+	last := map[string][32]byte{}
+	agreed := []string{}
+	tried := map[string]bool{}
+	for _, uri := range uris {
+		if len(tried) == maxListenURIs {
+			break
+		}
+		if tried[uri] {
+			continue
+		}
+		tried[uri] = true
+		if text, found := s.Read(ctx, uri); found {
+			last[uri] = sha256.Sum256([]byte(text))
+			agreed = append(agreed, uri)
+		}
+	}
+	// The server's write timeout is for answers, not for a stream that is
+	// meant to stay open: each write moves this response's deadline a short
+	// way ahead instead (stream.ahead), so a client that stops reading makes
+	// a write fail and the listen end.
+	events := &stream{w: w, ahead: true}
+	if events.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/subscriptions/acknowledged",
+		"params": map[string]any{"_meta": meta, "notifications": map[string]any{"resourceSubscriptions": agreed}}}) != nil {
+		return
+	}
+
+	poll, limit := s.PollEvery, s.ListenFor
+	if poll <= 0 {
+		poll = 15 * time.Second
+	}
+	if limit <= 0 {
+		limit = 10 * time.Minute
+	}
+	tick := time.NewTicker(poll)
+	defer tick.Stop()
+	deadline := time.NewTimer(limit)
+	defer deadline.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			_ = events.send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"resultType": "complete", "_meta": meta}})
+			return
+		case <-tick.C:
+			if !s.poll(ctx, poll, events, meta, subID, agreed, last) {
+				return
+			}
+		}
+	}
+}
+
+// poll is one round of a listen, bounded by its own interval: it checks the
+// caller may still listen, keeps the stream alive and says which resources
+// changed. False ends the listen (the caller's authority ended, or the client
+// can no longer be written to).
+func (s *Server) poll(parent context.Context, every time.Duration, events *stream, meta map[string]any, subID any,
+	agreed []string, last map[string][32]byte) bool {
+	ctx, cancel := context.WithTimeout(parent, every)
+	defer cancel()
+	if s.Alive != nil && !s.Alive(ctx) {
+		_ = events.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/cancelled",
+			"params": map[string]any{"requestId": subID, "reason": "the subscription has ended"}})
+		return false
+	}
+	if events.keepAlive() != nil {
+		return false
+	}
+	for _, uri := range agreed {
+		text, found := s.Read(ctx, uri)
+		sum := sha256.Sum256([]byte(text))
+		if !found || sum == last[uri] {
+			continue
+		}
+		last[uri] = sum
+		if events.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/resources/updated",
+			"params": map[string]any{"_meta": meta, "uri": uri}}) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // getPrompt answers prompts/get: an unknown prompt, a missing required
