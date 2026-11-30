@@ -172,6 +172,13 @@ type Config struct {
 	OAuthIssuer  string `mapstructure:"oauth_issuer"`
 	OAuthJWKSURL string `mapstructure:"oauth_jwks_url"`
 
+	// MCPResourceURL is the public address of OpenIDX's MCP endpoint, the one
+	// resource a client may name with RFC 8707's resource parameter. A token
+	// asked for it carries it as its aud and is good for that endpoint only.
+	// Empty (the default) means MCP is not offered: every resource is refused
+	// with invalid_target and the endpoint answers 404.
+	MCPResourceURL string `mapstructure:"mcp_resource_url"`
+
 	// Security settings
 	//
 	// JWT_SECRET is NOT here. Every token this product mints or accepts is
@@ -1600,6 +1607,7 @@ func bindEnvVars(v *viper.Viper) {
 		"shutdown_timeout_seconds":            "SHUTDOWN_TIMEOUT_SECONDS",
 		"public_base_url":                     "PUBLIC_BASE_URL",
 		"oauth_issuer":                        "OAUTH_ISSUER",
+		"mcp_resource_url":                    "MCP_RESOURCE_URL",
 		"tenant_base_domain":                  "TENANT_BASE_DOMAIN",
 		"dcr_initial_access_token":            "DCR_INITIAL_ACCESS_TOKEN",
 		"dcr_allow_open_registration":         "DCR_ALLOW_OPEN_REGISTRATION",

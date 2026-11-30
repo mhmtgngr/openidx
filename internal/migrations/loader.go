@@ -1903,5 +1903,19 @@ func allMigrations() []*Migration {
 			UpSQL:       appRequestsUp,
 			DownSQL:     appRequestsDown,
 		},
+		{
+			Version:     269,
+			Name:        "resource_indicators",
+			Description: "Resource indicators (RFC 8707): oauth_authorization_codes and oauth_refresh_tokens gain resource (text, default ''), the one resource a grant is bound to, so a token asked for the MCP endpoint carries it as aud through the code exchange and every refresh. Existing rows are unbound.",
+			UpSQL:       resourceIndicatorsUp,
+			DownSQL:     resourceIndicatorsDown,
+		},
+		{
+			Version:     270,
+			Name:        "mcp_client_allowlist",
+			Description: "The MCP client allowlist: ai_agents gains oauth_client_id (unique per organization when set). An outside AI client may use the MCP endpoint for an organization's people only while an active agent of that organization names its client_id; none is named by default.",
+			UpSQL:       mcpClientAllowlistUp,
+			DownSQL:     mcpClientAllowlistDown,
+		},
 	}
 }

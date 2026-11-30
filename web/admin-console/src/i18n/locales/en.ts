@@ -9732,6 +9732,17 @@ const en = {
     // its own map, both keyed off the same wire-value list so their membership
     // cannot drift apart.
     aiAgents: {
+      mcp: {
+        title: 'MCP client',
+        help: 'An outside AI client (a desktop assistant, say) may use OpenIDX\'s MCP endpoint for this organization\'s people only while an active agent names its OAuth client. It can only read: the person\'s own map, access and devices.',
+        none: 'No client may use the MCP endpoint through this agent.',
+        label: 'OAuth client ID',
+        placeholder: 'client_id of the AI client',
+        allow: 'Allow',
+        stop: 'Stop allowing',
+        saved: 'MCP client saved',
+        failed: 'Could not save the MCP client. It must be a client of this organization that no other agent names.',
+      },
       title: 'AI Agent Management',
       subtitle: 'Manage AI agent identities, credentials, and permissions',
       resource: 'AI agents',

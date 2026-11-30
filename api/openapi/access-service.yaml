@@ -5704,6 +5704,64 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
 
+  /api/v1/access/mcp:
+    post:
+      tags: [My Access]
+      summary: OpenIDX's MCP endpoint (MCP 2026-07-28)
+      description: >-
+        The connect assistant's read tools for an outside AI client acting for one person: find_my_destinations, explain_my_access, my_entitlements, diagnose_my_device and list_my_devices. Stateless Streamable HTTP: one JSON-RPC request per POST (server/discover, tools/list, tools/call), with the MCP-Protocol-Version, Mcp-Method and Mcp-Name headers matching the body. The bearer must be an access token minted for this endpoint (aud is MCP_RESOURCE_URL, RFC 8707) in the request's organization, carrying assist:read, held by a client the organization allows (an active AI agent naming its client_id). Without a usable token the answer is 401 with WWW-Authenticate naming the protected resource metadata (RFC 9728); without the scope, 403 insufficient_scope. The person's role adds no operator tools; the organization's assistant mode, kill switch and redaction apply. Tool output is fenced as data. 404 unless MCP_RESOURCE_URL is set.
+      operationId: mcpEndpoint
+      x-openidx-handler: internal/access.(*Service).handleMCPEndpoint
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: A JSON-RPC response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '202':
+          description: A notification was accepted
+        '400':
+          description: A malformed request, a header that does not match the body, or an unsupported protocol version (JSON-RPC error)
+        '401':
+          description: No token for this resource; WWW-Authenticate names the protected resource metadata
+        '403':
+          description: Another organization's token, a missing scope (insufficient_scope), or a client the organization has not allowed
+        '404':
+          description: MCP is not offered
+        '429':
+          description: Too many requests
+    get:
+      tags: [My Access]
+      summary: Not used by this protocol version
+      operationId: mcpEndpointGet
+      x-openidx-handler: internal/access.(*Service).handleMCPEndpoint
+      security: []
+      responses:
+        '404':
+          description: MCP is not offered
+        '405':
+          description: This protocol version has no server stream
+    delete:
+      tags: [My Access]
+      summary: Not used by this protocol version
+      operationId: mcpEndpointDelete
+      x-openidx-handler: internal/access.(*Service).handleMCPEndpoint
+      security: []
+      responses:
+        '404':
+          description: MCP is not offered
+        '405':
+          description: This protocol version has no session to end
   /api/v1/access/enroll:
     post:
       tags: [Agent Enrollment]

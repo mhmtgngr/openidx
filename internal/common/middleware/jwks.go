@@ -73,3 +73,12 @@ func HasAPIAccess(claims map[string]interface{}) bool {
 func FetchJWKS(jwksURL string, token *jwt.Token) (interface{}, error) {
 	return jwksverify.FetchJWKS(jwksURL, token)
 }
+
+// VerifyResourceToken validates a bearer minted for one resource (RFC 8707).
+// See jwksverify.VerifyResourceToken.
+func VerifyResourceToken(jwksURL, tokenString, resource string) (map[string]interface{}, error) {
+	return jwksverify.VerifyResourceToken(jwksURL, tokenString, resource)
+}
+
+// ErrWrongAudience is a token not minted for the resource it was shown to.
+var ErrWrongAudience = jwksverify.ErrWrongAudience

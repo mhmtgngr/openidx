@@ -32,6 +32,7 @@ import (
 	"github.com/openidx/openidx/internal/common/middleware"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/common/secretcrypt"
+	"github.com/openidx/openidx/internal/mcpserver"
 	"github.com/openidx/openidx/internal/vault"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
@@ -1368,6 +1369,15 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 	router.POST("/api/v1/access/enroll",
 		middleware.RateLimit(20, time.Minute), // tight per-IP budget for the public gate
 		svc.handleEnroll)
+
+	// OpenIDX's MCP endpoint (mcp_endpoint.go). Like enroll it authenticates
+	// each request itself: a token minted for this resource, not the API
+	// tokens the middleware takes. GET and DELETE answer 405 (this protocol
+	// version has no stream and no session).
+	mcpLimit := middleware.RateLimit(120, time.Minute)
+	router.POST(mcpserver.EndpointPath, mcpLimit, svc.handleMCPEndpoint)
+	router.GET(mcpserver.EndpointPath, mcpLimit, svc.handleMCPEndpoint)
+	router.DELETE(mcpserver.EndpointPath, mcpLimit, svc.handleMCPEndpoint)
 
 	// Public agent downloads: per-OS installers, the wizard manifest, and the
 	// Android APK (fetched during factory-reset provisioning before any auth

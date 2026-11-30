@@ -9,6 +9,7 @@ import { LoadingSpinner } from '../components/ui/loading-spinner'
 import { QueryError } from '../components/query-error'
 import { SelectableRow } from '../components/selectable-row'
 import { ConfirmAction } from '../components/confirm-action'
+import { McpClientField } from '../components/mcp-client-field'
 import { Bot, Plus, RotateCw, Pause, Play, Trash2, Shield, Activity, Key, Clock } from 'lucide-react'
 
 interface AIAgent {
@@ -24,6 +25,7 @@ interface AIAgent {
   rate_limits: { requests_per_minute: number; requests_per_hour: number }
   allowed_scopes: string[]
   ip_allowlist: string[]
+  oauth_client_id?: string | null
   metadata: Record<string, unknown>
   last_active_at: string | null
   created_at: string
@@ -389,6 +391,8 @@ export function AIAgentsPage() {
                     </div>
                   </div>
                 )}
+
+                <McpClientField agentId={agentDetail.data.id} current={agentDetail.data.oauth_client_id ?? null} />
 
                 {/* Credentials */}
                 <div>

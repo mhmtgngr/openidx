@@ -173,6 +173,12 @@ func (s *Service) handleDeviceAuthorization(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "invalid_request", "error_description": "organization context required"})
 		return
 	}
+	// The device grant carries no resource (resource_indicator.go): refused
+	// here, not ignored into an unbound token.
+	if !s.grantResource(c, "") {
+		refuseTarget(c)
+		return
+	}
 
 	clientID, clientSecret, credsOK := clientCredentials(c)
 	if !credsOK {
@@ -295,6 +301,12 @@ func (s *Service) loadDeviceCodeByHash(ctx context.Context, hash, orgID string) 
 // until the user approves, denies, or the code expires.
 func (s *Service) handleDeviceCodeGrant(c *gin.Context) {
 	ctx := c.Request.Context()
+	// The device authorization request takes no resource, so neither does its
+	// token request.
+	if !s.grantResource(c, "") {
+		refuseTarget(c)
+		return
+	}
 
 	org, err := orgctx.From(ctx)
 	if err != nil {

@@ -38,6 +38,56 @@ tags:
   - name: UserInfo
 
 paths:
+  # --- MCP protected resource metadata ---
+  /.well-known/oauth-protected-resource:
+    get:
+      tags: [OIDC Discovery]
+      summary: Protected resource metadata of the MCP endpoint (RFC 9728)
+      description: >-
+        Names the MCP endpoint as a resource, this server as the authorization server that issues its tokens, the scope its tools need (assist:read) and that a token is sent in the Authorization header. A client asks for a token for the resource with RFC 8707's resource parameter. 404 unless MCP_RESOURCE_URL is set.
+      operationId: getProtectedResourceMetadata
+      x-openidx-handler: internal/oauth.(*Service).handleProtectedResourceMetadata
+      security: []
+      responses:
+        '200':
+          description: The metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  resource: {type: string}
+                  authorization_servers: {type: array, items: {type: string}}
+                  scopes_supported: {type: array, items: {type: string}}
+                  bearer_methods_supported: {type: array, items: {type: string}}
+                  resource_name: {type: string}
+        '404':
+          description: MCP is not offered
+  /.well-known/oauth-protected-resource/api/v1/access/mcp:
+    get:
+      tags: [OIDC Discovery]
+      summary: Protected resource metadata of the MCP endpoint (RFC 9728)
+      description: >-
+        Names the MCP endpoint as a resource, this server as the authorization server that issues its tokens, the scope its tools need (assist:read) and that a token is sent in the Authorization header. A client asks for a token for the resource with RFC 8707's resource parameter. 404 unless MCP_RESOURCE_URL is set.
+      operationId: getMCPProtectedResourceMetadata
+      x-openidx-handler: internal/oauth.(*Service).handleProtectedResourceMetadata
+      security: []
+      responses:
+        '200':
+          description: The metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  resource: {type: string}
+                  authorization_servers: {type: array, items: {type: string}}
+                  scopes_supported: {type: array, items: {type: string}}
+                  bearer_methods_supported: {type: array, items: {type: string}}
+                  resource_name: {type: string}
+        '404':
+          description: MCP is not offered
+
   # --- OIDC Discovery ---
   /.well-known/openid-configuration:
     get:

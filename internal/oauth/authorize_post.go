@@ -25,6 +25,9 @@ type authorizeParams struct{ values url.Values }
 // string of a GET or the body of a form POST.
 func (p authorizeParams) Query(key string) string { return p.values.Get(key) }
 
+// All is every value of a parameter that may repeat (resource, RFC 8707).
+func (p authorizeParams) All(key string) []string { return p.values[key] }
+
 // authorizeRequestParams returns the parameters of the authorization request c
 // carries. A POST contributes its form body only (OIDC Core §3.1.2.1, Form
 // Serialization), not its query string: a request whose parameters are split

@@ -610,6 +610,7 @@ func (s *Service) handleMagicLinkVerify(c *gin.Context) {
 		Nonce:               oauthParams["nonce"],
 		CodeChallenge:       oauthParams["code_challenge"],
 		CodeChallengeMethod: oauthParams["code_challenge_method"],
+		Resource:            oauthParams[paramResource],
 	}
 
 	if err := s.CreateAuthorizationCode(ctx, authCode); err != nil {

@@ -50,7 +50,8 @@ func setupScopeMembership(t *testing.T) *scopeMembershipFixture {
 			code_challenge_method VARCHAR(10) NOT NULL DEFAULT '',
 			expires_at TIMESTAMPTZ NOT NULL,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-			org_id UUID NOT NULL
+			org_id UUID NOT NULL,
+			resource TEXT NOT NULL DEFAULT ''
 		)`); err != nil {
 		t.Fatalf("schema: %v", err)
 	}
