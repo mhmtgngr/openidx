@@ -685,6 +685,8 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		api.POST("/my/diagnose/target", svc.handleMyDiagnoseTarget)
 		api.POST("/my/assist/messages", svc.handleAssistMessage)
 		api.POST("/assist/operator/messages", operatorTier, svc.handleOperatorAssist)
+		api.GET("/app-requests", operatorTier, svc.handleAppRequestQueue)
+		api.POST("/app-requests/:id/decide", operatorTier, svc.handleAppRequestDecide)
 		api.POST("/diagnose/decode", operatorTier, svc.handleDecodeSupportCode)
 		// Access plans: open an application to a group, laid out by the rules,
 		// proposed by an operator, decided and carried out by an administrator.
@@ -703,6 +705,8 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		api.GET("/my/destinations", svc.handleMyDestinations)
 		api.POST("/my/assist/cards", svc.handleAssistCards)
 		api.GET("/my/entitlements", svc.handleMyEntitlements)
+		api.GET("/my/app-requests", svc.handleMyAppRequests)
+		api.POST("/my/app-requests", svc.handleMyAppRequestCreate)
 
 		// Self-service: the OpenZiti (zero-trust) apps the caller can reach,
 		// enriched with connection details. Deliberately not adminOnly.

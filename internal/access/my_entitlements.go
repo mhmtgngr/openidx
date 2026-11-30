@@ -191,7 +191,11 @@ func (s *Service) myEntitlements(c *gin.Context, orgID, userID string) (gin.H, e
 		return fail("requests", err)
 	}
 
-	return gin.H{"applications": apps, "privileged": privileged, "requests": requests}, nil
+	appRequests, err := s.myAppRequests(c, orgID, userID)
+	if err != nil {
+		return fail("app requests", err)
+	}
+	return gin.H{"applications": apps, "privileged": privileged, "requests": requests, "app_requests": appRequests}, nil
 }
 
 func containsString(list []string, want string) bool {

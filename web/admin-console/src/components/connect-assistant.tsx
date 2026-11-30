@@ -279,6 +279,41 @@ function FolderRow({ folder }: { folder: DestinationGroup }) {
   )
 }
 
+/** Asks IT for an application the map does not have, in the person's own words. */
+function AskForApp({ initialName }: { initialName: string }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState(initialName)
+  const [url, setUrl] = useState('')
+  const [reason, setReason] = useState('')
+  const send = useMutation({
+    mutationFn: () => api.post('/api/v1/access/my/app-requests', { name: name.trim(), url: url.trim(), reason: reason.trim() }),
+  })
+  if (send.isSuccess) return <p className="text-sm" role="status">{t('connectAssistant.askSent')}</p>
+  if (!open) {
+    return <Button size="sm" variant="outline" onClick={() => setOpen(true)}>{t('connectAssistant.askIT')}</Button>
+  }
+  return (
+    <form
+      className="space-y-2"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (name.trim().length >= 2 && !send.isPending) send.mutate()
+      }}
+    >
+      <Input aria-label={t('connectAssistant.askName')} value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
+      <Input aria-label={t('connectAssistant.askUrl')} placeholder="https://" value={url} maxLength={500} onChange={(e) => setUrl(e.target.value)} />
+      <Input aria-label={t('connectAssistant.askReason')} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+      <Button type="submit" size="sm" disabled={send.isPending || name.trim().length < 2}>{t('connectAssistant.askSend')}</Button>
+      {send.isError && (
+        <p className="text-sm text-destructive" role="status">
+          {errorStatus(send.error) === 429 ? t('connectAssistant.askTooMany') : t('connectAssistant.askFailed')}
+        </p>
+      )}
+    </form>
+  )
+}
+
 export function ConnectAssistant() {
   const { t } = useTranslation()
   const [text, setText] = useState('')
@@ -316,7 +351,12 @@ export function ConnectAssistant() {
           <Button type="submit" disabled={find.isPending || !text.trim()}>{t('connectAssistant.find')}</Button>
         </form>
         {find.isError && <p className="text-sm text-destructive" role="status">{t('connectAssistant.findFailed')}</p>}
-        {empty && <p className="text-sm text-muted-foreground" role="status">{t('connectAssistant.notFound')}</p>}
+        {empty && (
+          <div className="space-y-2">
+            <p className="text-sm text-muted-foreground" role="status">{t('connectAssistant.notFound')}</p>
+            <AskForApp key={find.variables} initialName={find.variables ?? ''} />
+          </div>
+        )}
         {res && !empty && (
           <ul className="space-y-2">
             {res.groups?.map((g) => <FolderRow key={g.path.join('/')} folder={g} />)}

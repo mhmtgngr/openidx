@@ -246,26 +246,30 @@ func TestRolloutRejectAndOtherOrganizations(t *testing.T) {
 }
 
 // The rollout operator looks only at its own proposals: a pending access plan
-// in the same table is not superseded by its sync, not listed as a rollout
-// step, and cannot be approved or rejected as one.
+// or application request in the same table is not superseded by its sync, not
+// listed as a rollout step, and cannot be approved or rejected as one.
 func TestRolloutLeavesOtherKindsAlone(t *testing.T) {
 	r := newRolloutHarness(t, "rollout-other-kinds-org")
 	for i := 0; i < 10; i++ {
 		r.device(i, "0.6.0", "ok")
 	}
 	r.ring(50, false, "0.6.0", "2 hours")
-	var plan string
+	var plan, request string
 	if err := r.pool.QueryRow(r.ctx(), `INSERT INTO agentic_proposals (org_id, kind, target_type, target_id, params, base_hash)
 		VALUES ($1::uuid, 'access_open', 'resource_group', 'app:x|g', '{}', 'h') RETURNING id::text`, r.orgID).Scan(&plan); err != nil {
 		t.Fatal(err)
 	}
-	status := func() (s string) {
-		_ = r.pool.QueryRow(r.ctx(), `SELECT status FROM agentic_proposals WHERE id = $1::uuid`, plan).Scan(&s)
-		return
+	if err := r.pool.QueryRow(r.ctx(), `INSERT INTO agentic_proposals (org_id, kind, target_type, target_id, params, base_hash, expires_at)
+		VALUES ($1::uuid, 'app_request', 'app_name', 'request:x', '{"name":"Bordro","requesters":[]}', 'request:x', NOW() + INTERVAL '30 days') RETURNING id::text`, r.orgID).Scan(&request); err != nil {
+		t.Fatal(err)
 	}
 	r.runOperator()
-	if status() != "pending" {
-		t.Errorf("the rollout sync retired an access plan: %s", status())
+	status := func(id string) (s string) {
+		_ = r.pool.QueryRow(r.ctx(), `SELECT status FROM agentic_proposals WHERE id = $1::uuid`, id).Scan(&s)
+		return
+	}
+	if status(plan) != "pending" || status(request) != "pending" {
+		t.Errorf("the rollout sync retired other kinds: plan %s, request %s", status(plan), status(request))
 	}
 	_, view := r.call(http.MethodGet, "/agent/rollout")
 	for _, p := range view["pending"].([]any) {
@@ -273,13 +277,15 @@ func TestRolloutLeavesOtherKindsAlone(t *testing.T) {
 			t.Errorf("the rollout lists a %v proposal", k)
 		}
 	}
-	if code, _ := r.call(http.MethodPost, "/agent/rollout/proposals/"+plan+"/reject"); code != http.StatusNotFound {
-		t.Errorf("rejecting an access plan as a rollout step answered %d", code)
+	for _, id := range []string{plan, request} {
+		if code, _ := r.call(http.MethodPost, "/agent/rollout/proposals/"+id+"/reject"); code != http.StatusNotFound {
+			t.Errorf("rejecting another kind as a rollout step answered %d", code)
+		}
+		if code, _ := r.call(http.MethodPost, "/agent/rollout/proposals/"+id+"/approve"); code != http.StatusNotFound {
+			t.Errorf("approving another kind as a rollout step answered %d", code)
+		}
 	}
-	if code, _ := r.call(http.MethodPost, "/agent/rollout/proposals/"+plan+"/approve"); code != http.StatusNotFound {
-		t.Errorf("approving an access plan as a rollout step answered %d", code)
-	}
-	if status() != "pending" {
-		t.Errorf("rollout endpoints changed an access plan: %s", status())
+	if status(plan) != "pending" || status(request) != "pending" {
+		t.Errorf("rollout endpoints changed other kinds: plan %s, request %s", status(plan), status(request))
 	}
 }

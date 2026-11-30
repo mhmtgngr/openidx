@@ -39,14 +39,17 @@ var errNoCard = errors.New("no card for this place")
 // the one action that opens it. Name, what it is and where it sits come from
 // the map, never from the question or from a model.
 type assistCard struct {
-	IntentID  string             `json:"intent_id"`
-	Kind      string             `json:"kind"`
-	TargetID  string             `json:"target_id"`
-	Name      string             `json:"name"`
-	What      connectassist.Kind `json:"what"`
-	Group     []string           `json:"group"`
-	Action    cardAction         `json:"action"`
-	ExpiresAt time.Time          `json:"expires_at"`
+	IntentID string             `json:"intent_id"`
+	Kind     string             `json:"kind"`
+	TargetID string             `json:"target_id"`
+	Name     string             `json:"name"`
+	What     connectassist.Kind `json:"what"`
+	Group    []string           `json:"group"`
+	Action   cardAction         `json:"action"`
+	// Body is what the button sends, for a card whose request needs one (an
+	// application request: the person's own words).
+	Body      map[string]string `json:"body,omitempty"`
+	ExpiresAt time.Time         `json:"expires_at"`
 }
 
 // cardAction is the request the card's button makes: POST to an endpoint of
@@ -109,25 +112,34 @@ func (s *Service) offerCard(c *gin.Context, orgID, userID, sessionID, kind, node
 		action = cardAction{Method: http.MethodPost, Path: "/api/v1/access/pam/entries/" + entryID + "/request"}
 	}
 
-	var session interface{}
-	if _, err := uuid.Parse(sessionID); err == nil {
-		session = sessionID
-	}
 	card := &assistCard{Kind: kind, TargetID: node.ID, Name: node.Name, What: node.Kind,
 		Group: node.Group, Action: action}
 	if card.Group == nil {
 		card.Group = []string{}
 	}
+	if err := s.recordCard(c, orgID, userID, sessionID, card); err != nil {
+		return nil, err
+	}
+	return card, nil
+}
+
+// recordCard writes the offer of a card (its kind and target) and fills in
+// its id and expiry.
+func (s *Service) recordCard(c *gin.Context, orgID, userID, sessionID string, card *assistCard) error {
+	var session interface{}
+	if _, err := uuid.Parse(sessionID); err == nil {
+		session = sessionID
+	}
 	if err := s.db.Pool.QueryRow(c.Request.Context(), `
 		INSERT INTO agentic_intents (org_id, user_id, session_id, kind, target_id, expires_at)
 		VALUES ($1, $2, $3, $4, $5, NOW() + make_interval(secs => $6))
 		RETURNING id::text, expires_at`,
-		orgID, userID, session, kind, node.ID, intentLife.Seconds()).Scan(&card.IntentID, &card.ExpiresAt); err != nil {
-		return nil, err
+		orgID, userID, session, card.Kind, card.TargetID, intentLife.Seconds()).Scan(&card.IntentID, &card.ExpiresAt); err != nil {
+		return err
 	}
 	s.logAuditEvent(c, "assist.intent.offered", card.IntentID, "agentic_intent",
-		map[string]interface{}{"intent_id": card.IntentID, "kind": kind, "target_id": node.ID})
-	return card, nil
+		map[string]interface{}{"intent_id": card.IntentID, "kind": card.Kind, "target_id": card.TargetID})
+	return nil
 }
 
 // checkIntent reads the card a request names, if it names one. No header is

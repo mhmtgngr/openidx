@@ -177,4 +177,18 @@ describe('ConnectAssistant', () => {
     expect(open).not.toHaveBeenCalled()
     open.mockRestore()
   })
+
+  it('when nothing is found, asks IT for the application in the person’s own words', async () => {
+    get.mockResolvedValue({ matches: [], total_visible: 3 } as never)
+    post.mockResolvedValue({ status: 'received' } as never)
+    mount()
+    await search('bordro')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask IT for it' }))
+    expect(screen.getByLabelText('Application name')).toHaveValue('bordro')
+    await userEvent.type(screen.getByLabelText('Why you need it'), 'payslips')
+    await userEvent.click(screen.getByRole('button', { name: 'Send the request' }))
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/api/v1/access/my/app-requests',
+      { name: 'bordro', url: '', reason: 'payslips' }))
+    expect(await screen.findByText(/IT has your request/i)).toBeInTheDocument()
+  })
 })
