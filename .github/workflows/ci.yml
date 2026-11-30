@@ -2811,8 +2811,17 @@ jobs:
   # job has to die for it. Nothing stops being proven -- the deadconfig and
   # deadservice jobs below run the same analysis uninstrumented as a hard gate
   # on every push, and both are in the Required Checks list.
+  #
+  # AND A THIRD TIME, IN TIME AGAIN, BUT HONESTLY. internal/access alone grew
+  # to 2200s, then 2316s, of the 45m (2700s) bound, and on run 46380371451 it
+  # ran out with the test it was in two seconds old -- no hang, no race, just
+  # the slowest package sharing four CPUs with every other package in ./...
+  # So internal/access runs on its own runner, and the rest of the module on
+  # another. Both shards are the one `test-race` job to Required Checks, so a
+  # red in either is a red Race Detector; nothing is dropped from ./... --
+  # the rest shard is ./... minus exactly that one package.
   test-race:
-    name: Race Detector
+    name: Race Detector (${{ matrix.shard }})
     runs-on: ubuntu-latest
     needs: detect-changes
     if: needs.detect-changes.outputs.go_changed == 'true'
@@ -2821,6 +2830,10 @@ jobs:
     # test code, so 20m/30m was a coin toss on a busy runner rather than a
     # margin. See the note above `Run tests` in release.yml for the evidence.
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [access, rest]
     steps:
       - uses: actions/checkout@v7
 
@@ -2831,7 +2844,17 @@ jobs:
           cache: true
 
       - name: Run race detector
-        run: go test -race -timeout 45m ./...
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [ "$SHARD" = access ]; then
+            pkgs=./internal/access/
+          else
+            pkgs=$(go list ./... | grep -v '^github.com/openidx/openidx/internal/access$')
+            [ -n "$pkgs" ] || { echo "no packages listed"; exit 1; }
+          fi
+          # shellcheck disable=SC2086 # pkgs is a word list on purpose
+          go test -race -timeout 45m $pkgs
 
   # The Definition of Done's §6.1 exit test, which nothing had ever run.
   #

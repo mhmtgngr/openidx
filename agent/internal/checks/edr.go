@@ -51,6 +51,13 @@ func (c *EDRCheck) Name() string { return "edr" }
 
 // Run implements Check.
 func (c *EDRCheck) Run(ctx context.Context, params map[string]interface{}) *CheckResult {
+	switch runtime.GOOS {
+	case "windows", "linux", "darwin":
+	default:
+		return &CheckResult{Status: StatusWarn, Score: 0.5, Unsupported: true,
+			Message: "endpoint detection is not checked on " + runtime.GOOS,
+			Details: map[string]interface{}{"os": runtime.GOOS}}
+	}
 	names := c.names
 	if names == nil {
 		names = edrServiceNames[runtime.GOOS]
@@ -83,7 +90,7 @@ func (c *EDRCheck) Run(ctx context.Context, params map[string]interface{}) *Chec
 		if len(unknown) > 0 {
 			msg = fmt.Sprintf("%s cannot be recognised on %s; name its service in the check", strings.Join(unknown, ", "), runtime.GOOS)
 		}
-		return &CheckResult{Status: StatusWarn, Score: 0.5, Unsupported: true, Message: msg, Details: details}
+		return edrNotMeasured(msg, details)
 	}
 	found, err := look(ctx, want)
 	if err != nil {
@@ -120,4 +127,13 @@ func stringList(v interface{}) []string {
 		}
 	}
 	return out
+}
+
+// edrNotMeasured is the answer when the check has nothing to look for: no
+// product or service is named for this system. That is a gap in what the
+// administrator configured, not in the platform, so it is not Unsupported
+// (which only a missing platform implementation may claim); it is an error:
+// the check could not run, and the device is not called compliant on it.
+func edrNotMeasured(msg string, details map[string]interface{}) *CheckResult {
+	return &CheckResult{Status: StatusError, Message: msg, Details: details}
 }
