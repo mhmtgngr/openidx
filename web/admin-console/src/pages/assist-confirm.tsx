@@ -4,6 +4,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card'
+import { QueryGateAll } from '../components/query-gate'
 import { api, type PamConnectResult } from '../lib/api'
 import { openPamSessionWindow } from '../lib/pam-session-handoff'
 
@@ -57,7 +58,17 @@ export function AssistConfirmPage() {
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const view = useQuery({
     queryKey: ['assist-intent', id],
-    queryFn: () => api.get<IntentView>(`/api/v1/access/my/assist/intents/${encodeURIComponent(id)}`),
+    // A card that is not this person's answers 404, the same as one that never
+    // existed: both read as closed (null). Any other failure stays an error and
+    // is said as what it is.
+    queryFn: async (): Promise<IntentView | null> => {
+      try {
+        return await api.get<IntentView>(`/api/v1/access/my/assist/intents/${encodeURIComponent(id)}`)
+      } catch (e) {
+        if (errorStatus(e) === 404) return null
+        throw e
+      }
+    },
     retry: false,
   })
   const intent = view.data
@@ -95,7 +106,7 @@ export function AssistConfirmPage() {
     onError: (e) => setOutcome(errorStatus(e) === 409 ? 'expired' : 'failed'),
   })
 
-  const closed = view.isError || (intent && intent.status !== 'offered') || !card
+  const closed = (intent && intent.status !== 'offered') || !card
   const busy = confirm.isPending || decline.isPending
 
   return (
@@ -110,8 +121,8 @@ export function AssistConfirmPage() {
           )}
         </CardHeader>
         <CardContent className="space-y-3">
-          {view.isLoading && <p className="text-sm text-muted-foreground">{t('assistConfirm.loading')}</p>}
-          {!view.isLoading && closed && !outcome && (
+          <QueryGateAll queries={[view]} resource={t('assistConfirm.resource')}>
+          {closed && !outcome && (
             <p className="text-sm" role="status">{intent?.status === 'used' ? t('assistConfirm.alreadyDone') : t('assistConfirm.closed')}</p>
           )}
           {intent && card && (
@@ -135,6 +146,7 @@ export function AssistConfirmPage() {
               <Button variant="outline" disabled={busy} onClick={() => decline.mutate()}>{t('assistConfirm.cancel')}</Button>
             </div>
           )}
+          </QueryGateAll>
           <p className="text-xs text-muted-foreground">{t('assistConfirm.note')}</p>
         </CardContent>
       </Card>
