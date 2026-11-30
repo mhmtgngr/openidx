@@ -486,6 +486,7 @@ const en = {
     failed: 'The question could not be sent. Try again in a moment.',
   },
   assistConfirm: {
+    resource: 'the card',
     title: 'Confirm in OpenIDX',
     preparedBy: 'Prepared for you by {{client}}. Nothing happens until you confirm.',
     unknownClient: 'an AI assistant',

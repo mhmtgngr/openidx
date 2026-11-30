@@ -118,4 +118,12 @@ describe('AssistConfirmPage', () => {
     mount()
     expect(await screen.findByText(/no longer valid/)).toBeInTheDocument()
   })
+
+  it('a refused or failed load is said as such, never as a closed card', async () => {
+    get.mockRejectedValue({ response: { status: 401 } })
+    mount()
+    expect(await screen.findByText(/session has expired/)).toBeInTheDocument()
+    expect(screen.queryByText(/no longer valid/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Confirm' })).not.toBeInTheDocument()
+  })
 })

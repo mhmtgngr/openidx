@@ -483,6 +483,7 @@ const tr: typeof en = {
     failed: 'Soru gönderilemedi. Birazdan tekrar deneyin.',
   },
   assistConfirm: {
+    resource: 'kart',
     title: 'OpenIDX’te onaylayın',
     preparedBy: 'Bunu sizin için {{client}} hazırladı. Siz onaylamadan hiçbir şey olmaz.',
     unknownClient: 'bir yapay zekâ asistanı',
