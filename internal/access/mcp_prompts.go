@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/openidx/openidx/internal/agentic"
 	"github.com/openidx/openidx/internal/connectassist"
 	"github.com/openidx/openidx/internal/mcpserver"
 )
@@ -66,13 +68,31 @@ func mcpPrompts() []mcpserver.Prompt {
 	}
 }
 
-// mcpCompletionArgs are the prompt arguments completed from the map.
-var mcpCompletionArgs = map[string]bool{"target": true}
+// completesTarget says whether a prompt takes a target, the one argument
+// completed from the map.
+func completesTarget(prompt, argument string) bool {
+	if argument != "target" {
+		return false
+	}
+	for _, p := range mcpPrompts() {
+		if p.Name != prompt {
+			continue
+		}
+		for _, a := range p.Arguments {
+			if a.Name == "target" {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // completeTargets suggests names from the person's own map that contain what
-// they have typed, best first: names that start with it, then the rest.
-func (s *Service) completeTargets(c *gin.Context, orgID, userID, argument, value string) []string {
-	if !mcpCompletionArgs[argument] {
+// they have typed, best first: names that start with it, then the rest. Each
+// is masked at the organization's redaction level, as the read tools' output
+// is; a person's client gets maxCompletionsPerUser a minute.
+func (s *Service) completeTargets(c *gin.Context, orgID, userID, prompt, argument, value string, level agentic.Redaction) []string {
+	if !completesTarget(prompt, argument) || !s.assistCompleteBudget.take(userID, maxCompletionsPerUser, completionWindow) {
 		return nil
 	}
 	m, err := s.assistMap(c, orgID, userID)
@@ -88,13 +108,21 @@ func (s *Service) completeTargets(c *gin.Context, orgID, userID, argument, value
 			continue
 		}
 		seen[n.Name] = true
+		name := agentic.Mask(n.Name, level)
 		if strings.HasPrefix(folded, want) {
-			starts = append(starts, n.Name)
+			starts = append(starts, name)
 		} else {
-			contains = append(contains, n.Name)
+			contains = append(contains, name)
 		}
 	}
 	sort.Strings(starts)
 	sort.Strings(contains)
 	return append(starts, contains...)
 }
+
+// One person's client may ask for maxCompletionsPerUser completions a
+// minute: each reads their map.
+const (
+	maxCompletionsPerUser = 60
+	completionWindow      = time.Minute
+)

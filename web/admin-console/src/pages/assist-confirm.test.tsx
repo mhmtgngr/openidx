@@ -79,6 +79,7 @@ describe('AssistConfirmPage', () => {
       card: { name: 'Bordro', what: 'app_request', group: [], action: { method: 'POST', path: '/api/v1/access/my/app-requests' }, body: { name: 'Bordro', url: '', reason: 'payslips' } } } as never)
     post.mockResolvedValue({ status: 'received' } as never)
     mount()
+    expect(await screen.findByText(/written by the assistant/)).toBeInTheDocument()
     await userEvent.click(await screen.findByRole('button', { name: 'Confirm' }))
     await waitFor(() => expect(post).toHaveBeenCalledWith('/api/v1/access/my/app-requests', { name: 'Bordro', url: '', reason: 'payslips' },
       { headers: { 'X-Assist-Intent': 'i-1' } }))

@@ -492,6 +492,7 @@ const en = {
     loading: 'Loading…',
     closed: 'This request is no longer valid. Ask your assistant to prepare it again.',
     alreadyDone: 'This was already confirmed.',
+    clientWords: 'The name, address and reason were written by the assistant. Check them before you confirm.',
     reason: 'Reason',
     defaultReason: 'Requested through an AI assistant',
     confirm: 'Confirm',

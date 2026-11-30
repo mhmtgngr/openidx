@@ -198,7 +198,7 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 					out = append(out, mcpserver.Tool{Name: spec.Name, Description: spec.Description, InputSchema: spec.InputSchema, ReadOnly: true})
 				}
 			}
-			if canPrepare {
+			if canPrepare && connectMode != "off" {
 				out = append(out, mcpOfferTools()...)
 			}
 			return out
@@ -212,7 +212,7 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 					return mcpserver.Outcome{Result: agentic.Result{Content: "refused: this needs the " + mcpserver.ScopeAssistPrepare + " scope", IsError: true}}
 				}
 				return s.mcpOffer(mcpOfferEnv{c: turn.request(callCtx), p: p, clientID: clientID, resource: resource,
-					connectMode: connectMode, audit: audit}, call)
+					connectMode: connectMode, level: level, audit: audit}, call)
 			}
 			if !mcpReadTools[call.Name] {
 				audit(agentic.Event{Kind: agentic.EventToolDenied, Tool: call.Name, OrgID: p.OrgID, UserID: p.UserID, Reason: "no such tool"})
@@ -226,7 +226,9 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 			if mode == string(modeOff) {
 				return nil
 			}
-			return s.completeTargets(turn.request(callCtx), p.OrgID, p.UserID, argument, value)
+			callCtx, cancel := context.WithTimeout(callCtx, mcpCallBudget)
+			defer cancel()
+			return s.completeTargets(turn.request(callCtx), p.OrgID, p.UserID, prompt, argument, value, level)
 		},
 	}
 	srv.ServeHTTP(c.Writer, c.Request)

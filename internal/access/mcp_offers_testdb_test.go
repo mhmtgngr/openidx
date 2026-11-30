@@ -356,6 +356,70 @@ func TestMCPPreparesAndThePersonConfirms(t *testing.T) {
 		}
 	})
 
+	complete := func(t *testing.T, prompt, value string) []string {
+		t.Helper()
+		_, out := mcpCallRaw(s, prepare, "completion/complete", "", map[string]any{
+			"ref": map[string]any{"type": "ref/prompt", "name": prompt}, "argument": map[string]any{"name": "target", "value": value}}, nil)
+		comp := result(t, out)["completion"].(map[string]any)
+		var got []string
+		for _, v := range comp["values"].([]any) {
+			got = append(got, v.(string))
+		}
+		return got
+	}
+
+	t.Run("TheOffersAskTheClientFirst", func(t *testing.T) {
+		_, out := mcpCallRaw(s, prepare, "tools/list", "", nil, nil)
+		for _, raw := range result(t, out)["tools"].([]any) {
+			tool := raw.(map[string]any)
+			if _, offer := mcpOfferKinds[tool["name"].(string)]; offer {
+				if ann, _ := tool["annotations"].(map[string]any); ann["readOnlyHint"] != false {
+					t.Errorf("%v is marked read-only: it records a card", tool["name"])
+				}
+			}
+		}
+		s.config.AssistConnect = "off"
+		defer func() { s.config.AssistConnect = "on" }()
+		if got := toolNames(prepare); got["offer_connect"] {
+			t.Errorf("offers listed while switched off: %v", got)
+		}
+	})
+
+	t.Run("TheOrganizationsRedactionHoldsForCompletionAndTheMessage", func(t *testing.T) {
+		exec(`UPDATE pam_entries SET name = 'PRTG db01.corp.example' WHERE id = $1`, entGranted)
+		defer exec(`UPDATE pam_entries SET name = 'PRTG Server 1' WHERE id = $1`, entGranted)
+		exec(`INSERT INTO org_agentic_settings (org_id, redaction) VALUES ($1, 'strict')
+		      ON CONFLICT (org_id) DO UPDATE SET redaction = 'strict'`, assistOrgA)
+		defer exec(`UPDATE org_agentic_settings SET redaction = 'mask' WHERE org_id = $1`, assistOrgA)
+		got := complete(t, "connect", "prtg")
+		joined := strings.Join(got, "|")
+		if strings.Contains(joined, "corp.example") || !strings.Contains(joined, "[host]") {
+			t.Errorf("completion under strict = %v", got)
+		}
+		res, _ := offer(t, prepare, "offer_connect", map[string]any{"target": "pam:" + entGranted})
+		req := res["inputRequests"].(map[string]any)["confirm"].(map[string]any)
+		if msg := req["params"].(map[string]any)["message"].(string); strings.Contains(msg, "corp.example") {
+			t.Errorf("the message under strict: %q", msg)
+		}
+	})
+
+	t.Run("CompletionIsForAPromptAndBounded", func(t *testing.T) {
+		if got := complete(t, "no-such-prompt", "prt"); len(got) != 0 {
+			t.Errorf("an unknown prompt completed: %v", got)
+		}
+		if got := complete(t, "my-access", "prt"); len(got) != 0 {
+			t.Errorf("a prompt without a target completed: %v", got)
+		}
+		var last []string
+		for i := 0; i <= maxCompletionsPerUser; i++ {
+			last = complete(t, "connect", "prt")
+		}
+		if len(last) != 0 {
+			t.Errorf("completion past the allowance: %v", last)
+		}
+		s.assistCompleteBudget = assistBudget{}
+	})
+
 	t.Run("PromptsAndCompletion", func(t *testing.T) {
 		_, out := mcpCallRaw(s, prepare, "prompts/list", "", nil, nil)
 		prompts, _ := result(t, out)["prompts"].([]any)

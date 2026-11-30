@@ -489,6 +489,7 @@ const tr: typeof en = {
     loading: 'Yükleniyor…',
     closed: 'Bu istek artık geçerli değil. Asistanınızdan yeniden hazırlamasını isteyin.',
     alreadyDone: 'Bu zaten onaylandı.',
+    clientWords: 'Ad, adres ve gerekçeyi asistan yazdı. Onaylamadan önce kontrol edin.',
     reason: 'Gerekçe',
     defaultReason: 'Bir yapay zekâ asistanı üzerinden istendi',
     confirm: 'Onayla',

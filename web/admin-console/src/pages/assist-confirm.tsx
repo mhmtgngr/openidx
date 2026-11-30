@@ -118,6 +118,9 @@ export function AssistConfirmPage() {
             <div className="space-y-1">
               <p className="text-sm text-muted-foreground">{t(`assistConfirm.kind.${intent.kind}`, { defaultValue: intent.kind })}</p>
               <p className="font-medium">{card.name}</p>
+              {intent.kind === 'app_request' && (
+                <p className="text-xs text-amber-700">{t('assistConfirm.clientWords')}</p>
+              )}
               {card.group.length > 0 && <p className="text-xs text-muted-foreground">{card.group.join(' / ')}</p>}
               {card.body?.url && <p className="text-sm break-all">{card.body.url}</p>}
               {card.body?.reason && (

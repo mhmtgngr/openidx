@@ -50,18 +50,19 @@ var mcpOfferKinds = map[string]string{
 }
 
 // mcpOfferTools describes the offer tools to a client. They open, request
-// and change nothing: the person does, in OpenIDX.
+// and grant nothing (the person does, in OpenIDX), but each records a card,
+// so they are not marked read-only: a client asks before calling one.
 func mcpOfferTools() []mcpserver.Tool {
 	return []mcpserver.Tool{
-		{Name: "offer_connect", ReadOnly: true,
+		{Name: "offer_connect",
 			Description: "Prepare opening a ready place for the person (target: an id find_my_destinations returned). " +
 				"This opens nothing: the person confirms it on an OpenIDX page in their own browser.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"target":{"type":"string","maxLength":200}},"required":["target"],"additionalProperties":false}`)},
-		{Name: "offer_access_request", ReadOnly: true,
+		{Name: "offer_access_request",
 			Description: "Prepare an access request for a place whose status is request_access (target: an id find_my_destinations returned; reason: the person's own words). " +
 				"This sends nothing: the person confirms it in OpenIDX, and a person approves or refuses the request.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"target":{"type":"string","maxLength":200},"reason":{"type":"string","maxLength":500}},"required":["target"],"additionalProperties":false}`)},
-		{Name: "offer_app_request", ReadOnly: true,
+		{Name: "offer_app_request",
 			Description: "When find_my_destinations finds nothing for what the person wants, prepare a request to IT for that application " +
 				"(name, url and reason in the person's own words). This sends nothing: the person confirms it in OpenIDX. Never say the application exists or does not exist.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string","maxLength":100},"url":{"type":"string","maxLength":500},"reason":{"type":"string","maxLength":500}},"required":["name"],"additionalProperties":false}`)},
@@ -85,7 +86,10 @@ type mcpOfferEnv struct {
 	clientID    string
 	resource    string
 	connectMode string
-	audit       func(agentic.Event)
+	// level is the organization's redaction: what reaches the client's
+	// model is masked as the read tools' output is.
+	level agentic.Redaction
+	audit func(agentic.Event)
 }
 
 // mcpAnswer is a complete result: data for the client's model, fenced as the
@@ -159,7 +163,7 @@ func (s *Service) mcpOffer(env mcpOfferEnv, call mcpserver.ToolCall) mcpserver.O
 			"note": "show the person this OpenIDX link; nothing happens until they open it and confirm"})
 	}
 	return mcpserver.Outcome{
-		Input: map[string]mcpserver.ElicitURL{"confirm": {URL: link, Message: confirmMessage(kind, card.Name)}},
+		Input: map[string]mcpserver.ElicitURL{"confirm": {URL: link, Message: confirmMessage(kind, agentic.Mask(card.Name, env.level))}},
 		State: card.IntentID,
 	}
 }
