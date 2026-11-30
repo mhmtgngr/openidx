@@ -89,6 +89,19 @@ var publicAccessRoutes = map[string]publicRoute{
 	"POST /access/.auth/justify": {refusesWithoutState,
 		"records a reason only with a one-use token bound to the same proxy session and route; without a cookie it answers 401"},
 
+	// --- OpenIDX's MCP endpoint (mcp_endpoint.go). An outside AI client holds
+	// no console session: it presents an access token minted for this
+	// resource (RFC 8707), which the handler verifies itself, with the
+	// revocation markers, the organization and the client allowlist, before
+	// anything is read. 404 while MCP_RESOURCE_URL is unset; without a token
+	// it answers 401 naming the protected resource metadata (RFC 9728).
+	"POST /api/v1/access/mcp": {refusesWithoutState,
+		"the MCP endpoint verifies its own resource-bound bearer (aud, org, revocation, allowlist) before it reads anything"},
+	"GET /api/v1/access/mcp": {refusesWithoutState,
+		"this MCP revision has no stream to GET: 405 once offered, 404 before; nothing is read"},
+	"DELETE /api/v1/access/mcp": {refusesWithoutState,
+		"this MCP revision has no session to DELETE: 405 once offered, 404 before; nothing is read"},
+
 	// --- the agent surface. An agent has no tenant JWT: enrollment hands it a
 	// credential and it presents that. Every one of these refuses before it
 	// reads anything, which is the property internal/access/agent_auth.go was
