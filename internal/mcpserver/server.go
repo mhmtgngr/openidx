@@ -575,13 +575,15 @@ func (s *Server) listen(ctx context.Context, w http.ResponseWriter, id json.RawM
 	meta := map[string]any{"io.modelcontextprotocol/subscriptionId": subID}
 	last := map[string][32]byte{}
 	agreed := []string{}
+	tried := map[string]bool{}
 	for _, uri := range uris {
-		if len(agreed) == maxListenURIs {
+		if len(tried) == maxListenURIs {
 			break
 		}
-		if _, dup := last[uri]; dup {
+		if tried[uri] {
 			continue
 		}
+		tried[uri] = true
 		if text, found := s.Read(ctx, uri); found {
 			last[uri] = sha256.Sum256([]byte(text))
 			agreed = append(agreed, uri)

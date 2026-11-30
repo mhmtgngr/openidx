@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -587,5 +588,24 @@ func TestListenKeepsAlive(t *testing.T) {
 	w, _ := send(t, s, rpc{method: "subscriptions/listen", body: body(2, "subscriptions/listen", `{"notifications":{"resourceSubscriptions":["openidx://my/map"]}}`)})
 	if !strings.Contains(w.Body.String(), "\n: keep-alive\n") {
 		t.Errorf("no keep-alive in a quiet listen: %q", w.Body.String())
+	}
+}
+
+// A listen reads at most maxListenURIs of the resources it is asked for,
+// found or not, once each.
+func TestListenReadsABoundedList(t *testing.T) {
+	var reads atomic.Int64
+	s := &Server{
+		Read:      func(context.Context, string) (string, bool) { reads.Add(1); return "", false },
+		ListenFor: time.Millisecond,
+	}
+	uris := make([]string, 0, 1000)
+	for i := 0; i < 1000; i++ {
+		uris = append(uris, fmt.Sprintf("openidx://nope/%d", i%50))
+	}
+	raw, _ := json.Marshal(map[string]any{"notifications": map[string]any{"resourceSubscriptions": uris}})
+	send(t, s, rpc{method: "subscriptions/listen", body: body(1, "subscriptions/listen", string(raw))})
+	if n := reads.Load(); n > maxListenURIs {
+		t.Errorf("%d reads for one listen", n)
 	}
 }
