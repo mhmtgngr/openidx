@@ -24,6 +24,7 @@ type strs struct {
 	ReEnroll, ReEnrollTip, ReEnrollMessage string
 	Hello, HelloTip                        string
 	OpenApps, OpenAppsTip                  string
+	GoTo, GoToTip                          string
 	Connections, ConnectionsTip            string
 
 	Health, HealthTip, HealthOK, HealthPrefix string
@@ -66,6 +67,8 @@ var enStrings = strs{
 	HelloTip:        "Register Windows Hello or a security key as your passkey; no phone needed",
 	OpenApps:        "Open my apps",
 	OpenAppsTip:     "Open your OpenIDX apps in the browser",
+	GoTo:            "Where do you want to go?",
+	GoToTip:         "Type a server or application; the connect assistant finds it and opens it",
 	Connections:     "My Connections", ConnectionsTip: "Launch a privileged session",
 
 	Health: "Device health", HealthTip: "Security checks on this device",
@@ -123,6 +126,8 @@ var trStrings = strs{
 	HelloTip:        "Windows Hello'yu veya bir güvenlik anahtarını geçiş anahtarı olarak kaydedin; telefon gerekmez",
 	OpenApps:        "Uygulamalarımı aç",
 	OpenAppsTip:     "OpenIDX uygulamalarınızı tarayıcıda açın",
+	GoTo:            "Nereye bağlanmak istiyorsunuz?",
+	GoToTip:         "Bir sunucu ya da uygulama adı yazın; Bağlan Asistanı bulup açar",
 	Connections:     "Bağlantılarım", ConnectionsTip: "Ayrıcalıklı oturum başlat",
 
 	Health: "Cihaz sağlığı", HealthTip: "Bu cihazdaki güvenlik denetimleri",

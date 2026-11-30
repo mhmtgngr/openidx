@@ -37,3 +37,13 @@ func myAppsURL(server string) string {
 	}
 	return server + myAppsPath
 }
+
+// connectAssistURL is the app portal with the connect assistant ready to
+// type into, or "" when there is no server.
+func connectAssistURL(server string) string {
+	u := myAppsURL(server)
+	if u == "" {
+		return ""
+	}
+	return u + "?assist=1"
+}

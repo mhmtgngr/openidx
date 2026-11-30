@@ -46,3 +46,15 @@ func TestMyAppsURL(t *testing.T) {
 		t.Error("no server should give no URL")
 	}
 }
+
+func TestConnectAssistURL(t *testing.T) {
+	if got := connectAssistURL(" https://idx.example/ "); got != "https://idx.example/my-network?assist=1" {
+		t.Errorf("connectAssistURL = %q", got)
+	}
+	if connectAssistURL("") != "" {
+		t.Error("no server should give no URL")
+	}
+	if enStrings.GoTo == "" || trStrings.GoTo == "" || enStrings.GoTo == trStrings.GoTo || trStrings.GoToTip == "" {
+		t.Error("the connect assistant item is not in both tables")
+	}
+}

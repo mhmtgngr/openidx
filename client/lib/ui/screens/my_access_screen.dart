@@ -8,6 +8,7 @@ import '../../api/portal.dart';
 import '../../engine/models.dart';
 import '../../state/api_providers.dart';
 import '../../state/providers.dart';
+import '../widgets/connect_assistant_panel.dart';
 
 /// Everything the signed-in user can reach, in one place — the client's
 /// counterpart to the web console's "My Apps & Network".
@@ -84,6 +85,10 @@ class _MyAccessScreenState extends ConsumerState<MyAccessScreen> {
       child: ListView(
         padding: const EdgeInsets.all(12),
         children: [
+          // Say where you want to go; the panel finds it on your own map
+          // and presses the server's card for you.
+          const ConnectAssistantPanel(),
+          const SizedBox(height: 12),
           TextField(
             decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search),
