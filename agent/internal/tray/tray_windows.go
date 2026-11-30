@@ -56,6 +56,9 @@ type app struct {
 	// mApps opens the end-user app portal in the browser, which signs the person
 	// in by itself; it needs no tray session and is always shown.
 	mApps *systray.MenuItem
+	// mGoTo opens the app portal with the connect assistant ready: the person
+	// types where they want to go.
+	mGoTo *systray.MenuItem
 
 	// signingIn is set while a sign-in the tray started is in progress, so a
 	// second click (or a second connection) does not open a second browser.
@@ -136,6 +139,7 @@ func (a *app) onReady() {
 	a.mSignOut = systray.AddMenuItem(T.SignOut, T.SignOutTip)
 	a.mSignOut.Hide()
 	a.mApps = systray.AddMenuItem(T.OpenApps, T.OpenAppsTip)
+	a.mGoTo = systray.AddMenuItem(T.GoTo, T.GoToTip)
 	a.mHello = systray.AddMenuItem(T.Hello, T.HelloTip)
 	systray.AddSeparator()
 	a.mConnRoot = systray.AddMenuItem(T.Connections, T.ConnectionsTip)
@@ -566,6 +570,8 @@ func (a *app) loop(mQuit *systray.MenuItem) {
 			a.signOut()
 		case <-a.mApps.ClickedCh:
 			go a.openURL(myAppsURL(a.server()), "app portal")
+		case <-a.mGoTo.ClickedCh:
+			go a.openURL(connectAssistURL(a.server()), "connect assistant")
 		case <-a.mHello.ClickedCh:
 			go a.setUpHello()
 		case <-a.mReEnroll.ClickedCh:

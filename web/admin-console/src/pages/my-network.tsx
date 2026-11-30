@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { useSearchParams } from 'react-router-dom'
 import {
   AppWindow,
   ArrowRight,
@@ -92,6 +93,7 @@ export function MyNetworkPage() {
   const { toast } = useToast()
   const [search, setSearch] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [searchParams] = useSearchParams()
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['my-network-resources'],
@@ -183,7 +185,7 @@ export function MyNetworkPage() {
 
       {/* Where do you want to go: finds a place on the person's own map, says
           why it does not open, and opens it through the normal endpoints. */}
-      <ConnectAssistant />
+      <ConnectAssistant autoFocus={searchParams.get('assist') === '1'} />
 
       {/* One search box filters both the apps section and the network resources. */}
       <div className="relative max-w-md">

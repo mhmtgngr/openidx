@@ -3,6 +3,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../api/access.dart';
 import '../api/api_client.dart';
+import '../api/assist.dart';
 import '../api/governance.dart';
 import '../api/mfa.dart';
 import '../api/notifications.dart';
@@ -76,6 +77,9 @@ final governanceApiProvider =
 
 final accessApiProvider =
     Provider<AccessApi>((ref) => AccessApi(ref.watch(apiClientProvider)));
+
+final assistApiProvider =
+    Provider<AssistApi>((ref) => AssistApi(ref.watch(apiClientProvider)));
 
 final portalApiProvider =
     Provider<PortalApi>((ref) => PortalApi(ref.watch(apiClientProvider)));

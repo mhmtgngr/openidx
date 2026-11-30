@@ -17,11 +17,11 @@ const openSession = vi.mocked(openPamSessionWindow)
 const PRTG = { id: 'pam:e1', name: 'PRTG Server 1', kind: 'remote_desktop', group: ['Servers', 'Türk Telekom'], reach: 'broker', status: 'ready', score: 70 }
 const APPROVAL = { id: 'pam:e2', name: 'Approval Server', kind: 'remote_desktop', group: [], reach: 'broker', status: 'request_access', score: 70 }
 
-function mount() {
+function mount(autoFocus = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <ConnectAssistant />
+      <ConnectAssistant autoFocus={autoFocus} />
     </QueryClientProvider>,
   )
 }
@@ -190,5 +190,10 @@ describe('ConnectAssistant', () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith('/api/v1/access/my/app-requests',
       { name: 'bordro', url: '', reason: 'payslips' }))
     expect(await screen.findByText(/IT has your request/i)).toBeInTheDocument()
+  })
+
+  it('is ready to type into when opened from the tray', () => {
+    mount(true)
+    expect(screen.getByLabelText('Where do you want to go?')).toHaveFocus()
   })
 })

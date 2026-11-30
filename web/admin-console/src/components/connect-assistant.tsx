@@ -314,7 +314,8 @@ function AskForApp({ initialName }: { initialName: string }) {
   )
 }
 
-export function ConnectAssistant() {
+/** autoFocus puts the cursor in the box: the tray's "Where do you want to go?" opens the page that way. */
+export function ConnectAssistant({ autoFocus = false }: { autoFocus?: boolean } = {}) {
   const { t } = useTranslation()
   const [text, setText] = useState('')
   const find = useMutation({
@@ -342,6 +343,7 @@ export function ConnectAssistant() {
           }}
         >
           <Input
+            autoFocus={autoFocus}
             aria-label={t('connectAssistant.ask')}
             placeholder={t('connectAssistant.placeholder')}
             value={text}
