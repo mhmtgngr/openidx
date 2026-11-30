@@ -10,11 +10,11 @@ vi.mock('../hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
 import { McpClientField } from './mcp-client-field'
 import { api } from '../lib/api'
 
-function renderField(current: string | null) {
+function renderField(current: string | null, scopes: string[] = []) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
-      <McpClientField agentId="agent-1" current={current} />
+      <McpClientField agentId="agent-1" current={current} scopes={scopes} />
     </QueryClientProvider>,
   )
 }
@@ -44,5 +44,27 @@ describe('McpClientField', () => {
   it('does not save an empty id', () => {
     renderField(null)
     expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled()
+  })
+
+  it('lets the organization give an allowed client the operator tools, keeping other scopes', async () => {
+    renderField('desktop-assistant', ['custom:x'])
+    const read = screen.getByRole('checkbox', { name: /Operator reading/ })
+    const propose = screen.getByRole('checkbox', { name: /Operator proposals/ })
+    expect(read).not.toBeChecked()
+    expect(propose).toBeDisabled()
+    fireEvent.click(read)
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/api/v1/ai-agents/agent-1', { allowed_scopes: ['custom:x', 'operate:read'] }))
+  })
+
+  it('takes both operator scopes back when reading is turned off', async () => {
+    renderField('desktop-assistant', ['operate:read', 'operate:propose'])
+    expect(screen.getByRole('checkbox', { name: /Operator proposals/ })).toBeChecked()
+    fireEvent.click(screen.getByRole('checkbox', { name: /Operator reading/ }))
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/api/v1/ai-agents/agent-1', { allowed_scopes: [] }))
+  })
+
+  it('offers no operator scopes before a client is named', () => {
+    renderField(null)
+    expect(screen.queryByRole('checkbox', { name: /Operator reading/ })).not.toBeInTheDocument()
   })
 })

@@ -2,11 +2,13 @@ package access
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/agentic"
@@ -142,7 +144,7 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	allowed, err := s.mcpClientAllowed(ctx, tokenOrg, clientID)
+	allowed, agentScopes, err := s.mcpClientGrant(ctx, tokenOrg, clientID)
 	if err != nil {
 		s.logger.Error("mcp: cannot read the client allowlist", zap.Error(err))
 		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "temporarily_unavailable"})
@@ -162,7 +164,13 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "temporarily_unavailable"})
 		return
 	}
-	p.Operator = false
+	// Operator tools need three things at once: the person is an operator,
+	// the token carries the operate scope, and the organization gave the
+	// client that scope on its AI agent. Otherwise the person's role adds
+	// nothing here.
+	opRead := p.Operator && containsString(scopes, mcpserver.ScopeOperateRead) && containsString(agentScopes, mcpserver.ScopeOperateRead)
+	opPropose := opRead && containsString(scopes, mcpserver.ScopeOperatePropose) && containsString(agentScopes, mcpserver.ScopeOperatePropose)
+	p.Operator = opRead
 	set, err := loadAgenticSettings(ctx, s.db, p.OrgID, s.agenticCap())
 	if err != nil {
 		s.logger.Error("mcp: cannot read the assistant settings", zap.Error(err))
@@ -189,13 +197,27 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 		connectMode = "off"
 	}
 
+	// offered are the registry tools this client may call, each with whether
+	// it only reads: the person's read tools, and the operator's when granted.
+	offered := map[string]bool{}
+	for _, spec := range reg.Specs(p, mode) {
+		switch {
+		case mcpReadTools[spec.Name]:
+			offered[spec.Name] = true
+		case spec.Audience == agentic.AudienceOperator && spec.Tier == agentic.TierRead && opRead:
+			offered[spec.Name] = true
+		case spec.Audience == agentic.AudienceOperator && spec.Tier == agentic.TierPropose && opPropose:
+			offered[spec.Name] = false
+		}
+	}
+
 	srv := &mcpserver.Server{
 		Name: "OpenIDX", Version: "1", Instructions: mcpInstructions,
 		Tools: func(context.Context) []mcpserver.Tool {
 			var out []mcpserver.Tool
 			for _, spec := range reg.Specs(p, mode) {
-				if mcpReadTools[spec.Name] {
-					out = append(out, mcpserver.Tool{Name: spec.Name, Description: spec.Description, InputSchema: spec.InputSchema, ReadOnly: true})
+				if readOnly, ok := offered[spec.Name]; ok {
+					out = append(out, mcpserver.Tool{Name: spec.Name, Description: spec.Description, InputSchema: spec.InputSchema, ReadOnly: readOnly})
 				}
 			}
 			if canPrepare && connectMode != "off" {
@@ -214,7 +236,7 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 				return s.mcpOffer(mcpOfferEnv{c: turn.request(callCtx), p: p, clientID: clientID, resource: resource,
 					connectMode: connectMode, level: level, audit: audit}, call)
 			}
-			if !mcpReadTools[call.Name] {
+			if _, ok := offered[call.Name]; !ok {
 				audit(agentic.Event{Kind: agentic.EventToolDenied, Tool: call.Name, OrgID: p.OrgID, UserID: p.UserID, Reason: "no such tool"})
 				return mcpserver.Outcome{Result: agentic.Result{Content: "refused: no such tool", IsError: true}}
 			}
@@ -270,6 +292,22 @@ func listenFor(claims map[string]interface{}) time.Duration {
 		d = time.Millisecond
 	}
 	return d
+}
+
+// mcpClientGrant says whether the organization has an active agent that names
+// the client, and the scopes that agent allows it.
+func (s *Service) mcpClientGrant(ctx context.Context, orgID, clientID string) (bool, []string, error) {
+	var scopes []string
+	err := s.db.Pool.QueryRow(ctx, `
+		SELECT COALESCE(allowed_scopes, '{}') FROM ai_agents
+		 WHERE org_id = $1 AND oauth_client_id = $2 AND status = 'active'`, orgID, clientID).Scan(&scopes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	return true, scopes, nil
 }
 
 // mcpClientAllowed says whether the organization has an active agent that

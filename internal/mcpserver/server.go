@@ -707,6 +707,14 @@ func (s *Server) getPrompt(w http.ResponseWriter, id json.RawMessage, name strin
 // ScopeAssistRead is the scope a token needs for the read tools.
 const ScopeAssistRead = "assist:read"
 
+// ScopeOperateRead and ScopeOperatePropose are the scopes of an operator's
+// client: the operator read tools, and the tools that store a proposal for a
+// person to approve in the console.
+const (
+	ScopeOperateRead    = "operate:read"
+	ScopeOperatePropose = "operate:propose"
+)
+
 // ScopeAssistPrepare is the scope a token needs for the tools that prepare a
 // card for the person to confirm in OpenIDX.
 const ScopeAssistPrepare = "assist:prepare"
