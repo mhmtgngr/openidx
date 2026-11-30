@@ -203,6 +203,17 @@ func (e *stream) send(msg any) {
 	}
 }
 
+// keepAlive writes an SSE comment, which a client ignores and a proxy
+// counts as traffic.
+func (e *stream) keepAlive() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, _ = io.WriteString(e.w, ": keep-alive\n\n")
+	if f, ok := e.w.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
 // acceptsStream says whether the client reads an event stream.
 func acceptsStream(r *http.Request) bool {
 	return strings.Contains(r.Header.Get("Accept"), "text/event-stream")
@@ -604,6 +615,7 @@ func (s *Server) listen(ctx context.Context, w http.ResponseWriter, id json.RawM
 					"params": map[string]any{"requestId": subID, "reason": "the subscription has ended"}})
 				return
 			}
+			events.keepAlive()
 			for _, uri := range agreed {
 				text, found := s.Read(ctx, uri)
 				sum := sha256.Sum256([]byte(text))

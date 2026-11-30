@@ -575,3 +575,17 @@ func TestProgress(t *testing.T) {
 		t.Errorf("no token answered %q", w.Header().Get("Content-Type"))
 	}
 }
+
+// A quiet listen still writes now and then, so a proxy between the client
+// and this server does not close it as idle.
+func TestListenKeepsAlive(t *testing.T) {
+	var content atomic.Value
+	content.Store(`v1`)
+	var alive atomic.Bool
+	alive.Store(true)
+	s := resourceServer(&content, &alive)
+	w, _ := send(t, s, rpc{method: "subscriptions/listen", body: body(2, "subscriptions/listen", `{"notifications":{"resourceSubscriptions":["openidx://my/map"]}}`)})
+	if !strings.Contains(w.Body.String(), "\n: keep-alive\n") {
+		t.Errorf("no keep-alive in a quiet listen: %q", w.Body.String())
+	}
+}
