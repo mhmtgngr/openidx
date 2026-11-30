@@ -334,7 +334,7 @@ func TestProtectedResourceMetadata(t *testing.T) {
 		scopes, _ := body["scopes_supported"].([]interface{})
 		methods, _ := body["bearer_methods_supported"].([]interface{})
 		if body["resource"] != "https://idp.example.test/api/v1/access/mcp" || len(servers) != 1 || servers[0] != "https://idp.example.test" ||
-			len(scopes) != 2 || scopes[0] != mcpserver.ScopeAssistRead || scopes[1] != mcpserver.ScopeAssistPrepare || len(methods) != 1 || methods[0] != "header" {
+			len(scopes) != 4 || scopes[0] != mcpserver.ScopeAssistRead || scopes[1] != mcpserver.ScopeAssistPrepare || scopes[2] != mcpserver.ScopeOperateRead || scopes[3] != mcpserver.ScopeOperatePropose || len(methods) != 1 || methods[0] != "header" {
 			t.Errorf("%s: %v", path, body)
 		}
 	}

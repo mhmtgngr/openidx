@@ -67,6 +67,10 @@ type ToolSpec struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"input_schema"`
+	// Tier and Audience are the tool's, for a caller that offers tools by
+	// them; a model is not sent them.
+	Tier     Tier     `json:"-"`
+	Audience Audience `json:"-"`
 }
 
 // Request is one call to a provider.

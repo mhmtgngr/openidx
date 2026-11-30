@@ -173,7 +173,7 @@ func (r *Registry) Specs(p Principal, mode string) []ToolSpec {
 	var out []ToolSpec
 	for _, t := range r.tools {
 		if ok, _ := allowed(t, p, mode); ok {
-			out = append(out, ToolSpec{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
+			out = append(out, ToolSpec{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema, Tier: t.Tier, Audience: t.Audience})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

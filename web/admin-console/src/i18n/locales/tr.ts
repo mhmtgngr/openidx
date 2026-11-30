@@ -9617,11 +9617,15 @@ const tr: typeof en = {
     aiAgents: {
       mcp: {
         title: 'MCP istemcisi',
-        help: 'Dışarıdaki bir AI istemcisi (ör. bir masaüstü asistanı) OpenIDX\'in MCP uç noktasını bu kuruluşun kişileri için ancak etkin bir ajan onun OAuth istemcisini adlandırdığı sürece kullanabilir. Yalnızca okuyabilir: kişinin kendi haritası, erişimi ve cihazları.',
+        help: 'Dışarıdaki bir AI istemcisi (ör. bir masaüstü asistanı) OpenIDX\'in MCP uç noktasını bu kuruluşun kişileri için ancak etkin bir ajan onun OAuth istemcisini adlandırdığı sürece kullanabilir. Her seferinde tek bir kişi adına çalışır: kişinin kendi haritasını, erişimini ve cihazlarını okur; belirteci assist:prepare isterse, kişinin OpenIDX’te kendisinin onaylayacağı adımları hazırlar.',
         none: 'Bu ajan üzerinden hiçbir istemci MCP uç noktasını kullanamaz.',
         label: 'OAuth istemci kimliği',
         placeholder: 'AI istemcisinin client_id değeri',
         allow: 'İzin ver',
+        operatorHelp: 'Yalnızca operatörler için ve belirteçleri bunu istediğinde: bu istemcinin kuruluş genelinde ne yapabileceği. Onaylar her zaman bu konsolda kalır.',
+        operateRead: 'Operatör okuması (operate:read): uygulama ve grup arama, dağıtım ve erişim planları',
+        operatePropose: 'Operatör önerileri (operate:propose): bir yöneticinin onaylayacağı erişim planı hazırlamak',
+        scopesFailed: 'Bu istemcinin yapabilecekleri kaydedilemedi.',
         stop: 'İzni kaldır',
         saved: 'MCP istemcisi kaydedildi',
         failed: 'MCP istemcisi kaydedilemedi. Bu kuruluşun, başka bir ajanın adlandırmadığı bir istemcisi olmalı.',

@@ -9761,11 +9761,15 @@ const en = {
     aiAgents: {
       mcp: {
         title: 'MCP client',
-        help: 'An outside AI client (a desktop assistant, say) may use OpenIDX\'s MCP endpoint for this organization\'s people only while an active agent names its OAuth client. It can only read: the person\'s own map, access and devices.',
+        help: 'An outside AI client (a desktop assistant, say) may use OpenIDX\'s MCP endpoint for this organization\'s people only while an active agent names its OAuth client. It acts for one person at a time: it reads their own map, access and devices and, when its token asks for assist:prepare, prepares what they then confirm in OpenIDX themselves.',
         none: 'No client may use the MCP endpoint through this agent.',
         label: 'OAuth client ID',
         placeholder: 'client_id of the AI client',
         allow: 'Allow',
+        operatorHelp: 'For operators only, and only when their token asks for it: what this client may do across the organization. Approvals always stay in this console.',
+        operateRead: 'Operator reading (operate:read): search applications and groups, rollout and access plans',
+        operatePropose: 'Operator proposals (operate:propose): prepare an access plan for an administrator to approve',
+        scopesFailed: 'Could not save what this client may do.',
         stop: 'Stop allowing',
         saved: 'MCP client saved',
         failed: 'Could not save the MCP client. It must be a client of this organization that no other agent names.',

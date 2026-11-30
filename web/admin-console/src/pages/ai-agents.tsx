@@ -392,7 +392,7 @@ export function AIAgentsPage() {
                   </div>
                 )}
 
-                <McpClientField agentId={agentDetail.data.id} current={agentDetail.data.oauth_client_id ?? null} />
+                <McpClientField agentId={agentDetail.data.id} current={agentDetail.data.oauth_client_id ?? null} scopes={agentDetail.data.allowed_scopes ?? []} />
 
                 {/* Credentials */}
                 <div>
