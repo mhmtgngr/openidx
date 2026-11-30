@@ -9623,7 +9623,7 @@ const tr: typeof en = {
         placeholder: 'AI istemcisinin client_id değeri',
         allow: 'İzin ver',
         operatorHelp: 'Yalnızca operatörler için ve belirteçleri bunu istediğinde: bu istemcinin kuruluş genelinde ne yapabileceği. Onaylar her zaman bu konsolda kalır.',
-        operateRead: 'Operatör okuması (operate:read): uygulama ve grup arama, dağıtım ve erişim planları',
+        operateRead: 'Operatör okuması (operate:read): uygulama ve grup arama, dağıtım ve erişim planları ile cihazlardaki otomatik işlemlerin kaydı',
         operatePropose: 'Operatör önerileri (operate:propose): bir yöneticinin onaylayacağı erişim planı hazırlamak',
         scopesFailed: 'Bu istemcinin yapabilecekleri kaydedilemedi.',
         stop: 'İzni kaldır',

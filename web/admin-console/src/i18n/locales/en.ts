@@ -9767,7 +9767,7 @@ const en = {
         placeholder: 'client_id of the AI client',
         allow: 'Allow',
         operatorHelp: 'For operators only, and only when their token asks for it: what this client may do across the organization. Approvals always stay in this console.',
-        operateRead: 'Operator reading (operate:read): search applications and groups, rollout and access plans',
+        operateRead: 'Operator reading (operate:read): search applications and groups, rollout and access plans, and the log of automatic actions on devices',
         operatePropose: 'Operator proposals (operate:propose): prepare an access plan for an administrator to approve',
         scopesFailed: 'Could not save what this client may do.',
         stop: 'Stop allowing',
