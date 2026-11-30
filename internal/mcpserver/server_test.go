@@ -651,8 +651,9 @@ func listenRequest(id int) *http.Request {
 	return req
 }
 
-// A listen outlives the server's write timeout: it lifts the deadline for
-// its own response.
+// A listen outlives the server's write timeout: before each write it moves
+// the deadline a short way ahead, never clears it, so a client that stops
+// reading cannot hold the listen open.
 func TestListenLiftsTheWriteDeadline(t *testing.T) {
 	var content atomic.Value
 	content.Store(`v1`)
@@ -661,8 +662,14 @@ func TestListenLiftsTheWriteDeadline(t *testing.T) {
 	s := resourceServer(&content, &alive)
 	w := &deadlineWriter{ResponseRecorder: httptest.NewRecorder(), deadline: time.Now().Add(20 * time.Millisecond)}
 	s.ServeHTTP(w, listenRequest(4))
-	if !w.lifted {
-		t.Fatal("the listen kept the server's write deadline")
+	if w.lifted {
+		t.Fatal("the listen cleared its write deadline: a client that stops reading would hold it open")
+	}
+	w.mu.Lock()
+	last := w.deadline
+	w.mu.Unlock()
+	if !last.After(time.Now()) || time.Until(last) > streamWriteTimeout+time.Second {
+		t.Errorf("the last write deadline is %v from now, want a short one ahead", time.Until(last))
 	}
 	msgs := sseMessages(t, w.Body.String())
 	if last := msgs[len(msgs)-1]; last["id"] != float64(4) {

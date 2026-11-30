@@ -187,6 +187,18 @@ type stream struct {
 	w       http.ResponseWriter
 	mu      sync.Mutex
 	started bool
+	// ahead moves the write deadline streamWriteTimeout ahead before each
+	// write, for a stream that outlives the server's own write timeout.
+	ahead bool
+}
+
+// streamWriteTimeout bounds one write of a long-lived stream.
+const streamWriteTimeout = 30 * time.Second
+
+func (e *stream) extend() {
+	if e.ahead {
+		_ = http.NewResponseController(e.w).SetWriteDeadline(time.Now().Add(streamWriteTimeout))
+	}
 }
 
 func (e *stream) send(msg any) error {
@@ -200,6 +212,7 @@ func (e *stream) send(msg any) error {
 		e.started = true
 	}
 	raw, _ := json.Marshal(msg)
+	e.extend()
 	if _, err := fmt.Fprintf(e.w, "event: message\ndata: %s\n\n", raw); err != nil {
 		return err
 	}
@@ -211,6 +224,7 @@ func (e *stream) send(msg any) error {
 func (e *stream) keepAlive() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.extend()
 	if _, err := io.WriteString(e.w, ": keep-alive\n\n"); err != nil {
 		return err
 	}
@@ -596,9 +610,10 @@ func (s *Server) listen(ctx context.Context, w http.ResponseWriter, id json.RawM
 		}
 	}
 	// The server's write timeout is for answers, not for a stream that is
-	// meant to stay open: lift it for this response. ListenFor bounds it.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
-	events := &stream{w: w}
+	// meant to stay open: each write moves this response's deadline a short
+	// way ahead instead (stream.ahead), so a client that stops reading makes
+	// a write fail and the listen end.
+	events := &stream{w: w, ahead: true}
 	if events.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/subscriptions/acknowledged",
 		"params": map[string]any{"_meta": meta, "notifications": map[string]any{"resourceSubscriptions": agreed}}}) != nil {
 		return
