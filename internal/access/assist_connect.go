@@ -323,7 +323,7 @@ func (s *Service) offerTool(kind string) func(context.Context, agentic.Principal
 		case !st.takeOffer() || !s.assistCardBudget.take(p.UserID, maxCardsPerUser, cardWindow):
 			return map[string]any{"result": "too_many", "note": "too many buttons asked for; the person can try again in a few minutes"}, nil
 		}
-		card, err := s.offerCard(st.request(ctx), p.OrgID, p.UserID, st.sessionID, kind, in.Target)
+		card, err := s.offerCard(st.request(ctx), p.OrgID, p.UserID, st.sessionID, kind, in.Target, cardOpts{})
 		if errors.Is(err, errNoCard) {
 			return map[string]any{"result": "no_card", "note": "no button can be made for this place now; explain_my_access says why"}, nil
 		}

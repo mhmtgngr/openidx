@@ -1,0 +1,4 @@
+### Added
+
+- MCP: an outside AI client whose token carries the new `assist:prepare` scope can prepare three things for the person — opening a place (`offer_connect`), asking for access (`offer_access_request`) and asking IT for an application (`offer_app_request`). Nothing opens or is sent from the client: each prepares a card and sends the person to OpenIDX's own confirm page (`/assist/confirm/<id>`, an MCP URL-mode elicitation), where they confirm or cancel it signed in as themselves, with every gate of a plain click. The client learns on its retry whether it was done, declined or expired. Cards record the client that prepared them (migration 271).
+- MCP: prompts (`connect`, `why-cant-i-connect`, `request-access`, `request-app`, `my-access`) and completion of a place's name from the person's own map.

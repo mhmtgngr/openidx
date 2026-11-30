@@ -1917,5 +1917,12 @@ func allMigrations() []*Migration {
 			UpSQL:       mcpClientAllowlistUp,
 			DownSQL:     mcpClientAllowlistDown,
 		},
+		{
+			Version:     271,
+			Name:        "mcp_confirm",
+			Description: "Cards an outside AI client prepares for a person to confirm in OpenIDX: agentic_intents gains payload (the person's own words for a request) and acting_client (the client that prepared the card), and status gains 'declined' for a card the person cancelled.",
+			UpSQL:       mcpConfirmUp,
+			DownSQL:     mcpConfirmDown,
+		},
 	}
 }

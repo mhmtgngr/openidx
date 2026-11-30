@@ -2,7 +2,6 @@ package access
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -136,7 +135,9 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 		return
 	}
 	scope, _ := claims["scope"].(string)
-	if !containsString(strings.Fields(scope), mcpserver.ScopeAssistRead) {
+	scopes := strings.Fields(scope)
+	canPrepare := containsString(scopes, mcpserver.ScopeAssistPrepare)
+	if !containsString(scopes, mcpserver.ScopeAssistRead) {
 		mcpRefuse(c, resource, http.StatusForbidden, "insufficient_scope", "the token does not carry "+mcpserver.ScopeAssistRead)
 		return
 	}
@@ -183,6 +184,10 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 	// The tools that read the map act as this request; no conversation, so no
 	// cards (the card tools are not here at all).
 	turn := &assistTurnState{c: c, connect: "off", shown: map[string]bool{}}
+	connectMode := s.config.AssistConnectMode()
+	if mode == string(modeOff) {
+		connectMode = "off"
+	}
 
 	srv := &mcpserver.Server{
 		Name: "OpenIDX", Version: "1", Instructions: mcpInstructions,
@@ -193,16 +198,37 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 					out = append(out, mcpserver.Tool{Name: spec.Name, Description: spec.Description, InputSchema: spec.InputSchema, ReadOnly: true})
 				}
 			}
+			if canPrepare && connectMode != "off" {
+				out = append(out, mcpOfferTools()...)
+			}
 			return out
 		},
-		Call: func(callCtx context.Context, name string, args json.RawMessage) agentic.Result {
-			if !mcpReadTools[name] {
-				audit(agentic.Event{Kind: agentic.EventToolDenied, Tool: name, OrgID: p.OrgID, UserID: p.UserID, Reason: "no such tool"})
-				return agentic.Result{Content: "refused: no such tool", IsError: true}
-			}
+		Call: func(callCtx context.Context, call mcpserver.ToolCall) mcpserver.Outcome {
 			callCtx, cancel := context.WithTimeout(withAssistTurn(callCtx, turn), mcpCallBudget)
 			defer cancel()
-			return reg.Dispatch(callCtx, p, mode, level, agentic.Block{Type: agentic.BlockToolUse, Name: name, Input: args}, audit)
+			if _, offer := mcpOfferKinds[call.Name]; offer {
+				if !canPrepare {
+					audit(agentic.Event{Kind: agentic.EventToolDenied, Tool: call.Name, OrgID: p.OrgID, UserID: p.UserID, Reason: "scope"})
+					return mcpserver.Outcome{Result: agentic.Result{Content: "refused: this needs the " + mcpserver.ScopeAssistPrepare + " scope", IsError: true}}
+				}
+				return s.mcpOffer(mcpOfferEnv{c: turn.request(callCtx), p: p, clientID: clientID, resource: resource,
+					connectMode: connectMode, level: level, audit: audit}, call)
+			}
+			if !mcpReadTools[call.Name] {
+				audit(agentic.Event{Kind: agentic.EventToolDenied, Tool: call.Name, OrgID: p.OrgID, UserID: p.UserID, Reason: "no such tool"})
+				return mcpserver.Outcome{Result: agentic.Result{Content: "refused: no such tool", IsError: true}}
+			}
+			return mcpserver.Outcome{Result: reg.Dispatch(callCtx, p, mode, level,
+				agentic.Block{Type: agentic.BlockToolUse, Name: call.Name, Input: call.Args}, audit)}
+		},
+		Prompts: mcpPrompts(),
+		Complete: func(callCtx context.Context, prompt, argument, value string) []string {
+			if mode == string(modeOff) {
+				return nil
+			}
+			callCtx, cancel := context.WithTimeout(callCtx, mcpCallBudget)
+			defer cancel()
+			return s.completeTargets(turn.request(callCtx), p.OrgID, p.UserID, prompt, argument, value, level)
 		},
 	}
 	srv.ServeHTTP(c.Writer, c.Request)

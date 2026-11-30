@@ -19,11 +19,11 @@ func testServer() *Server {
 		Tools: func(context.Context) []Tool {
 			return []Tool{{Name: "find_my_destinations", Description: "find", InputSchema: json.RawMessage(`{"type":"object"}`), ReadOnly: true}}
 		},
-		Call: func(_ context.Context, name string, args json.RawMessage) agentic.Result {
-			if name != "find_my_destinations" {
-				return agentic.Result{Content: "refused: no such tool", IsError: true}
+		Call: func(_ context.Context, call ToolCall) Outcome {
+			if call.Name != "find_my_destinations" {
+				return Outcome{Result: agentic.Result{Content: "refused: no such tool", IsError: true}}
 			}
-			return agentic.Result{Content: `<untrusted_data tool="find_my_destinations">{"matches":[]}</untrusted_data>`}
+			return Outcome{Result: agentic.Result{Content: `<untrusted_data tool="find_my_destinations">{"matches":[]}</untrusted_data>`}}
 		},
 	}
 }
@@ -217,5 +217,167 @@ func TestMetadataURL(t *testing.T) {
 		if got := MetadataURL(in); got != want {
 			t.Errorf("MetadataURL(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A tool may need the person to do something outside the client: the server
+// answers input_required with a URL-mode elicitation, and the retry brings the
+// client's answer and the state back to Call, with what the client said it
+// can do.
+func TestInputRequiredRoundTrip(t *testing.T) {
+	var seen []ToolCall
+	s := &Server{
+		Name: "openidx", Version: "test",
+		Call: func(_ context.Context, call ToolCall) Outcome {
+			seen = append(seen, call)
+			if call.State == "" {
+				return Outcome{Input: map[string]ElicitURL{"confirm": {URL: "https://idp.example.test/assist/confirm/abc", Message: "Confirm in OpenIDX"}}, State: "abc"}
+			}
+			return Outcome{Result: agentic.Result{Content: "done"}}
+		},
+	}
+	caps := `"io.modelcontextprotocol/clientCapabilities":{"elicitation":{"url":{}}}`
+	_, out := send(t, s, rpc{method: "tools/call", name: "offer_connect",
+		body: body(1, "tools/call", `{"name":"offer_connect","arguments":{"target":"pam:x"},"_meta":{`+caps+`}}`)})
+	res := out["result"].(map[string]any)
+	if res["resultType"] != "input_required" || res["requestState"] != "abc" {
+		t.Fatalf("first call = %v", res)
+	}
+	req := res["inputRequests"].(map[string]any)["confirm"].(map[string]any)
+	params := req["params"].(map[string]any)
+	if req["method"] != "elicitation/create" || params["mode"] != "url" ||
+		params["url"] != "https://idp.example.test/assist/confirm/abc" || params["message"] != "Confirm in OpenIDX" {
+		t.Errorf("input request = %v", req)
+	}
+	if _, has := res["content"]; has {
+		t.Errorf("an input_required result carries content: %v", res)
+	}
+	if len(seen) != 1 || !seen[0].Caps.ElicitURL || seen[0].Caps.ElicitForm || seen[0].Name != "offer_connect" ||
+		!strings.Contains(string(seen[0].Args), "pam:x") {
+		t.Errorf("first call reached Call as %+v", seen)
+	}
+
+	_, out = send(t, s, rpc{method: "tools/call", name: "offer_connect",
+		body: body(2, "tools/call", `{"name":"offer_connect","arguments":{"target":"pam:x"},"requestState":"abc",`+
+			`"inputResponses":{"confirm":{"action":"accept"}},"_meta":{`+caps+`}}`)})
+	res = out["result"].(map[string]any)
+	if res["resultType"] != "complete" || res["content"].([]any)[0].(map[string]any)["text"] != "done" {
+		t.Errorf("retry = %v", res)
+	}
+	if len(seen) != 2 || seen[1].State != "abc" || seen[1].Responses["confirm"].Action != "accept" {
+		t.Errorf("retry reached Call as %+v", seen[1])
+	}
+}
+
+func TestClientCapabilities(t *testing.T) {
+	for meta, want := range map[string]ClientCaps{
+		``: {},
+		`,"io.modelcontextprotocol/clientCapabilities":{}`:                                   {},
+		`,"io.modelcontextprotocol/clientCapabilities":{"elicitation":{}}`:                   {ElicitForm: true},
+		`,"io.modelcontextprotocol/clientCapabilities":{"elicitation":{"form":{}}}`:          {ElicitForm: true},
+		`,"io.modelcontextprotocol/clientCapabilities":{"elicitation":{"url":{}}}`:           {ElicitURL: true},
+		`,"io.modelcontextprotocol/clientCapabilities":{"elicitation":{"form":{},"url":{}}}`: {ElicitForm: true, ElicitURL: true},
+		`,"io.modelcontextprotocol/clientCapabilities":{"elicitation":"yes"}`:                {},
+	} {
+		var got ClientCaps
+		s := &Server{Call: func(_ context.Context, call ToolCall) Outcome { got = call.Caps; return Outcome{} }}
+		raw := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t","_meta":{"io.modelcontextprotocol/protocolVersion":"` +
+			ProtocolVersion + `"` + meta + `}}}`
+		send(t, s, rpc{method: "tools/call", name: "t", body: raw})
+		if got != want {
+			t.Errorf("meta %s: caps %+v, want %+v", meta, got, want)
+		}
+	}
+}
+
+func promptServer() *Server {
+	return &Server{
+		Name: "openidx", Version: "test",
+		Prompts: []Prompt{{
+			Name: "connect", Title: "Connect", Description: "Get to a place",
+			Arguments: []PromptArgument{{Name: "target", Description: "where", Required: true}},
+			Render:    func(args map[string]string) string { return "Find " + args["target"] },
+		}},
+		Complete: func(_ context.Context, prompt, argument, value string) []string {
+			if prompt != "connect" || argument != "target" {
+				return nil
+			}
+			out := make([]string, 150)
+			for i := range out {
+				out[i] = value + "-x"
+			}
+			return out
+		},
+	}
+}
+
+func TestPrompts(t *testing.T) {
+	s := promptServer()
+	_, out := send(t, s, rpc{method: "server/discover", body: body(1, "server/discover", "")})
+	caps := out["result"].(map[string]any)["capabilities"].(map[string]any)
+	if _, ok := caps["prompts"]; !ok {
+		t.Errorf("discover hides prompts: %v", caps)
+	}
+	if _, ok := caps["completions"]; !ok {
+		t.Errorf("discover hides completions: %v", caps)
+	}
+
+	_, out = send(t, s, rpc{method: "prompts/list", body: body(2, "prompts/list", "")})
+	prompts := out["result"].(map[string]any)["prompts"].([]any)
+	p := prompts[0].(map[string]any)
+	arg := p["arguments"].([]any)[0].(map[string]any)
+	if len(prompts) != 1 || p["name"] != "connect" || p["title"] != "Connect" || arg["name"] != "target" || arg["required"] != true {
+		t.Errorf("prompts = %v", prompts)
+	}
+
+	_, out = send(t, s, rpc{method: "prompts/get", name: "connect", body: body(3, "prompts/get", `{"name":"connect","arguments":{"target":"PRTG"}}`)})
+	res := out["result"].(map[string]any)
+	msg := res["messages"].([]any)[0].(map[string]any)
+	content := msg["content"].(map[string]any)
+	if res["resultType"] != "complete" || msg["role"] != "user" || content["type"] != "text" || content["text"] != "Find PRTG" {
+		t.Errorf("prompts/get = %v", res)
+	}
+
+	for name, params := range map[string]string{
+		"an unknown prompt":           `{"name":"nope","arguments":{}}`,
+		"a missing argument":          `{"name":"connect","arguments":{}}`,
+		"an argument that is no text": `{"name":"connect","arguments":{"target":7}}`,
+	} {
+		n := "connect"
+		if strings.Contains(params, "nope") {
+			n = "nope"
+		}
+		_, out := send(t, s, rpc{method: "prompts/get", name: n, body: body(4, "prompts/get", params)})
+		if errCode(out) != -32602 {
+			t.Errorf("%s: %v", name, out)
+		}
+	}
+
+	_, out = send(t, s, rpc{method: "completion/complete", body: body(5, "completion/complete",
+		`{"ref":{"type":"ref/prompt","name":"connect"},"argument":{"name":"target","value":"pr"}}`)})
+	comp := out["result"].(map[string]any)["completion"].(map[string]any)
+	if vals := comp["values"].([]any); len(vals) != 100 || vals[0] != "pr-x" || comp["hasMore"] != true || comp["total"] != float64(150) {
+		t.Errorf("completion = %v", comp)
+	}
+	_, out = send(t, s, rpc{method: "completion/complete", body: body(6, "completion/complete",
+		`{"ref":{"type":"ref/resource","uri":"openidx://x"},"argument":{"name":"target","value":"pr"}}`)})
+	if comp := out["result"].(map[string]any)["completion"].(map[string]any); len(comp["values"].([]any)) != 0 {
+		t.Errorf("a resource completion = %v", comp)
+	}
+}
+
+// A server with no prompts and no completion says so and answers neither.
+func TestNoPromptsNoCompletion(t *testing.T) {
+	s := testServer()
+	_, out := send(t, s, rpc{method: "server/discover", body: body(1, "server/discover", "")})
+	caps := out["result"].(map[string]any)["capabilities"].(map[string]any)
+	if _, ok := caps["prompts"]; ok {
+		t.Errorf("prompts offered: %v", caps)
+	}
+	if _, ok := caps["completions"]; ok {
+		t.Errorf("completions offered: %v", caps)
+	}
+	if _, out := send(t, s, rpc{method: "completion/complete", body: body(2, "completion/complete", `{}`)}); errCode(out) != -32601 {
+		t.Errorf("completion without a completer: %v", out)
 	}
 }

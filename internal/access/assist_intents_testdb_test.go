@@ -16,7 +16,7 @@ import (
 func offer(t *testing.T, s *Service, userID string, roles []string, kind, nodeID string) (*assistCard, error) {
 	t.Helper()
 	c, _ := assistContext("/api/v1/access/my/assist/cards", userID, roles)
-	return s.offerCard(c, assistOrgA, userID, "", kind, nodeID)
+	return s.offerCard(c, assistOrgA, userID, "", kind, nodeID, cardOpts{})
 }
 
 // check runs checkIntent with the header set (or not, for header == "").

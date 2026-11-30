@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -50,6 +51,28 @@ type assistCard struct {
 	// application request: the person's own words).
 	Body      map[string]string `json:"body,omitempty"`
 	ExpiresAt time.Time         `json:"expires_at"`
+
+	// opts is how the card was asked for; it is recorded, not shown.
+	opts cardOpts
+}
+
+// cardOpts is what an offer carries beyond the place: the client that
+// prepared it (an outside one, through MCP), how long it lasts, and the
+// person's own words a request sends.
+type cardOpts struct {
+	ActingClient string
+	Life         time.Duration
+	Body         map[string]string
+}
+
+// cardSnapshot is what the confirm page shows of a card: what the map said
+// when it was offered, never what a client said.
+type cardSnapshot struct {
+	Name   string             `json:"name"`
+	What   connectassist.Kind `json:"what"`
+	Group  []string           `json:"group"`
+	Action cardAction         `json:"action"`
+	Body   map[string]string  `json:"body,omitempty"`
 }
 
 // cardAction is the request the card's button makes: POST to an endpoint of
@@ -64,7 +87,7 @@ type cardAction struct {
 // offer. A connect card needs a place that is ready; a request card needs a
 // privileged entry the person may connect to and whose sessions wait for an
 // approval. Anything else is errNoCard, and nothing is recorded.
-func (s *Service) offerCard(c *gin.Context, orgID, userID, sessionID, kind, nodeID string) (*assistCard, error) {
+func (s *Service) offerCard(c *gin.Context, orgID, userID, sessionID, kind, nodeID string, opts cardOpts) (*assistCard, error) {
 	if kind != intentConnect && kind != intentRequestAccess {
 		return nil, errNoCard
 	}
@@ -113,7 +136,7 @@ func (s *Service) offerCard(c *gin.Context, orgID, userID, sessionID, kind, node
 	}
 
 	card := &assistCard{Kind: kind, TargetID: node.ID, Name: node.Name, What: node.Kind,
-		Group: node.Group, Action: action}
+		Group: node.Group, Action: action, Body: opts.Body, opts: opts}
 	if card.Group == nil {
 		card.Group = []string{}
 	}
@@ -130,15 +153,31 @@ func (s *Service) recordCard(c *gin.Context, orgID, userID, sessionID string, ca
 	if _, err := uuid.Parse(sessionID); err == nil {
 		session = sessionID
 	}
-	if err := s.db.Pool.QueryRow(c.Request.Context(), `
-		INSERT INTO agentic_intents (org_id, user_id, session_id, kind, target_id, expires_at)
-		VALUES ($1, $2, $3, $4, $5, NOW() + make_interval(secs => $6))
-		RETURNING id::text, expires_at`,
-		orgID, userID, session, card.Kind, card.TargetID, intentLife.Seconds()).Scan(&card.IntentID, &card.ExpiresAt); err != nil {
+	life := card.opts.Life
+	if life <= 0 {
+		life = intentLife
+	}
+	group := card.Group
+	if group == nil {
+		group = []string{}
+	}
+	snapshot, err := json.Marshal(map[string]cardSnapshot{"card": {Name: card.Name, What: card.What, Group: group,
+		Action: card.Action, Body: card.Body}})
+	if err != nil {
 		return err
 	}
-	s.logAuditEvent(c, "assist.intent.offered", card.IntentID, "agentic_intent",
-		map[string]interface{}{"intent_id": card.IntentID, "kind": card.Kind, "target_id": card.TargetID})
+	if err := s.db.Pool.QueryRow(c.Request.Context(), `
+		INSERT INTO agentic_intents (org_id, user_id, session_id, kind, target_id, expires_at, payload, acting_client)
+		VALUES ($1, $2, $3, $4, $5, NOW() + make_interval(secs => $6), $7::jsonb, NULLIF($8, ''))
+		RETURNING id::text, expires_at`,
+		orgID, userID, session, card.Kind, card.TargetID, life.Seconds(), string(snapshot), card.opts.ActingClient).Scan(&card.IntentID, &card.ExpiresAt); err != nil {
+		return err
+	}
+	detail := map[string]interface{}{"intent_id": card.IntentID, "kind": card.Kind, "target_id": card.TargetID}
+	if card.opts.ActingClient != "" {
+		detail["acting_client"] = card.opts.ActingClient
+	}
+	s.logAuditEvent(c, "assist.intent.offered", card.IntentID, "agentic_intent", detail)
 	return nil
 }
 
@@ -313,7 +352,7 @@ func (s *Service) handleAssistCards(c *gin.Context) {
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many cards asked for; try again in a few minutes"})
 		return
 	}
-	card, err := s.offerCard(c, org.ID, userID, "", body.Kind, body.Target)
+	card, err := s.offerCard(c, org.ID, userID, "", body.Kind, body.Target, cardOpts{})
 	switch {
 	case errors.Is(err, errNoCard):
 		c.JSON(http.StatusNotFound, gin.H{"error": "no card for this place"})

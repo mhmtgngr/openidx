@@ -161,6 +161,7 @@ type Service struct {
 	agentic              agenticTools // the assistants' tool registry (agentic_tools.go)
 	assistProbe          assistProbes // port probes for "why can't I connect" (target_evidence.go)
 	assistCardBudget     assistBudget // per-person allowance of assistant cards (assist_intents.go)
+	assistCompleteBudget assistBudget // per-person allowance of MCP completions (mcp_prompts.go)
 	db                   *database.PostgresDB
 	redis                *database.RedisClient
 	config               *config.Config
@@ -705,6 +706,10 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		api.GET("/my/resources", svc.handleMyResources)
 		api.GET("/my/destinations", svc.handleMyDestinations)
 		api.POST("/my/assist/cards", svc.handleAssistCards)
+		// The confirm page of a card an outside client prepared (7b).
+		api.GET("/my/assist/intents/:id", svc.handleMyAssistIntent)
+		api.POST("/my/assist/intents/:id/decline", svc.handleMyAssistIntentDecline)
+		api.POST("/my/assist/intents/:id/open", svc.handleMyAssistIntentOpen)
 		api.GET("/my/entitlements", svc.handleMyEntitlements)
 		api.GET("/my/app-requests", svc.handleMyAppRequests)
 		api.POST("/my/app-requests", svc.handleMyAppRequestCreate)
