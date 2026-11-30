@@ -31,6 +31,13 @@ const MaxBody = 64 << 10
 // metaVersion is the _meta key every request carries its protocol version in.
 const metaVersion = "io.modelcontextprotocol/protocolVersion"
 
+// metaCapabilities is the _meta key a request carries the client's
+// capabilities in: with no handshake, each request says what its client does.
+const metaCapabilities = "io.modelcontextprotocol/clientCapabilities"
+
+// maxCompletions bounds one completion answer (the spec's own limit).
+const maxCompletions = 100
+
 // JSON-RPC error codes.
 const (
 	codeParse              = -32700
@@ -51,6 +58,75 @@ type Tool struct {
 	ReadOnly bool
 }
 
+// ClientCaps is what a request's client says it can do, of what this server
+// asks for.
+type ClientCaps struct {
+	// ElicitForm and ElicitURL are the two elicitation modes; a bare
+	// "elicitation":{} is form only.
+	ElicitForm, ElicitURL bool
+}
+
+// clientCaps reads the capabilities a request declares. Anything malformed
+// declares nothing.
+func clientCaps(meta map[string]any) ClientCaps {
+	var c ClientCaps
+	caps, _ := meta[metaCapabilities].(map[string]any)
+	el, ok := caps["elicitation"].(map[string]any)
+	if !ok {
+		return c
+	}
+	_, form := el["form"]
+	_, url := el["url"]
+	c.ElicitForm = form || len(el) == 0
+	c.ElicitURL = url
+	return c
+}
+
+// InputResponse is the client's answer to one input request, on a retry.
+type InputResponse struct {
+	Action  string         `json:"action"`
+	Content map[string]any `json:"content,omitempty"`
+}
+
+// ToolCall is one tools/call as Call sees it. Responses and State are set
+// on a retry that answers an earlier input_required result; State is the
+// client's echo and proves nothing by itself.
+type ToolCall struct {
+	Name      string
+	Args      json.RawMessage
+	Caps      ClientCaps
+	Responses map[string]InputResponse
+	State     string
+}
+
+// ElicitURL asks the person to open a page in their own browser.
+type ElicitURL struct {
+	URL, Message string
+}
+
+// Outcome is what a tool call comes to: a result, or (Input set) a request
+// that the person do something first, with State to send back on the retry.
+type Outcome struct {
+	Result agentic.Result
+	Input  map[string]ElicitURL
+	State  string
+}
+
+// Prompt is a fixed starting point a person picks in their client.
+type Prompt struct {
+	Name, Title, Description string
+	Arguments                []PromptArgument
+	// Render is the prompt's text for the given arguments, every required
+	// one present.
+	Render func(args map[string]string) string
+}
+
+// PromptArgument is one argument a prompt takes.
+type PromptArgument struct {
+	Name, Description string
+	Required          bool
+}
+
 // Server answers MCP requests for one authenticated person at a time: Tools
 // and Call are bound to them by the caller, per request.
 type Server struct {
@@ -61,7 +137,12 @@ type Server struct {
 	// no Origin (a desktop or server client) is not a browser's.
 	AllowedOrigins []string
 	Tools          func(ctx context.Context) []Tool
-	Call           func(ctx context.Context, name string, args json.RawMessage) agentic.Result
+	Call           func(ctx context.Context, call ToolCall) Outcome
+	// Prompts are offered when there are any.
+	Prompts []Prompt
+	// Complete suggests values for a prompt's argument; nil offers no
+	// completion.
+	Complete func(ctx context.Context, prompt, argument, value string) []string
 }
 
 type request struct {
@@ -162,10 +243,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var params struct {
-		Name      string          `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
-		Cursor    string          `json:"cursor"`
-		Meta      map[string]any  `json:"_meta"`
+		Name           string                   `json:"name"`
+		Arguments      json.RawMessage          `json:"arguments"`
+		Cursor         string                   `json:"cursor"`
+		Meta           map[string]any           `json:"_meta"`
+		InputResponses map[string]InputResponse `json:"inputResponses"`
+		RequestState   string                   `json:"requestState"`
+		Ref            struct {
+			Type string `json:"type"`
+			Name string `json:"name"`
+		} `json:"ref"`
+		Argument struct {
+			Name  string `json:"name"`
+			Value string `json:"value"`
+		} `json:"argument"`
 	}
 	if len(req.Params) > 0 && json.Unmarshal(req.Params, &params) != nil {
 		fail(w, http.StatusBadRequest, req.ID, codeInvalidParams, "params must be an object", nil)
@@ -182,7 +273,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		mismatch("Mcp-Method")
 		return
 	}
-	if req.Method == "tools/call" {
+	if req.Method == "tools/call" || req.Method == "prompts/get" {
 		if n, okName := headerValue(r, "Mcp-Name"); !okName || n == "" || n != params.Name {
 			mismatch("Mcp-Name")
 			return
@@ -209,10 +300,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	switch req.Method {
 	case "server/discover":
+		caps := map[string]any{"tools": map[string]any{}}
+		if len(s.Prompts) > 0 {
+			caps["prompts"] = map[string]any{}
+		}
+		if s.Complete != nil {
+			caps["completions"] = map[string]any{}
+		}
 		ok(w, req.ID, map[string]any{
 			"resultType":        "complete",
 			"supportedVersions": []string{ProtocolVersion},
-			"capabilities":      map[string]any{"tools": map[string]any{}},
+			"capabilities":      caps,
 			"instructions":      s.Instructions,
 			"_meta":             map[string]any{"io.modelcontextprotocol/serverInfo": map[string]any{"name": s.Name, "version": s.Version}},
 		})
@@ -238,19 +336,95 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(args) == 0 {
 			args = json.RawMessage(`{}`)
 		}
-		res := s.Call(ctx, params.Name, args)
+		out := s.Call(ctx, ToolCall{Name: params.Name, Args: args, Caps: clientCaps(params.Meta),
+			Responses: params.InputResponses, State: params.RequestState})
+		if len(out.Input) > 0 {
+			reqs := map[string]any{}
+			for key, e := range out.Input {
+				reqs[key] = map[string]any{"method": "elicitation/create",
+					"params": map[string]any{"mode": "url", "url": e.URL, "message": e.Message}}
+			}
+			result := map[string]any{"resultType": "input_required", "inputRequests": reqs}
+			if out.State != "" {
+				result["requestState"] = out.State
+			}
+			ok(w, req.ID, result)
+			return
+		}
 		ok(w, req.ID, map[string]any{
 			"resultType": "complete",
-			"content":    []map[string]any{{"type": "text", "text": res.Content}},
-			"isError":    res.IsError,
+			"content":    []map[string]any{{"type": "text", "text": out.Result.Content}},
+			"isError":    out.Result.IsError,
 		})
+	case "prompts/list":
+		prompts := []map[string]any{}
+		for _, p := range s.Prompts {
+			args := []map[string]any{}
+			for _, a := range p.Arguments {
+				args = append(args, map[string]any{"name": a.Name, "description": a.Description, "required": a.Required})
+			}
+			prompts = append(prompts, map[string]any{"name": p.Name, "title": p.Title, "description": p.Description, "arguments": args})
+		}
+		ok(w, req.ID, map[string]any{"resultType": "complete", "prompts": prompts})
+	case "prompts/get":
+		s.getPrompt(w, req.ID, params.Name, params.Arguments)
+	case "completion/complete":
+		if s.Complete == nil {
+			fail(w, http.StatusNotFound, req.ID, codeMethodNotFound, "method not found", nil)
+			return
+		}
+		var values []string
+		if params.Ref.Type == "ref/prompt" {
+			values = s.Complete(ctx, params.Ref.Name, params.Argument.Name, params.Argument.Value)
+		}
+		total := len(values)
+		if len(values) > maxCompletions {
+			values = values[:maxCompletions]
+		}
+		if values == nil {
+			values = []string{}
+		}
+		ok(w, req.ID, map[string]any{"resultType": "complete",
+			"completion": map[string]any{"values": values, "total": total, "hasMore": total > len(values)}})
 	default:
 		fail(w, http.StatusNotFound, req.ID, codeMethodNotFound, "method not found", nil)
 	}
 }
 
+// getPrompt answers prompts/get: an unknown prompt, a missing required
+// argument or an argument that is not text is invalid params.
+func (s *Server) getPrompt(w http.ResponseWriter, id json.RawMessage, name string, raw json.RawMessage) {
+	var prompt *Prompt
+	for i := range s.Prompts {
+		if s.Prompts[i].Name == name {
+			prompt = &s.Prompts[i]
+		}
+	}
+	if prompt == nil {
+		fail(w, http.StatusOK, id, codeInvalidParams, "no such prompt", nil)
+		return
+	}
+	args := map[string]string{}
+	if len(raw) > 0 && json.Unmarshal(raw, &args) != nil {
+		fail(w, http.StatusOK, id, codeInvalidParams, "arguments are text", nil)
+		return
+	}
+	for _, a := range prompt.Arguments {
+		if a.Required && strings.TrimSpace(args[a.Name]) == "" {
+			fail(w, http.StatusOK, id, codeInvalidParams, "missing argument "+a.Name, nil)
+			return
+		}
+	}
+	ok(w, id, map[string]any{"resultType": "complete", "description": prompt.Description,
+		"messages": []map[string]any{{"role": "user", "content": map[string]any{"type": "text", "text": prompt.Render(args)}}}})
+}
+
 // ScopeAssistRead is the scope a token needs for the read tools.
 const ScopeAssistRead = "assist:read"
+
+// ScopeAssistPrepare is the scope a token needs for the tools that prepare a
+// card for the person to confirm in OpenIDX.
+const ScopeAssistPrepare = "assist:prepare"
 
 // EndpointPath is where access-service serves MCP.
 const EndpointPath = "/api/v1/access/mcp"

@@ -44,7 +44,7 @@ paths:
       tags: [OIDC Discovery]
       summary: Protected resource metadata of the MCP endpoint (RFC 9728)
       description: >-
-        Names the MCP endpoint as a resource, this server as the authorization server that issues its tokens, the scope its tools need (assist:read) and that a token is sent in the Authorization header. A client asks for a token for the resource with RFC 8707's resource parameter. 404 unless MCP_RESOURCE_URL is set.
+        Names the MCP endpoint as a resource, this server as the authorization server that issues its tokens, the scopes its tools need (assist:read to read, assist:prepare to prepare a card the person confirms in OpenIDX) and that a token is sent in the Authorization header. A client asks for a token for the resource with RFC 8707's resource parameter. 404 unless MCP_RESOURCE_URL is set.
       operationId: getProtectedResourceMetadata
       x-openidx-handler: internal/oauth.(*Service).handleProtectedResourceMetadata
       security: []
@@ -68,7 +68,7 @@ paths:
       tags: [OIDC Discovery]
       summary: Protected resource metadata of the MCP endpoint (RFC 9728)
       description: >-
-        Names the MCP endpoint as a resource, this server as the authorization server that issues its tokens, the scope its tools need (assist:read) and that a token is sent in the Authorization header. A client asks for a token for the resource with RFC 8707's resource parameter. 404 unless MCP_RESOURCE_URL is set.
+        Names the MCP endpoint as a resource, this server as the authorization server that issues its tokens, the scopes its tools need (assist:read to read, assist:prepare to prepare a card the person confirms in OpenIDX) and that a token is sent in the Authorization header. A client asks for a token for the resource with RFC 8707's resource parameter. 404 unless MCP_RESOURCE_URL is set.
       operationId: getMCPProtectedResourceMetadata
       x-openidx-handler: internal/oauth.(*Service).handleProtectedResourceMetadata
       security: []

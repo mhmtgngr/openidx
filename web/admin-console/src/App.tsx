@@ -105,6 +105,7 @@ import {
   MyDevices,
   AddDevice,
   MyNetwork,
+  AssistConfirm,
   MyPrivileged,
   TrustedBrowsers,
   DeviceAuthorization,
@@ -274,6 +275,8 @@ function App() {
         <Route path="my-devices" element={<MyDevices />} />
         <Route path="add-device" element={<AddDevice />} />
         <Route path="my-network" element={<MyNetwork />} />
+        {/* Confirms a card an outside AI client prepared (MCP). */}
+        <Route path="assist/confirm/:id" element={<AssistConfirm />} />
         <Route path="my-privileged" element={<MyPrivileged />} />
         <Route path="my-security" element={<MySecurity />} />
         <Route path="trusted-browsers" element={<TrustedBrowsers />} />

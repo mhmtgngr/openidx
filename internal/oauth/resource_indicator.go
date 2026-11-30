@@ -144,7 +144,7 @@ func (s *Service) handleProtectedResourceMetadata(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"resource":                 mcp,
 		"authorization_servers":    []string{issuer},
-		"scopes_supported":         []string{mcpserver.ScopeAssistRead},
+		"scopes_supported":         []string{mcpserver.ScopeAssistRead, mcpserver.ScopeAssistPrepare},
 		"bearer_methods_supported": []string{"header"},
 		"resource_name":            "OpenIDX",
 	})

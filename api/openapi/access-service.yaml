@@ -5709,7 +5709,7 @@ paths:
       tags: [My Access]
       summary: OpenIDX's MCP endpoint (MCP 2026-07-28)
       description: >-
-        The connect assistant's read tools for an outside AI client acting for one person: find_my_destinations, explain_my_access, my_entitlements, diagnose_my_device and list_my_devices. Stateless Streamable HTTP: one JSON-RPC request per POST (server/discover, tools/list, tools/call), with the MCP-Protocol-Version, Mcp-Method and Mcp-Name headers matching the body. The bearer must be an access token minted for this endpoint (aud is MCP_RESOURCE_URL, RFC 8707) in the request's organization, carrying assist:read, held by a client the organization allows (an active AI agent naming its client_id). Without a usable token the answer is 401 with WWW-Authenticate naming the protected resource metadata (RFC 9728); without the scope, 403 insufficient_scope. The person's role adds no operator tools; the organization's assistant mode, kill switch and redaction apply. Tool output is fenced as data. 404 unless MCP_RESOURCE_URL is set.
+        The connect assistant's tools for an outside AI client acting for one person: the read tools find_my_destinations, explain_my_access, my_entitlements, diagnose_my_device and list_my_devices; and, with the assist:prepare scope, offer_connect, offer_access_request and offer_app_request, which open and send nothing: each records a card and answers input_required with a URL-mode elicitation of OpenIDX's confirm page (/assist/confirm/<card id>), where the person confirms or cancels it signed in as themselves; the retry carries the card id as requestState, read back only for the token's own organization, person and client, and is told done, pending, declined or expired. A client that does not declare elicitation.url gets the link as text. Prompts (connect, why-cant-i-connect, request-access, request-app, my-access) and completion of a prompt's target from the person's own map are offered. Stateless Streamable HTTP: one JSON-RPC request per POST (server/discover, tools/list, tools/call, prompts/list, prompts/get, completion/complete), with the MCP-Protocol-Version, Mcp-Method and Mcp-Name headers matching the body. The bearer must be an access token minted for this endpoint (aud is MCP_RESOURCE_URL, RFC 8707) in the request's organization, carrying assist:read, held by a client the organization allows (an active AI agent naming its client_id). Without a usable token the answer is 401 with WWW-Authenticate naming the protected resource metadata (RFC 9728); without the scope, 403 insufficient_scope. The person's role adds no operator tools; the organization's assistant mode, kill switch and redaction apply. Tool output is fenced as data. 404 unless MCP_RESOURCE_URL is set.
       operationId: mcpEndpoint
       x-openidx-handler: internal/access.(*Service).handleMCPEndpoint
       security: []
@@ -7252,6 +7252,97 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
 
+  /api/v1/access/my/assist/intents/{id}:
+    get:
+      tags: [My Access]
+      summary: A card prepared for me
+      description: >-
+        What OpenIDX's confirm page shows of one of the signed-in person's own cards, typically one an outside AI client prepared through MCP: kind, status (offered, used, expired, declined), the card as the person's map described it when it was offered (name, kind, folder, the action its confirm takes, and for a request the person's own words), and the client that prepared it (its client_id and the name of the AI agent that allows it). Another person's card answers 404, exactly like one that does not exist.
+      operationId: myAssistIntent
+      x-openidx-handler: internal/access.(*Service).handleMyAssistIntent
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/access/my/assist/intents/{id}/decline:
+    post:
+      tags: [My Access]
+      summary: Decline a card prepared for me
+      description: >-
+        The person says no to one of their own offered cards. It becomes declined, and the client that prepared it is told so on its next retry. 409 when the card is no longer offered; 404 for a card that is not theirs.
+      operationId: myAssistIntentDecline
+      x-openidx-handler: internal/access.(*Service).handleMyAssistIntentDecline
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The card is no longer open
+  /api/v1/access/my/assist/intents/{id}/open:
+    post:
+      tags: [My Access]
+      summary: Confirm a card that opens a web address
+      description: >-
+        Confirms one of the person's own connect cards whose place is a web address: spends it once and returns the http(s) address the map gave it when it was offered. A card for a brokered place is confirmed by its launch (POST /pam/entries/{id}/connect with X-Assist-Intent) instead and answers 409 here, as does a card that is spent, expired or declined.
+      operationId: myAssistIntentOpen
+      x-openidx-handler: internal/access.(*Service).handleMyAssistIntentOpen
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The card is no longer open
   /api/v1/access/my/assist/cards:
     post:
       tags: [My Access]

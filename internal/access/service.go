@@ -705,6 +705,10 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		api.GET("/my/resources", svc.handleMyResources)
 		api.GET("/my/destinations", svc.handleMyDestinations)
 		api.POST("/my/assist/cards", svc.handleAssistCards)
+		// The confirm page of a card an outside client prepared (7b).
+		api.GET("/my/assist/intents/:id", svc.handleMyAssistIntent)
+		api.POST("/my/assist/intents/:id/decline", svc.handleMyAssistIntentDecline)
+		api.POST("/my/assist/intents/:id/open", svc.handleMyAssistIntentOpen)
 		api.GET("/my/entitlements", svc.handleMyEntitlements)
 		api.GET("/my/app-requests", svc.handleMyAppRequests)
 		api.POST("/my/app-requests", svc.handleMyAppRequestCreate)

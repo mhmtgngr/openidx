@@ -131,6 +131,7 @@ export const MyAccess = lazy(() => import('./my-access').then((m) => ({ default:
 export const MyDevices = lazy(() => import('./my-devices').then((m) => ({ default: m.MyDevicesPage })))
 export const AddDevice = lazy(() => import('./add-device').then((m) => ({ default: m.AddDevicePage })))
 export const MyPrivileged = lazy(() => import('./my-privileged').then((m) => ({ default: m.MyPrivilegedPage })))
+export const AssistConfirm = lazy(() => import('./assist-confirm').then((m) => ({ default: m.AssistConfirmPage })))
 export const MyNetwork = lazy(() => import('./my-network').then((m) => ({ default: m.MyNetworkPage })))
 export const MySecurity = lazy(() => import('./my-security').then((m) => ({ default: m.MySecurityPage })))
 export const AIIdentityIntelligence = lazy(() => import('./ai-identity-intelligence').then((m) => ({ default: m.AIIdentityIntelligencePage })))
