@@ -75,6 +75,9 @@ func sampleValue(p Param) interface{} {
 	case ParamBoolean:
 		return true
 	case ParamStringList:
+		if len(p.OneOf) > 0 {
+			return []interface{}{p.OneOf[0]}
+		}
 		return []interface{}{"MsMpEng.exe"}
 	}
 	return nil
