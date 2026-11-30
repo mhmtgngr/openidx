@@ -142,6 +142,16 @@ func (r *Registry) Register(t Tool) {
 	r.tools[t.Name] = t
 }
 
+// Names lists every registered tool, sorted.
+func (r *Registry) Names() []string {
+	out := make([]string, 0, len(r.tools))
+	for n := range r.tools {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // allowed says whether the principal may use the tool under the mode. A
 // model is only ever offered, and only ever allowed to run, what this says
 // yes to.

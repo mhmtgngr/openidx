@@ -300,3 +300,43 @@ func TestRunHonoursItsDeadline(t *testing.T) {
 		t.Errorf("err = %v after %v", err, time.Since(start))
 	}
 }
+
+// A conversation can be held to some of the tools the principal may use: the
+// device chat is not offered the connect tools, and a model that names one
+// anyway is refused like a tool that does not exist.
+func TestRunKeepsToTheConversationsTools(t *testing.T) {
+	var ran []string
+	prov := &Scripted{ToolCalls: true, Answers: []Response{
+		CallTool("t1", "restart_device", `{"agent_id":"ada-pc"}`),
+		Say("done looking"),
+	}}
+	var events []Event
+	s := session(prov, toolbox(&ran), "tier0", Limits{})
+	s.Tools = []string{"my_device"}
+	s.Audit = func(e Event) { events = append(events, e) }
+	out, err := s.Run(context.Background(), nil, "restart it")
+	if err != nil || out.Text != "done looking" {
+		t.Fatalf("outcome = %+v, %v", out, err)
+	}
+	if got := prov.Requests[0].Tools; len(got) != 1 || got[0].Name != "my_device" {
+		t.Errorf("offered %+v, want only my_device", got)
+	}
+	if len(ran) != 0 {
+		t.Errorf("a tool outside the conversation's list ran: %v", ran)
+	}
+	denied := false
+	for _, e := range events {
+		denied = denied || (e.Kind == EventToolDenied && e.Tool == "restart_device")
+	}
+	if !denied {
+		t.Errorf("the refusal was not audited: %+v", events)
+	}
+}
+
+func TestRegistryNames(t *testing.T) {
+	var ran []string
+	got := strings.Join(toolbox(&ran).Names(), ",")
+	if got != "fleet,my_device,propose_it,reinstate,restart_device" {
+		t.Errorf("Names() = %s", got)
+	}
+}

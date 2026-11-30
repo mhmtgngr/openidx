@@ -2,8 +2,11 @@ package access
 
 import (
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"sort"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -71,39 +74,60 @@ func (s *Service) handleMyDiagnoseTarget(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "name one target or one group"})
 		return
 	}
-	notFound := func() { c.JSON(http.StatusNotFound, gin.H{"error": "no such destination"}) }
+	out, err := s.diagnoseTarget(c, org.ID, userID, body.Target, body.Group, body.AgentID)
+	switch {
+	case errors.Is(err, errNoSuchDestination):
+		c.JSON(http.StatusNotFound, gin.H{"error": "no such destination"})
+	case errors.Is(err, errNoSuchDevice):
+		c.JSON(http.StatusNotFound, gin.H{"error": "no such device"})
+	case err != nil:
+		s.logger.Error("diagnose target: failed", zap.String("user_id", logsafe.Clean(userID)), zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to gather evidence"})
+	default:
+		c.JSON(http.StatusOK, out)
+	}
+}
 
-	m, err := s.assistMap(c, org.ID, userID)
+// errNoSuchDestination is the one answer for a place or folder that is not on
+// the caller's map, whether or not it exists.
+var errNoSuchDestination = errors.New("no such destination")
+
+// diagnoseTarget walks the ladder for one place (target) or every place under
+// one folder (group) of the caller's map. POST /my/diagnose/target and the
+// assistant's explain_my_access both answer with it.
+func (s *Service) diagnoseTarget(c *gin.Context, orgID, userID, target string, group []string, agentID string) (gin.H, error) {
+	ctx := c.Request.Context()
+	m, err := s.assistMap(c, orgID, userID)
 	if err != nil {
-		s.logger.Error("diagnose target: map failed", zap.Error(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load your destinations"})
-		return
+		return nil, fmt.Errorf("map: %w", err)
 	}
 	var targets []connectassist.Node
 	for _, n := range m.Nodes {
-		if body.Target != "" && n.ID == body.Target {
+		if target != "" && n.ID == target {
 			targets = append(targets, n)
 		}
-		if body.Target == "" && underPath(n.Group, body.Group) {
+		if target == "" && underPath(n.Group, group) {
 			targets = append(targets, n)
 		}
 	}
 	if len(targets) == 0 {
-		notFound()
-		return
+		return nil, errNoSuchDestination
 	}
 
-	devices, err := s.collectUserDevices(ctx, org.ID, userID)
+	devices, err := s.collectUserDevices(ctx, orgID, userID)
 	if err != nil {
-		s.logger.Error("diagnose target: device lookup failed", zap.String("user_id", logsafe.Clean(userID)), zap.Error(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to look up your devices"})
-		return
+		return nil, fmt.Errorf("devices: %w", err)
 	}
 	// about adds what is known of one place to the device's evidence.
 	var evidenceErr error
+	external, err := externalid.IsExternal(ctx, s.db.Pool, orgID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("external: %w", err)
+	}
 	about := func(n connectassist.Node) func(*diagnose.Evidence) {
 		return func(ev *diagnose.Evidence) {
-			acc, svc, ok, err := s.targetEvidence(c, org.ID, userID, n.ID)
+			ev.DeviceNotNeeded = !s.placeNeedsDevice(n, external)
+			acc, svc, ok, err := s.targetEvidence(c, orgID, userID, n.ID)
 			if err != nil {
 				evidenceErr = err
 				return
@@ -113,52 +137,33 @@ func (s *Service) handleMyDiagnoseTarget(c *gin.Context) {
 			}
 		}
 	}
-	fail := func(err error) bool {
-		switch {
-		case errors.Is(err, errNoSuchDevice):
-			c.JSON(http.StatusNotFound, gin.H{"error": "no such device"})
-		case err != nil:
-			s.logger.Error("diagnose target: evidence failed", zap.Error(err))
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to gather evidence"})
-		default:
-			return false
-		}
-		return true
-	}
 
-	if body.Target != "" {
+	if target != "" {
 		n := targets[0]
-		out, _, err := s.myDiagnosisFor(ctx, org.ID, userID, body.AgentID, devices, about(n))
+		out, _, err := s.myDiagnosisFor(ctx, orgID, userID, agentID, devices, about(n))
 		if err == nil {
 			err = evidenceErr
 		}
-		if fail(err) {
-			return
+		if err != nil {
+			return nil, err
 		}
-		c.JSON(http.StatusOK, gin.H{
+		return gin.H{
 			"target":              gin.H{"id": n.ID, "name": n.Name},
 			"verdict":             out.Verdict,
 			"first_failing_stage": firstFailing(out.Verdict.Ladder),
 			"bundle_requested":    out.BundleRequested,
 			"agent_id":            out.AgentID,
-		})
-		return
+		}, nil
 	}
 
 	// A folder: the device's side once, judged as a single place would judge
 	// it: a device that fails posture fails the rung only when a privileged
 	// launch asks for a trusted device, and never for an external account.
-	external, err := externalid.IsExternal(ctx, s.db.Pool, org.ID, userID)
-	if err != nil {
-		s.logger.Error("diagnose target: external check failed", zap.Error(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to gather evidence"})
-		return
-	}
 	trust := &diagnose.AccessFacts{DeviceTrustRequired: !external && s.pamDeviceGateEnforced()}
-	dev, ev, err := s.myDiagnosisFor(ctx, org.ID, userID, body.AgentID, devices,
+	dev, ev, err := s.myDiagnosisFor(ctx, orgID, userID, agentID, devices,
 		func(ev *diagnose.Evidence) { ev.Access = trust })
-	if fail(err) {
-		return
+	if err != nil {
+		return nil, err
 	}
 	ev.Access = nil // each place brings its own decision
 	deviceLadder := make([]diagnose.Rung, 0, len(deviceStages))
@@ -176,19 +181,28 @@ func (s *Service) handleMyDiagnoseTarget(c *gin.Context) {
 			ready++
 		}
 	}
-	group := gin.H{"path": body.Group, "count": len(targets), "ready": ready, "truncated": len(targets) > maxGroupTargets}
+	groupBody := gin.H{"path": group, "count": len(targets), "ready": ready, "truncated": len(targets) > maxGroupTargets}
 	if len(targets) > maxGroupTargets {
 		targets = targets[:maxGroupTargets]
 	}
-	// A device that cannot get there makes every place's answer the same one:
-	// show that one and not a list of places repeating it.
+	// A device that cannot get there makes the answer the same for every place
+	// that needs it: when every place of the folder does, show that one answer
+	// and not a list repeating it. A place that opens without the device is
+	// judged on its own either way.
+	everyNeedsDevice := true
+	for _, n := range targets {
+		if !s.placeNeedsDevice(n, external) {
+			everyNeedsDevice = false
+			break
+		}
+	}
 	judged := []diagnosedTarget{}
-	if !deviceFails {
+	if !deviceFails || !everyNeedsDevice {
 		for _, n := range targets {
 			one := ev
 			about(n)(&one)
-			if fail(evidenceErr) {
-				return
+			if evidenceErr != nil {
+				return nil, evidenceErr
 			}
 			v := diagnose.Evaluate(one)
 			t := diagnosedTarget{ID: n.ID, Name: n.Name, FirstFailingStage: firstFailing(v.Ladder), Causes: []string{}}
@@ -200,12 +214,12 @@ func (s *Service) handleMyDiagnoseTarget(c *gin.Context) {
 			judged = append(judged, t)
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"group":            group,
+	return gin.H{
+		"group":            groupBody,
 		"device":           gin.H{"ladder": deviceLadder, "agent_id": dev.AgentID},
 		"targets":          judged,
 		"bundle_requested": dev.BundleRequested,
-	})
+	}, nil
 }
 
 // underPath says whether a place's folder path is path or lies under it.
@@ -219,4 +233,49 @@ func underPath(group, path []string) bool {
 		}
 	}
 	return true
+}
+
+// placeNeedsDevice says whether a place opens only through the person's own
+// device. A dark application does (it is reached through the agent's tunnel);
+// a privileged entry does only when the device gate enforces, and never for an
+// external account (refuseNoLiveDevice); a browser application or a link does
+// not.
+func (s *Service) placeNeedsDevice(n connectassist.Node, external bool) bool {
+	switch {
+	case n.Reach == reachAgent:
+		return true
+	case n.Reach == "url" && n.URL != "" && hostLooksInternal(linkHost(n.URL)):
+		// Opened by the browser itself: an address only the network knows is
+		// reached through the tunnel.
+		return true
+	case strings.HasPrefix(n.ID, "pam:"):
+		return !external && s.pamDeviceGateEnforced()
+	}
+	return false
+}
+
+// internalSuffixes are name endings that only resolve inside a network.
+var internalSuffixes = []string{".local", ".lan", ".internal", ".intranet", ".corp", ".home.arpa", ".localdomain"}
+
+// hostLooksInternal says whether a browser could reach host only from inside
+// the network: a private, loopback or link-local address, a name with no dot,
+// or a name under a suffix used only inside networks. It errs toward "needs
+// the device": the cost of that is advice that names the device too.
+func hostLooksInternal(host string) bool {
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if host == "" {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()
+	}
+	if !strings.Contains(host, ".") {
+		return true
+	}
+	for _, suf := range internalSuffixes {
+		if strings.HasSuffix(host, suf) {
+			return true
+		}
+	}
+	return false
 }

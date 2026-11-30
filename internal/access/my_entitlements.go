@@ -1,6 +1,7 @@
 package access
 
 import (
+	"fmt"
 	"net/http"
 	"sort"
 	"time"
@@ -61,16 +62,25 @@ func (s *Service) handleMyEntitlements(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
 		return
 	}
-	fail := func(what string, err error) {
-		s.logger.Error("my-entitlements: failed to load", zap.String("step", what), zap.Error(err))
+	body, err := s.myEntitlements(c, org.ID, userID)
+	if err != nil {
+		s.logger.Error("my-entitlements: failed to load", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load your access"})
+		return
 	}
+	c.JSON(http.StatusOK, body)
+}
+
+// myEntitlements is what GET /my/entitlements answers; the page and the
+// assistant's my_entitlements both read it.
+func (s *Service) myEntitlements(c *gin.Context, orgID, userID string) (gin.H, error) {
+	ctx := c.Request.Context()
+	fail := func(what string, err error) (gin.H, error) { return nil, fmt.Errorf("%s: %w", what, err) }
 
 	apps := []entitlementApp{}
-	refs, err := appaccess.AppsForUser(ctx, s.db, userID, org.ID)
+	refs, err := appaccess.AppsForUser(ctx, s.db, userID, orgID)
 	if err != nil {
-		fail("applications", err)
-		return
+		return fail("applications", err)
 	}
 	for _, a := range refs {
 		apps = append(apps, entitlementApp{ID: "app:" + a.ID, Name: a.Name})
@@ -80,10 +90,9 @@ func (s *Service) handleMyEntitlements(c *gin.Context) {
 	if roles == nil {
 		roles = []string{}
 	}
-	groups, err := s.userGroupIDs(ctx, org.ID, userID)
+	groups, err := s.userGroupIDs(ctx, orgID, userID)
 	if err != nil {
-		fail("groups", err)
-		return
+		return fail("groups", err)
 	}
 	rows, err := s.db.Pool.Query(ctx, `
 		SELECT e.id::text, e.name, g.principal_type, g.actions, g.expires_at
@@ -94,10 +103,9 @@ func (s *Service) handleMyEntitlements(c *gin.Context) {
 		   AND ((g.principal_type = 'user' AND g.principal_id = $2)
 		     OR (g.principal_type = 'role' AND g.principal_id = ANY($3))
 		     OR (g.principal_type = 'group' AND g.principal_id = ANY($4)))`,
-		org.ID, userID, roles, groups)
+		orgID, userID, roles, groups)
 	if err != nil {
-		fail("grants", err)
-		return
+		return fail("grants", err)
 	}
 	// ends tracks, per entry, when the access that matters stops: the grants
 	// that let the person connect when any does, otherwise all of them. The
@@ -116,8 +124,7 @@ func (s *Service) handleMyEntitlements(c *gin.Context) {
 		var expires *time.Time
 		if err := rows.Scan(&id, &name, &via, &actions, &expires); err != nil {
 			rows.Close()
-			fail("grant scan", err)
-			return
+			return fail("grant scan", err)
 		}
 		p := byEntry[id]
 		if p == nil {
@@ -147,8 +154,7 @@ func (s *Service) handleMyEntitlements(c *gin.Context) {
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		fail("grants", err)
-		return
+		return fail("grants", err)
 	}
 	privileged := make([]entitlementPrivileged, 0, len(byEntry))
 	now := time.Now()
@@ -167,28 +173,25 @@ func (s *Service) handleMyEntitlements(c *gin.Context) {
 		  LEFT JOIN pam_entries e ON e.id = r.entry_id AND e.org_id = $1
 		 WHERE r.org_id = $1 AND r.requester_id = $2
 		 ORDER BY r.created_at DESC
-		 LIMIT $3`, org.ID, userID, maxMyRequests)
+		 LIMIT $3`, orgID, userID, maxMyRequests)
 	if err != nil {
-		fail("requests", err)
-		return
+		return fail("requests", err)
 	}
 	defer rrows.Close()
 	for rrows.Next() {
 		var r entitlementRequest
 		var entryID string
 		if err := rrows.Scan(&r.ID, &entryID, &r.Name, &r.Status, &r.RequestedAt); err != nil {
-			fail("request scan", err)
-			return
+			return fail("request scan", err)
 		}
 		r.Target = "pam:" + entryID
 		requests = append(requests, r)
 	}
 	if err := rrows.Err(); err != nil {
-		fail("requests", err)
-		return
+		return fail("requests", err)
 	}
 
-	c.JSON(http.StatusOK, gin.H{"applications": apps, "privileged": privileged, "requests": requests})
+	return gin.H{"applications": apps, "privileged": privileged, "requests": requests}, nil
 }
 
 func containsString(list []string, want string) bool {

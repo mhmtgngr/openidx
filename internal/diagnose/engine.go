@@ -30,6 +30,12 @@ type Evidence struct {
 	Access *AccessFacts
 	// Service is the overlay's view of that resource.
 	Service *ServiceFacts
+	// DeviceNotNeeded says the place opens without the person's device (a
+	// privileged entry brokered in the browser with no device gate, a browser
+	// application, a link). What is wrong with the device is then advice: it
+	// is still said, and it stops nothing. The zero value is the device-only
+	// question, where it does stop the ladder.
+	DeviceNotNeeded bool
 }
 
 // DeviceFacts is the server's record of a device.

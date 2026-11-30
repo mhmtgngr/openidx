@@ -205,3 +205,32 @@ func TestLadderPartialEvidenceIsUnknown(t *testing.T) {
 		t.Fatalf("a finding on a partly seen side is still a finding: %s", got)
 	}
 }
+
+// A place that opens without the device (a browser-brokered privileged entry
+// with no device gate, a browser application, a link): what is wrong with
+// the device is still said, as advice, and it stops nothing.
+func TestLadderDeviceNotNeededIsAdvice(t *testing.T) {
+	v := Evaluate(Evidence{
+		Bundle: BundleFromCodes([]string{"TUNNEL_DOWN"}), Device: goodDevice(),
+		Access: &AccessFacts{Assigned: true}, Service: goodService(),
+		DeviceNotNeeded: true,
+	})
+	want := "network=pass agent=pass tunnel=advisory[TUNNEL_DOWN] device_trust=pass person=pass entitlement=pass service=pass"
+	if got := ladderString(v); got != want {
+		t.Fatalf("ladder = %s", got)
+	}
+	// No device at all: the agent rung advises, the place is still judged.
+	v = Evaluate(Evidence{Access: &AccessFacts{Assigned: false}, DeviceNotNeeded: true})
+	if got := ladderString(v); !strings.HasPrefix(got, "network=unknown agent=advisory[NO_DEVICE]") ||
+		!strings.Contains(got, "entitlement=fail[NOT_ASSIGNED]") {
+		t.Fatalf("ladder = %s", got)
+	}
+}
+
+// Without the flag nothing changes: the device rungs stop the ladder.
+func TestLadderDeviceNeededByDefault(t *testing.T) {
+	v := Evaluate(Evidence{Bundle: BundleFromCodes([]string{"TUNNEL_DOWN"}), Device: goodDevice(), Access: &AccessFacts{Assigned: true}})
+	if got := ladderString(v); !strings.Contains(got, "tunnel=fail[TUNNEL_DOWN] device_trust=skipped") {
+		t.Fatalf("ladder = %s", got)
+	}
+}

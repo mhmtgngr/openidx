@@ -52,18 +52,31 @@ func TestDiagnoseTarget(t *testing.T) {
 	const groupBody = `{"group":["Servers","Türk Telekom"]}`
 
 	// --- the person has no device yet ---
-	t.Run("NoDeviceFailsOnTheAgentRung", func(t *testing.T) {
+	t.Run("NoDeviceIsAdviceForABrowserEntry", func(t *testing.T) {
+		// A privileged entry is brokered in the browser: with no device gate
+		// it opens without the person's device, so "no device" is advice and
+		// the entry itself is judged.
 		code, body, raw := postDiagnoseTarget(s, assistUser, []string{"user"}, `{"target":"pam:`+entGranted+`"}`)
 		if code != 200 {
 			t.Fatalf("%d %s", code, raw)
 		}
 		v := body["verdict"].(map[string]interface{})
-		want := "network=unknown agent=fail tunnel=skipped device_trust=skipped person=skipped entitlement=skipped service=skipped"
-		if got := rungs(v["ladder"]); got != want || body["first_failing_stage"] != "agent" {
+		want := "network=unknown agent=advisory tunnel=unknown device_trust=unknown person=pass entitlement=pass service=fail"
+		if got := rungs(v["ladder"]); got != want || body["first_failing_stage"] != "service" {
 			t.Errorf("first=%v ladder=%s", body["first_failing_stage"], got)
 		}
 		if tg := body["target"].(map[string]interface{}); tg["name"] != "PRTG Server 1" || tg["id"] != "pam:"+entGranted {
 			t.Errorf("target = %v", tg)
+		}
+	})
+	t.Run("NoDeviceStopsWhenTheDeviceGateEnforces", func(t *testing.T) {
+		s.config = &config.Config{AgentLivenessTimeout: "10m", PAMDeviceGate: "enforce"}
+		defer func() { s.config = &config.Config{AgentLivenessTimeout: "10m"} }()
+		_, body, raw := postDiagnoseTarget(s, assistUser, []string{"user"}, `{"target":"pam:`+entGranted+`"}`)
+		v := body["verdict"].(map[string]interface{})
+		want := "network=unknown agent=fail tunnel=skipped device_trust=skipped person=skipped entitlement=skipped service=skipped"
+		if got := rungs(v["ladder"]); got != want || body["first_failing_stage"] != "agent" {
+			t.Errorf("first=%v ladder=%s (%s)", body["first_failing_stage"], got, raw)
 		}
 	})
 	t.Run("HiddenIs404LikeMissing", func(t *testing.T) {
@@ -77,18 +90,26 @@ func TestDiagnoseTarget(t *testing.T) {
 			t.Errorf("unknown group: %d %q", c3, grp)
 		}
 	})
-	t.Run("GroupStopsAtTheDevice", func(t *testing.T) {
+	t.Run("GroupWithoutDeviceStillListsBrowserPlaces", func(t *testing.T) {
 		code, body, raw := postDiagnoseTarget(s, assistUser, []string{"user"}, groupBody)
 		if code != 200 {
 			t.Fatalf("%d %s", code, raw)
 		}
 		targets, _ := body["targets"].([]interface{})
 		dev := body["device"].(map[string]interface{})
-		if len(targets) != 0 || rungs(dev["ladder"]) != "network=unknown agent=fail tunnel=skipped device_trust=skipped" {
+		if len(targets) != 1 || rungs(dev["ladder"]) != "network=unknown agent=fail tunnel=skipped device_trust=skipped" {
 			t.Errorf("targets=%v device=%s", targets, rungs(dev["ladder"]))
 		}
 		if g := body["group"].(map[string]interface{}); g["count"] != float64(1) {
 			t.Errorf("group = %v", g)
+		}
+	})
+	t.Run("GroupStopsAtTheDeviceWhenEveryPlaceNeedsIt", func(t *testing.T) {
+		s.config = &config.Config{AgentLivenessTimeout: "10m", PAMDeviceGate: "enforce"}
+		defer func() { s.config = &config.Config{AgentLivenessTimeout: "10m"} }()
+		_, body, raw := postDiagnoseTarget(s, assistUser, []string{"user"}, groupBody)
+		if targets, _ := body["targets"].([]interface{}); len(targets) != 0 {
+			t.Errorf("every place needs the device and it has none, yet places were listed: %s", raw)
 		}
 	})
 	t.Run("BadBody", func(t *testing.T) {

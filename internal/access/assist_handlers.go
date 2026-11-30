@@ -24,8 +24,9 @@ const (
 	// window: a model call costs money and time.
 	assistRatePerWindow = 20
 	assistRateWindow    = 10 * time.Minute
-	// assistSessionMessages caps one conversation.
-	assistSessionMessages = 40
+	// assistSessionQuestions caps one conversation, in questions asked: the
+	// tool calls and results a question brings are stored too and do not count.
+	assistSessionQuestions = 20
 	// assistHistoryLoaded is how many recent turns go back to the model.
 	assistHistoryLoaded = 20
 )
@@ -42,6 +43,9 @@ type AssistReply struct {
 	// the verdict in its own words; Degraded says one was tried and failed.
 	Assistant bool `json:"assistant"`
 	Degraded  bool `json:"degraded,omitempty"`
+	// Cards are the action cards the assistant asked for in this turn, made by
+	// the server from the person's own map; always a list.
+	Cards []*assistCard `json:"cards"`
 }
 
 // agenticPrincipal is who is asking, from the authenticated request: the
@@ -120,10 +124,17 @@ func (s *Service) handleAssistMessage(c *gin.Context) {
 		AgentID   string `json:"agent_id"`
 		Message   string `json:"message"`
 		Lang      string `json:"lang"`
+		// Mode "connect" is the connect assistant: where do you want to go.
+		// Empty is the device chat: why does my device not connect.
+		Mode string `json:"mode"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil || strings.TrimSpace(body.Message) == "" ||
 		len([]rune(body.Message)) > maxAssistMessageRunes {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "send a message of up to 2000 characters"})
+		return
+	}
+	if body.Mode != "" && body.Mode != "connect" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "mode must be connect or empty"})
 		return
 	}
 	p, err := s.agenticPrincipal(c)
@@ -149,16 +160,23 @@ func (s *Service) handleAssistMessage(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to gather evidence"})
 		return
 	}
-	out := AssistReply{Verdict: diag}
-	// A person's own device chat is about their own devices; operator tools
-	// belong to the operations assistant, not here.
+	out := AssistReply{Verdict: diag, Cards: []*assistCard{}}
+	// A person's own chat is about their own devices and places; operator
+	// tools belong to the operations assistant, not here.
 	p.Operator = false
-	res, status, msg := s.assistTurn(c, p, body.SessionID, diag.AgentID, assistSystem(body.Lang, diag), body.Message)
+	system, tools := assistSystem(body.Lang, diag), deviceChatTools
+	if body.Mode == "connect" {
+		system, tools = connectSystem(body.Lang), connectChatTools
+	}
+	res, status, msg := s.assistTurn(c, p, body.SessionID, diag.AgentID, system, body.Message, tools)
 	if status != 0 {
 		c.JSON(status, gin.H{"error": msg})
 		return
 	}
 	out.SessionID, out.Reply, out.Assistant, out.Degraded = res.SessionID, res.Reply, res.Assistant, res.Degraded
+	if len(res.Cards) > 0 {
+		out.Cards = res.Cards
+	}
 	c.JSON(http.StatusOK, out)
 }
 
@@ -169,6 +187,8 @@ type assistTurnResult struct {
 	// Assistant says a model answered; Degraded says one was tried and failed.
 	Assistant bool
 	Degraded  bool
+	// Cards are the cards the model asked for and the server made.
+	Cards []*assistCard
 }
 
 // assistTurn asks the organization's model one question for the principal and
@@ -176,7 +196,7 @@ type assistTurnResult struct {
 // chat share: availability, the attempt counter, the conversation, the bounded
 // loop. A non-zero status is an answer to send in place of the result; with
 // none, the result is what the model (or its absence) came to.
-func (s *Service) assistTurn(c *gin.Context, p agentic.Principal, sessionID, agentID, system, message string) (assistTurnResult, int, string) {
+func (s *Service) assistTurn(c *gin.Context, p agentic.Principal, sessionID, agentID, system, message string, tools []string) (assistTurnResult, int, string) {
 	ctx := c.Request.Context()
 	var out assistTurnResult
 	set, err := loadAgenticSettings(ctx, s.db, p.OrgID, s.agenticCap())
@@ -197,8 +217,12 @@ func (s *Service) assistTurn(c *gin.Context, p agentic.Principal, sessionID, age
 		out.Degraded = true
 		return out, 0, ""
 	}
-	sid, history, ok := s.assistSession(ctx, p, sessionID, agentID)
-	if !ok {
+	sid, history, status := s.assistSession(ctx, p, sessionID, agentID)
+	switch status {
+	case 0:
+	case http.StatusConflict:
+		return out, status, "this conversation is full; start a new one"
+	default:
 		return out, http.StatusNotFound, "no such conversation"
 	}
 	// Mark the attempt before the model is called, then count again: a burst
@@ -212,10 +236,15 @@ func (s *Service) assistTurn(c *gin.Context, p agentic.Principal, sessionID, age
 	sess := &agentic.Session{
 		Provider: prov, Registry: s.agenticRegistry(), Principal: p,
 		Mode: string(set.Effective), Redaction: agentic.ParseRedaction(set.Redaction),
-		System: system,
-		Audit:  func(e agentic.Event) { s.auditAssist(c, e) },
+		System: system, Tools: tools,
+		Audit: func(e agentic.Event) { s.auditAssist(c, e) },
 	}
-	res, err := sess.Run(ctx, history, message)
+	// The connect tools act as this request, in this conversation; the cards
+	// they make come back with the answer, even one the model failed to finish
+	// (a card is the server's, not the model's words).
+	turn := &assistTurnState{c: c, sessionID: sid, connect: s.config.AssistConnectMode(), shown: shownTargets(history)}
+	res, err := sess.Run(withAssistTurn(ctx, turn), history, message)
+	out.Cards = turn.cards
 	if err != nil || res.Text == "" {
 		s.logger.Info("assistant: no answer", zap.Error(err), zap.String("stopped", string(res.Stopped)))
 		out.Degraded = true
@@ -271,7 +300,7 @@ func (s *Service) handleOperatorAssist(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "operator access required"})
 		return
 	}
-	res, status, msg := s.assistTurn(c, p, body.SessionID, "", operatorSystem(body.Lang), body.Message)
+	res, status, msg := s.assistTurn(c, p, body.SessionID, "", operatorSystem(body.Lang), body.Message, s.operatorChatTools())
 	if status != 0 {
 		c.JSON(status, gin.H{"error": msg})
 		return
@@ -294,21 +323,21 @@ func (s *Service) auditAssist(c *gin.Context, e agentic.Event) {
 }
 
 // assistSession opens the person's conversation or starts one, and returns the
-// history to send back to the model. A conversation that is not theirs, or is
-// full, is "no such conversation".
-func (s *Service) assistSession(ctx context.Context, p agentic.Principal, id, agentID string) (string, []agentic.Message, bool) {
+// history to send back to the model. A conversation that is not theirs is
+// 404 ("no such conversation"); one that is full is 409. 0 means go on.
+func (s *Service) assistSession(ctx context.Context, p agentic.Principal, id, agentID string) (string, []agentic.Message, int) {
 	if id == "" {
 		var nid string
 		if err := s.db.Pool.QueryRow(ctx, `
 			INSERT INTO agentic_sessions (org_id, user_id, agent_id) VALUES ($1, $2::uuid, $3) RETURNING id::text`,
 			p.OrgID, p.UserID, agentID).Scan(&nid); err != nil {
 			s.logger.Error("assistant: cannot start a conversation", zap.Error(err))
-			return "", nil, false
+			return "", nil, http.StatusNotFound
 		}
-		return nid, nil, true
+		return nid, nil, 0
 	}
 	if _, err := uuid.Parse(id); err != nil {
-		return "", nil, false
+		return "", nil, http.StatusNotFound
 	}
 	rows, err := s.db.Pool.Query(ctx, `
 		SELECT m.blocks, m.role FROM agentic_messages m JOIN agentic_sessions s ON s.id = m.session_id
@@ -316,7 +345,7 @@ func (s *Service) assistSession(ctx context.Context, p agentic.Principal, id, ag
 		   AND jsonb_array_length(m.blocks) > 0
 		 ORDER BY m.seq`, id, p.OrgID, p.UserID)
 	if err != nil {
-		return "", nil, false
+		return "", nil, http.StatusNotFound
 	}
 	defer rows.Close()
 	var all []agentic.Message
@@ -324,19 +353,28 @@ func (s *Service) assistSession(ctx context.Context, p agentic.Principal, id, ag
 		var raw []byte
 		var role string
 		if err := rows.Scan(&raw, &role); err != nil {
-			return "", nil, false
+			return "", nil, http.StatusNotFound
 		}
 		var blocks []agentic.Block
 		if json.Unmarshal(raw, &blocks) != nil {
-			return "", nil, false
+			return "", nil, http.StatusNotFound
 		}
 		all = append(all, agentic.Message{Role: agentic.Role(role), Blocks: blocks})
 	}
 	var owned bool
 	if err := s.db.Pool.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM agentic_sessions WHERE id = $1::uuid AND org_id = $2 AND user_id = $3::uuid)`,
-		id, p.OrgID, p.UserID).Scan(&owned); err != nil || !owned || len(all) >= assistSessionMessages {
-		return "", nil, false
+		id, p.OrgID, p.UserID).Scan(&owned); err != nil || !owned {
+		return "", nil, http.StatusNotFound
+	}
+	questions := 0
+	for _, m := range all {
+		if m.Role == agentic.RoleUser && len(m.Blocks) > 0 && m.Blocks[0].Type == agentic.BlockText {
+			questions++
+		}
+	}
+	if questions >= assistSessionQuestions {
+		return "", nil, http.StatusConflict
 	}
 	// Send only the recent turns, starting at a user's own turn so a tool
 	// result is never separated from the call it answers.
@@ -346,7 +384,7 @@ func (s *Service) assistSession(ctx context.Context, p agentic.Principal, id, ag
 			all = all[1:]
 		}
 	}
-	return id, all, true
+	return id, all, 0
 }
 
 // assistStore appends the turns a question added. seq continues from what is
@@ -375,13 +413,17 @@ func (s *Service) assistStore(ctx context.Context, orgID, sessionID string, adde
 }
 
 // assistOverRate says whether the person has asked more than the allowed
-// number of questions in the window (attempts, not answers). limit 0 means
+// number of questions in the window (attempts, not answers). An attempt is
+// the mark assistMark writes, one per question: the question's own text and
+// the tool results the model's calls bring back are user turns too, and are
+// not counted. limit 0 means
 // "at the limit already": the look before any write.
 func (s *Service) assistOverRate(ctx context.Context, p agentic.Principal, extra int) (bool, error) {
 	var n int
 	if err := s.db.Pool.QueryRow(ctx, `
 		SELECT count(*) FROM agentic_messages m JOIN agentic_sessions s ON s.id = m.session_id
 		 WHERE m.org_id = $1 AND s.user_id = $2::uuid AND m.role = 'user'
+		   AND jsonb_array_length(m.blocks) = 0
 		   AND m.created_at > NOW() - make_interval(secs => $3)`,
 		p.OrgID, p.UserID, assistRateWindow.Seconds()).Scan(&n); err != nil {
 		return false, err

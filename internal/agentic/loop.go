@@ -71,8 +71,25 @@ type Session struct {
 	// System is the instruction text. It is written by the platform and never
 	// contains device or user text.
 	System string
+	// Tools, when not nil, holds this conversation to these tool names: the
+	// model is told only about those the registry also allows, and a call to
+	// any other is refused as if it did not exist.
+	Tools  []string
 	Limits Limits
 	Audit  Auditor
+}
+
+// permits says whether the conversation's own list lets a tool be used.
+func (s *Session) permits(name string) bool {
+	if s.Tools == nil {
+		return true
+	}
+	for _, t := range s.Tools {
+		if t == name {
+			return true
+		}
+	}
+	return false
 }
 
 // StopCause says why a turn ended.
@@ -117,7 +134,11 @@ func (s *Session) Run(ctx context.Context, history []Message, user string) (Outc
 	}
 	var specs []ToolSpec
 	if s.Provider.Capabilities().ToolCalls && s.Registry != nil {
-		specs = s.Registry.Specs(s.Principal, s.Mode)
+		for _, sp := range s.Registry.Specs(s.Principal, s.Mode) {
+			if s.permits(sp.Name) {
+				specs = append(specs, sp)
+			}
+		}
 	}
 	added := []Message{Text(RoleUser, Mask(user, s.Redaction))}
 	var out Outcome
@@ -160,9 +181,15 @@ func (s *Session) Run(ctx context.Context, history []Message, user string) (Outc
 		for _, u := range uses {
 			out.ToolCalls++
 			var r Result
-			if out.ToolCalls > lim.MaxToolCalls {
+			switch {
+			case out.ToolCalls > lim.MaxToolCalls:
 				r = Result{Content: "refused: too many tool calls in one turn", IsError: true}
-			} else {
+			case !s.permits(u.Name):
+				if s.Audit != nil {
+					s.Audit(Event{Kind: EventToolDenied, Tool: u.Name, OrgID: s.Principal.OrgID, UserID: s.Principal.UserID, Reason: "no such tool"})
+				}
+				r = Result{Content: "refused: no such tool", IsError: true}
+			default:
 				r = s.Registry.Dispatch(ctx, s.Principal, s.Mode, s.Redaction, u, s.Audit)
 			}
 			results.Blocks = append(results.Blocks, Block{Type: BlockToolResult, ToolUseID: u.ToolUseID, Text: r.Content, IsError: r.IsError})
