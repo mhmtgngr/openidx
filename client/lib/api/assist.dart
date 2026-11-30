@@ -59,7 +59,8 @@ class AssistApi {
     final json = await _api.post<dynamic>(path, data: <String, dynamic>{},
         options: options);
     if (json is Map<String, dynamic>) {
-      final url = (json['connect_url'] ?? json['url'])?.toString() ?? '';
+      final connectUrl = json['connect_url']?.toString() ?? '';
+      final url = connectUrl.isNotEmpty ? connectUrl : json['url']?.toString() ?? '';
       return CardOutcome(openUrl: safeHttpUrl(url));
     }
     return const CardOutcome();
@@ -77,6 +78,17 @@ class AssistApi {
     return AssistAnswer.fromJson(
         json is Map<String, dynamic> ? json : const <String, dynamic>{});
   }
+}
+
+/// A card's path, only when it is plainly one of the access service's own:
+/// no dot segments, empty segments, query or fragment that could carry the
+/// session somewhere else once normalized.
+String? _accessPath(String? path) {
+  if (path == null || !path.startsWith('/api/v1/access/')) return null;
+  if (path.contains('?') || path.contains('#') || path.contains('//')) return null;
+  final segments = path.split('/').skip(1);
+  if (segments.any((s) => s.isEmpty || s == '.' || s == '..')) return null;
+  return path;
 }
 
 /// An address the app may open: http or https with a host, or null.
@@ -169,8 +181,7 @@ class AssistCard {
       name: j['name']?.toString() ?? '',
       group: _strings(j['group']),
       method: action['method']?.toString() ?? '',
-      // Only a path of this server: a card never sends the session elsewhere.
-      path: path != null && path.startsWith('/api/v1/access/') ? path : null,
+      path: _accessPath(path),
       url: action['url']?.toString(),
     );
   }

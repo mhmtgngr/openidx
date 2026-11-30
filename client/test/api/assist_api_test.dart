@@ -198,4 +198,32 @@ void main() {
     await _api(base).ask('again', sessionId: 's-1');
     expect((seen.last.body as Map)['session_id'], 's-1');
   });
+
+  test('an empty connect_url falls back to url', () async {
+    final (server, base, _) = await _serve({
+      'POST /api/v1/access/pam/entries/e1/connect': (
+        200,
+        {'launch_type': 'url', 'connect_url': '', 'url': 'https://app.example.test/'}
+      ),
+    });
+    addTearDown(server.close);
+    final launch = await _api(base).run(AssistCard.fromJson(_card));
+    expect(launch.openUrl, 'https://app.example.test/');
+  });
+
+  test('a card path that could leave this service is not followed', () {
+    for (final path in [
+      '/api/v1/access/../admin/users',
+      '/api/v1/access//evil',
+      '/api/v1/access/pam/entries/e1/connect?x=1',
+      '/api/v1/access/pam/entries/e1/connect#x',
+      '/api/v1/admin/users',
+    ]) {
+      final card = AssistCard.fromJson({
+        ..._card,
+        'action': {'method': 'POST', 'path': path}
+      });
+      expect(card.path, isNull, reason: path);
+    }
+  });
 }
