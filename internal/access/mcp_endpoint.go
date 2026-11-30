@@ -229,6 +229,9 @@ func (s *Service) handleMCPEndpoint(c *gin.Context) {
 		Read: func(readCtx context.Context, uri string) (string, bool) {
 			return s.readResource(readCtx, mcpResourceEnv{turn: turn, p: p, clientID: clientID, level: level, off: mode == string(modeOff)}, uri)
 		},
+		OnRead: func(_ context.Context, uri string) {
+			audit(agentic.Event{Kind: agentic.EventToolCalled, Tool: "resources/read " + uri, OrgID: p.OrgID, UserID: p.UserID})
+		},
 		PollEvery: mcpPollEvery,
 		ListenFor: listenFor(claims),
 		Alive: func(aliveCtx context.Context) bool {

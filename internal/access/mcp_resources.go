@@ -111,7 +111,7 @@ func (s *Service) readResource(ctx context.Context, env mcpResourceEnv, uri stri
 	case uri == resEntitlements:
 		v, err = s.myEntitlements(c, env.p.OrgID, env.p.UserID)
 	case uri == resDevices:
-		v, err = s.toolListMyDevices(ctx, env.p, json.RawMessage(`{}`))
+		v, err = s.devicesResource(ctx, env.p)
 	case strings.HasPrefix(uri, resCardPrefix):
 		var found bool
 		v, found, err = s.cardResource(c, env, strings.TrimPrefix(uri, resCardPrefix))
@@ -154,6 +154,29 @@ func (s *Service) mapResource(c *gin.Context, orgID, userID string) (any, error)
 		places = append(places, place{ID: n.ID, Name: n.Name, Kind: string(n.Kind), Group: g, Status: n.Status})
 	}
 	return map[string]any{"places": places}, nil
+}
+
+// devicesResource is the person's devices without the time of their last
+// report, which changes with every heartbeat: a listener is told when a
+// device's state changes, not each time it checks in.
+func (s *Service) devicesResource(ctx context.Context, p agentic.Principal) (any, error) {
+	devices, err := s.collectUserDevices(ctx, p.OrgID, p.UserID)
+	if err != nil {
+		return nil, err
+	}
+	type device struct {
+		AgentID   string `json:"agent_id"`
+		Platform  string `json:"platform,omitempty"`
+		Status    string `json:"status"`
+		Reporting *bool  `json:"reporting_now,omitempty"`
+	}
+	out := []device{}
+	for _, d := range devices {
+		if z := d.Ziti; z != nil {
+			out = append(out, device{z.AgentID, z.Platform, z.Status, z.Live})
+		}
+	}
+	return map[string]any{"devices": out}, nil
 }
 
 // cardResource is a card this client prepared for this person.

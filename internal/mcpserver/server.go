@@ -167,6 +167,9 @@ type Server struct {
 	Resources func(ctx context.Context) []Resource
 	Templates []ResourceTemplate
 	Read      func(ctx context.Context, uri string) (text string, found bool)
+	// OnRead, when set, is told of each resources/read a client asks for
+	// (not of a listen's polls), to audit it.
+	OnRead func(ctx context.Context, uri string)
 
 	// A subscriptions/listen stream re-reads its resources every PollEvery
 	// and says when one changed. It ends after ListenFor, or as soon as Alive
@@ -186,7 +189,7 @@ type stream struct {
 	started bool
 }
 
-func (e *stream) send(msg any) {
+func (e *stream) send(msg any) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !e.started {
@@ -197,21 +200,21 @@ func (e *stream) send(msg any) {
 		e.started = true
 	}
 	raw, _ := json.Marshal(msg)
-	_, _ = fmt.Fprintf(e.w, "event: message\ndata: %s\n\n", raw)
-	if f, ok := e.w.(http.Flusher); ok {
-		f.Flush()
+	if _, err := fmt.Fprintf(e.w, "event: message\ndata: %s\n\n", raw); err != nil {
+		return err
 	}
+	return http.NewResponseController(e.w).Flush()
 }
 
 // keepAlive writes an SSE comment, which a client ignores and a proxy
 // counts as traffic.
-func (e *stream) keepAlive() {
+func (e *stream) keepAlive() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	_, _ = io.WriteString(e.w, ": keep-alive\n\n")
-	if f, ok := e.w.(http.Flusher); ok {
-		f.Flush()
+	if _, err := io.WriteString(e.w, ": keep-alive\n\n"); err != nil {
+		return err
 	}
+	return http.NewResponseController(e.w).Flush()
 }
 
 // acceptsStream says whether the client reads an event stream.
@@ -433,17 +436,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if message != "" {
 					p["message"] = message
 				}
-				events.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/progress", "params": p})
+				_ = events.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/progress", "params": p})
 			}
 		}
 		out := s.Call(ctx, ToolCall{Name: params.Name, Args: args, Caps: clientCaps(params.Meta),
 			Responses: params.InputResponses, State: params.RequestState, Progress: progress})
 		if events != nil && events.started {
 			if len(out.Input) > 0 {
-				events.send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": inputRequired(out)})
+				_ = events.send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": inputRequired(out)})
 				return
 			}
-			events.send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+			_ = events.send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
 				"resultType": "complete",
 				"content":    []map[string]any{{"type": "text", "text": out.Result.Content}},
 				"isError":    out.Result.IsError,
@@ -494,6 +497,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			ok(w, req.ID, map[string]any{"resultType": "complete", "resourceTemplates": list})
 		case "resources/read":
+			if s.OnRead != nil {
+				s.OnRead(ctx, params.URI)
+			}
 			text, found := s.Read(ctx, params.URI)
 			if !found {
 				fail(w, http.StatusOK, req.ID, codeInvalidParams, "no such resource", map[string]any{"uri": params.URI})
@@ -589,9 +595,14 @@ func (s *Server) listen(ctx context.Context, w http.ResponseWriter, id json.RawM
 			agreed = append(agreed, uri)
 		}
 	}
+	// The server's write timeout is for answers, not for a stream that is
+	// meant to stay open: lift it for this response. ListenFor bounds it.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	events := &stream{w: w}
-	events.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/subscriptions/acknowledged",
-		"params": map[string]any{"_meta": meta, "notifications": map[string]any{"resourceSubscriptions": agreed}}})
+	if events.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/subscriptions/acknowledged",
+		"params": map[string]any{"_meta": meta, "notifications": map[string]any{"resourceSubscriptions": agreed}}}) != nil {
+		return
+	}
 
 	poll, limit := s.PollEvery, s.ListenFor
 	if poll <= 0 {
@@ -609,27 +620,45 @@ func (s *Server) listen(ctx context.Context, w http.ResponseWriter, id json.RawM
 		case <-ctx.Done():
 			return
 		case <-deadline.C:
-			events.send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"resultType": "complete", "_meta": meta}})
+			_ = events.send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"resultType": "complete", "_meta": meta}})
 			return
 		case <-tick.C:
-			if s.Alive != nil && !s.Alive(ctx) {
-				events.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/cancelled",
-					"params": map[string]any{"requestId": subID, "reason": "the subscription has ended"}})
+			if !s.poll(ctx, poll, events, meta, subID, agreed, last) {
 				return
-			}
-			events.keepAlive()
-			for _, uri := range agreed {
-				text, found := s.Read(ctx, uri)
-				sum := sha256.Sum256([]byte(text))
-				if !found || sum == last[uri] {
-					continue
-				}
-				last[uri] = sum
-				events.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/resources/updated",
-					"params": map[string]any{"_meta": meta, "uri": uri}})
 			}
 		}
 	}
+}
+
+// poll is one round of a listen, bounded by its own interval: it checks the
+// caller may still listen, keeps the stream alive and says which resources
+// changed. False ends the listen (the caller's authority ended, or the client
+// can no longer be written to).
+func (s *Server) poll(parent context.Context, every time.Duration, events *stream, meta map[string]any, subID any,
+	agreed []string, last map[string][32]byte) bool {
+	ctx, cancel := context.WithTimeout(parent, every)
+	defer cancel()
+	if s.Alive != nil && !s.Alive(ctx) {
+		_ = events.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/cancelled",
+			"params": map[string]any{"requestId": subID, "reason": "the subscription has ended"}})
+		return false
+	}
+	if events.keepAlive() != nil {
+		return false
+	}
+	for _, uri := range agreed {
+		text, found := s.Read(ctx, uri)
+		sum := sha256.Sum256([]byte(text))
+		if !found || sum == last[uri] {
+			continue
+		}
+		last[uri] = sum
+		if events.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/resources/updated",
+			"params": map[string]any{"_meta": meta, "uri": uri}}) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // getPrompt answers prompts/get: an unknown prompt, a missing required

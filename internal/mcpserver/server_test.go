@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -607,5 +609,121 @@ func TestListenReadsABoundedList(t *testing.T) {
 	send(t, s, rpc{method: "subscriptions/listen", body: body(1, "subscriptions/listen", string(raw))})
 	if n := reads.Load(); n > maxListenURIs {
 		t.Errorf("%d reads for one listen", n)
+	}
+}
+
+// deadlineWriter is a ResponseWriter whose connection has a write deadline,
+// like the access service's (WriteTimeout), and that fails once it passes.
+type deadlineWriter struct {
+	*httptest.ResponseRecorder
+	mu       sync.Mutex
+	deadline time.Time
+	lifted   bool
+}
+
+func (d *deadlineWriter) SetWriteDeadline(t time.Time) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.deadline = t
+	if t.IsZero() {
+		d.lifted = true
+	}
+	return nil
+}
+
+func (d *deadlineWriter) Write(b []byte) (int, error) {
+	d.mu.Lock()
+	past := !d.deadline.IsZero() && time.Now().After(d.deadline)
+	d.mu.Unlock()
+	if past {
+		return 0, errors.New("i/o timeout")
+	}
+	return d.ResponseRecorder.Write(b)
+}
+
+func (d *deadlineWriter) WriteString(s string) (int, error) { return d.Write([]byte(s)) }
+
+func listenRequest(id int) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body(id, "subscriptions/listen",
+		`{"notifications":{"resourceSubscriptions":["openidx://my/map"]}}`)))
+	req.Header.Set("MCP-Protocol-Version", ProtocolVersion)
+	req.Header.Set("Mcp-Method", "subscriptions/listen")
+	return req
+}
+
+// A listen outlives the server's write timeout: it lifts the deadline for
+// its own response.
+func TestListenLiftsTheWriteDeadline(t *testing.T) {
+	var content atomic.Value
+	content.Store(`v1`)
+	var alive atomic.Bool
+	alive.Store(true)
+	s := resourceServer(&content, &alive)
+	w := &deadlineWriter{ResponseRecorder: httptest.NewRecorder(), deadline: time.Now().Add(20 * time.Millisecond)}
+	s.ServeHTTP(w, listenRequest(4))
+	if !w.lifted {
+		t.Fatal("the listen kept the server's write deadline")
+	}
+	msgs := sseMessages(t, w.Body.String())
+	if last := msgs[len(msgs)-1]; last["id"] != float64(4) {
+		t.Errorf("the listen did not reach its end: %v", last)
+	}
+}
+
+// failingWriter fails every write after the first n.
+type failingWriter struct {
+	*httptest.ResponseRecorder
+	n atomic.Int64
+}
+
+func (f *failingWriter) Write(b []byte) (int, error) {
+	if f.n.Add(-1) < 0 {
+		return 0, errors.New("broken pipe")
+	}
+	return f.ResponseRecorder.Write(b)
+}
+
+func (f *failingWriter) WriteString(s string) (int, error) { return f.Write([]byte(s)) }
+
+// A listen whose writes fail stops at once and gives its place back.
+func TestListenStopsWhenItCannotWrite(t *testing.T) {
+	var content atomic.Value
+	content.Store(`v1`)
+	var alive atomic.Bool
+	alive.Store(true)
+	s := resourceServer(&content, &alive)
+	s.ListenFor = 10 * time.Second
+	released := make(chan struct{}, 1)
+	s.BeginListen = func() (func(), bool) { return func() { released <- struct{}{} }, true }
+	w := &failingWriter{ResponseRecorder: httptest.NewRecorder()}
+	w.n.Store(1)
+	start := time.Now()
+	s.ServeHTTP(w, listenRequest(5))
+	if time.Since(start) > 2*time.Second {
+		t.Fatal("a listen that cannot write kept going")
+	}
+	select {
+	case <-released:
+	default:
+		t.Error("the listen's place was not given back")
+	}
+}
+
+// Only an explicit resources/read is reported to OnRead, never a poll.
+func TestOnReadIsForExplicitReads(t *testing.T) {
+	var content atomic.Value
+	content.Store(`v1`)
+	var alive atomic.Bool
+	alive.Store(true)
+	s := resourceServer(&content, &alive)
+	var reads []string
+	var mu sync.Mutex
+	s.OnRead = func(_ context.Context, uri string) { mu.Lock(); reads = append(reads, uri); mu.Unlock() }
+	send(t, s, rpc{method: "resources/read", name: "openidx://my/map", body: body(1, "resources/read", `{"uri":"openidx://my/map"}`)})
+	send(t, s, rpc{method: "subscriptions/listen", body: body(2, "subscriptions/listen", `{"notifications":{"resourceSubscriptions":["openidx://my/map"]}}`)})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reads) != 1 || reads[0] != "openidx://my/map" {
+		t.Errorf("OnRead saw %v", reads)
 	}
 }

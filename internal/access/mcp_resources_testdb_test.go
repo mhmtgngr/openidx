@@ -126,8 +126,8 @@ func TestMCPResourcesAndListening(t *testing.T) {
 		if text, out := read(t, bearer, "openidx://my/entitlements"); !strings.Contains(text, "PRTG Server 1") {
 			t.Errorf("entitlements = %s %v", text, out)
 		}
-		if _, out := read(t, bearer, "openidx://my/devices"); out["error"] != nil {
-			t.Errorf("devices = %v", out)
+		if text, out := read(t, bearer, "openidx://my/devices"); out["error"] != nil || strings.Contains(text, "last_report_at") {
+			t.Errorf("devices = %s %v", text, out)
 		}
 		if _, out := read(t, bearer, "openidx://other/thing"); errCode(out) != -32602 {
 			t.Errorf("an unknown resource: %v", out)
