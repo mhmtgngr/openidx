@@ -52,7 +52,26 @@ type DeviceFacts struct {
 	// CredentialRefused says the server has been refusing this device's
 	// credential: it must enrol again.
 	CredentialRefused bool
+	// FailedChecks are the posture checks the server acted on in the device's
+	// latest results, by type: what a POSTURE_FAIL is made of.
+	FailedChecks []PostureCheck
 }
+
+// PostureCheck is one failed posture check: its type (posturevocab's names)
+// and what the failure does. Nothing else about the check is said: not its
+// threshold, not the service it looks for.
+type PostureCheck struct {
+	Check string `json:"check"`
+	State string `json:"state"`
+}
+
+// What a failed check does to the device.
+const (
+	// PostureBlocking failed a critical check: the device is not trusted.
+	PostureBlocking = "blocking"
+	// PostureGrace failed a high one: the device has a grace period to fix it.
+	PostureGrace = "grace"
+)
 
 // AccessFacts is the access decision for one resource.
 type AccessFacts struct {
@@ -96,6 +115,9 @@ type Cause struct {
 	// the server's records do.
 	Source string `json:"source"`
 	Fixes  []Fix  `json:"fixes"`
+	// Details are the failed checks of a POSTURE_FAIL; nil for every other
+	// cause.
+	Details []PostureCheck `json:"details,omitempty"`
 }
 
 // Verdict is the diagnosis: causes in order of how much each explains. The
@@ -214,6 +236,9 @@ func Evaluate(ev Evidence) Verdict {
 		needsTrust := ev.Access == nil || ev.Access.DeviceTrustRequired
 		if d.Compliant != nil && !*d.Compliant && needsTrust {
 			add(CausePostureFail, "server")
+			if len(d.FailedChecks) > 0 {
+				v.Causes[len(v.Causes)-1].Details = append([]PostureCheck(nil), d.FailedChecks...)
+			}
 		}
 	}
 

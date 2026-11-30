@@ -609,6 +609,77 @@ const en = {
       failed: 'The question could not be sent. Try again in a moment.',
     },
     noBundleHint: 'This answer comes from what the server knows. For a more exact one, open the OpenIDX tray icon on the device and choose "Why can\'t I connect?", or run `openidx-agent doctor` there.',
+    posture: {
+      listLabel: 'Checks this device failed',
+      blocking: 'blocks access',
+      grace: 'fix soon',
+      check: {
+        antivirus: {
+          title: 'No working antivirus was found.',
+          action: 'Turn on Windows Security or install your organisation\'s antivirus, then check again.',
+        },
+        firewall: {
+          title: 'The firewall is off.',
+          action: 'Turn the firewall back on in your system settings, then check again.',
+        },
+        disk_encryption: {
+          title: 'Disk encryption is off.',
+          action: 'Turn on BitLocker (Windows), FileVault (macOS) or device encryption, or ask IT to do it.',
+        },
+        os_version: {
+          title: 'The operating system is too old.',
+          action: 'Install the latest system update, restart, then check again.',
+        },
+        patch_level: {
+          title: 'Security updates are missing.',
+          action: 'Install the pending updates, restart, then check again.',
+        },
+        screen_lock: {
+          title: 'The screen does not lock.',
+          action: 'Set a screen lock with a password or PIN in your system settings.',
+        },
+        domain_joined: {
+          title: 'The computer is not joined to the company domain.',
+          action: 'Ask IT to join this computer to the domain.',
+        },
+        agent_version: {
+          title: 'The OpenIDX agent is out of date.',
+          action: 'Update the OpenIDX agent (it usually updates itself; restart it if not).',
+        },
+        integrity: {
+          title: 'A system file check failed.',
+          action: 'Ask IT to look at this device.',
+        },
+        process_running: {
+          title: 'A required security program is not running.',
+          action: 'Start your security software, or ask IT which program is required.',
+        },
+        enterprise_managed: {
+          title: 'The phone is not managed by your organisation.',
+          action: 'Enrol the phone in your organisation’s device management, or ask IT.',
+        },
+        developer_options: {
+          title: 'Developer options are on.',
+          action: 'Turn off developer options in the phone’s settings.',
+        },
+        unknown_sources: {
+          title: 'Installing apps from unknown sources is allowed.',
+          action: 'Turn off installing apps from unknown sources in the phone’s settings.',
+        },
+        play_integrity: {
+          title: 'The phone did not pass Google’s integrity check.',
+          action: 'Use an unmodified phone with current updates, or ask IT.',
+        },
+        accessibility_audit: {
+          title: 'An accessibility service may be reading the screen.',
+          action: 'Turn off accessibility services you do not need, or ask IT.',
+        },
+        other: {
+          title: 'Another security check failed.',
+          action: 'Ask IT which requirement this device does not meet.',
+        },
+      },
+    },
     stage: {
       network: 'Network',
       agent: 'Agent',

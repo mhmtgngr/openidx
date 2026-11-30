@@ -11,6 +11,8 @@ interface Cause {
   code: string
   source: 'device' | 'server'
   fixes: { action: string; tier: string }[]
+  /** The failed checks of a POSTURE_FAIL, by type, from the server's record. */
+  details?: { check: string; state: 'blocking' | 'grace' | string }[]
 }
 
 export interface MyDiagnosis {
@@ -180,6 +182,25 @@ export function WhyCantIConnect({ agentId }: { agentId?: string }) {
                 <div>
                   <p className="font-medium">{words(cause.code, 'title')}</p>
                   <p className="text-muted-foreground">{words(cause.code, 'action')}</p>
+                  {cause.details && cause.details.length > 0 && (
+                    <ul aria-label={t('diagnose.posture.listLabel')} className="mt-2 space-y-2">
+                      {cause.details.map((d) => {
+                        const known = i18n.exists(`diagnose.posture.check.${d.check}.title`)
+                        const base = known ? `diagnose.posture.check.${d.check}` : 'diagnose.posture.check.other'
+                        return (
+                          <li key={d.check} className="border-l-2 pl-2">
+                            <p>
+                              <span className="font-medium">{t(`${base}.title`)}</span>
+                              <span className="text-xs text-muted-foreground">
+                                {' · '}{t(d.state === 'grace' ? 'diagnose.posture.grace' : 'diagnose.posture.blocking')}
+                              </span>
+                            </p>
+                            <p className="text-muted-foreground">{t(`${base}.action`)}</p>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
                 </div>
               </li>
             ))}
