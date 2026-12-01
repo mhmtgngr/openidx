@@ -31,6 +31,10 @@ type MyDiagnosis struct {
 	// BundleAt is when the device's own doctor last reported, when that
 	// report was recent enough to be used.
 	BundleAt *time.Time `json:"bundle_at,omitempty"`
+	// ReportedAt is when the device last reported its checks (every half
+	// minute or so). A page that asks the person to fix something waits for
+	// a report newer than this one before it judges again.
+	ReportedAt *time.Time `json:"reported_at,omitempty"`
 	// BundleRequested says the device was just asked for a fresh report: the
 	// same question in about half a minute gets a more exact answer.
 	BundleRequested bool      `json:"bundle_requested,omitempty"`
@@ -123,6 +127,7 @@ func (s *Service) myDiagnosisFor(ctx context.Context, orgID, uid, agentID string
 	ev := diagnose.Evidence{Now: now}
 	if device != nil {
 		out.AgentID = device.AgentID
+		out.ReportedAt = device.LastReportAt
 		ev.Device = s.deviceFacts(device, now)
 		tunnelState, bundle, err := s.deviceDiagnosticState(ctx, orgID, device.AgentID)
 		if err != nil {
