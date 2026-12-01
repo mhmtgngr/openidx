@@ -33,19 +33,19 @@ Sunucu tarafında Bağlan Asistanı tamam ve kutuda çalışıyor (v1.62.0). Kul
 
 ## Tasarım
 
-### 1. Yeniden denetle (sunucu + ajan)
+### 1. Yeniden denetle (yalnız sunucu + konsol; 2026-12-01'de revize edildi)
 
-- Yeni filo komutu **`check_now`**: ajan beklemeden bir `RunOnce` turu çalıştırır (postür denetimleri + rapor). Sonuç olarak yeni uyum zamanını döner. Komut çağrı başına bir tur, ajan tarafında dakikada en çok bir kez çalışır.
-- Yeni kullanıcı uç noktası **`POST /my/devices/:agent_id/check-now`**: yalnızca kişinin kendi cihazı için, `diagnose` kuyruklamasıyla aynı kurallarla (bekleyen aynı komut varsa yeni açılmaz, cihaz başına kuyruk sınırı, 10 dakikalık ömür). Yanıt: `{queued: true}`, zaten bekliyorsa `{queued: true, already: true}`, cihazın bildirdiği ajan sürümü `check_now`'ı içeren ilk sürümden eskiyse `{queued: false, unsupported: true}` (komut kuyruklanmaz). En düşük sürüm, 9a'yı içeren ilk ajan sürümüdür ve sunucuda sabit olarak durur. *(Benim kararım: sürüm kuyruklarken denetlenir; böylece üç yüzey de cevabı hemen bilir, komutun sonucunu izlemek gerekmez.)*
-- Asistanın "Yeniden denetle" kartı (üst tasarımdaki `recheck_posture`) bu uç noktayı çağırır. Düğme yalnızca neden **`POSTURE_FAIL`** olduğunda çıkar; `DEVICE_PENDING`, `DEVICE_REVOKED`, `DEVICE_SUSPENDED` yeniden denetlemeyle düzelmez, onlarda düğme yok. *(Benim kararım.)*
-- Yalnızca ajanlı cihazlar (Windows, macOS, Linux) yeniden denetlenir. Telefon filo komutu almaz, `check_now` ona ulaşmaz. Düğme konsolda ve tepside olur; telefonda yoktur. *(Benim kararım.)*
-- Hangi cihaz: tepsi kendi `agent_id`'sini gönderir (`enrolledAgentID`); konsol, teşhis ettiği cihazın `agent_id`'sini (yanıttaki `agent_id`) kullanır ve düğmede cihazın adını yazar. Sunucunun "en son rapor veren cihaz" seçimi (`pickDevice`) yalnızca kimlik verilmediğinde geçerli kalır.
-- Ajan tarafında yeni yetki yok: komutu sunucu veriyor, ajan yalnızca kendi rutin turunu erkene çekiyor.
+- **Revizyon nedeni:** sunucu her ajana 30 saniyelik rapor aralığı verir (`baselinePollInterval = "30s"`, `internal/access/agent_api.go`); ajan her turda bütün postür denetimlerini çalıştırıp raporlar ve filo komutlarını da yalnız bu turda alır. Bir `check_now` komutu zaten olacak turdan önce ulaşamayacağı için ilk tasarımdaki komut ve uç nokta kaldırıldı (sahip onayı, 2026-12-01). Yeni ajan sürümü gerekmez.
+- Teşhis yanıtı (`POST /my/diagnose`, `MyDiagnosis`) cihazın son rapor zamanını taşır: `reported_at`.
+- "Yeniden denetle" düğmesi yeni iş başlatmaz: o anki `reported_at`'i saklar, `/my/diagnose`'u 5 saniyede bir aynı `agent_id` ile yeniden sorar; daha yeni bir rapor gelince onun hükmünü gösterir. 60 saniyede yeni rapor gelmezse "cihazınız henüz rapor göndermedi" der ve durur. Yalnız sunucu zamanları karşılaştırılır.
+- Düğme yalnızca neden **`POSTURE_FAIL`** olduğunda ve yanıt bir cihaz adlandırdığında çıkar; `DEVICE_PENDING`, `DEVICE_REVOKED`, `DEVICE_SUSPENDED` yeniden denetlemeyle düzelmez. *(Benim kararım.)*
+- Yalnızca ajanlı cihazlar (Windows, macOS, Linux) için; düğme konsolda ve tepside olur, telefonda yoktur. *(Benim kararım.)*
+- Hangi cihaz: tepsi kendi `agent_id`'sini gönderir (`enrolledAgentID`); konsol, teşhis ettiği cihazın `agent_id`'sini kullanır. Sunucunun "en son rapor veren cihaz" seçimi (`pickDevice`) yalnızca kimlik verilmediğinde geçerli kalır.
 
 ### 2. Tepsi: hedef için teşhis
 
 - "Bağlantılar" alt menüsündeki her girişe, açılamadığında (bağlanma reddi ya da hata) bir mesaj kutusu: sunucunun `POST /my/diagnose/target` zinciri, ilk kalan basamak ve ne yapılacağı. Kullanıcıya hangi basamakta kaldığı ✓ / ✗ / — ile yazılır.
-- Tepsi teşhisi kendi `agent_id`'siyle ister. Neden `POSTURE_FAIL` ise mesaj kutusu "Yeniden denetle" (Evet/Hayır) sorar; sunucu `unsupported` derse "bu ajan sürümü yeniden denetlemeyi desteklemiyor, güncelleyin" der; Evet, uç nokta 1'i çağırır ve "Cihazınız yeniden denetleniyor, birkaç dakika sonra tekrar deneyin" der.
+- Tepsi teşhisi kendi `agent_id`'siyle ister. Neden `POSTURE_FAIL` ise mesaj kutusu "Yeniden denetle" (Evet/Hayır) sorar; Evet, bölüm 1'deki gibi cihazın bir sonraki raporunu bekleyip (en çok 60 saniye) yeni hükmü gösterir.
 - Kalan basamak yetkiyse mevcut gerekçe kutusu ve `RequestAccess` akışı açılır (bugünkü davranış).
 - Tepsideki "Nereye gitmek istiyorsun?" bugünkü gibi konsol panelini açar; değişmez.
 - Tepsi metinleri en/tr (`strings.go` düzeni). Mesaj kutusuna giren her metin sunucudan gelen sabit sözlükten (neden kodları ve basamak adları) kurulur; girişin adı dışında serbest metin yok.
@@ -53,7 +53,7 @@ Sunucu tarafında Bağlan Asistanı tamam ve kutuda çalışıyor (v1.62.0). Kul
 ### 3. Paneller: "Neden açılmıyor?"
 
 - Konsol paneli (`connect-assistant.tsx`) ve Flutter paneli (`connect_assistant_panel.dart`), `Not available` ya da hata gösteren her yerin yanına "Neden?" düğmesi koyar. Düğme `POST /my/diagnose/target` çağırır ve zinciri basamak listesi olarak çizer (konsolda bu görünüm 6e'de var; Flutter'a eklenir).
-- Konsolda, neden `POSTURE_FAIL` ise liste altında cihaz adıyla "Yeniden denetle" düğmesi (uç nokta 1). Flutter panelinde düğme yok (telefon filo komutu almaz); liste hangi cihazın kaldığını adıyla yazar.
+- Konsolda, neden `POSTURE_FAIL` ise liste altında cihaz adıyla "Yeniden denetle" düğmesi (bölüm 1). Flutter panelinde düğme yok (telefon ajanlı cihaz değil); liste hangi cihazın kaldığını adıyla yazar.
 
 ### 4. Telefon: internet ve oturum açma sayfası
 
@@ -63,7 +63,7 @@ Sunucu tarafında Bağlan Asistanı tamam ve kutuda çalışıyor (v1.62.0). Kul
 
 ### 5. Sürüm
 
-- Hepsi bir sonraki ajan sürümünde (0.7.0 kararlı ya da 0.8.0-beta) ve bir sonraki mobil sürümde çıkar. Sunucu parçası (uç nokta 1) kutuya ayrı kurulur; eski ajan için uç nokta `unsupported` döner (komut kuyruklanmaz) ve yüzey "cihazınızın ajanı bu özelliği desteklemiyor, güncelleyin" der.
+- 9a yalnız sunucu ve konsoldur, kutuya kurulunca bütün ajanlarla çalışır. 9b bir sonraki ajan sürümünde, 9c konsol ve mobil sürümde, 9d mobil sürümde çıkar.
 
 ## Hedef dışı
 
@@ -82,7 +82,7 @@ Sunucu tarafında Bağlan Asistanı tamam ve kutuda çalışıyor (v1.62.0). Kul
 
 | Dilim | İçerik |
 |---|---|
-| **9a** | `check_now` filo komutu (ajan) + `POST /my/devices/:agent_id/check-now` (sunucu) + konsoldaki "Neden bağlanamıyorum?" ekranında "Yeniden denetle" |
+| **9a** | Teşhis yanıtında `reported_at` + konsoldaki "Neden bağlanamıyorum?" ekranında, bir sonraki raporu bekleyen "Yeniden denetle" |
 | **9b** | Tepsi: bağlantı açılmayınca hedef teşhisi mesaj kutusu, cihaz güveni kaldıysa "Yeniden denetle" |
 | **9c** | Paneller: "Neden?" düğmesi ve basamak listesi (konsol + Flutter), "Yeniden denetle" |
 | **9d** | Telefon (Android): platform bağlantı göstergesi → doktor, yeni kodların gösterimi |
@@ -91,7 +91,7 @@ Sunucu tarafında Bağlan Asistanı tamam ve kutuda çalışıyor (v1.62.0). Kul
 
 ## Doğrulama
 
-- Birim: `check_now` ajan komutunda tur sayısı ve dakikalık sınır; uç noktada sahiplik (başkasının cihazı 404), bekleyen komut birleştirme, kuyruk sınırı.
+- Birim: teşhis yanıtında `reported_at`; konsolda bekleme, 60 saniye sınırı, sayfadan çıkınca durma, yeni raporun hâlâ kalan hükmü.
 - Tepsi: mesaj kutusu metni yalnızca sözlükten; sahte sunucuyla her basamak için beklenen metin.
 - Flutter: basamak listesi ve düğme testleri (`podman` ile flutter test).
 - Android: sahte bağlantı durumlarıyla Go doktor testleri; telefonda (Xiaomi, wintest üzerinden adb) uçak kipi ve oturum açma sayfası denemesi sahibin onayıyla.
@@ -99,6 +99,5 @@ Sunucu tarafında Bağlan Asistanı tamam ve kutuda çalışıyor (v1.62.0). Kul
 
 ## Yapıcıya bırakılanlar
 
-- `check_now`'ın ajan içinde mevcut turu nasıl erkene çekeceği (kanal, zamanlayıcı sıfırlama).
 - Tepsi mesaj kutusunun tam düzeni.
 - Mobilde bağlantı durumunun motora hangi çağrıyla geçirileceği.
