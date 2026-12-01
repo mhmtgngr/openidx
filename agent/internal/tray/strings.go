@@ -41,6 +41,9 @@ type strs struct {
 
 	NotEnrolled, NotEnrolledStatus, BrowserFailed, PrefNotSaved       string
 	FreshMFAAsk, SignedInAgain, AccessAsk, AccessSendFail, AccessSent string
+	// Why a connection did not open (9b): the server's ladder in the tray's
+	// own words, and waiting for the device's next report after a fix.
+	DiagNothingWrong, RecheckAsk, RecheckNoReport, RecheckFixed string
 }
 
 var enStrings = strs{
@@ -98,8 +101,13 @@ var enStrings = strs{
 	SignedInAgain: "Signed in. Click the connection again to open it.",
 	AccessAsk: "This connection needs an approved access request.\n\n" +
 		"Send a request now? An approver is notified; you can connect once they approve.",
-	AccessSendFail: "The request could not be sent.\n\n",
-	AccessSent:     "Your request was sent. You can connect once it is approved.",
+	AccessSendFail:   "The request could not be sent.\n\n",
+	AccessSent:       "Your request was sent. You can connect once it is approved.",
+	DiagNothingWrong: "Nothing is wrong with this connection now. Try again.",
+	RecheckAsk: "Fix the item above, then choose Yes: the tray waits up to a minute for your " +
+		"device's next check and tells you the result.",
+	RecheckNoReport: "Your device has not reported yet. Make sure it is on and connected, then try again.",
+	RecheckFixed:    "Your device passes its checks now. Click the connection again.",
 }
 
 var trStrings = strs{
@@ -159,8 +167,13 @@ var trStrings = strs{
 	SignedInAgain: "Oturum açıldı. Açmak için bağlantıya yeniden tıklayın.",
 	AccessAsk: "Bu bağlantı onaylanmış bir erişim isteği gerektiriyor.\n\n" +
 		"Şimdi istek gönderilsin mi? Bir onaylayıcıya bildirilir; onaylandığında bağlanabilirsiniz.",
-	AccessSendFail: "İstek gönderilemedi.\n\n",
-	AccessSent:     "İsteğiniz gönderildi. Onaylandığında bağlanabilirsiniz.",
+	AccessSendFail:   "İstek gönderilemedi.\n\n",
+	AccessSent:       "İsteğiniz gönderildi. Onaylandığında bağlanabilirsiniz.",
+	DiagNothingWrong: "Bu bağlantıda şu an bir sorun görünmüyor. Yeniden deneyin.",
+	RecheckAsk: "Yukarıdaki eksiği giderin, sonra Evet'i seçin: tepsi cihazınızın bir sonraki " +
+		"denetimini en fazla bir dakika bekler ve sonucu söyler.",
+	RecheckNoReport: "Cihazınız henüz rapor göndermedi. Açık ve bağlı olduğundan emin olup yeniden deneyin.",
+	RecheckFixed:    "Cihazınız artık denetimleri geçiyor. Bağlantıya yeniden tıklayın.",
 }
 
 // langTurkish is the primary language id of Turkish (LANG_TURKISH).
