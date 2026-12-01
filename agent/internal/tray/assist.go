@@ -12,6 +12,12 @@ import (
 // causeWords is the tray's title and action for one server cause code.
 type causeWords struct{ Title, Action string }
 
+// recheckEvery and recheckLimit pace the wait for the device's next report.
+const (
+	recheckEvery = 5 * time.Second
+	recheckLimit = 60 * time.Second
+)
+
 // errReportTimeout: the device sent no newer report in the time allowed.
 var errReportTimeout = errors.New("the device has not reported again")
 
@@ -93,4 +99,12 @@ func waitForReport(ctx context.Context, since *time.Time, every, limit time.Dura
 			return d, nil
 		}
 	}
+}
+
+// wordsFor is the cause and stage table for a string table's language.
+func wordsFor(s *strs) (map[string]causeWords, map[string]string) {
+	if s.Lang == "tr" {
+		return causeWordsTR, stageWordsTR
+	}
+	return causeWordsEN, stageWordsEN
 }

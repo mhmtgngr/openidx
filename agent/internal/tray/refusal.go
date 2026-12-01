@@ -42,3 +42,11 @@ func refusalActionFor(err error) refusalAction {
 	}
 	return actionTell
 }
+
+// wantsDiagnosis says whether to ask the server why a connect failed: only
+// when the server answered (a *Refusal) and the tray has no flow of its own
+// for the answer. With no answer at all there is nobody to ask.
+func wantsDiagnosis(err error) bool {
+	var ref *desktoppam.Refusal
+	return refusalActionFor(err) == actionTell && errors.As(err, &ref)
+}

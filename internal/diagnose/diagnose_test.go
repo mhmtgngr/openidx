@@ -296,6 +296,39 @@ func TestEveryCauseHasWordsInTheConsole(t *testing.T) {
 	}
 }
 
+// Every cause and every ladder stage has words in the tray, in both of its
+// languages. The tray falls back to UNKNOWN for a code it has no words for,
+// so a missing one would tell someone "we could not tell" when the server
+// could.
+func TestEveryCauseHasWordsInTheTray(t *testing.T) {
+	src, err := os.ReadFile("../../agent/internal/tray/assist_causes.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := func(name string) string {
+		_, after, found := strings.Cut(string(src), "var "+name+" = map[string]")
+		if !found {
+			t.Fatalf("assist_causes.go has no %s", name)
+		}
+		body, _, _ := strings.Cut(after, "\n}\n")
+		return body
+	}
+	for _, lang := range []string{"EN", "TR"} {
+		causes := table("causeWords" + lang)
+		for _, code := range AllCauses() {
+			if !regexp.MustCompile(`\n\t"` + code + `":\s+\{"`).MatchString(causes) {
+				t.Errorf("causeWords%s has no words for %s", lang, code)
+			}
+		}
+		stages := table("stageWords" + lang)
+		for _, st := range Stages() {
+			if !regexp.MustCompile(`\n\t"` + string(st) + `":\s+"`).MatchString(stages) {
+				t.Errorf("stageWords%s has no name for %s", lang, st)
+			}
+		}
+	}
+}
+
 // Adding the 25th code made the bit array four bytes instead of three, so the
 // same set of codes is written differently now. A code someone already read to
 // IT, written by an agent that knew 24 codes, must still decode here.
