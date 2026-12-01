@@ -7,7 +7,7 @@ vi.mock('../lib/api', () => ({
   api: { post: vi.fn() },
 }))
 
-import { WhyCantIConnect, RECHECK_AFTER_MS, type MyDiagnosis } from './why-cant-i-connect'
+import { WhyCantIConnect, RECHECK_AFTER_MS, RECHECK_POLL_MS, RECHECK_LIMIT_MS, type MyDiagnosis } from './why-cant-i-connect'
 import { api } from '../lib/api'
 
 const post = vi.mocked(api.post)
@@ -26,7 +26,7 @@ function answer(causes: string[], extra: Partial<MyDiagnosis> = {}): MyDiagnosis
 
 function mount(agentId?: string) {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
-  render(
+  return render(
     <QueryClientProvider client={client}>
       <WhyCantIConnect agentId={agentId} />
     </QueryClientProvider>,
@@ -183,5 +183,166 @@ describe('WhyCantIConnect', () => {
     // A check this build has no words for is still listed, without a raw code.
     expect(list).toHaveTextContent('Another security check failed')
     expect(list).not.toHaveTextContent('something_new')
+  })
+
+  describe('check my device again', () => {
+    const T0 = '2026-12-01T10:00:00Z'
+    const T1 = '2026-12-01T10:00:30Z'
+    const posture = (extra: Partial<MyDiagnosis> = {}) => answer(['POSTURE_FAIL'], { reported_at: T0, ...extra })
+    const tick = async (ms: number) => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
+      })
+    }
+    const start = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Check my device' }))
+      await tick(0)
+    }
+    const recheck = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Check my device again' }))
+      await tick(0)
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('offers a re-check only for POSTURE_FAIL on a named device', async () => {
+      post.mockResolvedValueOnce(posture())
+      const first = mount()
+      await start()
+      expect(screen.getByRole('button', { name: 'Check my device again' })).toBeInTheDocument()
+      first.unmount()
+
+      post.mockResolvedValueOnce(answer(['TUNNEL_DOWN'], { reported_at: T0 }))
+      const second = mount()
+      await start()
+      expect(screen.queryByRole('button', { name: 'Check my device again' })).not.toBeInTheDocument()
+      second.unmount()
+
+      post.mockResolvedValueOnce(posture({ agent_id: undefined }))
+      mount()
+      await start()
+      expect(screen.queryByRole('button', { name: 'Check my device again' })).not.toBeInTheDocument()
+    })
+
+    it('waits for a newer report and shows its verdict', async () => {
+      post
+        .mockResolvedValueOnce(posture())
+        .mockResolvedValueOnce(posture())
+        .mockResolvedValue(answer([], { reported_at: T1 }))
+      mount()
+      await start()
+      await recheck()
+      expect(screen.getByText(/being checked again/)).toBeInTheDocument()
+
+      // The re-check asks about the device the answer named.
+      await tick(RECHECK_POLL_MS)
+      expect(post).toHaveBeenLastCalledWith('/api/v1/access/my/diagnose', { agent_id: 'agent-1' })
+      expect(screen.getByText(/being checked again/)).toBeInTheDocument()
+      await tick(RECHECK_POLL_MS)
+      expect(screen.getByText('No problem found.')).toBeInTheDocument()
+      expect(screen.queryByText(/being checked again/)).not.toBeInTheDocument()
+      const calls = post.mock.calls.length
+      await tick(RECHECK_POLL_MS * 4)
+      expect(post).toHaveBeenCalledTimes(calls)
+    })
+
+    it('a newer report that still fails is shown as it is', async () => {
+      post
+        .mockResolvedValueOnce(posture())
+        .mockResolvedValue(posture({ reported_at: T1 }))
+      mount()
+      await start()
+      await recheck()
+      await tick(RECHECK_POLL_MS)
+      expect(screen.queryByText(/being checked again/)).not.toBeInTheDocument()
+      expect(screen.queryByText('No problem found.')).not.toBeInTheDocument()
+      expect(screen.getAllByRole('listitem').length).toBeGreaterThan(0)
+    })
+
+    it('gives up after a minute', async () => {
+      post.mockResolvedValue(posture())
+      mount()
+      await start()
+      await recheck()
+      await tick(RECHECK_LIMIT_MS)
+      expect(screen.getByText(/has not reported yet/)).toBeInTheDocument()
+      const calls = post.mock.calls.length
+      await tick(RECHECK_POLL_MS * 4)
+      expect(post).toHaveBeenCalledTimes(calls)
+    })
+
+    it('a device with no report time takes its first report', async () => {
+      post
+        .mockResolvedValueOnce(posture({ reported_at: undefined }))
+        .mockResolvedValueOnce(posture({ reported_at: undefined }))
+        .mockResolvedValue(answer([], { reported_at: T0 }))
+      mount()
+      await start()
+      await recheck()
+      await tick(RECHECK_POLL_MS)
+      expect(screen.getByText(/being checked again/)).toBeInTheDocument()
+      await tick(RECHECK_POLL_MS)
+      expect(screen.getByText('No problem found.')).toBeInTheDocument()
+    })
+
+    it('unmounting stops the wait', async () => {
+      post.mockResolvedValue(posture())
+      const view = mount()
+      await start()
+      await recheck()
+      const calls = post.mock.calls.length
+      view.unmount()
+      await tick(RECHECK_LIMIT_MS)
+      expect(post).toHaveBeenCalledTimes(calls)
+    })
+
+    it('pressing Check again cancels the wait', async () => {
+      post.mockResolvedValue(posture())
+      mount()
+      await start()
+      await recheck()
+      fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+      await tick(0)
+      expect(screen.queryByText(/being checked again/)).not.toBeInTheDocument()
+      const calls = post.mock.calls.length
+      await tick(RECHECK_POLL_MS * 3)
+      expect(post).toHaveBeenCalledTimes(calls)
+    })
+
+    it('the follow-up answer after a re-check is the one shown', async () => {
+      post
+        .mockResolvedValueOnce(posture({ bundle_requested: true }))
+        .mockResolvedValueOnce(answer([], { reported_at: T1 }))
+        .mockResolvedValue(answer(['DNS_FAIL'], { reported_at: T1, bundle_at: T1 }))
+      mount()
+      await start()
+      await recheck()
+      await tick(RECHECK_POLL_MS)
+      expect(screen.getByText('No problem found.')).toBeInTheDocument()
+      await tick(RECHECK_AFTER_MS)
+      expect(screen.getByText('The device cannot find the OpenIDX server on its network.')).toBeInTheDocument()
+      expect(screen.queryByText('No problem found.')).not.toBeInTheDocument()
+    })
+
+    it('a refused poll stops the wait and says the check failed', async () => {
+      post
+        .mockResolvedValueOnce(posture())
+        .mockRejectedValue({ response: { status: 401 } })
+      mount()
+      await start()
+      await recheck()
+      await tick(RECHECK_POLL_MS)
+      expect(screen.queryByText(/being checked again/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/has not reported yet/)).not.toBeInTheDocument()
+      expect(screen.getByText(/could not be completed/)).toBeInTheDocument()
+      const calls = post.mock.calls.length
+      await tick(RECHECK_POLL_MS * 3)
+      expect(post).toHaveBeenCalledTimes(calls)
+    })
   })
 })

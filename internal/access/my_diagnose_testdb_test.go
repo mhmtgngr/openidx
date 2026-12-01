@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
@@ -127,6 +128,9 @@ func TestMyDiagnose(t *testing.T) {
 	if code != http.StatusOK || out.AgentID != "" || out.Verdict.Primary() != diagnose.CauseNoDevice {
 		t.Fatalf("with no device: %d %+v", code, out)
 	}
+	if out.ReportedAt != nil {
+		t.Errorf("with no device the answer names no report time: %v", out.ReportedAt)
+	}
 
 	h.agent("ada-old", ada, "active", "compliant", "3 hours", "")
 	h.agent("ada-new", ada, "active", "compliant", "1 minute", "degraded")
@@ -137,6 +141,10 @@ func TestMyDiagnose(t *testing.T) {
 	code, out = h.diagnose("")
 	if code != http.StatusOK || out.AgentID != "ada-new" || out.Verdict.Primary() != diagnose.CauseTunnelDown || out.BundleAt != nil {
 		t.Errorf("default device: %d %+v", code, out)
+	}
+	// It says when the device last reported, so a page can wait for the next.
+	if out.ReportedAt == nil || time.Since(*out.ReportedAt) > 2*time.Minute || time.Since(*out.ReportedAt) < 30*time.Second {
+		t.Errorf("reported_at of a device that reported a minute ago: %v", out.ReportedAt)
 	}
 	// The device is there and has sent no bundle: it is asked for one, once.
 	waiting := func(agentID string) (n int) {
