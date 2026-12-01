@@ -153,6 +153,7 @@ func (s *Service) diagnoseTarget(c *gin.Context, orgID, userID, target string, g
 			"first_failing_stage": firstFailing(out.Verdict.Ladder),
 			"bundle_requested":    out.BundleRequested,
 			"agent_id":            out.AgentID,
+			"reported_at":         out.ReportedAt,
 		}, nil
 	}
 
