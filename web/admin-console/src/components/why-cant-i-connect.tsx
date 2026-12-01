@@ -132,6 +132,15 @@ export function WhyCantIConnect({ agentId }: { agentId?: string }) {
   const [recheck, setRecheck] = useState<{ agentId: string; since?: string; deadline: number } | null>(null)
   const [rechecked, setRechecked] = useState<MyDiagnosis | null>(null)
   const [noReport, setNoReport] = useState(false)
+  const [recheckFailed, setRecheckFailed] = useState(false)
+  // Any newer answer from the main check (a press, or the follow-up below)
+  // replaces whatever the re-check showed and ends its wait.
+  const clearRecheck = () => {
+    setRecheck(null)
+    setRechecked(null)
+    setNoReport(false)
+    setRecheckFailed(false)
+  }
   const result = rechecked ?? diagnose.data
   useEffect(() => {
     if (!recheck) return
@@ -151,8 +160,15 @@ export function WhyCantIConnect({ agentId }: { agentId?: string }) {
           setRecheck(null)
           return
         }
-      } catch {
+      } catch (e) {
         if (cancelled) return
+        // A refused or failed question is not a silent device: stop and say so.
+        const status = (e as { response?: { status?: number } })?.response?.status
+        if (status === undefined || status === 401 || status === 403 || status === 404 || status >= 500) {
+          setRecheck(null)
+          setRecheckFailed(true)
+          return
+        }
       }
       timer = setTimeout(poll, RECHECK_POLL_MS)
     }
@@ -169,11 +185,14 @@ export function WhyCantIConnect({ agentId }: { agentId?: string }) {
   // answer must not turn this card into a poll.
   const [followedUp, setFollowedUp] = useState(false)
   const { mutate } = diagnose
-  const asking = Boolean(result?.bundle_requested) && !followedUp
+  // Keyed on the main check's answer, not on a re-check's: a re-check must
+  // not cancel or re-arm the follow-up.
+  const asking = Boolean(diagnose.data?.bundle_requested) && !followedUp
   useEffect(() => {
     if (!asking) return
     const timer = setTimeout(() => {
       setFollowedUp(true)
+      clearRecheck()
       mutate()
     }, RECHECK_AFTER_MS)
     return () => clearTimeout(timer)
@@ -198,9 +217,7 @@ export function WhyCantIConnect({ agentId }: { agentId?: string }) {
           variant="outline"
           onClick={() => {
             setFollowedUp(false)
-            setRecheck(null)
-            setRechecked(null)
-            setNoReport(false)
+            clearRecheck()
             diagnose.mutate()
           }}
           disabled={diagnose.isPending}
@@ -267,6 +284,7 @@ export function WhyCantIConnect({ agentId }: { agentId?: string }) {
               disabled={recheck !== null}
               onClick={() => {
                 setNoReport(false)
+                setRecheckFailed(false)
                 setRecheck({ agentId: result.agent_id!, since: result.reported_at, deadline: Date.now() + RECHECK_LIMIT_MS })
               }}
             >
@@ -275,6 +293,7 @@ export function WhyCantIConnect({ agentId }: { agentId?: string }) {
             </Button>
             {recheck && <p role="status" className="text-xs text-muted-foreground">{t('diagnose.recheck.waiting')}</p>}
             {noReport && <p role="alert" className="text-xs text-muted-foreground">{t('diagnose.recheck.noReport')}</p>}
+            {recheckFailed && <p role="alert" className="text-sm text-destructive">{t('diagnose.failed')}</p>}
           </div>
         )}
 

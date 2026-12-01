@@ -313,5 +313,36 @@ describe('WhyCantIConnect', () => {
       await tick(RECHECK_POLL_MS * 3)
       expect(post).toHaveBeenCalledTimes(calls)
     })
+
+    it('the follow-up answer after a re-check is the one shown', async () => {
+      post
+        .mockResolvedValueOnce(posture({ bundle_requested: true }))
+        .mockResolvedValueOnce(answer([], { reported_at: T1 }))
+        .mockResolvedValue(answer(['DNS_FAIL'], { reported_at: T1, bundle_at: T1 }))
+      mount()
+      await start()
+      await recheck()
+      await tick(RECHECK_POLL_MS)
+      expect(screen.getByText('No problem found.')).toBeInTheDocument()
+      await tick(RECHECK_AFTER_MS)
+      expect(screen.getByText('The device cannot find the OpenIDX server on its network.')).toBeInTheDocument()
+      expect(screen.queryByText('No problem found.')).not.toBeInTheDocument()
+    })
+
+    it('a refused poll stops the wait and says the check failed', async () => {
+      post
+        .mockResolvedValueOnce(posture())
+        .mockRejectedValue({ response: { status: 401 } })
+      mount()
+      await start()
+      await recheck()
+      await tick(RECHECK_POLL_MS)
+      expect(screen.queryByText(/being checked again/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/has not reported yet/)).not.toBeInTheDocument()
+      expect(screen.getByText(/could not be completed/)).toBeInTheDocument()
+      const calls = post.mock.calls.length
+      await tick(RECHECK_POLL_MS * 3)
+      expect(post).toHaveBeenCalledTimes(calls)
+    })
   })
 })
