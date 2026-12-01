@@ -645,6 +645,11 @@ const tr: typeof en = {
     },
   },
   diagnose: {
+    recheck: {
+      button: 'Cihazımı yeniden denetle',
+      waiting: 'Cihazınız yeniden denetleniyor. Bu en fazla yarım dakika sürer.',
+      noReport: 'Cihazınız henüz rapor göndermedi. Açık ve bağlı olduğundan emin olup yeniden deneyin.',
+    },
     title: 'Neden bağlanamıyorum?',
     description: 'Cihazınızı denetleyin; sorunun ne olduğunu ve ne yapmanız gerektiğini görün.',
     button: 'Cihazımı denetle',

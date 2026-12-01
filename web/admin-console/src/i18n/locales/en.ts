@@ -648,6 +648,11 @@ const en = {
     },
   },
   diagnose: {
+    recheck: {
+      button: 'Check my device again',
+      waiting: 'Your device is being checked again. This takes up to half a minute.',
+      noReport: 'Your device has not reported yet. Make sure it is on and connected, then try again.',
+    },
     title: 'Why can\'t I connect?',
     description: 'Check your device and see what is wrong and what to do about it.',
     button: 'Check my device',

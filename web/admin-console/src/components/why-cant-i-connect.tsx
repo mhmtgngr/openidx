@@ -20,12 +20,26 @@ export interface MyDiagnosis {
   verdict: { healthy: boolean; causes: Cause[]; bundle_stale?: boolean }
   bundle_at?: string
   bundle_requested?: boolean
+  /** When the device last reported its checks (server time). */
+  reported_at?: string
   assistant_available?: boolean
   generated_at: string
 }
 
 /** How long a device gets to answer a "diagnose" command before the card asks again. */
 export const RECHECK_AFTER_MS = 40_000
+
+/** How often "check my device again" asks whether the device has reported since. */
+export const RECHECK_POLL_MS = 5_000
+/** How long it waits for that report. Devices report about every half minute. */
+export const RECHECK_LIMIT_MS = 60_000
+
+/** Whether `next` rests on a report newer than the one `since` named (server times only). */
+function reportedSince(next: MyDiagnosis, since?: string): boolean {
+  if (!next.reported_at) return false
+  if (!since) return true
+  return Date.parse(next.reported_at) > Date.parse(since)
+}
 
 /**
  * "Why can't I connect?" for one of the signed-in person's own devices: the
@@ -112,7 +126,43 @@ export function WhyCantIConnect({ agentId }: { agentId?: string }) {
     mutationFn: () =>
       api.post<MyDiagnosis>('/api/v1/access/my/diagnose', agentId ? { agent_id: agentId } : {}),
   })
-  const result = diagnose.data
+  // "Check my device again": the device re-checks itself every half minute
+  // anyway, so this starts nothing; it waits for a report newer than the one
+  // the shown answer rests on and then shows that answer.
+  const [recheck, setRecheck] = useState<{ agentId: string; since?: string; deadline: number } | null>(null)
+  const [rechecked, setRechecked] = useState<MyDiagnosis | null>(null)
+  const [noReport, setNoReport] = useState(false)
+  const result = rechecked ?? diagnose.data
+  useEffect(() => {
+    if (!recheck) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const poll = async () => {
+      if (Date.now() >= recheck.deadline) {
+        setRecheck(null)
+        setNoReport(true)
+        return
+      }
+      try {
+        const next = await api.post<MyDiagnosis>('/api/v1/access/my/diagnose', { agent_id: recheck.agentId })
+        if (cancelled) return
+        if (reportedSince(next, recheck.since)) {
+          setRechecked(next)
+          setRecheck(null)
+          return
+        }
+      } catch {
+        if (cancelled) return
+      }
+      timer = setTimeout(poll, RECHECK_POLL_MS)
+    }
+    timer = setTimeout(poll, RECHECK_POLL_MS)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [recheck])
+  const canRecheck = Boolean(result?.agent_id) && Boolean(result?.verdict.causes.some((c) => c.code === 'POSTURE_FAIL'))
 
   // When the server has just asked the device to look at itself, ask again
   // once the device has had time to answer. Once only: a device that does not
@@ -148,6 +198,9 @@ export function WhyCantIConnect({ agentId }: { agentId?: string }) {
           variant="outline"
           onClick={() => {
             setFollowedUp(false)
+            setRecheck(null)
+            setRechecked(null)
+            setNoReport(false)
             diagnose.mutate()
           }}
           disabled={diagnose.isPending}
@@ -205,6 +258,24 @@ export function WhyCantIConnect({ agentId }: { agentId?: string }) {
               </li>
             ))}
           </ol>
+        )}
+
+        {result && !diagnose.isPending && canRecheck && (
+          <div className="space-y-1">
+            <Button
+              size="sm"
+              disabled={recheck !== null}
+              onClick={() => {
+                setNoReport(false)
+                setRecheck({ agentId: result.agent_id!, since: result.reported_at, deadline: Date.now() + RECHECK_LIMIT_MS })
+              }}
+            >
+              {recheck ? <LoadingSpinner size="sm" /> : null}
+              <span className={recheck ? 'ml-2' : ''}>{t('diagnose.recheck.button')}</span>
+            </Button>
+            {recheck && <p role="status" className="text-xs text-muted-foreground">{t('diagnose.recheck.waiting')}</p>}
+            {noReport && <p role="alert" className="text-xs text-muted-foreground">{t('diagnose.recheck.noReport')}</p>}
+          </div>
         )}
 
         {result?.assistant_available && <AssistantChat agentId={result.agent_id ?? agentId} />}
