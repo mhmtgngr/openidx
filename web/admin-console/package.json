@@ -52,7 +52,7 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-i18next": "^17.0.13",
-    "react-router-dom": "^7.1.1",
+    "react-router-dom": "^7.18.7",
     "recharts": "^3.7.0",
     "swagger-ui-react": "^5.32.11",
     "tailwind-merge": "^3.5.0",
@@ -89,6 +89,7 @@
     "vitest": "^4.1.2"
   },
   "overrides": {
-    "js-yaml": "^4.3.2"
+    "js-yaml": "^4.3.2",
+    "cross-spawn": "^7.1.0"
   }
 }
