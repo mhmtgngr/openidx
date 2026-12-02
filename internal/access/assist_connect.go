@@ -287,7 +287,20 @@ func (s *Service) toolExplainMyAccess(ctx context.Context, p agentic.Principal, 
 	case errors.Is(err, errNoSuchDevice):
 		return map[string]any{"result": "no_such_device"}, nil
 	}
-	return out, err
+	return forModel(out), err
+}
+
+// forModel is a diagnosis answer as a model may see it: without the device's
+// name, which is a host name the person's own page shows and masking hides.
+func forModel(out gin.H) gin.H {
+	if out == nil {
+		return nil
+	}
+	delete(out, "device_name")
+	if dev, ok := out["device"].(gin.H); ok {
+		delete(dev, "device_name")
+	}
+	return out
 }
 
 func (s *Service) toolMyEntitlements(ctx context.Context, p agentic.Principal, input json.RawMessage) (any, error) {

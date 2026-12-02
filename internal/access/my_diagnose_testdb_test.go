@@ -146,6 +146,17 @@ func TestMyDiagnose(t *testing.T) {
 	if out.ReportedAt == nil || time.Since(*out.ReportedAt) > 2*time.Minute || time.Since(*out.ReportedAt) < 30*time.Second {
 		t.Errorf("reported_at of a device that reported a minute ago: %v", out.ReportedAt)
 	}
+	// A device the agent is not linked to a known device for has no name to say.
+	if out.DeviceName != "" {
+		t.Errorf("unlinked device named %q", out.DeviceName)
+	}
+	// Linked to a known device, it is named as the person's devices page names it.
+	h.exec(`WITH kd AS (INSERT INTO known_devices (user_id, fingerprint, name, trusted, org_id)
+	                    VALUES ($1::uuid, 'fp-ada-new', 'ADA-LAPTOP', false, $2::uuid) RETURNING id)
+	        UPDATE enrolled_agents SET known_device_id = (SELECT id FROM kd) WHERE agent_id = 'ada-new'`, ada, h.orgID)
+	if _, out = h.diagnose(""); out.AgentID != "ada-new" || out.DeviceName != "ADA-LAPTOP" {
+		t.Errorf("linked device: agent=%s name=%q", out.AgentID, out.DeviceName)
+	}
 	// The device is there and has sent no bundle: it is asked for one, once.
 	waiting := func(agentID string) (n int) {
 		h.t.Helper()
