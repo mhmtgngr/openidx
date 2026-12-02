@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,6 +121,16 @@ func (h *diagnoseHarness) diagnose(agentID string) (int, MyDiagnosis) {
 	return w.Code, out
 }
 
+func (h *diagnoseHarness) diagnoseRaw(agentID string) string {
+	h.t.Helper()
+	raw, _ := json.Marshal(map[string]string{"agent_id": agentID})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/access/my/diagnose", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.router.ServeHTTP(w, req)
+	return w.Body.String()
+}
+
 func TestMyDiagnose(t *testing.T) {
 	h, ada, bo := newDiagnoseHarness(t, "my-diagnose-org")
 
@@ -146,16 +157,14 @@ func TestMyDiagnose(t *testing.T) {
 	if out.ReportedAt == nil || time.Since(*out.ReportedAt) > 2*time.Minute || time.Since(*out.ReportedAt) < 30*time.Second {
 		t.Errorf("reported_at of a device that reported a minute ago: %v", out.ReportedAt)
 	}
-	// A device the agent is not linked to a known device for has no name to say.
-	if out.DeviceName != "" {
-		t.Errorf("unlinked device named %q", out.DeviceName)
-	}
-	// Linked to a known device, it is named as the person's devices page names it.
+	// The device's name is a host name: this answer is also what the
+	// diagnose_my_device tool hands a model, so it never carries the name
+	// (the per-place answers add it for the person's own panels).
 	h.exec(`WITH kd AS (INSERT INTO known_devices (user_id, fingerprint, name, trusted, org_id)
 	                    VALUES ($1::uuid, 'fp-ada-new', 'ADA-LAPTOP', false, $2::uuid) RETURNING id)
 	        UPDATE enrolled_agents SET known_device_id = (SELECT id FROM kd) WHERE agent_id = 'ada-new'`, ada, h.orgID)
-	if _, out = h.diagnose(""); out.AgentID != "ada-new" || out.DeviceName != "ADA-LAPTOP" {
-		t.Errorf("linked device: agent=%s name=%q", out.AgentID, out.DeviceName)
+	if raw := h.diagnoseRaw(""); !strings.Contains(raw, `"agent_id":"ada-new"`) || strings.Contains(raw, "ADA-LAPTOP") || strings.Contains(raw, "device_name") {
+		t.Errorf("linked device: %s", raw)
 	}
 	// The device is there and has sent no bundle: it is asked for one, once.
 	waiting := func(agentID string) (n int) {

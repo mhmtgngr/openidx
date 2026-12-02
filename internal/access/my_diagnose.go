@@ -36,8 +36,11 @@ type MyDiagnosis struct {
 	// a report newer than this one before it judges again.
 	ReportedAt *time.Time `json:"reported_at,omitempty"`
 	// DeviceName is the device's name as the person's devices page shows it,
-	// when the agent is linked to a known device; empty otherwise.
-	DeviceName string `json:"device_name,omitempty"`
+	// when the agent is linked to a known device; empty otherwise. Never in
+	// this answer's JSON: the diagnose_my_device tool hands this answer to a
+	// model, and a device's name is a host name. The per-place answers add it
+	// for the person's own panels (and leave it out for a model, forModel).
+	DeviceName string `json:"-"`
 	// BundleRequested says the device was just asked for a fresh report: the
 	// same question in about half a minute gets a more exact answer.
 	BundleRequested bool      `json:"bundle_requested,omitempty"`
