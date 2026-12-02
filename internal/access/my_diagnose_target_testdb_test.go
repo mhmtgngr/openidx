@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/orgctx"
@@ -148,6 +149,11 @@ func TestDiagnoseTarget(t *testing.T) {
 		}
 		if strings.Contains(raw, "198.51.100.17") {
 			t.Errorf("answer carries the address: %s", raw)
+		}
+		// It says when the device last reported, so the tray can wait for the next.
+		at, _ := body["reported_at"].(string)
+		if when, err := time.Parse(time.RFC3339Nano, at); err != nil || time.Since(when) > 2*time.Minute {
+			t.Errorf("reported_at = %q (%v)", at, err)
 		}
 	})
 	t.Run("ClosedPort", func(t *testing.T) {

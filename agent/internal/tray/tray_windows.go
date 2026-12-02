@@ -8,6 +8,7 @@ package tray
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -612,8 +613,57 @@ func (a *app) offerWayThrough(entryID string, err error) {
 		}
 		a.requestAccess(entryID)
 	default:
+		if wantsDiagnosis(err) && a.explain(entryID) {
+			return
+		}
 		a.tell(desktoppam.UserMessage(err))
 	}
+}
+
+// explain asks the server why entryID does not open from this device and
+// shows its ladder in the tray's words. On a failed security check it offers
+// to wait for the device's next report (about every half minute) and says
+// how that came out. It returns false when there was no answer to show, so
+// the caller says what it said before.
+func (a *app) explain(entryID string) bool {
+	a.mu.Lock()
+	t := a.tokens
+	a.mu.Unlock()
+	agentID := a.enrolledAgentID()
+	if t == nil || agentID == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	d, err := desktoppam.DiagnoseTarget(ctx, a.server(), t.AccessToken, entryID, agentID)
+	cancel()
+	if err != nil {
+		a.logger.Warn("tray: could not ask why a connection did not open", zap.String("entry", entryID), zap.Error(err))
+		return false
+	}
+	causes, stages := wordsFor(T)
+	text := diagnosisText(T, causes, stages, d)
+	if !offersRecheck(d) {
+		a.tell(text)
+		return true
+	}
+	if !a.ask(text + "\n\n" + T.RecheckAsk) {
+		return true
+	}
+	poll := func(ctx context.Context) (*desktoppam.Diagnosis, error) {
+		return desktoppam.DiagnoseDevice(ctx, a.server(), t.AccessToken, agentID)
+	}
+	next, err := waitForReport(context.Background(), d.ReportedAt, recheckEvery, recheckLimit, poll)
+	switch {
+	case errors.Is(err, errReportTimeout):
+		a.tell(T.RecheckNoReport)
+	case err != nil:
+		a.tell(desktoppam.UserMessage(err))
+	case next.Healthy:
+		a.tell(T.RecheckFixed)
+	default:
+		a.tell(diagnosisText(T, causes, stages, next))
+	}
+	return true
 }
 
 // requestAccess files an access request for entryID from this device.
