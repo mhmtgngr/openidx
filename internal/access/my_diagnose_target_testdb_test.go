@@ -230,6 +230,23 @@ func TestDiagnoseTarget(t *testing.T) {
 			t.Errorf("the folder hid its places behind a device rung a single place passes: %s", raw)
 		}
 	})
+	t.Run("AnswersNameTheDeviceAndItsLastReport", func(t *testing.T) {
+		exec(`WITH kd AS (INSERT INTO known_devices (user_id, fingerprint, name, trusted, org_id)
+		                    VALUES ($1::uuid, 'fp-agent-assist', 'WS-ASSIST', false, $2::uuid) RETURNING id)
+		      UPDATE enrolled_agents SET known_device_id = (SELECT id FROM kd) WHERE agent_id = 'agent-assist'`, assistUser, assistOrgA)
+		defer exec(`UPDATE enrolled_agents SET known_device_id = NULL WHERE agent_id = 'agent-assist'`)
+		_, one, raw1 := postDiagnoseTarget(s, assistUser, []string{"user"}, `{"target":"pam:`+entGranted+`"}`)
+		if one["device_name"] != "WS-ASSIST" {
+			t.Errorf("single target: %s", raw1)
+		}
+		_, body, raw := postDiagnoseTarget(s, assistUser, []string{"user"}, groupBody)
+		dev, _ := body["device"].(map[string]interface{})
+		at, _ := dev["reported_at"].(string)
+		if when, err := time.Parse(time.RFC3339Nano, at); err != nil || time.Since(when) > 2*time.Minute ||
+			dev["device_name"] != "WS-ASSIST" || dev["agent_id"] != "agent-assist" {
+			t.Errorf("folder device: %s", raw)
+		}
+	})
 	t.Run("SomeoneElsesDeviceIs404", func(t *testing.T) {
 		code, _, _ := postDiagnoseTarget(s, assistOther, []string{"admin"}, `{"target":"pam:`+entGranted+`","agent_id":"agent-assist"}`)
 		if code != 404 {

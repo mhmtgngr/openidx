@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -7,6 +7,7 @@ vi.mock('../lib/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }))
 vi.mock('../lib/pam-session-handoff', () => ({ openPamSessionWindow: vi.fn(() => true) }))
 
 import { ConnectAssistant } from './connect-assistant'
+import { RECHECK_LIMIT_MS, RECHECK_POLL_MS } from '../lib/wait-for-report'
 import { api } from '../lib/api'
 import { openPamSessionWindow } from '../lib/pam-session-handoff'
 
@@ -195,5 +196,128 @@ describe('ConnectAssistant', () => {
   it('is ready to type into when opened from the tray', () => {
     mount(true)
     expect(screen.getByLabelText('Where do you want to go?')).toHaveFocus()
+  })
+  describe('check the device again from a place', () => {
+    const T0 = '2026-12-01T10:00:00Z'
+    const T1 = '2026-12-01T10:00:30Z'
+    const rungs = (trust: 'pass' | 'fail') => [
+      { stage: 'network', state: 'pass', causes: [] },
+      { stage: 'device_trust', state: trust, causes: trust === 'fail' ? ['POSTURE_FAIL'] : [] },
+      { stage: 'service', state: trust === 'fail' ? 'skipped' : 'pass', causes: [] },
+    ]
+    const place = (trust: 'pass' | 'fail', at: string, extra: Record<string, unknown> = {}) => ({
+      target: { id: 'pam:e1', name: 'PRTG Server 1' },
+      first_failing_stage: trust === 'fail' ? 'device_trust' : '',
+      agent_id: 'agent-1',
+      device_name: 'ADA-LAPTOP',
+      reported_at: at,
+      verdict: {
+        healthy: trust === 'pass',
+        causes: trust === 'fail' ? [{ code: 'POSTURE_FAIL', source: 'server', fixes: [] }] : [],
+        ladder: rungs(trust),
+      },
+      ...extra,
+    })
+    const tick = async (ms: number) => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
+      })
+    }
+    const why = async (answer: unknown) => {
+      get.mockResolvedValue({ matches: [PRTG], total_visible: 1 } as never)
+      post.mockResolvedValueOnce(answer as never)
+      mount()
+      fireEvent.change(screen.getByLabelText('Where do you want to go?'), { target: { value: 'prtg' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Find' }))
+      await tick(0)
+      fireEvent.click(screen.getByRole('button', { name: 'Why? PRTG Server 1' }))
+      await tick(0)
+    }
+    const targetCalls = () => post.mock.calls.filter(([url]) => url === '/api/v1/access/my/diagnose/target').length
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('offers it, naming the device, only when the device failed a security check', async () => {
+      await why(place('fail', T0))
+      expect(screen.getByRole('button', { name: 'Check ADA-LAPTOP again' })).toBeInTheDocument()
+    })
+
+    it('says "my device" when the device has no name', async () => {
+      await why(place('fail', T0, { device_name: undefined }))
+      expect(screen.getByRole('button', { name: 'Check my device again' })).toBeInTheDocument()
+    })
+
+    it('is not offered for a cause a re-check does not fix', async () => {
+      await why({
+        ...place('pass', T0),
+        first_failing_stage: 'service',
+        verdict: { healthy: false, causes: [{ code: 'CREDENTIAL_MISSING', source: 'server', fixes: [] }], ladder: [{ stage: 'service', state: 'fail', causes: ['CREDENTIAL_MISSING'] }] },
+      })
+      expect(screen.queryByRole('button', { name: /again$/ })).not.toBeInTheDocument()
+    })
+
+    it('waits for the device’s next report and shows the ladder from it', async () => {
+      await why(place('fail', T0))
+      post.mockResolvedValueOnce(place('fail', T0) as never).mockResolvedValueOnce(place('pass', T1) as never)
+      fireEvent.click(screen.getByRole('button', { name: 'Check ADA-LAPTOP again' }))
+      await tick(RECHECK_POLL_MS)
+      expect(post).toHaveBeenLastCalledWith('/api/v1/access/my/diagnose/target', { target: 'pam:e1', agent_id: 'agent-1' })
+      expect(screen.getByText(/being checked again/)).toBeInTheDocument()
+      expect(screen.getByLabelText('Device trust: fails')).toBeInTheDocument()
+      await tick(RECHECK_POLL_MS)
+      expect(screen.getByLabelText('Device trust: passes')).toBeInTheDocument()
+      expect(screen.queryByText(/being checked again/)).not.toBeInTheDocument()
+      const calls = targetCalls()
+      await tick(RECHECK_POLL_MS * 4)
+      expect(targetCalls()).toBe(calls)
+    })
+
+    it('gives up after a minute and says the device has not reported', async () => {
+      await why(place('fail', T0))
+      post.mockResolvedValue(place('fail', T0) as never)
+      fireEvent.click(screen.getByRole('button', { name: 'Check ADA-LAPTOP again' }))
+      await tick(RECHECK_LIMIT_MS + RECHECK_POLL_MS)
+      expect(screen.getByText(/has not reported yet/)).toBeInTheDocument()
+      const calls = targetCalls()
+      await tick(RECHECK_POLL_MS * 4)
+      expect(targetCalls()).toBe(calls)
+    })
+
+    it('asking "Why?" again ends the wait', async () => {
+      await why(place('fail', T0))
+      post.mockResolvedValue(place('fail', T0) as never)
+      fireEvent.click(screen.getByRole('button', { name: 'Check ADA-LAPTOP again' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Why? PRTG Server 1' }))
+      await tick(0)
+      const calls = targetCalls()
+      await tick(RECHECK_POLL_MS * 4)
+      expect(targetCalls()).toBe(calls)
+      expect(screen.queryByText(/being checked again/)).not.toBeInTheDocument()
+    })
+
+    it('for a folder, checks the device again and shows its rungs from the new report', async () => {
+      get.mockResolvedValue({ matches: [], groups: [{ path: ['Servers'], count: 1, ready: 0 }], total_visible: 1 } as never)
+      const folder = (trust: 'pass' | 'fail', at: string) => ({
+        group: { path: ['Servers'], count: 1, ready: 0, truncated: false },
+        device: { ladder: rungs(trust).slice(0, 2), agent_id: 'agent-1', device_name: 'ADA-LAPTOP', reported_at: at },
+        targets: [],
+      })
+      post.mockResolvedValueOnce(folder('fail', T0) as never).mockResolvedValueOnce(folder('pass', T1) as never)
+      mount()
+      fireEvent.change(screen.getByLabelText('Where do you want to go?'), { target: { value: 'servers' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Find' }))
+      await tick(0)
+      fireEvent.click(screen.getByRole('button', { name: 'Check every place in Servers' }))
+      await tick(0)
+      fireEvent.click(screen.getByRole('button', { name: 'Check ADA-LAPTOP again' }))
+      await tick(RECHECK_POLL_MS)
+      expect(post).toHaveBeenLastCalledWith('/api/v1/access/my/diagnose/target', { group: ['Servers'], agent_id: 'agent-1' })
+      expect(screen.getByLabelText('Device trust: passes')).toBeInTheDocument()
+    })
   })
 })

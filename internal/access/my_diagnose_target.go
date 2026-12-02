@@ -154,6 +154,7 @@ func (s *Service) diagnoseTarget(c *gin.Context, orgID, userID, target string, g
 			"bundle_requested":    out.BundleRequested,
 			"agent_id":            out.AgentID,
 			"reported_at":         out.ReportedAt,
+			"device_name":         out.DeviceName,
 		}, nil
 	}
 
@@ -217,7 +218,7 @@ func (s *Service) diagnoseTarget(c *gin.Context, orgID, userID, target string, g
 	}
 	return gin.H{
 		"group":            groupBody,
-		"device":           gin.H{"ladder": deviceLadder, "agent_id": dev.AgentID},
+		"device":           gin.H{"ladder": deviceLadder, "agent_id": dev.AgentID, "reported_at": dev.ReportedAt, "device_name": dev.DeviceName},
 		"targets":          judged,
 		"bundle_requested": dev.BundleRequested,
 	}, nil

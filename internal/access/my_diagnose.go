@@ -35,6 +35,12 @@ type MyDiagnosis struct {
 	// minute or so). A page that asks the person to fix something waits for
 	// a report newer than this one before it judges again.
 	ReportedAt *time.Time `json:"reported_at,omitempty"`
+	// DeviceName is the device's name as the person's devices page shows it,
+	// when the agent is linked to a known device; empty otherwise. Never in
+	// this answer's JSON: the diagnose_my_device tool hands this answer to a
+	// model, and a device's name is a host name. The per-place answers add it
+	// for the person's own panels (and leave it out for a model, forModel).
+	DeviceName string `json:"-"`
 	// BundleRequested says the device was just asked for a fresh report: the
 	// same question in about half a minute gets a more exact answer.
 	BundleRequested bool      `json:"bundle_requested,omitempty"`
@@ -128,6 +134,7 @@ func (s *Service) myDiagnosisFor(ctx context.Context, orgID, uid, agentID string
 	if device != nil {
 		out.AgentID = device.AgentID
 		out.ReportedAt = device.LastReportAt
+		out.DeviceName = deviceName(devices, device)
 		ev.Device = s.deviceFacts(device, now)
 		tunnelState, bundle, err := s.deviceDiagnosticState(ctx, orgID, device.AgentID)
 		if err != nil {
@@ -221,6 +228,16 @@ func pickDevice(devices []UserDeviceEntry, agentID string) *DeviceZiti {
 		}
 	}
 	return best
+}
+
+// deviceName is the known device's name the agent is linked to, or "".
+func deviceName(devices []UserDeviceEntry, device *DeviceZiti) string {
+	for _, d := range devices {
+		if d.Ziti == device && d.IAM != nil {
+			return d.IAM.Name
+		}
+	}
+	return ""
 }
 
 func reportedAfter(a, b *DeviceZiti) bool {

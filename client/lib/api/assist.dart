@@ -66,6 +66,16 @@ class AssistApi {
     return const CardOutcome();
   }
 
+  /// `POST /api/v1/access/my/diagnose/target` — why a place does or does
+  /// not open, as the server judges it step by step. Every field is a code;
+  /// the app words them itself (diagnose_words.dart).
+  Future<TargetDiagnosis> diagnoseTarget(String target) async {
+    final json = await _api.post<dynamic>('/api/v1/access/my/diagnose/target',
+        data: {'target': target});
+    return TargetDiagnosis.fromJson(
+        json is Map<String, dynamic> ? json : const <String, dynamic>{});
+  }
+
   /// `POST /api/v1/access/my/assist/messages` in connect mode: the person's
   /// words to the assistant, and its answer with any cards it asked for.
   Future<AssistAnswer> ask(String message,
@@ -223,4 +233,67 @@ class AssistAnswer {
             .map(AssistCard.fromJson)
             .toList(growable: false),
       );
+}
+
+/// One step of the server's diagnosis ladder (network, agent, tunnel,
+/// device_trust, person, entitlement, service) and how it came out: pass,
+/// fail, skipped, unknown or advisory.
+class Rung {
+  const Rung({required this.stage, required this.state, required this.causes});
+
+  final String stage;
+  final String state;
+  final List<String> causes;
+
+  factory Rung.fromJson(Map<String, dynamic> j) => Rung(
+        stage: j['stage']?.toString() ?? '',
+        state: j['state']?.toString() ?? '',
+        causes: _strings(j['causes']),
+      );
+}
+
+/// The server's answer to "why does this place not open?".
+class TargetDiagnosis {
+  const TargetDiagnosis({
+    required this.name,
+    required this.healthy,
+    required this.causes,
+    required this.ladder,
+    required this.deviceName,
+  });
+
+  /// The place's name from the person's own map.
+  final String name;
+  final bool healthy;
+
+  /// Cause codes, the first one first.
+  final List<String> causes;
+  final List<Rung> ladder;
+
+  /// The device it was judged for, as the person's devices list names it;
+  /// empty when it has no name.
+  final String deviceName;
+
+  factory TargetDiagnosis.fromJson(Map<String, dynamic> j) {
+    final target = j['target'] is Map<String, dynamic>
+        ? j['target'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    final verdict = j['verdict'] is Map<String, dynamic>
+        ? j['verdict'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    return TargetDiagnosis(
+      name: target['name']?.toString() ?? '',
+      healthy: verdict['healthy'] == true,
+      causes: (verdict['causes'] is List ? verdict['causes'] as List : const [])
+          .whereType<Map<String, dynamic>>()
+          .map((c) => c['code']?.toString() ?? '')
+          .where((c) => c.isNotEmpty)
+          .toList(growable: false),
+      ladder: (verdict['ladder'] is List ? verdict['ladder'] as List : const [])
+          .whereType<Map<String, dynamic>>()
+          .map(Rung.fromJson)
+          .toList(growable: false),
+      deviceName: j['device_name']?.toString() ?? '',
+    );
+  }
 }
