@@ -155,7 +155,7 @@ class MobileEngineClient implements EngineClient {
     // [fix] is ignored: an app in its sandbox has no repair to make, and the
     // report says so (can_repair: false).
     await _ensureStarted();
-    final json = await _guard(() => _engine.doctor(lang ?? ''), 'doctor');
+    final json = await _guard(() => _engine.doctorOnNetwork(lang ?? ''), 'doctor');
     return DoctorReport.fromJson(_decodeMap(json, 'doctor'));
   }
 

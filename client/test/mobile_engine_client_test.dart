@@ -91,7 +91,8 @@ void main() {
   test('doctor() asks the engine in the language given and cannot repair', () async {
     mockEngine({
       'start': () => null,
-      'doctor': () => '''
+      // The platform side adds what the phone's own connectivity report says.
+      'doctorOnNetwork': () => '''
         {"healthy": false, "support_code": "OX1-ABCD", "can_repair": false,
          "items": [
            {"check": "dns", "label": "Name lookup", "status": "fail", "code": "DNS_FAIL",
@@ -110,14 +111,14 @@ void main() {
     expect(r.canRepair, isFalse);
     expect(r.problems.single.code, 'DNS_FAIL');
     expect(r.repairs, isEmpty);
-    final call = calls.firstWhere((c) => c.method == 'doctor');
+    final call = calls.firstWhere((c) => c.method == 'doctorOnNetwork');
     expect(call.arguments, {'lang': 'tr'});
   });
 
   test('doctor() surfaces an engine error as EngineException', () async {
     mockEngine({
       'start': () => null,
-      'doctor': () => throw PlatformException(code: 'engine_error', message: 'not started'),
+      'doctorOnNetwork': () => throw PlatformException(code: 'engine_error', message: 'not started'),
     });
     expect(() => newClient().doctor(), throwsA(isA<EngineException>()));
   });

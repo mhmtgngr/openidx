@@ -284,6 +284,20 @@ func Doctor(lang string) (string, error) {
 	return e.Doctor(lang, false)
 }
 
+// DoctorOnNetwork is Doctor with what the phone's own connectivity report
+// says, so the report can tell "no network", "no internet" and "a sign-in
+// page" apart. network is the words the platform saw for the active network
+// ("connected,internet,validated", "connected,internet,captive_portal"...),
+// "offline" with none, or "" when unknown. The platform ran its own check;
+// nothing is sent to find out.
+func DoctorOnNetwork(lang, network string) (string, error) {
+	e, err := get()
+	if err != nil {
+		return "", err
+	}
+	return e.DoctorOnNetwork(lang, network)
+}
+
 // PamList returns the PAM entries the user may launch, as a JSON array.
 func PamList() (string, error) {
 	e, err := get()

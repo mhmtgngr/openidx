@@ -87,6 +87,10 @@ public class OpenidxEnginePlugin: NSObject, FlutterPlugin {
     case "doctor":
       let lang = str(args, "lang")
       return try callString { MobileDoctor(lang, $0) }
+    case "doctorOnNetwork":
+      // iOS is not read yet (NWPathMonitor would be): the plain doctor.
+      let lang = str(args, "lang")
+      return try callString { MobileDoctor(lang, $0) }
     case "pamList":
       return try callString { MobilePamList($0) }
     case "pamConnect":

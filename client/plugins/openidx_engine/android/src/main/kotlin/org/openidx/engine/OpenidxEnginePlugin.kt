@@ -1,5 +1,8 @@
 package org.openidx.engine
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -19,18 +22,21 @@ import mobile.Mobile
 
 class OpenidxEnginePlugin : FlutterPlugin, MethodCallHandler {
   private lateinit var channel: MethodChannel
+  private var context: Context? = null
 
   // Go calls (login, ZitiDial) can block on I/O; keep them off the main thread.
   private val executor = Executors.newSingleThreadExecutor()
   private val main = Handler(Looper.getMainLooper())
 
   override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+    context = binding.applicationContext
     channel = MethodChannel(binding.binaryMessenger, "openidx_engine")
     channel.setMethodCallHandler(this)
   }
 
   override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
     channel.setMethodCallHandler(null)
+    context = null
     executor.shutdown()
   }
 
@@ -68,6 +74,7 @@ class OpenidxEnginePlugin : FlutterPlugin, MethodCallHandler {
       "registerPushDevice" -> Mobile.registerPushDevice(arg(call, "deviceToken"), arg(call, "platform"))
       "posture" -> Mobile.posture()
       "doctor" -> Mobile.doctor(arg(call, "lang"))
+      "doctorOnNetwork" -> Mobile.doctorOnNetwork(arg(call, "lang"), networkWords())
       "pamList" -> Mobile.pamList()
       "pamConnect" -> Mobile.pamConnect(arg(call, "entryId"))
       "pamRequest" -> { Mobile.pamRequest(arg(call, "entryId"), arg(call, "reason")); null }
@@ -75,6 +82,25 @@ class OpenidxEnginePlugin : FlutterPlugin, MethodCallHandler {
       "zitiClose" -> { Mobile.zitiClose(arg(call, "service")); null }
       "logs" -> Mobile.logs()
       else -> throw IllegalArgumentException("unimplemented method ${call.method}")
+    }
+  }
+
+  /** The platform's own connectivity report for the active network, as the
+   *  words Go reads (doctor.ParsePlatformLink): "offline" with no active
+   *  network, "" when it cannot be read (no ACCESS_NETWORK_STATE). */
+  private fun networkWords(): String {
+    val cm = context?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+      ?: return ""
+    return try {
+      val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) } ?: return "offline"
+      listOfNotNull(
+        "connected",
+        "internet".takeIf { caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) },
+        "validated".takeIf { caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) },
+        "captive_portal".takeIf { caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) },
+      ).joinToString(",")
+    } catch (e: SecurityException) {
+      ""
     }
   }
 

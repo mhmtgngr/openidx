@@ -21,13 +21,27 @@ var doctorDeps = collect.DefaultDeps
 // JSON, worded in lang ("en", "tr", or "" for the user's own). With fix it
 // first applies the repairs that are safe to repeat.
 func (e *Engine) Doctor(lang string, fix bool) (string, error) {
+	return e.doctor(lang, fix, doctorDeps())
+}
+
+// DoctorOnNetwork is Doctor on a phone, with the facts the platform's own
+// connectivity report gave (doctor.ParsePlatformLink): a phone has no nmcli,
+// and its interfaces alone cannot tell "no internet" or a sign-in page. It
+// changes nothing, as on a phone there is nothing to repair.
+func (e *Engine) DoctorOnNetwork(lang, network string) (string, error) {
+	deps := doctorDeps()
+	deps.Probes = doctor.WithLink(deps.Probes, doctor.ParsePlatformLink(network))
+	return e.doctor(lang, false, deps)
+}
+
+func (e *Engine) doctor(lang string, fix bool, deps collect.Deps) (string, error) {
 	l, err := doctor.ParseLang(lang)
 	if err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), doctorBudget)
 	defer cancel()
-	b := collect.Run(ctx, doctorDeps(), e.configDir, checks.AgentVersion, fix)
+	b := collect.Run(ctx, deps, e.configDir, checks.AgentVersion, fix)
 	report := doctor.NewReport(b, l)
 	report.CanRepair = !collect.OnPhone()
 	out, err := json.Marshal(report)

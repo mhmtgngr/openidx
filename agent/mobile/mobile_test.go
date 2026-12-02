@@ -275,3 +275,14 @@ func TestDoctorBeforeStartIsAnError(t *testing.T) {
 		t.Error("Doctor answered before the engine was started")
 	}
 }
+
+func TestDoctorOnNetworkBeforeStartIsAnError(t *testing.T) {
+	mu.Lock()
+	old := engine
+	engine = nil
+	mu.Unlock()
+	t.Cleanup(func() { mu.Lock(); engine = old; mu.Unlock() })
+	if _, err := DoctorOnNetwork("en", "connected,internet,validated"); err == nil {
+		t.Error("DoctorOnNetwork answered before the engine was started")
+	}
+}
