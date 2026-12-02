@@ -251,4 +251,81 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('could not be run'), findsOneWidget);
   });
+
+  testWidgets('a new search does not bring back an old answer', (tester) async {
+    final fake = _FakeAssist()
+      ..found = const [_unavailable]
+      ..diagnosis = _postureLadder;
+    await _pump(tester, fake);
+    await _search(tester, 'locked');
+    await tester.tap(find.text('Why?'));
+    await tester.pumpAndSettle();
+    expect(find.text('✗ Device trust'), findsOneWidget);
+    await _search(tester, 'locked');
+    expect(find.text('✗ Device trust'), findsNothing);
+  });
+
+  testWidgets('a place in a folder that cannot be opened still says so',
+      (tester) async {
+    final fake = _FakeAssist()
+      ..found = const [
+        Destination(
+            id: 'pam:e4',
+            name: 'Locked In Folder',
+            kind: 'remote_desktop',
+            group: ['Servers'],
+            status: 'unavailable')
+      ];
+    await _pump(tester, fake);
+    await _search(tester, 'locked');
+    expect(find.textContaining('Not available'), findsOneWidget);
+    expect(find.textContaining('Servers'), findsOneWidget);
+  });
+
+  testWidgets('the words are about the step that fails, not an advisory one',
+      (tester) async {
+    final fake = _FakeAssist()
+      ..found = const [_unavailable]
+      ..diagnosis = const TargetDiagnosis(
+          name: 'Locked Server',
+          healthy: false,
+          causes: ['DNS_INTERCEPTED', 'NOT_ASSIGNED'],
+          deviceName: '',
+          ladder: [
+            Rung(stage: 'tunnel', state: 'advisory', causes: ['DNS_INTERCEPTED']),
+            Rung(stage: 'entitlement', state: 'fail', causes: []),
+          ]);
+    await _pump(tester, fake);
+    await _search(tester, 'locked');
+    await tester.tap(find.text('Why?'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(causeWords['DNS_INTERCEPTED']!.title), findsNothing);
+    expect(find.textContaining(causeWords['NOT_ASSIGNED']!.title), findsOneWidget);
+  });
+
+  testWidgets('fits a narrow phone with large text', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final fake = _FakeAssist()
+      ..found = const [_approval]
+      ..cardFails = true;
+    await tester.pumpWidget(ProviderScope(
+      overrides: [assistApiProvider.overrideWithValue(fake)],
+      child: MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(
+              size: Size(320, 640), textScaler: TextScaler.linear(1.3)),
+          child: Scaffold(
+              body: SingleChildScrollView(
+                  child: ConnectAssistantPanel(onOpen: (u) async {}))),
+        ),
+      ),
+    ));
+    await _search(tester, 'approval');
+    await tester.tap(find.text('Request access'));
+    await tester.pumpAndSettle();
+    expect(find.text('Why?'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

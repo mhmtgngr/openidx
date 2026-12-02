@@ -73,6 +73,10 @@ class _ConnectAssistantPanelState extends ConsumerState<ConnectAssistantPanel> {
         setState(() {
           _found = found;
           _answer = null;
+          // A new search starts clean: an old answer may be minutes old.
+          _whyFor = null;
+          _why = null;
+          _failed.clear();
         });
       }
     }, 'The search could not be run. Try again in a moment.');
@@ -120,6 +124,7 @@ class _ConnectAssistantPanelState extends ConsumerState<ConnectAssistantPanel> {
           return;
         }
         await _press(card);
+        if (mounted) setState(() => _failed.remove(place.id));
       } catch (_) {
         if (mounted) setState(() => _failed.add(place.id));
         rethrow;
@@ -148,20 +153,24 @@ class _ConnectAssistantPanelState extends ConsumerState<ConnectAssistantPanel> {
       child: Text(place.needsRequest ? 'Request access' : 'Connect'),
     );
     final answer = _whyFor == place.id ? _why : null;
+    final about = [
+      if (place.group.isNotEmpty) place.group.join(' / '),
+      if (!canPress) 'Not available',
+    ].join(' · ');
+    // The buttons go under the name, not beside it: a narrow phone with large
+    // text has no room for a name and two buttons on one line.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ListTile(
           contentPadding: EdgeInsets.zero,
           title: Text(place.name),
-          subtitle: place.group.isEmpty
-              ? (canPress ? null : const Text('Not available'))
-              : Text(place.group.join(' / ')),
-          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (offersWhy) why,
-            if (canPress) press,
-          ]),
+          subtitle: about.isEmpty ? null : Text(about),
         ),
+        Wrap(spacing: 8, runSpacing: 4, children: [
+          if (canPress) press,
+          if (offersWhy) why,
+        ]),
         if (answer != null) DiagnosisView(diagnosis: answer),
       ],
     );
@@ -262,9 +271,15 @@ class DiagnosisView extends StatelessWidget {
         break;
       }
     }
+    // The failing step's own cause; if it names none, the first cause that
+    // is not only advice from a step that did not fail.
+    final advice = {
+      for (final r in d.ladder)
+        if (r.state != 'fail') ...r.causes
+    };
     final code = (failing != null && failing.causes.isNotEmpty)
         ? failing.causes.first
-        : (d.causes.isNotEmpty ? d.causes.first : null);
+        : d.causes.where((c) => !advice.contains(c)).firstOrNull;
     final words = code == null ? null : (causeWords[code] ?? causeWords['UNKNOWN']!);
     final muted = TextStyle(color: Theme.of(context).hintColor);
     return Padding(
