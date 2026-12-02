@@ -226,4 +226,47 @@ void main() {
       expect(card.path, isNull, reason: path);
     }
   });
+
+  test('diagnoseTarget reads the ladder, the causes and the device’s name',
+      () async {
+    final (server, base, seen) = await _serve({
+      'POST /api/v1/access/my/diagnose/target': (200, {
+        'target': {'id': 'pam:e1', 'name': 'PRTG Server 1'},
+        'first_failing_stage': 'device_trust',
+        'agent_id': 'agent-1',
+        'device_name': 'ADA-LAPTOP',
+        'verdict': {
+          'healthy': false,
+          'causes': [
+            {'code': 'POSTURE_FAIL'}
+          ],
+          'ladder': [
+            {'stage': 'network', 'state': 'pass'},
+            {
+              'stage': 'device_trust',
+              'state': 'fail',
+              'causes': ['POSTURE_FAIL']
+            },
+          ],
+        },
+      }),
+    });
+    addTearDown(server.close);
+    final d = await _api(base).diagnoseTarget('pam:e1');
+    expect(seen.single.body, {'target': 'pam:e1'});
+    expect(d.name, 'PRTG Server 1');
+    expect(d.healthy, isFalse);
+    expect(d.deviceName, 'ADA-LAPTOP');
+    expect(d.causes, ['POSTURE_FAIL']);
+    expect(d.ladder.map((r) => '${r.stage}=${r.state}').toList(),
+        ['network=pass', 'device_trust=fail']);
+    expect(d.ladder[1].causes, ['POSTURE_FAIL']);
+  });
+
+  test('diagnoseTarget: a place that is gone is an error, not an answer',
+      () async {
+    final (server, base, _) = await _serve({});
+    addTearDown(server.close);
+    expect(_api(base).diagnoseTarget('pam:gone'), throwsA(isA<ApiException>()));
+  });
 }

@@ -329,6 +329,35 @@ func TestEveryCauseHasWordsInTheTray(t *testing.T) {
 	}
 }
 
+// The app (client/) words the same ladder on a phone; a cause it has no words
+// for would show as "unknown" there.
+func TestEveryCauseHasWordsInTheApp(t *testing.T) {
+	src, err := os.ReadFile("../../client/lib/api/diagnose_words.dart")
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := func(name string) string {
+		_, after, found := strings.Cut(string(src), "const "+name+" = <String, ")
+		if !found {
+			t.Fatalf("diagnose_words.dart has no %s", name)
+		}
+		body, _, _ := strings.Cut(after, "\n};\n")
+		return body
+	}
+	causes := table("causeWords")
+	for _, code := range AllCauses() {
+		if !regexp.MustCompile(`\n  '` + code + `': CauseWords\(`).MatchString(causes) {
+			t.Errorf("causeWords has no words for %s", code)
+		}
+	}
+	stages := table("stageWords")
+	for _, st := range Stages() {
+		if !regexp.MustCompile(`\n  '` + string(st) + `': '`).MatchString(stages) {
+			t.Errorf("stageWords has no name for %s", st)
+		}
+	}
+}
+
 // Adding the 25th code made the bit array four bytes instead of three, so the
 // same set of codes is written differently now. A code someone already read to
 // IT, written by an agent that knew 24 codes, must still decode here.

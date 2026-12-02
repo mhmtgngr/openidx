@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../api/assist.dart';
+import '../../api/diagnose_words.dart';
 import '../../state/api_providers.dart';
 
 /// "Where do you want to go?" — the connect assistant in the app, on phone
@@ -29,6 +30,13 @@ class _ConnectAssistantPanelState extends ConsumerState<ConnectAssistantPanel> {
   AssistAnswer? _answer;
   String _sessionId = '';
   String? _note;
+
+  /// Places whose button did not work: they offer "Why?" too.
+  final _failed = <String>{};
+
+  /// The place "Why?" was last asked for, and the server's answer.
+  String? _whyFor;
+  TargetDiagnosis? _why;
 
   @override
   void dispose() {
@@ -104,14 +112,59 @@ class _ConnectAssistantPanelState extends ConsumerState<ConnectAssistantPanel> {
 
   Future<void> _pressPlace(Destination place) async {
     await _guard(() async {
-      final kind = place.needsRequest ? CardKind.requestAccess : CardKind.connect;
-      final card = await ref.read(assistApiProvider).card(place.id, kind);
-      if (card == null) {
-        if (mounted) setState(() => _note = 'Open it from the list below.');
-        return;
+      try {
+        final kind = place.needsRequest ? CardKind.requestAccess : CardKind.connect;
+        final card = await ref.read(assistApiProvider).card(place.id, kind);
+        if (card == null) {
+          if (mounted) setState(() => _note = 'Open it from the list below.');
+          return;
+        }
+        await _press(card);
+      } catch (_) {
+        if (mounted) setState(() => _failed.add(place.id));
+        rethrow;
       }
-      await _press(card);
-    }, 'That did not work. Open it from the list below to see why.');
+    }, 'That did not work. Press “Why?” to see what stands in the way.');
+  }
+
+  Future<void> _explain(Destination place) async {
+    setState(() {
+      _whyFor = place.id;
+      _why = null;
+    });
+    await _guard(() async {
+      final d = await ref.read(assistApiProvider).diagnoseTarget(place.id);
+      if (mounted && _whyFor == place.id) setState(() => _why = d);
+    }, 'The checks could not be run. Try again in a moment.');
+  }
+
+  Widget _placeTile(Destination place) {
+    final canPress = place.ready || place.needsRequest;
+    final offersWhy = !canPress || _failed.contains(place.id);
+    final why = TextButton(
+        onPressed: _busy ? null : () => _explain(place), child: const Text('Why?'));
+    final press = FilledButton(
+      onPressed: _busy ? null : () => _pressPlace(place),
+      child: Text(place.needsRequest ? 'Request access' : 'Connect'),
+    );
+    final answer = _whyFor == place.id ? _why : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(place.name),
+          subtitle: place.group.isEmpty
+              ? (canPress ? null : const Text('Not available'))
+              : Text(place.group.join(' / ')),
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (offersWhy) why,
+            if (canPress) press,
+          ]),
+        ),
+        if (answer != null) DiagnosisView(diagnosis: answer),
+      ],
+    );
   }
 
   @override
@@ -167,18 +220,7 @@ class _ConnectAssistantPanelState extends ConsumerState<ConnectAssistantPanel> {
               if (found.isEmpty)
                 const Text(
                     'I could not find a place by that name that you can open. If you need it, ask IT for access.'),
-              for (final place in found)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(place.name),
-                  subtitle: place.group.isEmpty ? null : Text(place.group.join(' / ')),
-                  trailing: place.ready || place.needsRequest
-                      ? FilledButton(
-                          onPressed: _busy ? null : () => _pressPlace(place),
-                          child: Text(place.needsRequest ? 'Request access' : 'Connect'),
-                        )
-                      : const Text('Not available'),
-                ),
+              for (final place in found) _placeTile(place),
             ],
             if (_note != null) ...[
               const SizedBox(height: 8),
@@ -186,6 +228,62 @@ class _ConnectAssistantPanelState extends ConsumerState<ConnectAssistantPanel> {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// The server's ladder for one place, in words: each step with its mark, then
+/// the first thing in the way and what to do about it. Only fixed words from
+/// diagnose_words.dart and the names the server took from the person's own
+/// map; never a raw code. A phone does not offer "check again": it is not the
+/// device that reports its checks.
+class DiagnosisView extends StatelessWidget {
+  const DiagnosisView({super.key, required this.diagnosis});
+
+  final TargetDiagnosis diagnosis;
+
+  static const _marks = {
+    'pass': '✓',
+    'fail': '✗',
+    'skipped': '–',
+    'unknown': '?',
+    'advisory': '!',
+  };
+  static const _deviceStages = {'network', 'agent', 'tunnel', 'device_trust'};
+
+  @override
+  Widget build(BuildContext context) {
+    final d = diagnosis;
+    Rung? failing;
+    for (final r in d.ladder) {
+      if (r.state == 'fail') {
+        failing = r;
+        break;
+      }
+    }
+    final code = (failing != null && failing.causes.isNotEmpty)
+        ? failing.causes.first
+        : (d.causes.isNotEmpty ? d.causes.first : null);
+    final words = code == null ? null : (causeWords[code] ?? causeWords['UNKNOWN']!);
+    final muted = TextStyle(color: Theme.of(context).hintColor);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final r in d.ladder)
+            Text('${_marks[r.state] ?? '?'} ${stageWords[r.stage] ?? 'Another check'}'),
+          if (d.healthy && words == null)
+            const Text('Nothing stands in the way of this place.'),
+          if (words != null) ...[
+            const SizedBox(height: 4),
+            if (failing != null && _deviceStages.contains(failing.stage) && d.deviceName.isNotEmpty)
+              Text('Device: ${d.deviceName}', style: muted),
+            Text(words.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+            Text(words.action, style: muted),
+          ],
+        ],
       ),
     );
   }
