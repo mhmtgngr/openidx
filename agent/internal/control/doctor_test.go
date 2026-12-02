@@ -92,3 +92,32 @@ func TestDoctorReportSaysWhetherTheDeviceCanRepair(t *testing.T) {
 		}
 	}
 }
+
+// On a phone the app reads the platform's connectivity and hands it over: the
+// report then says what the platform said, not what interfaces suggest.
+func TestDoctorOnNetworkUsesThePlatformsWord(t *testing.T) {
+	unenrolledDeps(t)
+	e := newTestEngine(t, &fakeBackend{})
+	for _, tc := range []struct {
+		network, code string
+	}{
+		{"offline", doctor.CodeNoNetwork},
+		{"connected,internet,captive_portal", doctor.CodeCaptivePortal},
+	} {
+		out, err := e.DoctorOnNetwork("en", tc.network)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var r doctor.Report
+		if err := json.Unmarshal([]byte(out), &r); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, it := range r.Items {
+			found = found || it.Code == tc.code
+		}
+		if !found {
+			t.Errorf("no %s in %+v", tc.code, r.Items)
+		}
+	}
+}

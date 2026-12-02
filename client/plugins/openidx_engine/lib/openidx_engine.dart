@@ -117,6 +117,12 @@ class OpenidxEngine {
   Future<String> doctor(String lang) =>
       _invokeString('doctor', <String, Object?>{'lang': lang});
 
+  /// The doctor with what the platform's own connectivity report says about
+  /// the network; the platform side reads it (Android), or runs the plain
+  /// doctor where it cannot (iOS).
+  Future<String> doctorOnNetwork(String lang) =>
+      _invokeString('doctorOnNetwork', <String, Object?>{'lang': lang});
+
   Future<String> pamList() => _invokeString('pamList');
 
   Future<String> pamConnect(String entryId) =>

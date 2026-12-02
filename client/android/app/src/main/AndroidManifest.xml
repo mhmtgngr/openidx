@@ -11,6 +11,8 @@
     -->
 
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- The doctor reads the platform's own connectivity report (no new traffic). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <!-- Camera: the enroll screen can scan the console's QR code (mobile_scanner). -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
