@@ -541,6 +541,7 @@ const tr: typeof en = {
     tooMany: 'Kısa sürede çok fazla deneme. Birkaç dakika sonra tekrar deneyin.',
     actionFailed: 'Olmadı. Neyin engel olduğunu görmek için “Neden?”e basın.',
     checkFailed: 'Denetimler çalıştırılamadı. Birazdan tekrar deneyin.',
+    recheck: '{{device}} cihazını yeniden denetle',
     checksFor: '{{name}} için denetimler',
     deviceChecks: 'Cihazınız',
     checkFolder: '{{name}} içindeki her yeri denetle',

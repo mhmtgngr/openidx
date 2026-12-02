@@ -5,6 +5,7 @@ import { CheckCircle2, CircleHelp, TriangleAlert } from 'lucide-react'
 import { Button } from './ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card'
 import { LoadingSpinner } from './ui/loading-spinner'
+import { useWaitForReport } from '../lib/wait-for-report'
 import { api } from '../lib/api'
 
 interface Cause {
@@ -29,17 +30,7 @@ export interface MyDiagnosis {
 /** How long a device gets to answer a "diagnose" command before the card asks again. */
 export const RECHECK_AFTER_MS = 40_000
 
-/** How often "check my device again" asks whether the device has reported since. */
-export const RECHECK_POLL_MS = 5_000
-/** How long it waits for that report. Devices report about every half minute. */
-export const RECHECK_LIMIT_MS = 60_000
-
-/** Whether `next` rests on a report newer than the one `since` named (server times only). */
-function reportedSince(next: MyDiagnosis, since?: string): boolean {
-  if (!next.reported_at) return false
-  if (!since) return true
-  return Date.parse(next.reported_at) > Date.parse(since)
-}
+export { RECHECK_POLL_MS, RECHECK_LIMIT_MS } from '../lib/wait-for-report'
 
 /**
  * "Why can't I connect?" for one of the signed-in person's own devices: the
@@ -129,55 +120,9 @@ export function WhyCantIConnect({ agentId }: { agentId?: string }) {
   // "Check my device again": the device re-checks itself every half minute
   // anyway, so this starts nothing; it waits for a report newer than the one
   // the shown answer rests on and then shows that answer.
-  const [recheck, setRecheck] = useState<{ agentId: string; since?: string; deadline: number } | null>(null)
-  const [rechecked, setRechecked] = useState<MyDiagnosis | null>(null)
-  const [noReport, setNoReport] = useState(false)
-  const [recheckFailed, setRecheckFailed] = useState(false)
-  // Any newer answer from the main check (a press, or the follow-up below)
-  // replaces whatever the re-check showed and ends its wait.
-  const clearRecheck = () => {
-    setRecheck(null)
-    setRechecked(null)
-    setNoReport(false)
-    setRecheckFailed(false)
-  }
-  const result = rechecked ?? diagnose.data
-  useEffect(() => {
-    if (!recheck) return
-    let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const poll = async () => {
-      if (Date.now() >= recheck.deadline) {
-        setRecheck(null)
-        setNoReport(true)
-        return
-      }
-      try {
-        const next = await api.post<MyDiagnosis>('/api/v1/access/my/diagnose', { agent_id: recheck.agentId })
-        if (cancelled) return
-        if (reportedSince(next, recheck.since)) {
-          setRechecked(next)
-          setRecheck(null)
-          return
-        }
-      } catch (e) {
-        if (cancelled) return
-        // A refused or failed question is not a silent device: stop and say so.
-        const status = (e as { response?: { status?: number } })?.response?.status
-        if (status === undefined || status === 401 || status === 403 || status === 404 || status >= 500) {
-          setRecheck(null)
-          setRecheckFailed(true)
-          return
-        }
-      }
-      timer = setTimeout(poll, RECHECK_POLL_MS)
-    }
-    timer = setTimeout(poll, RECHECK_POLL_MS)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-  }, [recheck])
+  const recheck = useWaitForReport<MyDiagnosis>()
+  const { clear: clearRecheck } = recheck
+  const result = recheck.result ?? diagnose.data
   const canRecheck = Boolean(result?.agent_id) && Boolean(result?.verdict.causes.some((c) => c.code === 'POSTURE_FAIL'))
 
   // When the server has just asked the device to look at itself, ask again
@@ -196,7 +141,7 @@ export function WhyCantIConnect({ agentId }: { agentId?: string }) {
       mutate()
     }, RECHECK_AFTER_MS)
     return () => clearTimeout(timer)
-  }, [asking, mutate])
+  }, [asking, mutate, clearRecheck])
   const words = (code: string, part: 'title' | 'action') => {
     const key = `diagnose.cause.${code}.${part}`
     return i18n.exists(key) ? t(key) : t(`diagnose.cause.UNKNOWN.${part}`)
@@ -281,19 +226,18 @@ export function WhyCantIConnect({ agentId }: { agentId?: string }) {
           <div className="space-y-1">
             <Button
               size="sm"
-              disabled={recheck !== null}
+              disabled={recheck.waiting}
               onClick={() => {
-                setNoReport(false)
-                setRecheckFailed(false)
-                setRecheck({ agentId: result.agent_id!, since: result.reported_at, deadline: Date.now() + RECHECK_LIMIT_MS })
+                const agent = result.agent_id!
+                recheck.start(result.reported_at, () => api.post<MyDiagnosis>('/api/v1/access/my/diagnose', { agent_id: agent }))
               }}
             >
-              {recheck ? <LoadingSpinner size="sm" /> : null}
-              <span className={recheck ? 'ml-2' : ''}>{t('diagnose.recheck.button')}</span>
+              {recheck.waiting ? <LoadingSpinner size="sm" /> : null}
+              <span className={recheck.waiting ? 'ml-2' : ''}>{t('diagnose.recheck.button')}</span>
             </Button>
-            {recheck && <p role="status" className="text-xs text-muted-foreground">{t('diagnose.recheck.waiting')}</p>}
-            {noReport && <p role="alert" className="text-xs text-muted-foreground">{t('diagnose.recheck.noReport')}</p>}
-            {recheckFailed && <p role="alert" className="text-sm text-destructive">{t('diagnose.failed')}</p>}
+            {recheck.waiting && <p role="status" className="text-xs text-muted-foreground">{t('diagnose.recheck.waiting')}</p>}
+            {recheck.noReport && <p role="alert" className="text-xs text-muted-foreground">{t('diagnose.recheck.noReport')}</p>}
+            {recheck.failed && <p role="alert" className="text-sm text-destructive">{t('diagnose.failed')}</p>}
           </div>
         )}
 

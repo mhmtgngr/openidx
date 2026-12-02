@@ -544,6 +544,7 @@ const en = {
     tooMany: 'Too many attempts in a short time. Try again in a few minutes.',
     actionFailed: 'That did not work. Press “Why?” to see what stands in the way.',
     checkFailed: 'The checks could not be run. Try again in a moment.',
+    recheck: 'Check {{device}} again',
     checksFor: 'Checks for {{name}}',
     deviceChecks: 'Your device',
     checkFolder: 'Check every place in {{name}}',
