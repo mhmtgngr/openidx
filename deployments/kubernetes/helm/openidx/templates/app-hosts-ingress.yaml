@@ -15,20 +15,34 @@ request before it is proxied: a value the client sent never reaches the decision
 more_clear_input_headers is the headers-more module the ingress-nginx image
 ships, and it needs allow-snippet-annotations=true like the origin-verify check.
 
+What the access service decides for these requests. Nothing in this chart
+resolves an application host's organization from the host name: the resolver
+takes it from X-Org-Slug (now removed here), then the org_id claim of a token
+that already passed authentication (not yet run on this path), then
+X-Org-ID for platform admins, and only then the default organization of
+config.defaultOrgFallback. A multi-tenant install keeps that fallback off, so the
+rule would answer every application request with 400. The render refuses that
+combination (see below) until the access service resolves the organization from
+the route.
+
+Scrape endpoint. The tenant resolver passes /metrics without an organization
+(tenantSkipPaths), so the rule answers /metrics with 404 before it is proxied.
+The other access-service endpoints (the management API, /downloads, /mcp, the
+health probes) are reachable on an application host until the application-host
+handler chain (slice 3a) limits them.
+
 Overlay identity. The proxy reaches the applications through the OpenZiti
 identity mounted at /ziti. With the dynamic-enrollment emptyDir that identity is
 lost on every restart, so this rule refuses to render without
 accessService.ziti.identitySecret: the identity is a Secret the operator holds.
 
-Shared upstream. The access-service Service is one upstream for the remote-support
-Ingress, which hashes its session paths on $remote_support_session
-(templates/remote-support-ingress.yaml). ingress-nginx keeps one hash per upstream,
-so this Ingress carries the same upstream-hash-by, or the controller would pick
-one of the two configurations and remote-support sessions would stop meeting on
-one pod. The cost is on this host: its requests carry no session id, so the hash
-key is empty and every application request hashes to the same pod. That is a
-known limit of the shared upstream, not a property this Ingress intends. Not
-verified on a live controller.
+Own upstream. This Ingress sends to <fullname>-access-service-apps, a Service on
+the same pods as the access-service Service. The remote-support Ingress hashes
+its session paths on $remote_support_session, and ingress-nginx keeps one hash
+per upstream, so sharing that upstream would either pick one of the two
+configurations or send every application request (which has no session id) to
+one pod. A separate upstream needs no hash, so the controller balances these
+requests across the replicas. Not verified on a live controller.
 */ -}}
 {{- $ah := default dict .Values.ingress.appHosts }}
 {{- if and .Values.ingress.enabled .Values.accessService.enabled $ah.enabled }}
@@ -40,8 +54,9 @@ verified on a live controller.
 {{- if .Values.accessService.ziti.enabled }}
 {{- $_ := required "accessService.ziti.identitySecret is required when ingress.appHosts.enabled is set: the overlay identity must be a Secret, not the emptyDir of dynamic enrollment" .Values.accessService.ziti.identitySecret }}
 {{- end }}
-{{- $rs := default dict .Values.accessService.remoteSupport }}
-{{- $sticky := default dict $rs.stickyIngress }}
+{{- if not (default false .Values.config.defaultOrgFallback) }}
+{{- fail "ingress.appHosts.enabled needs config.defaultOrgFallback=true: the access service cannot yet resolve the organization of an application host from its route, so with the fallback off (a multi-tenant install) every application request answers 400. Enable it only on a single-tenant install until the application-host handler resolves the organization." }}
+{{- end }}
 {{- $wild := printf "*.%s" $domain }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -54,10 +69,6 @@ metadata:
     {{- with $ah.annotations }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
-    {{- if $sticky.enabled }}
-    # Same hash as templates/remote-support-ingress.yaml: one hash per upstream.
-    nginx.ingress.kubernetes.io/upstream-hash-by: "$remote_support_session"
-    {{- end }}
     nginx.ingress.kubernetes.io/configuration-snippet: |
       {{- if .Values.edge.originVerify.header }}
       # Origin cloaking, as on the API Ingress (templates/ingress.yaml).
@@ -65,9 +76,13 @@ metadata:
         return 403;
       }
       {{- end }}
-      # The organization is the access service's to decide, from the host and
-      # the token, never from a header the client sent.
+      # The organization is the access service's to decide, never a header the
+      # client sent.
       more_clear_input_headers "X-Org-Slug" "X-Org-ID";
+      # The scrape endpoint is not for application traffic (see the chart comment above).
+      if ($uri ~ "^/metrics/?$") {
+        return 404;
+      }
 spec:
   {{- if .Values.ingress.className }}
   ingressClassName: {{ .Values.ingress.className }}
@@ -84,7 +99,27 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: {{ include "openidx.fullname" . }}-access-service
+                name: {{ include "openidx.fullname" . }}-access-service-apps
                 port:
                   name: http
+---
+# The upstream of the application-host Ingress (see the comment above). Same pods
+# and port as the access-service Service; only the upstream is separate.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "openidx.fullname" . }}-access-service-apps
+  labels:
+    {{- include "openidx.labels" . | nindent 4 }}
+    app.kubernetes.io/component: access-service
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.accessService.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "openidx.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: access-service
 {{- end }}

@@ -75,7 +75,9 @@ elif case == "rule":
     p = paths[0]
     assert p["path"] == "/" and p["pathType"] == "Prefix", p
     svc = p["backend"]["service"]
-    assert svc["name"] == access_service()["metadata"]["name"], svc
+    # Its own upstream (the apps Service), not the shared access-service one:
+    # the remote-support hash would send every application request to one pod.
+    assert svc["name"] == access_service()["metadata"]["name"] + "-apps", svc
     assert svc["port"]["name"] == "http", svc
     assert "defaultBackend" not in ing["spec"], "a default backend would catch every unknown host"
 elif case == "tls":
@@ -101,11 +103,32 @@ elif case == "org-header":
 elif case == "org-header-with-origin-verify":
     s = snippet(app_ingress())
     assert CLEAR in s and "return 403;" in s, s
-elif case == "hash-matches-remote-support":
-    rs = next(d for d in ingresses() if d["metadata"]["name"].endswith("-remote-support"))
-    want = rs["metadata"]["annotations"]["nginx.ingress.kubernetes.io/upstream-hash-by"]
+elif case == "no-shared-hash":
+    # Its own upstream: a session hash on it would key on an empty value and
+    # send every application request to one pod.
     got = app_ingress()["metadata"]["annotations"].get("nginx.ingress.kubernetes.io/upstream-hash-by")
-    assert got == want, (got, want)
+    assert got is None, got
+elif case == "apps-service":
+    apps = next(d for d in docs if d["kind"] == "Service" and d["metadata"]["name"].endswith("-access-service-apps"))
+    base = access_service()
+    assert apps["spec"]["selector"] == base["spec"]["selector"], (apps["spec"]["selector"], base["spec"]["selector"])
+    assert apps["spec"]["ports"] == [{"port": base["spec"]["ports"][0]["port"], "targetPort": "http", "protocol": "TCP", "name": "http"}], apps["spec"]["ports"]
+elif case == "metrics-denied":
+    # /metrics is skipped by the tenant resolver (tenantSkipPaths), so without
+    # this line the scrape endpoint answers anonymous requests on every app host.
+    s = snippet(app_ingress())
+    assert 'if ($uri ~ "^/metrics/?$") {' in s and "return 404;" in s, s
+elif case == "netpol-admits-ingress-nginx":
+    np = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"].endswith("-access-service-allow"))
+    froms = [f for rule in np["spec"]["ingress"] for f in rule.get("from", [])]
+    nginx = [f for f in froms if f.get("namespaceSelector", {}).get("matchLabels", {}).get("kubernetes.io/metadata.name") == "ingress-nginx"]
+    assert nginx, froms
+    ports = [p["port"] for rule in np["spec"]["ingress"] if rule.get("from") and any(f is nginx[0] for f in rule["from"]) for p in rule.get("ports", [])]
+    assert 8007 in ports, ports
+elif case == "netpol-no-ingress-nginx":
+    np = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"].endswith("-access-service-allow"))
+    froms = [f for rule in np["spec"]["ingress"] for f in rule.get("from", [])]
+    assert not any("ingress-nginx" in str(f) for f in froms), froms
 elif case == "identity-secret":
     vols = access_deployment()["spec"]["template"]["spec"]["volumes"]
     v = next(x for x in vols if x["name"] == "ziti-identity")
@@ -170,7 +193,13 @@ expect_render "body limit and timeouts fit application traffic" limits "${AH[@]}
 expect_render "the client's organization headers are removed before the access service" org-header "${AH[@]}"
 expect_render "the removal survives the origin-verify snippet" org-header-with-origin-verify "${AH[@]}" \
   --set edge.originVerify.header=X-Edge-Verify --set edge.originVerify.value=render-only-edge-value
-expect_render "upstream hash matches the remote-support Ingress on the same upstream" hash-matches-remote-support "${AH[@]}"
+expect_render "application hosts have their own upstream, with no shared session hash" no-shared-hash "${AH[@]}"
+expect_render "the apps upstream is a Service on the access-service pods" apps-service "${AH[@]}"
+expect_render "the metrics endpoint is refused on application hosts" metrics-denied "${AH[@]}"
+expect_render "network policy admits ingress-nginx to the access service with application hosts and no sticky Ingress" netpol-admits-ingress-nginx "${AH[@]}" \
+  --set networkPolicy.enabled=true --set accessService.remoteSupport.stickyIngress.enabled=false
+expect_render "network policy stays closed to ingress-nginx with neither rule on" netpol-no-ingress-nginx \
+  --set networkPolicy.enabled=true --set accessService.remoteSupport.stickyIngress.enabled=false
 expect_render "overlay identity is the operator's Secret" identity-secret "${AH[@]}"
 
 # 3. Refusals: a value that would widen the rule, or a missing one, stops the render.
@@ -186,6 +215,13 @@ expect_refused "a missing TLS secret name is refused" "ingress.appHosts.tlsSecre
 expect_refused "an overlay identity that is not a Secret is refused" "accessService.ziti.identitySecret is required" \
   --set ingress.appHosts.enabled=true --set ingress.appHosts.domain=apps.example.test \
   --set ingress.appHosts.tlsSecretName=apps-example-test-tls
+
+# The organization of an application host is resolved from the route in a later
+# slice; until then the access service needs the default-organization fallback,
+# which a multi-tenant install keeps off. Refused, not rendered into a rule that
+# answers every application request with 400.
+expect_refused "application hosts are refused where the organization cannot be resolved" "needs config.defaultOrgFallback=true" \
+  "${AH[@]}" --set config.defaultOrgFallback=false
 
 # 4. Off without the API Ingress: appHosts needs ingress.enabled, like the other rules.
 render "$WORK/ingress-off.yaml" --set ingress.enabled=false "${AH[@]}"
