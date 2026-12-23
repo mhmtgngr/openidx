@@ -19,6 +19,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/openidx/openidx/internal/common/gatecookie"
 	"github.com/openidx/openidx/internal/common/middleware"
 )
 
@@ -102,11 +103,14 @@ func clientScheme(r *http.Request, trustedPeer bool) string {
 	return "http"
 }
 
-// isProxyCookieName names the cookies the proxy owns. An application's Set-Cookie
-// with one of these names is dropped: the browser would send it back to the
-// proxy as its own credential. Slice 5 adds the __Host- forms here.
+// isProxyCookieName names the cookies OpenIDX itself writes to sign a browser
+// in: the proxy's session cookie and its pre-login cookie, and the sign-in
+// cookie of the identity provider, each with and without the __Host- prefix
+// and in any case (gatecookie). An application's Set-Cookie with one of these
+// names is dropped: on the application's own host the browser would accept it,
+// __Host- prefix included, and send it back to the proxy as the proxy's own.
 func isProxyCookieName(name string) bool {
-	return strings.EqualFold(strings.TrimSpace(name), proxySessionCookie)
+	return gatecookie.IsGate(name)
 }
 
 // filterSetCookie rewrites the application's Set-Cookie lines for the browser.
