@@ -55,6 +55,12 @@ POST /api/v1/access/apps
 }
 ```
 
+The target and the specification URL are checked when they are saved: a loopback,
+link-local or reserved address, or one of the platform's own addresses, is refused
+with `400 target_refused`, and so is a name the access service cannot resolve. A
+private address is accepted. See the publish row in
+[THREAT-MODEL.md](THREAT-MODEL.md).
+
 ### 2. Run Discovery
 
 Discovery scans the target application using four strategies (in order):

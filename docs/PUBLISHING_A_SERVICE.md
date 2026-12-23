@@ -69,7 +69,9 @@ Full detail: `docs/OPENIDX_CLIENTLESS_EDGE_ARCHITECTURE.md`.
 - **Upstream (to_url):** the real backend, e.g. `https://192.168.x.y` (HTTPS),
   `http://192.168.x.y:8080` (HTTP), or `http://192.168.x.y:9000` (local/dark). A
   loopback address such as `127.0.0.1` is refused: the access service does not
-  connect to its own host or to the platform's addresses.
+  connect to its own host or to the platform's addresses. Saving the route
+  checks the address. A router or hop gateway is given the address the name had
+  then: save the route again when the application's address changes.
 - **Hosting mode:** see §3. Use **hop** for external/HTTPS/Host-routed apps,
   **direct** for a local dark service with a browser-trusted cert (or HTTP).
 
