@@ -72,7 +72,7 @@ paths:
   /access/.auth/login:
     get:
       tags: [Auth]
-      summary: Login page
+      summary: Start sign-in
       description: >-
         Starts signing in to the proxied application on this host. After
         sign-in the callback sends the browser to `redirect_url` when it is a
@@ -101,8 +101,6 @@ paths:
           schema:
             type: string
       responses:
-        '200':
-          description: Login page rendered
         '302':
           description: Redirect to OpenIDX `/oauth/authorize`, with `idp_hint` when `idp` is given
         '400':
@@ -115,13 +113,10 @@ paths:
       description: >-
         With `code` and `state`, completes sign-in: it sets the proxy session
         cookie, which is good on this host only, and redirects to the target
-        the login stored, checked again against the login's rule. With
-        `login_session`, serves a sign-in form for that pending OAuth request,
-        but only for the shape the OAuth service mints (44 characters of
-        padded base64url); anything else is a 400. The form is served under its
-        own Content-Security-Policy: a per-response nonce for its script and
-        style, `connect-src` the OAuth issuer, and `form-action`, `base-uri`,
-        `object-src` and `frame-ancestors` set to `'none'`.
+        the login stored, checked again against the login's rule. The callback
+        serves no page on any host: a `login_session` in the link is not read,
+        and without `code` and `state` the answer is a 400. Sign-in credentials
+        are asked for only by OpenIDX's own login UI.
       operationId: oauthCallback
       x-openidx-handler: internal/access.(*Service).handleCallback
       security: []
@@ -134,18 +129,7 @@ paths:
           in: query
           schema:
             type: string
-        - name: login_session
-          in: query
-          schema:
-            type: string
-            pattern: '^[A-Za-z0-9_-]{43}=$'
       responses:
-        '200':
-          description: The sign-in form for a pending login_session
-          content:
-            text/html:
-              schema:
-                type: string
         '302':
           description: Redirect after successful authentication
         '400':

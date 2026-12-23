@@ -352,3 +352,92 @@ func (u *recordingUpstream) count() int {
 func (p *proxyFlow) routeHost(name string) string {
 	return strings.ToLower(name) + "-" + p.f.suffix + ".example.test"
 }
+
+// The allowed side of the no-form rule. Signing in on an application's host is
+// a chain of redirects and one proxy cookie, and the session the cookie names
+// works on that host. Nothing in the chain is a page that takes a credential.
+func TestSigningInOnAnApplicationHostOnlyRedirectsAndSetsTheProxyCookie(t *testing.T) {
+	p := newProxyFlow(t)
+	host, _ := p.redirectCases(t)
+	p.issuer.as(p.f.userA, "user-a@example.test")
+	h := p.srv.Config.Handler
+
+	send := func(path string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = host
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	// net/http answers every redirect with a short text/html stub, so the
+	// Content-Type says nothing here; what must not appear is a form or a
+	// password field.
+	noPage := func(step string, w *httptest.ResponseRecorder) {
+		t.Helper()
+		if b := w.Body.String(); strings.Contains(b, "<form") || strings.Contains(b, "<input") ||
+			strings.Contains(strings.ToLower(b), "password") {
+			t.Errorf("%s carries a form or a password field: %q", step, b)
+		}
+	}
+
+	// Signed out, a protected path goes to sign-in on the same host.
+	first := send("/payslips", nil)
+	if first.Code != http.StatusFound || first.Header().Get("Location") != "/access/.auth/login?redirect_url=%2Fpayslips" {
+		t.Fatalf("signed out: %d to %q, want 302 to the sign-in on this host", first.Code, first.Header().Get("Location"))
+	}
+	if n := len(first.Result().Cookies()); n != 0 {
+		t.Errorf("signed out: %d cookies set, want none", n)
+	}
+	noPage("signed out", first)
+
+	// Sign-in goes to OpenIDX's authorize endpoint, with the callback on this host.
+	second := send(first.Header().Get("Location"), nil)
+	if second.Code != http.StatusFound {
+		t.Fatalf("sign-in: %d, want 302", second.Code)
+	}
+	authorize, err := url.Parse(second.Header().Get("Location"))
+	if err != nil || !strings.HasPrefix(second.Header().Get("Location"), p.issuer.srv.URL+"/oauth/authorize?") {
+		t.Fatalf("sign-in went to %q, want OpenIDX's authorize endpoint", second.Header().Get("Location"))
+	}
+	if cb := authorize.Query().Get("redirect_uri"); !strings.HasSuffix(cb, "://"+host+"/access/.auth/callback") {
+		t.Errorf("redirect_uri = %q, want the callback on %s", cb, host)
+	}
+	state := authorize.Query().Get("state")
+	if state == "" {
+		t.Fatal("the authorize URL carries no state")
+	}
+	if n := len(second.Result().Cookies()); n != 0 {
+		t.Errorf("sign-in: %d cookies set, want none", n)
+	}
+	noPage("sign-in", second)
+
+	// The callback exchanges the code, sets the proxy cookie and goes back.
+	third := send("/access/.auth/callback?code=code-"+state+"&state="+url.QueryEscape(state), nil)
+	if third.Code != http.StatusFound || third.Header().Get("Location") != "/payslips" {
+		t.Fatalf("callback: %d to %q, want 302 to /payslips", third.Code, third.Header().Get("Location"))
+	}
+	var session *http.Cookie
+	for _, ck := range third.Result().Cookies() {
+		if ck.Name == "_openidx_proxy_session" {
+			session = ck
+		}
+	}
+	if n := len(third.Result().Cookies()); n != 1 || session == nil {
+		t.Fatalf("callback set %d cookies, want exactly _openidx_proxy_session", n)
+	}
+	if !session.HttpOnly || session.SameSite != http.SameSiteLaxMode || session.Domain != "" {
+		t.Errorf("proxy cookie HttpOnly=%v SameSite=%v Domain=%q, want HttpOnly, Lax and host-only",
+			session.HttpOnly, session.SameSite, session.Domain)
+	}
+	noPage("callback", third)
+
+	// With the cookie, the session on this host names the signed-in user.
+	if w := send("/access/.auth/session", session); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), `"email":"user-a@example.test"`) {
+		t.Errorf("session with the cookie: %d %q, want 200 naming the user", w.Code, w.Body.String())
+	}
+}

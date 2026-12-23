@@ -100,7 +100,7 @@ the budget.
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `OAUTH_ISSUER` | url | - | Token issuer, and the base of the discovery document. It must be the install's own public URL: browsers, phones and emailed links are sent to it (the access proxy's sign-in page posts credentials there; magic links and push-MFA enrollment point there). The Helm chart has no default and requires `config.oauthIssuer`. |
+| `OAUTH_ISSUER` | url | - | Token issuer, and the base of the discovery document. It must be the install's own public URL: browsers, phones and emailed links are sent to it (the access proxy sends browsers there to sign in; magic links and push-MFA enrollment point there). The Helm chart has no default and requires `config.oauthIssuer`. |
 | `OAUTH_JWKS_URL` | url | `<OAUTH_ISSUER>/.well-known/jwks.json` | Where other services fetch the signing keys. |
 | `OAUTH_LOGIN_URL` | url | `<OAUTH_ISSUER>/login` | Where `/oauth/authorize` sends a browser to sign in. Set it when the console is served from a different origin than the issuer; the reference compose stack is exactly that case. Must be absolute. |
 | `DCR_ALLOW_OPEN_REGISTRATION` | bool | `false` | Allow unauthenticated dynamic client registration. |

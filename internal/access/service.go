@@ -2216,19 +2216,12 @@ func (s *Service) handleLogin(c *gin.Context) {
 }
 
 func (s *Service) handleCallback(c *gin.Context) {
-	// If login_session is present, the OAuth service is asking us to show a
-	// login form. Anyone can put anything in the link, and the value goes into
-	// the page, so only the shape the OAuth service mints is served.
-	loginSession := c.Query("login_session")
-	if loginSession != "" {
-		if !loginSessionPattern.MatchString(loginSession) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid login_session"})
-			return
-		}
-		s.serveLoginPage(c, loginSession)
-		return
-	}
-
+	// The callback completes a sign-in and renders nothing, on any host. A
+	// credential is asked for only by OpenIDX's own login UI, where
+	// /oauth/authorize sends the browser: this host is an application's
+	// origin, and the application's script can read any page served on it.
+	// A login_session in the link is not read; without code and state the
+	// answer is the 400 below.
 	code := c.Query("code")
 	state := c.Query("state")
 
