@@ -459,6 +459,7 @@ func NewService(db *database.PostgresDB, redis *database.RedisClient, cfg *confi
 func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.HandlerFunc) {
 	// Auth flow endpoints (no auth required)
 	auth := router.Group("/access/.auth")
+	auth.Use(svc.limitAuthRequests)
 	{
 		auth.Use(svc.reservedPathBarrier)
 		auth.GET("/login", svc.handleLogin)
@@ -2605,6 +2606,11 @@ func (s *Service) handleProxy(c *gin.Context) {
 		return
 	}
 	c.Request = c.Request.WithContext(orgCtx)
+	// The request limit of a route without sign-in counts by the client's address
+	// (apphost_ratelimit.go).
+	if !route.RequireAuth && s.refuseOverRequestLimit(c, "appip", c.ClientIP(), appSessionRequestLimit) {
+		return
+	}
 
 	// Another application's request that carries the session cookie stops
 	// here, before the session is read (request_barrier.go).
@@ -2623,6 +2629,9 @@ func (s *Service) handleProxy(c *gin.Context) {
 				return
 			}
 			session, machine = id.asProxySession(), true
+			if s.refuseOverRequestLimit(c, "appservice", id.ServiceAccountID, appSessionRequestLimit) {
+				return
+			}
 		}
 	}
 	if route.RequireAuth && !machine {
@@ -2640,6 +2649,10 @@ func (s *Service) handleProxy(c *gin.Context) {
 				"idle_timeout": route.IdleTimeout,
 			})
 			session = nil
+		}
+		// The request limit of a proxy session (apphost_ratelimit.go).
+		if session != nil && s.refuseOverRequestLimit(c, "appsession", session.ID, appSessionRequestLimit) {
+			return
 		}
 		// A bearer with no session of the route is refused, not sent to sign in.
 		if session == nil && s.refuseBearerWithoutRouteSession(c, route, c.Request.URL.Path) {
