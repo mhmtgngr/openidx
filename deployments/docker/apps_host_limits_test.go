@@ -152,3 +152,20 @@ func TestConsoleEdgeLimitsAreUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// The APISIX edge passes the same headers as the nginx edges. APISIX renders
+// client_max_body_size itself (0, no limit, by default), so the snippet must
+// not repeat it: nginx refuses to start on a duplicate directive.
+func TestTheApisixEdgeReadsLargeApplicationHeaders(t *testing.T) {
+	conf := readAppsFile(t, "../apisix-edge/config.yaml")
+	m := regexp.MustCompile(`(?m)^    http_configuration_snippet: \|\n((?:      .*\n)+)`).FindStringSubmatch(conf)
+	if m == nil {
+		t.Fatal("nginx_config.http.http_configuration_snippet is not set")
+	}
+	if !regexp.MustCompile(`(?m)^\s*large_client_header_buffers\s+4\s+64k;`).MatchString(m[1]) {
+		t.Errorf("the snippet does not set large_client_header_buffers 4 64k: %q", m[1])
+	}
+	if strings.Contains(m[1], "client_max_body_size") {
+		t.Error("client_max_body_size in the snippet duplicates APISIX's own directive")
+	}
+}
