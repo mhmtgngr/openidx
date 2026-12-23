@@ -121,6 +121,15 @@ type flowResponse struct {
 	cookies  []*http.Cookie
 }
 
+// asBrowser gives req the Accept a browser loading a page sends, unless the
+// test set its own: a request without a session is sent to sign in only when it
+// is a navigation.
+func asBrowser(req *http.Request) {
+	if req.Method == http.MethodGet && req.Header.Get("Accept") == "" {
+		req.Header.Set("Accept", "text/html")
+	}
+}
+
 // get sends a GET for path to the access service as a browser addressing
 // host, carrying the given cookie header value when it is not empty.
 func (p *proxyFlow) get(t *testing.T, host, path, cookie string, header http.Header) flowResponse {
@@ -138,6 +147,7 @@ func (p *proxyFlow) get(t *testing.T, host, path, cookie string, header http.Hea
 	if cookie != "" {
 		req.Header.Set("Cookie", cookie)
 	}
+	asBrowser(req)
 	resp, err := p.client.Do(req)
 	if err != nil {
 		t.Fatalf("GET %s (Host %s): %v", path, host, err)
@@ -370,6 +380,7 @@ func TestSigningInOnAnApplicationHostOnlyRedirectsAndSetsTheProxyCookie(t *testi
 		if cookie != nil {
 			req.AddCookie(cookie)
 		}
+		asBrowser(req)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		return w

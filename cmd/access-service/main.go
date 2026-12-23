@@ -194,15 +194,18 @@ func main() {
 	// (values.yaml database.planeRoles.assignments), so the two halves of the
 	// same design read the same in metrics. Off until an operator sizes
 	// ADMISSION_MAX_INFLIGHT against the pool behind this service.
-	router.Use(middleware.Admission(middleware.AdmissionConfig{
+	admission := middleware.Admission(middleware.AdmissionConfig{
 		Plane:        "admin",
 		MaxInflight:  cfg.AdmissionMaxInflight,
 		QueueTimeout: admissionQueueTimeout,
 		RetryAfter:   admissionRetryAfter,
-	}))
-	router.Use(otelgin.Middleware("access-service"))
+	})
+	tracingMiddleware := otelgin.Middleware("access-service")
+	accessLog := logger.GinMiddleware(log)
+	router.Use(admission)
+	router.Use(tracingMiddleware)
 	router.Use(middleware.SecurityHeadersForEnv(cfg.IsProduction()))
-	router.Use(logger.GinMiddleware(log))
+	router.Use(accessLog)
 	if cfg.EnableRateLimit {
 		router.Use(middleware.DistributedRateLimit(redis.RateLimitDB(), middleware.RateLimitConfig{
 			Requests:     cfg.RateLimitRequests,
@@ -218,10 +221,11 @@ func main() {
 	}
 
 	// CSRF protection for cookie-authenticated proxy sessions
-	router.Use(middleware.CSRFProtection(middleware.CSRFConfig{
+	csrf := middleware.CSRFProtection(middleware.CSRFConfig{
 		Enabled:       cfg.CSRFEnabled,
 		TrustedDomain: cfg.CSRFTrustedDomain,
-	}, log))
+	}, log)
+	router.Use(csrf)
 
 	// CORS middleware
 	router.Use(func(c *gin.Context) {
@@ -236,7 +240,8 @@ func main() {
 
 		c.Next()
 	})
-	router.Use(middleware.PrometheusMetrics("access-service"))
+	requestMetrics := middleware.PrometheusMetrics("access-service")
+	router.Use(requestMetrics)
 	router.Use(api.StandardVersionMiddleware())
 
 	// Resolve the tenant for every request and attach it to the request
@@ -260,13 +265,14 @@ func main() {
 	// DefaultOrgFallback keeps single-tenant installs on the default
 	// org — the final v1.7.0 PR flips it off.
 	orgLookup := organization.NewOrgLookup(organization.NewService(db, redis, cfg, log))
-	router.Use(middleware.TenantResolver(orgLookup, middleware.TenantResolverConfig{
+	tenantResolver := middleware.TenantResolver(orgLookup, middleware.TenantResolverConfig{
 		DefaultOrgFallback:     cfg.DefaultOrgFallback,
 		DefaultOrgID:           cfg.DefaultOrgID,
 		PlatformAdminPredicate: auth.SuperAdminPredicate,
 		OnPlatformCrossOrg:     audit.CrossOrgAuditor(db.Pool, log),
 		Logger:                 log,
-	}))
+	})
+	router.Use(tenantResolver)
 
 	// Per-tenant request-cost budget (task 3.5). Mounted AFTER the tenant
 	// resolver, which is not a matter of taste: the budget is per tenant, and
@@ -694,12 +700,19 @@ func main() {
 		port = 8007
 	}
 
+	// An application's host is served by a chain of its own, which holds only
+	// what is listed here and the route's controls: none of the service's
+	// response headers, its rate limit or its OPTIONS answer (access/app_hosts.go).
+	handler := accessService.HostHandler(router,
+		func(app *gin.Engine) { middleware.ConfigureTrustedProxies(app, log) },
+		gin.Recovery(), admission, tracingMiddleware, accessLog, csrf, requestMetrics, tenantResolver)
+
 	// Hardened listener: ReadHeaderTimeout 5s, 16 KiB header cap and 100 HTTP/2
 	// streams per connection come from server.NewHTTP and cannot be disabled
 	// here (global-scale plan task 0.3).
 	httpServer := server.NewHTTP(server.HTTPOptions{
 		Addr:         fmt.Sprintf("%s:%d", cfg.BindAddr, port),
-		Handler:      router,
+		Handler:      handler,
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 60 * time.Second,
 		IdleTimeout:  120 * time.Second,

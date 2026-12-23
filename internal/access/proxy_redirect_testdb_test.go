@@ -220,6 +220,7 @@ func TestTheProxySendsTheBrowserToSignInWithAPathOnly(t *testing.T) {
 	h := p.srv.Config.Handler
 
 	req := httptest.NewRequest(http.MethodGet, "http://evil.example/payslips?month=9", nil)
+	asBrowser(req)
 	req.Host = host
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)

@@ -11930,6 +11930,16 @@ components:
           type: array
           items:
             type: string
+          description: Origins whose CORS preflight cors_preflight_mode lets through, matched exactly
+        cors_preflight_mode:
+          type: string
+          enum: [refuse, proxy, forward]
+          description: >-
+            Who answers a CORS preflight that carries no session on the
+            application's host. refuse (default): nobody, it is refused.
+            proxy: the proxy answers it from cors_allowed_origins and the
+            application is not asked. forward: a preflight from a listed origin
+            is sent to the application without asking for identity.
         custom_headers:
           type: object
           additionalProperties:
@@ -12012,6 +12022,16 @@ components:
           type: array
           items:
             type: string
+          description: Origins whose CORS preflight cors_preflight_mode lets through, matched exactly
+        cors_preflight_mode:
+          type: string
+          enum: [refuse, proxy, forward]
+          description: >-
+            Who answers a CORS preflight that carries no session on the
+            application's host. refuse (default): nobody, it is refused.
+            proxy: the proxy answers it from cors_allowed_origins and the
+            application is not asked. forward: a preflight from a listed origin
+            is sent to the application without asking for identity.
         custom_headers:
           type: object
           additionalProperties:

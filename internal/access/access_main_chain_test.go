@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -21,17 +22,25 @@ import (
 //
 // auth stands in for the bearer middleware on /api/v1/access, which the
 // session-cookie routes and the catch-all proxy never pass through.
-func accessMainChain(t *testing.T, svc *Service, lookup middleware.OrgLookup, auth gin.HandlerFunc) *gin.Engine {
+func accessMainChain(t *testing.T, svc *Service, lookup middleware.OrgLookup, auth gin.HandlerFunc) http.Handler {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	cfg := svc.config
 	r := gin.New()
 	r.Use(gin.Recovery())
-	r.Use(middleware.SecurityHeadersForEnv(cfg.IsProduction()))
-	r.Use(middleware.CSRFProtection(middleware.CSRFConfig{
+	// The tenant resolver and CSRF protection are on both chains, as main.go
+	// puts them; everything else here is the service's alone.
+	csrf := middleware.CSRFProtection(middleware.CSRFConfig{
 		Enabled:       cfg.CSRFEnabled,
 		TrustedDomain: cfg.CSRFTrustedDomain,
-	}, zap.NewNop()))
+	}, zap.NewNop())
+	tenant := middleware.TenantResolver(lookup, middleware.TenantResolverConfig{
+		DefaultOrgFallback: true,
+		DefaultOrgID:       middleware.DefaultOrgID,
+		Logger:             zap.NewNop(),
+	})
+	r.Use(middleware.SecurityHeadersForEnv(cfg.IsProduction()))
+	r.Use(csrf)
 	r.Use(func(c *gin.Context) {
 		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
 		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
@@ -42,13 +51,14 @@ func accessMainChain(t *testing.T, svc *Service, lookup middleware.OrgLookup, au
 		}
 		c.Next()
 	})
-	r.Use(middleware.TenantResolver(lookup, middleware.TenantResolverConfig{
-		DefaultOrgFallback: true,
-		DefaultOrgID:       middleware.DefaultOrgID,
-		Logger:             zap.NewNop(),
-	}))
+	r.Use(tenant)
+	// main.go registers these beside RegisterRoutes: the service's own paths
+	// that an application may serve under the same names.
+	for _, path := range []string{"/health", "/metrics", "/access/health"} {
+		r.GET(path, func(c *gin.Context) { c.String(http.StatusOK, "access-service") })
+	}
 	RegisterRoutes(r, svc, auth)
-	return r
+	return svc.HostHandler(r, nil, gin.Recovery(), csrf, tenant)
 }
 
 // defaultOrgOnly is an organization lookup that knows the install's default

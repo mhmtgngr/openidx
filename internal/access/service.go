@@ -82,6 +82,10 @@ type ProxyRoute struct {
 	// under enforcement it is decided by its application, and with no enabled
 	// application it admits nobody.
 	RequiresApplication bool `json:"requires_application"`
+	// CORSPreflightMode says who answers a CORS preflight that carries no
+	// session (migration 273, app_hosts.go): "refuse", "proxy" from
+	// CORSAllowedOrigins, or "forward" to the application for a listed origin.
+	CORSPreflightMode string `json:"cors_preflight_mode"`
 	// UpstreamPoolID points the route at an upstream pool instead of the single
 	// address in ToURL. Empty means "use to_url", which is what every route did
 	// before pools existed and what one still does when the pool it names has no
@@ -1459,7 +1463,7 @@ func (s *Service) handleListRoutes(c *gin.Context) {
 		        COALESCE(hosting_mode, 'identity'),
 		        COALESCE(upstream_pool_id::text, ''),
 		        COALESCE(require_justification, false), COALESCE(justification_ttl_minutes, 480),
-		        COALESCE(requires_application, false),
+		        COALESCE(requires_application, false), cors_preflight_mode,
 		        created_at, updated_at,
 		        -- ORDER BY id LIMIT 1 mirrors appForRoute + ziti_reconciler's pick when
 		        -- more than one application links to the same route (Ruling 13: the
@@ -1489,7 +1493,7 @@ func (s *Service) handleListRoutes(c *gin.Context) {
 			&r.RequireDeviceTrust, &allowedCountries,
 			&r.MaxRiskScore, &guacConnID,
 			&r.LandingPath, &r.HostingMode, &r.UpstreamPoolID,
-			&r.RequireJustification, &r.JustificationTTLMinutes, &r.RequiresApplication,
+			&r.RequireJustification, &r.JustificationTTLMinutes, &r.RequiresApplication, &r.CORSPreflightMode,
 			&r.CreatedAt, &r.UpdatedAt,
 			&r.ApplicationID, &r.ApplicationName)
 		if err != nil {
@@ -1595,6 +1599,7 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 		IdleTimeout        int               `json:"idle_timeout"`
 		AbsoluteTimeout    int               `json:"absolute_timeout"`
 		CORSAllowedOrigins []string          `json:"cors_allowed_origins"`
+		CORSPreflightMode  string            `json:"cors_preflight_mode"`
 		CustomHeaders      map[string]string `json:"custom_headers"`
 		Enabled            *bool             `json:"enabled"`
 		Priority           int               `json:"priority"`
@@ -1665,6 +1670,14 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 		}
 	}
 
+	if req.CORSPreflightMode == "" {
+		req.CORSPreflightMode = preflightRefuse
+	}
+	if err := validatePreflight(req.CORSPreflightMode, req.CORSAllowedOrigins); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
 	rolesJSON, _ := json.Marshal(req.AllowedRoles)
 	groupsJSON, _ := json.Marshal(req.AllowedGroups)
 	policyJSON, _ := json.Marshal(req.PolicyIDs)
@@ -1707,16 +1720,16 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 		  idp_id, route_type, remote_host, remote_port,
 		  reverify_interval, posture_check_ids, inline_policy,
 		  require_device_trust, allowed_countries, max_risk_score, landing_path, hosting_mode, org_id,
-		  upstream_pool_id, target_pin)
+		  upstream_pool_id, target_pin, cors_preflight_mode)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-		         $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)`,
+		         $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32)`,
 		id, req.Name, req.Description, req.FromURL, req.ToURL, req.PreserveHost,
 		requireAuth, rolesJSON, groupsJSON, policyJSON, req.IdleTimeout, req.AbsoluteTimeout,
 		corsJSON, headersJSON, enabled, req.Priority,
 		idpID, req.RouteType, req.RemoteHost, req.RemotePort,
 		req.ReverifyInterval, postureJSON, req.InlinePolicy,
 		req.RequireDeviceTrust, countriesJSON, req.MaxRiskScore, landingPath, hostingMode, org.ID,
-		poolID, targetPin)
+		poolID, targetPin, req.CORSPreflightMode)
 	if err != nil {
 		// Another enabled route, in this organization or any other, already
 		// serves the host from_url names.
@@ -1740,6 +1753,7 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 	// Mirror the route as an Applications launcher tile so it shows on the
 	// Applications page (which reads `applications`) with working row actions.
 	s.upsertAppTile(c.Request.Context(), id, req.Name, req.Description, req.FromURL, landingPath, org.ID)
+	s.reconcileApplicationHosts(c.Request.Context())
 
 	s.logAuditEvent(c, "proxy_route_created", id, "proxy_route", map[string]interface{}{
 		"name":       req.Name,
@@ -1781,6 +1795,7 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 		IdleTimeout        *int              `json:"idle_timeout"`
 		AbsoluteTimeout    *int              `json:"absolute_timeout"`
 		CORSAllowedOrigins []string          `json:"cors_allowed_origins"`
+		CORSPreflightMode  *string           `json:"cors_preflight_mode"`
 		CustomHeaders      map[string]string `json:"custom_headers"`
 		Enabled            *bool             `json:"enabled"`
 		Priority           *int              `json:"priority"`
@@ -1862,6 +1877,20 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 	}
 	if req.CustomHeaders != nil {
 		existing.CustomHeaders = req.CustomHeaders
+	}
+	if req.CORSPreflightMode != nil {
+		existing.CORSPreflightMode = *req.CORSPreflightMode
+		if existing.CORSPreflightMode == "" {
+			existing.CORSPreflightMode = preflightRefuse
+		}
+	}
+	// Judged only when the request touches it, so an update of something else is
+	// not refused over a list stored before the list was read.
+	if req.CORSPreflightMode != nil || req.CORSAllowedOrigins != nil {
+		if err := validatePreflight(existing.CORSPreflightMode, existing.CORSAllowedOrigins); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 	}
 	if req.Enabled != nil {
 		existing.Enabled = *req.Enabled
@@ -1975,7 +2004,7 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 		  reverify_interval=$20, posture_check_ids=$21, inline_policy=$22,
 		  require_device_trust=$23, allowed_countries=$24, max_risk_score=$25,
 		  landing_path=$26, hosting_mode=$27, upstream_pool_id=$28,
-		  target_pin=COALESCE($31, target_pin), updated_at=NOW()
+		  target_pin=COALESCE($31, target_pin), cors_preflight_mode=$32, updated_at=NOW()
 		 WHERE id=$29 AND org_id=$30`,
 		existing.Name, existing.Description, existing.FromURL, existing.ToURL,
 		existing.PreserveHost, existing.RequireAuth, rolesJSON, groupsJSON,
@@ -1984,7 +2013,7 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 		idpID, existing.RouteType, existing.RemoteHost, existing.RemotePort,
 		existing.ReverifyInterval, postureJSON, existing.InlinePolicy,
 		existing.RequireDeviceTrust, countriesJSON, existing.MaxRiskScore,
-		existing.LandingPath, existing.HostingMode, poolID, id, org.ID, targetPin)
+		existing.LandingPath, existing.HostingMode, poolID, id, org.ID, targetPin, existing.CORSPreflightMode)
 	if err != nil {
 		// A new from_url, or enabling the route, puts it on a host another
 		// enabled route already serves.
@@ -2002,6 +2031,8 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 	// host name. No-op for non-Ziti routes.
 	if existing.ZitiEnabled {
 		s.refreshBrowZerEdge(c.Request.Context())
+	} else {
+		s.reconcileApplicationHosts(c.Request.Context())
 	}
 
 	// Keep the Applications launcher tile in sync (name/description/base_url),
@@ -2491,9 +2522,16 @@ func (s *Service) recordAssignmentDecision(ctx context.Context, route *ProxyRout
 }
 
 func (s *Service) handleProxy(c *gin.Context) {
+	// The reserved prefix is the access service's: a path under it that none of
+	// its routes serves is not the application's.
+	if strings.HasPrefix(c.Request.URL.Path, reservedPrefix) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+		return
+	}
+
 	// Find matching route by host header
 	host := c.Request.Host
-	route, err := s.findRouteByHost(c.Request.Context(), host)
+	route, err := s.routeForRequest(c)
 	if err != nil || route == nil {
 		// No matching route - return 404
 		c.JSON(http.StatusNotFound, gin.H{"error": "no proxy route configured for this host"})
@@ -2539,17 +2577,16 @@ func (s *Service) handleProxy(c *gin.Context) {
 			return
 		}
 		if session == nil {
-			// Redirect to login, back to this path on this host afterwards.
-			// RequestURI and not URL.String(): a request line in absolute form
-			// names a scheme and host of its own, and they are not this one.
-			loginURL := fmt.Sprintf("/access/.auth/login?redirect_url=%s",
-				url.QueryEscape(c.Request.URL.RequestURI()))
-			// A route bound to an identity provider signs in through it:
-			// handleLogin turns idp into OpenIDX's idp_hint (B1.5).
-			if route.IDPId != "" {
-				loginURL += "&idp=" + url.QueryEscape(route.IDPId)
+			// A preflight carries no session, so the route says what becomes of
+			// it; every other request is asked to sign in (app_hosts.go).
+			if isPreflight(c.Request) {
+				clientIP := c.ClientIP()
+				if s.preflightWithoutSession(c, route) {
+					s.forwardToApplication(c, route, nil, clientIP)
+				}
+				return
 			}
-			c.Redirect(http.StatusFound, loginURL)
+			s.askToSignIn(c, route)
 			return
 		}
 
@@ -2678,6 +2715,31 @@ func (s *Service) handleProxy(c *gin.Context) {
 		s.updateSessionActivity(c, session)
 	}
 
+	// Log successful proxy
+	if machine {
+		s.logAuditEvent(c, "proxy_access_allowed", route.ID, "proxy_route", map[string]interface{}{
+			"service_account_id": strings.TrimPrefix(session.UserID, "service-account:"),
+			"credential":         "service_token",
+			"path":               c.Request.URL.Path,
+			"method":             c.Request.Method,
+			"upstream":           route.ToURL,
+		})
+	} else if session != nil {
+		s.logAuditEvent(c, "proxy_access_allowed", route.ID, "proxy_route", map[string]interface{}{
+			"user_id":  session.UserID,
+			"path":     c.Request.URL.Path,
+			"method":   c.Request.Method,
+			"upstream": route.ToURL,
+		})
+	}
+
+	s.forwardToApplication(c, route, session, c.ClientIP())
+}
+
+// forwardToApplication makes the upstream call for a request the route's
+// controls have admitted, a WebSocket upgrade included. session is nil when the
+// request carries no identity.
+func (s *Service) forwardToApplication(c *gin.Context, route *ProxyRoute, session *ProxySession, clientIP string) {
 	// Proxy the request
 	target, err := url.Parse(route.ToURL)
 	if err != nil {
@@ -2687,7 +2749,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 	}
 
 	proxy := &httputil.ReverseProxy{
-		Rewrite: proxyRewrite(target, route, session, c.ClientIP()),
+		Rewrite: proxyRewrite(target, route, session, clientIP),
 	}
 	// The upstream is an address an organization typed in: every connection is
 	// judged by the publish guard when it is made, so a target that names the
@@ -2710,25 +2772,10 @@ func (s *Service) handleProxy(c *gin.Context) {
 		json.NewEncoder(w).Encode(gin.H{"error": "upstream unavailable"})
 	}
 
-	// Log successful proxy
-	if machine {
-		s.logAuditEvent(c, "proxy_access_allowed", route.ID, "proxy_route", map[string]interface{}{
-			"service_account_id": strings.TrimPrefix(session.UserID, "service-account:"),
-			"credential":         "service_token",
-			"path":               c.Request.URL.Path,
-			"method":             c.Request.Method,
-			"upstream":           route.ToURL,
-		})
-	} else if session != nil {
-		s.logAuditEvent(c, "proxy_access_allowed", route.ID, "proxy_route", map[string]interface{}{
-			"user_id":  session.UserID,
-			"path":     c.Request.URL.Path,
-			"method":   c.Request.Method,
-			"upstream": route.ToURL,
-		})
-	}
-
 	proxy.ServeHTTP(c.Writer, c.Request)
+	// The application's status is the answer, an empty 404 included: without
+	// this gin writes its own "404 page not found" after it.
+	c.Writer.WriteHeaderNow()
 }
 
 // ---- Helper methods ----
@@ -2763,7 +2810,7 @@ func (s *Service) getRouteByID(ctx context.Context, id string) (*ProxyRoute, err
 		        COALESCE(hosting_mode, 'identity'),
 		        COALESCE(upstream_pool_id::text, ''),
 		        COALESCE(require_justification, false), COALESCE(justification_ttl_minutes, 480),
-		        COALESCE(requires_application, false),
+		        COALESCE(requires_application, false), cors_preflight_mode,
 		        created_at, updated_at
 		 FROM proxy_routes WHERE id=$1`+orgFilter, args...).Scan(
 		&r.ID, &r.Name, &desc, &r.FromURL, &r.ToURL, &r.PreserveHost,
@@ -2775,7 +2822,7 @@ func (s *Service) getRouteByID(ctx context.Context, id string) (*ProxyRoute, err
 		&r.RequireDeviceTrust, &allowedCountries,
 		&r.MaxRiskScore, &guacConnID,
 		&r.LandingPath, &r.HostingMode, &r.UpstreamPoolID,
-		&r.RequireJustification, &r.JustificationTTLMinutes, &r.RequiresApplication,
+		&r.RequireJustification, &r.JustificationTTLMinutes, &r.RequiresApplication, &r.CORSPreflightMode,
 		&r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return nil, err
@@ -3191,6 +3238,8 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 		}
 	}
 
+	s.reconcileApplicationHosts(c.Request.Context())
+
 	s.logAuditEvent(c, "service_quick_created", routeID, "proxy_route", map[string]interface{}{
 		"name":            req.Name,
 		"domain":          req.Domain,
@@ -3232,7 +3281,7 @@ func (s *Service) findRouteByHost(ctx context.Context, host string) (*ProxyRoute
 		        COALESCE(require_device_trust, false), allowed_countries,
 		        COALESCE(max_risk_score, 100), guacamole_connection_id,
 		        COALESCE(require_justification, false), COALESCE(justification_ttl_minutes, 480),
-		        COALESCE(requires_application, false),
+		        COALESCE(requires_application, false), cors_preflight_mode,
 		        created_at, updated_at, org_id::text
 		 FROM proxy_routes WHERE host = proxy_route_host($1) AND enabled = true
 		 LIMIT 1`, host).Scan(
@@ -3244,7 +3293,7 @@ func (s *Service) findRouteByHost(ctx context.Context, host string) (*ProxyRoute
 		&r.ReverifyInterval, &postureCheckIDs, &inlinePolicy,
 		&r.RequireDeviceTrust, &allowedCountries,
 		&r.MaxRiskScore, &guacConnID,
-		&r.RequireJustification, &r.JustificationTTLMinutes, &r.RequiresApplication,
+		&r.RequireJustification, &r.JustificationTTLMinutes, &r.RequiresApplication, &r.CORSPreflightMode,
 		&r.CreatedAt, &r.UpdatedAt, &r.OrgID)
 	if err != nil {
 		return nil, err

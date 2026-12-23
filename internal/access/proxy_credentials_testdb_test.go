@@ -66,6 +66,7 @@ func (p *proxyFlow) send(t *testing.T, method, host, path string, header http.He
 			req.Header.Add(k, v)
 		}
 	}
+	asBrowser(req)
 	resp, err := p.client.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s (Host %s): %v", method, path, host, err)
@@ -409,17 +410,23 @@ func TestForwardAuthHoldsASessionToItsHost(t *testing.T) {
 		}
 	}
 
-	// Without X-Forwarded-Host the endpoint decides for the host it was
-	// asked on. It used to read the Host header out of the header map, where
-	// the server never puts it, and match the empty host against every route.
-	resp, _ = p.send(t, http.MethodGet, r.app, "/api/v1/access/auth/decide", http.Header{"Cookie": {signedIn(session)}}, "")
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Forwarded-User") != p.f.userA {
-		t.Errorf("forward-auth with no X-Forwarded-Host on the session's own host: %d user %q",
-			resp.StatusCode, resp.Header.Get("X-Forwarded-User"))
+	// An application's host has no decide endpoint: the path is the
+	// application's there, so a request on it is proxied like any other.
+	before := r.appUp.count()
+	resp, body := p.send(t, http.MethodGet, r.app, "/api/v1/access/auth/decide", http.Header{"Cookie": {signedIn(session)}}, "")
+	if resp.StatusCode != http.StatusOK || body != "upstream-ok" || resp.Header.Get("X-Forwarded-User") != "" ||
+		r.appUp.count() != before+1 {
+		t.Errorf("the decide path on an application host: %d %q, want the application's answer", resp.StatusCode, body)
 	}
-	resp, _ = p.send(t, http.MethodGet, r.sibling, "/api/v1/access/auth/decide", http.Header{"Cookie": {signedIn(session)}}, "")
-	if resp.StatusCode != http.StatusFound {
-		t.Errorf("forward-auth with no X-Forwarded-Host on another host: %d, want a redirect to sign in", resp.StatusCode)
+	// An edge that asks forward-auth there, keeping the application's Host,
+	// must not read the application's 200 as an admission: it is refused.
+	for _, h := range []string{"X-Forwarded-Uri", "X-Forwarded-Method", "X-Original-Uri", "X-Original-Url"} {
+		before = r.appUp.count()
+		resp, _ = p.send(t, http.MethodGet, r.app, "/api/v1/access/auth/decide",
+			http.Header{"Cookie": {signedIn(session)}, h: {"/admin"}}, "")
+		if resp.StatusCode != http.StatusForbidden || r.appUp.count() != before {
+			t.Errorf("a forward-auth question on an application host (%s): %d, want 403 and nothing forwarded", h, resp.StatusCode)
+		}
 	}
 }
 

@@ -67,6 +67,7 @@ func TestRevokingAProxySessionEndsIt(t *testing.T) {
 	proxy := func(host, token string) (int, string) {
 		t.Helper()
 		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/payslips", nil)
+		asBrowser(req)
 		req.Host = host
 		return send(req, token)
 	}

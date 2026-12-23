@@ -247,6 +247,7 @@ func (s *Service) handleBulkRoutes(c *gin.Context) {
 		// The routes left out because their Ziti service name is taken.
 		resp["name_conflicts"] = nameConflicts
 	}
+	s.reconcileApplicationHosts(c.Request.Context())
 	c.JSON(http.StatusOK, resp)
 }
 
