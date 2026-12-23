@@ -86,6 +86,13 @@ type ProxyRoute struct {
 	// session (migration 274, app_hosts.go): "refuse", "proxy" from
 	// CORSAllowedOrigins, or "forward" to the application for a listed origin.
 	CORSPreflightMode string `json:"cors_preflight_mode"`
+	// FrameAncestorsOff and NosniffOff switch off two headers the proxy adds to
+	// an application's answer when the application sent none: framing
+	// (frame-ancestors 'self') and nosniff (migration 275, proxy_headers.go).
+	// Their names say what is off, so a route stored before the migration keeps
+	// both headers.
+	FrameAncestorsOff bool `json:"frame_ancestors_off"`
+	NosniffOff        bool `json:"nosniff_off"`
 	// UpstreamPoolID points the route at an upstream pool instead of the single
 	// address in ToURL. Empty means "use to_url", which is what every route did
 	// before pools existed and what one still does when the pool it names has no
@@ -1464,6 +1471,7 @@ func (s *Service) handleListRoutes(c *gin.Context) {
 		        COALESCE(upstream_pool_id::text, ''),
 		        COALESCE(require_justification, false), COALESCE(justification_ttl_minutes, 480),
 		        COALESCE(requires_application, false), cors_preflight_mode,
+		        frame_ancestors_off, nosniff_off,
 		        created_at, updated_at,
 		        -- ORDER BY id LIMIT 1 mirrors appForRoute + ziti_reconciler's pick when
 		        -- more than one application links to the same route (Ruling 13: the
@@ -1494,6 +1502,7 @@ func (s *Service) handleListRoutes(c *gin.Context) {
 			&r.MaxRiskScore, &guacConnID,
 			&r.LandingPath, &r.HostingMode, &r.UpstreamPoolID,
 			&r.RequireJustification, &r.JustificationTTLMinutes, &r.RequiresApplication, &r.CORSPreflightMode,
+			&r.FrameAncestorsOff, &r.NosniffOff,
 			&r.CreatedAt, &r.UpdatedAt,
 			&r.ApplicationID, &r.ApplicationName)
 		if err != nil {
@@ -1600,6 +1609,8 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 		AbsoluteTimeout    int               `json:"absolute_timeout"`
 		CORSAllowedOrigins []string          `json:"cors_allowed_origins"`
 		CORSPreflightMode  string            `json:"cors_preflight_mode"`
+		FrameAncestorsOff  bool              `json:"frame_ancestors_off"`
+		NosniffOff         bool              `json:"nosniff_off"`
 		CustomHeaders      map[string]string `json:"custom_headers"`
 		Enabled            *bool             `json:"enabled"`
 		Priority           int               `json:"priority"`
@@ -1720,16 +1731,16 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 		  idp_id, route_type, remote_host, remote_port,
 		  reverify_interval, posture_check_ids, inline_policy,
 		  require_device_trust, allowed_countries, max_risk_score, landing_path, hosting_mode, org_id,
-		  upstream_pool_id, target_pin, cors_preflight_mode)
+		  upstream_pool_id, target_pin, cors_preflight_mode, frame_ancestors_off, nosniff_off)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-		         $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32)`,
+		         $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34)`,
 		id, req.Name, req.Description, req.FromURL, req.ToURL, req.PreserveHost,
 		requireAuth, rolesJSON, groupsJSON, policyJSON, req.IdleTimeout, req.AbsoluteTimeout,
 		corsJSON, headersJSON, enabled, req.Priority,
 		idpID, req.RouteType, req.RemoteHost, req.RemotePort,
 		req.ReverifyInterval, postureJSON, req.InlinePolicy,
 		req.RequireDeviceTrust, countriesJSON, req.MaxRiskScore, landingPath, hostingMode, org.ID,
-		poolID, targetPin, req.CORSPreflightMode)
+		poolID, targetPin, req.CORSPreflightMode, req.FrameAncestorsOff, req.NosniffOff)
 	if err != nil {
 		// Another enabled route, in this organization or any other, already
 		// serves the host from_url names.
@@ -1796,6 +1807,8 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 		AbsoluteTimeout    *int              `json:"absolute_timeout"`
 		CORSAllowedOrigins []string          `json:"cors_allowed_origins"`
 		CORSPreflightMode  *string           `json:"cors_preflight_mode"`
+		FrameAncestorsOff  *bool             `json:"frame_ancestors_off"`
+		NosniffOff         *bool             `json:"nosniff_off"`
 		CustomHeaders      map[string]string `json:"custom_headers"`
 		Enabled            *bool             `json:"enabled"`
 		Priority           *int              `json:"priority"`
@@ -1891,6 +1904,12 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
+	}
+	if req.FrameAncestorsOff != nil {
+		existing.FrameAncestorsOff = *req.FrameAncestorsOff
+	}
+	if req.NosniffOff != nil {
+		existing.NosniffOff = *req.NosniffOff
 	}
 	if req.Enabled != nil {
 		existing.Enabled = *req.Enabled
@@ -2004,7 +2023,8 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 		  reverify_interval=$20, posture_check_ids=$21, inline_policy=$22,
 		  require_device_trust=$23, allowed_countries=$24, max_risk_score=$25,
 		  landing_path=$26, hosting_mode=$27, upstream_pool_id=$28,
-		  target_pin=COALESCE($31, target_pin), cors_preflight_mode=$32, updated_at=NOW()
+		  target_pin=COALESCE($31, target_pin), cors_preflight_mode=$32,
+		  frame_ancestors_off=$33, nosniff_off=$34, updated_at=NOW()
 		 WHERE id=$29 AND org_id=$30`,
 		existing.Name, existing.Description, existing.FromURL, existing.ToURL,
 		existing.PreserveHost, existing.RequireAuth, rolesJSON, groupsJSON,
@@ -2013,7 +2033,7 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 		idpID, existing.RouteType, existing.RemoteHost, existing.RemotePort,
 		existing.ReverifyInterval, postureJSON, existing.InlinePolicy,
 		existing.RequireDeviceTrust, countriesJSON, existing.MaxRiskScore,
-		existing.LandingPath, existing.HostingMode, poolID, id, org.ID, targetPin, existing.CORSPreflightMode)
+		existing.LandingPath, existing.HostingMode, poolID, id, org.ID, targetPin, existing.CORSPreflightMode, existing.FrameAncestorsOff, existing.NosniffOff)
 	if err != nil {
 		// A new from_url, or enabling the route, puts it on a host another
 		// enabled route already serves.
@@ -2829,6 +2849,7 @@ func (s *Service) getRouteByID(ctx context.Context, id string) (*ProxyRoute, err
 		        COALESCE(upstream_pool_id::text, ''),
 		        COALESCE(require_justification, false), COALESCE(justification_ttl_minutes, 480),
 		        COALESCE(requires_application, false), cors_preflight_mode,
+		        frame_ancestors_off, nosniff_off,
 		        created_at, updated_at
 		 FROM proxy_routes WHERE id=$1`+orgFilter, args...).Scan(
 		&r.ID, &r.Name, &desc, &r.FromURL, &r.ToURL, &r.PreserveHost,
@@ -2841,6 +2862,7 @@ func (s *Service) getRouteByID(ctx context.Context, id string) (*ProxyRoute, err
 		&r.MaxRiskScore, &guacConnID,
 		&r.LandingPath, &r.HostingMode, &r.UpstreamPoolID,
 		&r.RequireJustification, &r.JustificationTTLMinutes, &r.RequiresApplication, &r.CORSPreflightMode,
+		&r.FrameAncestorsOff, &r.NosniffOff,
 		&r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return nil, err
@@ -3395,6 +3417,7 @@ func (s *Service) findRouteByHost(ctx context.Context, host string) (*ProxyRoute
 		        COALESCE(max_risk_score, 100), guacamole_connection_id,
 		        COALESCE(require_justification, false), COALESCE(justification_ttl_minutes, 480),
 		        COALESCE(requires_application, false), cors_preflight_mode,
+		        frame_ancestors_off, nosniff_off,
 		        created_at, updated_at, org_id::text
 		 FROM proxy_routes WHERE host = proxy_route_host($1) AND enabled = true
 		 LIMIT 1`, host).Scan(
@@ -3407,6 +3430,7 @@ func (s *Service) findRouteByHost(ctx context.Context, host string) (*ProxyRoute
 		&r.RequireDeviceTrust, &allowedCountries,
 		&r.MaxRiskScore, &guacConnID,
 		&r.RequireJustification, &r.JustificationTTLMinutes, &r.RequiresApplication, &r.CORSPreflightMode,
+		&r.FrameAncestorsOff, &r.NosniffOff,
 		&r.CreatedAt, &r.UpdatedAt, &r.OrgID)
 	if err != nil {
 		return nil, err

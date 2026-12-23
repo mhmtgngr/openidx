@@ -1945,5 +1945,12 @@ func allMigrations() []*Migration {
 			UpSQL:       corsPreflightModeUp,
 			DownSQL:     corsPreflightModeDown,
 		},
+		{
+			Version:     275,
+			Name:        "proxy_route_header_switches",
+			Description: "A proxy route can switch off the framing and sniffing headers the proxy adds to an application's answer: frame_ancestors_off and nosniff_off.",
+			UpSQL:       proxyHeaderSwitchesUp,
+			DownSQL:     proxyHeaderSwitchesDown,
+		},
 	}
 }

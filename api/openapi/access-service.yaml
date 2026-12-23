@@ -11967,6 +11967,19 @@ components:
             proxy: the proxy answers it from cors_allowed_origins and the
             application is not asked. forward: a preflight from a listed origin
             is sent to the application without asking for identity.
+        frame_ancestors_off:
+          type: boolean
+          description: >-
+            true: the proxy does not add frame-ancestors 'self' to an
+            application's answer that sent no framing policy (no
+            X-Frame-Options and no CSP frame-ancestors). false (default): it adds
+            it.
+        nosniff_off:
+          type: boolean
+          description: >-
+            true: the proxy does not add X-Content-Type-Options: nosniff to an
+            application's answer that sent no X-Content-Type-Options. false
+            (default): it adds it.
         custom_headers:
           type: object
           additionalProperties:
@@ -12059,6 +12072,19 @@ components:
             proxy: the proxy answers it from cors_allowed_origins and the
             application is not asked. forward: a preflight from a listed origin
             is sent to the application without asking for identity.
+        frame_ancestors_off:
+          type: boolean
+          description: >-
+            true: the proxy does not add frame-ancestors 'self' to an
+            application's answer that sent no framing policy (no
+            X-Frame-Options and no CSP frame-ancestors). false (default): it adds
+            it.
+        nosniff_off:
+          type: boolean
+          description: >-
+            true: the proxy does not add X-Content-Type-Options: nosniff to an
+            application's answer that sent no X-Content-Type-Options. false
+            (default): it adds it.
         custom_headers:
           type: object
           additionalProperties:
