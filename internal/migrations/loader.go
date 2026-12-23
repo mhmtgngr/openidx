@@ -1938,5 +1938,12 @@ func allMigrations() []*Migration {
 			UpSQL:       routeTargetPinUp,
 			DownSQL:     routeTargetPinDown,
 		},
+		{
+			Version:     274,
+			Name:        "proxy_route_cors_preflight_mode",
+			Description: "How a proxy route treats a CORS preflight that carries no session",
+			UpSQL:       corsPreflightModeUp,
+			DownSQL:     corsPreflightModeDown,
+		},
 	}
 }
