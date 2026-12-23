@@ -10134,6 +10134,8 @@ paths:
       description: >-
         A `from_url` whose host another enabled route serves is refused with
         409.
+        So is a service whose name OpenIDX keeps for the install, or another
+        organization already holds.
         Install administrator only: admin or super_admin of the default
         organization. Import adopts a controller service no organization
         manages. An organization's admin gets 403 platform administrator

@@ -3,6 +3,7 @@ package access
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -15,6 +16,10 @@ import (
 
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
+
+// errImportNameClaimed refuses the import of a service whose name is not the
+// organization's to take (zitiServiceNameClaimed).
+var errImportNameClaimed = errors.New("a ziti service with this name already exists")
 
 // DiscoveredService represents a Ziti service that can be imported
 type DiscoveredService struct {
@@ -83,6 +88,10 @@ func (s *Service) handleImportZitiService(c *gin.Context) {
 
 	result, err := s.importZitiService(c.Request.Context(), &req)
 	if org, oerr := orgctx.From(c.Request.Context()); oerr == nil && s.answerRouteHostTaken(c, org.ID, req.FromURL, err) {
+		return
+	}
+	if errors.Is(err, errImportNameClaimed) {
+		s.refuseZitiServiceName(c, nil)
 		return
 	}
 	if err != nil {
@@ -243,6 +252,16 @@ func (s *Service) importZitiService(ctx context.Context, req *ImportServiceReque
 		 WHERE z.ziti_id = $1 AND r.org_id = $2`, req.ZitiID, org.ID).Scan(&existingRouteID)
 	if err == nil {
 		return nil, fmt.Errorf("service already imported as route %s", existingRouteID)
+	}
+
+	// The route and the service row written below claim the name for this
+	// organization, so it must not be the install's or another one's.
+	claimed, err := zitiServiceNameClaimed(ctx, s.db, org.ID, service.Name)
+	if err != nil {
+		return nil, fmt.Errorf("check the ziti service name: %w", err)
+	}
+	if claimed {
+		return nil, errImportNameClaimed
 	}
 
 	// Determine route name

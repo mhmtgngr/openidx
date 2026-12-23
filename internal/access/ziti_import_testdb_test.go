@@ -2,8 +2,12 @@ package access
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/config"
@@ -111,5 +115,79 @@ func TestAnOverlayServiceImportWhoseServiceRowIsRefusedRollsBackItsRoute(t *test
 	}
 	if n := importRowCount(t, db, ctx, `SELECT COUNT(*) FROM ziti_services WHERE ziti_id = $1`, importZitiID); n != 0 {
 		t.Errorf("%d service rows left behind by a refused import; want 0", n)
+	}
+}
+
+// postImport runs the single-import handler and answers its status code.
+func postImport(t *testing.T, s *Service, ctx context.Context) int {
+	t.Helper()
+	s.ziti().initialized = true // the handler refuses a manager that is not up
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/access/ziti/import",
+		strings.NewReader(`{"ziti_id":"`+importZitiID+`"}`)).WithContext(ctx)
+	c.Request.Header.Set("Content-Type", "application/json")
+	s.handleImportZitiService(c)
+	return w.Code
+}
+
+func assertNoImportRows(t *testing.T, db *database.PostgresDB, ctx context.Context, name string) {
+	t.Helper()
+	bypass := orgctx.WithBypassRLS(ctx)
+	if n := importRowCount(t, db, bypass, `SELECT COUNT(*) FROM ziti_services WHERE ziti_id = $1`, importZitiID); n != 0 {
+		t.Errorf("%d service rows written by a refused import; want 0", n)
+	}
+	if n := importRowCount(t, db, bypass,
+		`SELECT COUNT(*) FROM proxy_routes WHERE ziti_service_name = $1 AND org_id = $2`,
+		name, middleware.DefaultOrgID); n != 0 {
+		t.Errorf("%d routes written by a refused import; want 0", n)
+	}
+}
+
+// Refused: a service name OpenIDX keeps for the install is not one an
+// organization can take by importing it.
+func TestAnOverlayServiceImportOfAReservedNameIsRefused(t *testing.T) {
+	for _, name := range []string{"openidx-admin-api", BrowZerRouterServiceName} {
+		t.Run(name, func(t *testing.T) {
+			s, stub, db, ctx := importFixture(t)
+			stub.ok("GET /edge/management/v1/services",
+				`{"data":[{"id":"`+importZitiID+`","name":"`+name+`","roleAttributes":[]}]}`)
+
+			if code := postImport(t, s, ctx); code != http.StatusConflict {
+				t.Errorf("importing the reserved service %s answered %d; want 409", name, code)
+			}
+			assertNoImportRows(t, db, ctx, name)
+		})
+	}
+}
+
+// Refused: a name another organization's route already claims, although that
+// organization has no service row for it yet.
+func TestAnOverlayServiceImportOfAnotherOrganizationsNameIsRefused(t *testing.T) {
+	s, _, db, ctx := importFixture(t)
+	bypass := orgctx.WithBypassRLS(context.Background())
+	var other string
+	if err := db.Pool.QueryRow(bypass,
+		`INSERT INTO organizations (name, slug) VALUES ('import-other', 'import-other') RETURNING id::text`).Scan(&other); err != nil {
+		t.Fatalf("seed organization: %v", err)
+	}
+	if _, err := db.Pool.Exec(bypass, `
+		INSERT INTO proxy_routes (name, from_url, to_url, ziti_enabled, ziti_service_name, enabled, org_id)
+		VALUES ('other-billing', '/other-billing', 'http://billing.example.test', true, 'billing-app', true, $1)`,
+		other); err != nil {
+		t.Fatalf("seed the other organization's route: %v", err)
+	}
+
+	if code := postImport(t, s, ctx); code != http.StatusConflict {
+		t.Errorf("importing another organization's service name answered %d; want 409", code)
+	}
+	assertNoImportRows(t, db, ctx, "billing-app")
+}
+
+// Allowed: the same handler imports a name nobody holds.
+func TestAnOverlayServiceImportOfAFreeNameIsAccepted(t *testing.T) {
+	s, _, _, ctx := importFixture(t)
+	if code := postImport(t, s, ctx); code != http.StatusCreated {
+		t.Fatalf("importing a free service name answered %d; want 201", code)
 	}
 }

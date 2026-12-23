@@ -318,6 +318,11 @@ func TestBrowZerAndZitiImportCannotTakeAnotherOrganizationsHost(t *testing.T) {
 	}
 
 	s.ziti().initialized = true
+	// The import asks who holds the service name, which reads pam_entries too;
+	// this fixture's hand-built schema does not have it.
+	if _, err := db.Pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS pam_entries (ziti_service_name TEXT, org_id UUID)`); err != nil {
+		t.Fatal(err)
+	}
 	stub.ok("GET /edge/management/v1/services", `{"data":[{"id":"svc-import","name":"import-me"}]}`)
 	w = call(t, s, ctx, http.MethodPost, "", map[string]any{"ziti_id": "svc-import", "from_url": "http://held.example.test:8080/"},
 		s.handleImportZitiService)
