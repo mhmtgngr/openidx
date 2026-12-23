@@ -2522,6 +2522,13 @@ func (s *Service) recordAssignmentDecision(ctx context.Context, route *ProxyRout
 }
 
 func (s *Service) handleProxy(c *gin.Context) {
+	// What is never carried is refused before the route, the session or the
+	// upstream is looked at (proxy_headers.go).
+	if status, reason := refuseUnproxyable(c.Request); status != 0 {
+		c.JSON(status, gin.H{"error": reason})
+		return
+	}
+
 	// The reserved prefix is the access service's: a path under it that none of
 	// its routes serves is not the application's.
 	if strings.HasPrefix(c.Request.URL.Path, reservedPrefix) {
@@ -2759,8 +2766,9 @@ func (s *Service) forwardToApplication(c *gin.Context, route *ProxyRoute, sessio
 	}
 
 	proxy := &httputil.ReverseProxy{
-		Rewrite: proxyRewrite(target, route, session, clientIP),
+		Rewrite: proxyRewrite(target, route, session, clientIP, clientScheme(c.Request, middleware.TrustedPeer(c.Request.RemoteAddr))),
 	}
+	proxy.ModifyResponse = applicationResponseHook(c.Writer, c.Request, sessionHost(c.Request.Host))
 	// The upstream is an address an organization typed in: every connection is
 	// judged by the publish guard when it is made, so a target that names the
 	// platform's own address is not connected, whenever the route was stored
@@ -4080,7 +4088,7 @@ var proxyOwnedHeaders = append(append([]string{}, proxyIdentityHeaders...), "X-R
 // that can only be exercised end to end does not get exercised.
 //
 // session may be nil, for a route that does not require auth.
-func proxyRewrite(target *url.URL, route *ProxyRoute, session *ProxySession, clientIP string) func(*httputil.ProxyRequest) {
+func proxyRewrite(target *url.URL, route *ProxyRoute, session *ProxySession, clientIP, scheme string) func(*httputil.ProxyRequest) {
 	return func(pr *httputil.ProxyRequest) {
 		pr.Out.URL.Scheme = target.Scheme
 		pr.Out.URL.Host = target.Host
@@ -4123,13 +4131,14 @@ func proxyRewrite(target *url.URL, route *ProxyRoute, session *ProxySession, cli
 		pr.Out.Header.Set("X-Forwarded-For", clientIP)
 		pr.Out.Header.Set("X-Real-IP", clientIP)
 		pr.Out.Header.Set("X-Forwarded-Host", pr.In.Host)
-		// The old code hardcoded "http" here, which was wrong for a direct-TLS
-		// deployment. Behind a TLS-terminating load balancer In.TLS is nil and
-		// the answer is still "http", exactly as before.
-		if pr.In.TLS != nil {
-			pr.Out.Header.Set("X-Forwarded-Proto", "https")
-		} else {
-			pr.Out.Header.Set("X-Forwarded-Proto", "http")
+		// The scheme the client used: the connection's own, or the one a trusted
+		// edge declared (clientScheme, computed by the caller).
+		pr.Out.Header.Set("X-Forwarded-Proto", scheme)
+		// Without the client's Accept-Encoding the transport would ask for gzip
+		// and decode it, so the application's body and its length would differ
+		// from a direct request. The client asked for nothing: nothing is asked.
+		if _, ok := pr.In.Header["Accept-Encoding"]; !ok {
+			pr.Out.Header.Set("Accept-Encoding", "identity")
 		}
 
 		// Operator-configured headers last, so a route can deliberately

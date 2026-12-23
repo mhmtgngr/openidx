@@ -261,6 +261,10 @@ server {
    termination and the emitted `redirect_uri` is `http://`, which won't match
    the registered/public HTTPS URL and the browser callback lands on a non-TLS
    port. (Code: `callbackScheme()` in `internal/access/service.go`.)
+   The application itself receives the scheme the edge declared only when the
+   edge's address is trusted: list it in `OIDX_TRUSTED_PROXIES` or
+   `OIDX_EDGE_TRUSTED_CIDRS`. Otherwise the application sees `http`. (Code:
+   `clientScheme()` in `internal/access/proxy_headers.go`.)
 
 2. **Set `preserve_host = true` on the proxy route** when the upstream emits
    absolute redirects (trailing-slash normalization, login bounces, etc.).
@@ -273,6 +277,9 @@ server {
 3. **Redirect the bare root** (`location = / { return 302 /ui/; }`) when the app
    serves its UI under a sub-path — the upstream root often 404s. The redirect
    target stays behind the auth gate, so nothing is exposed unauthenticated.
+4. **The proxy refuses `TRACE` and `CONNECT` (405), and any protocol upgrade
+   other than `Upgrade: websocket` (403), before the application is reached.**
+   Every other method is carried.
 
 ### Registering the public callback / redirect URI
 
