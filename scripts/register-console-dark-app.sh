@@ -14,16 +14,37 @@
 # dial time. getAPIBaseURL() already returns window.location.origin in PROD, so
 # no console code change is needed for same-origin BrowZer.
 #
+# CONSOLE_UPSTREAM is required and must not be a loopback address: it is the
+# route's target, and the reconciler refuses a loopback target in direct mode
+# (the route API judges publish targets the same way). The dark service
+# openidx-console is a separate Ziti service, hosted on loopback by design; it
+# does not carry this route's console host or BrowZer row.
+#
 # Idempotent: re-running upserts by name. DRY_RUN=1 prints the SQL without
 # touching the DB (used by the test).
 set -euo pipefail
 
 CONSOLE_HOST=${CONSOLE_HOST:-console.tdv.org}
-CONSOLE_UPSTREAM=${CONSOLE_UPSTREAM:-127.0.0.1:8443}   # nginx-served SPA (TLS)
+CONSOLE_UPSTREAM=${CONSOLE_UPSTREAM:-}                 # host:port of the nginx-served SPA (TLS); required
 CONSOLE_SCHEME=${CONSOLE_SCHEME:-https}
 ZITI_SERVICE=${ZITI_SERVICE:-openidx-console}          # MUST match defaultDarkServices()
 ORG_ID=${ORG_ID:-00000000-0000-0000-0000-000000000010}
 DRY_RUN=${DRY_RUN:-0}
+
+# Refuse an unset upstream and a loopback one, as the reconciler does.
+upstream_host="${CONSOLE_UPSTREAM%:*}"
+upstream_host="${upstream_host#[}"
+upstream_host="${upstream_host%]}"
+case "$upstream_host" in
+"")
+	echo "ERROR: CONSOLE_UPSTREAM is not set. Give the console's address as host:port, on a host the edge router can dial." >&2
+	exit 1
+	;;
+localhost|localhost.*|127.*|::1|0.0.0.0)
+	echo "ERROR: CONSOLE_UPSTREAM=${CONSOLE_UPSTREAM} is a loopback address; the reconciler refuses a loopback route target, so the console would not be reachable. Give a non-loopback host:port." >&2
+	exit 1
+	;;
+esac
 
 # psql runner: prefers a local psql, falls back to the oidx-pg container.
 PG_CONTAINER=${PG_CONTAINER:-oidx-pg}
