@@ -13,8 +13,10 @@ package access
 // by them; a peer that stops moving is cut after appIdleIOTimeout.
 
 import (
+	"bufio"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"time"
 
@@ -54,7 +56,9 @@ func ApplyListenerLimits(o *server.HTTPOptions) {
 // that is re-armed for every read, and the response is written under a write
 // deadline re-armed for every write. Between writes the write deadline is off,
 // so a silent stream (an event stream, a WebSocket that is not yet upgraded) is
-// not cut. Upgraded connections have their deadlines cleared by net/http.
+// not cut. When the handler returns, net/http still has to flush what is
+// buffered, so the write bound is armed once more for that. Upgraded
+// connections have their deadlines cleared by net/http.
 func appStreamLimits(c *gin.Context) {
 	ctx := c.Request.Context()
 	rc := http.NewResponseController(c.Writer)
@@ -64,33 +68,57 @@ func appStreamLimits(c *gin.Context) {
 	if body := c.Request.Body; body != nil && body != http.NoBody {
 		c.Request.Body = &idleReadBody{ReadCloser: body, ctx: ctx, rc: rc}
 	}
-	c.Writer = &idleWriter{ResponseWriter: c.Writer, ctx: ctx, rc: rc}
+	w := &idleWriter{ResponseWriter: c.Writer, ctx: ctx, rc: rc}
+	c.Writer = w
 	c.Next()
+	if !w.hijacked {
+		w.arm()
+	}
 }
 
 // idleReadBody re-arms the read deadline of the connection for each read of the
 // request body. Once the request's context is done, no deadline is set: a
-// connection being cut by someone else keeps that cut.
+// connection being cut by someone else keeps that cut. Once a read has failed,
+// the end of the body included, none is set either: net/http then reads the
+// connection itself to notice a client leaving, and a deadline would cancel the
+// request while the application is still answering.
 type idleReadBody struct {
 	io.ReadCloser
 	ctx context.Context
 	rc  *http.ResponseController
+	// ended is set by the first read that returns an error, io.EOF included.
+	ended bool
 }
 
 func (b *idleReadBody) Read(p []byte) (int, error) {
-	if b.ctx.Err() == nil {
+	if !b.ended && b.ctx.Err() == nil {
 		_ = b.rc.SetReadDeadline(time.Now().Add(appIdleIOTimeout))
 	}
-	return b.ReadCloser.Read(p)
+	n, err := b.ReadCloser.Read(p)
+	if err != nil {
+		b.ended = true
+	}
+	return n, err
 }
 
 // idleWriter bounds each write to the client by appIdleIOTimeout and clears the
-// bound when the write returns. It embeds the gin writer, so Hijack (WebSocket
-// upgrades) and the rest of the interface are the writer's own.
+// bound when the write returns. It embeds the gin writer, so the rest of the
+// interface is the writer's own; Hijack (WebSocket upgrades) is noted, because
+// a hijacked connection's deadlines are no longer this request's.
 type idleWriter struct {
 	gin.ResponseWriter
 	ctx context.Context
 	rc  *http.ResponseController
+
+	hijacked bool
+}
+
+func (w *idleWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := w.ResponseWriter.Hijack()
+	if err == nil {
+		w.hijacked = true
+	}
+	return conn, rw, err
 }
 
 func (w *idleWriter) arm() {
