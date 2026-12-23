@@ -235,7 +235,7 @@ cookie, before it reads the session:
 origin check refused before it (`CSRF_ENABLED`, `CSRF_TRUSTED_DOMAIN`) and
 records the rest of what `enforce` would refuse. `enforce` answers those `403`;
 `CSRF_ENABLED` and `CSRF_TRUSTED_DOMAIN` then admit nothing on an application
-host. See the [rollout runbook](../../runbooks/enforce-rollout.md) for reading
+host. See the [rollout runbook](https://github.com/mhmtgngr/openidx/blob/main/docs/runbooks/enforce-rollout.md#the-request-barrier-access_request_barrier) for reading
 the records and switching. It does not stop a top-level `GET`, and it is not
 applied to forward-auth routes, where the edge carries the request.
 

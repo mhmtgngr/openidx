@@ -60,17 +60,21 @@ The window exists so that nobody is surprised, not so that nothing changes.
 ## 3. Flip
 
 Set each control to `enforce` / `true`, remove `ENFORCEMENT_OBSERVE_UNTIL`, and
-restart. The startup log reports `open_gates: 0, fully_enforcing: true` and the
-console page shows every control green. Keep the audit query from step 2 as a
-dashboard panel: once enforcing, the same actions appear as `access.decision.deny`.
+restart. The console page shows every control green. The startup log also
+counts `ACCESS_REQUEST_BARRIER`, which these steps do not set, so it reports
+`open_gates: 0, fully_enforcing: true` only once the barrier enforces too (see
+[The request barrier](#the-request-barrier-access_request_barrier)). Keep the
+audit query from step 2 as a dashboard panel: once enforcing, the same actions
+appear as `access.decision.deny`.
 
 ## The request barrier (`ACCESS_REQUEST_BARRIER`)
 
-It is not on the Enforcement page. Every request `enforce` would refuse is
-written to the unified audit log as `proxy_request_barrier_would_block`, with
-the route, `barrier_reason`, method, path, `origin` and `sec_fetch_site`, and
-counted in `openidx_access_request_barrier_total{mode,reason}`. A write that
-`observe` still refuses is recorded as `proxy_access_denied` with reason
+It is not on the Enforcement page. Every request that `observe` lets through
+and `enforce` would refuse is written to the unified audit log as
+`proxy_request_barrier_would_block`, with the route, `barrier_reason`, method,
+path, `origin` and `sec_fetch_site`, and counted in
+`openidx_access_request_barrier_total{mode,reason}`. A write that `observe`
+still refuses is recorded as `proxy_access_denied` with reason
 `cross_app_request`.
 
 For each route that appears, decide whether the `origin` is a page that should

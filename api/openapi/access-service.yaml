@@ -1089,7 +1089,7 @@ paths:
       description: >-
         Admin only. Ends the session at once: the proxy and forward-auth refuse
         its cookie on the next request. A user ends their own proxy session by
-        signing out (`GET /access/.auth/logout`).
+        signing out (a same-origin `POST /access/.auth/logout`).
       operationId: revokeSession
       parameters:
         - $ref: '#/components/parameters/IdPath'
