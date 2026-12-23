@@ -44,3 +44,37 @@ func TestBrowZerIsOffWhenTheOperatorSetsNothing(t *testing.T) {
 		}
 	}
 }
+
+// The env templates an operator copies on a new install must not switch
+// BrowZer on either. The line is read as written (`BROWZER_ENABLED=false`, or
+// `export BROWZER_ENABLED=false`), with a trailing comment and quotes removed.
+// Allowed: false. Refused: true, or a line that sets no value at all.
+func TestBrowZerEnvTemplatesAreOff(t *testing.T) {
+	assign := regexp.MustCompile(`^\s*(?:export\s+)?BROWZER_ENABLED=(.*)$`)
+
+	for _, file := range []string{".env.production", "../apisix-edge/run-access.sh.example"} {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read %s: %v", file, err)
+		}
+		found := 0
+		for _, l := range strings.Split(string(content), "\n") {
+			m := assign.FindStringSubmatch(l)
+			if m == nil {
+				continue
+			}
+			found++
+			value := strings.TrimSpace(m[1])
+			if i := strings.Index(value, "#"); i >= 0 {
+				value = strings.TrimSpace(value[:i])
+			}
+			value = strings.Trim(value, `"'`)
+			if value != "false" {
+				t.Errorf("%s: %q turns BrowZer on for a new install; the template must set false", file, strings.TrimSpace(l))
+			}
+		}
+		if found == 0 {
+			t.Errorf("%s: no BROWZER_ENABLED assignment, so this template pins nothing", file)
+		}
+	}
+}
