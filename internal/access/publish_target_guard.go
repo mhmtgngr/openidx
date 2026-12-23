@@ -5,12 +5,16 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/netutil"
@@ -157,18 +161,57 @@ func (s *Service) noteZitiForPublish() {
 // configuration: every host the platform's services dial, the database and
 // cache and the other services it reaches, and the controller. The controller's
 // effective address is registered again where its connection is built.
-func setPublishPlatform(cfg *config.Config) {
+func setPublishPlatform(cfg *config.Config, logger ...*zap.Logger) {
 	if cfg == nil {
 		return
 	}
 	SetNetworkTargetPlatformHosts(
-		cfg.DatabaseURL, cfg.DatabaseBypassURL, cfg.RedisURL, cfg.RedisRateLimitURL,
+		cfg.RedisURL, cfg.RedisRateLimitURL,
 		cfg.RedisRevocationURL, cfg.OAuthJWKSURL, cfg.GovernanceURL, cfg.AuditURL,
 		cfg.OPAURL, cfg.ElasticsearchURL, cfg.NATSURL, cfg.APISIXAdminURL, cfg.BaoAddr,
 		cfg.GuacamoleURL, cfg.GuacamoleZitiURL, cfg.BrowZerBootstrapperAddr,
 		cfg.BrowZerRouterHost, cfg.ZitiBrowZerHopAddr, cfg.AuditEdgeAddr,
 		os.Getenv("KUBERNETES_SERVICE_HOST"), cfg.ZitiCtrlURL)
 	SetNetworkTargetPlatformHosts(strings.Split(cfg.ZitiCtrlURLs, ",")...)
+	SetNetworkTargetPlatformHosts(cfg.GetRedisSentinelAddresses()...)
+	registerDatabaseHosts("DATABASE_URL", cfg.DatabaseURL, logger...)
+	registerDatabaseHosts("DATABASE_BYPASS_URL", cfg.DatabaseBypassURL, logger...)
+}
+
+// publishDSNUnread records the settings already reported as not understood.
+var publishDSNUnread sync.Map
+
+// registerDatabaseHosts registers every host a database connection string
+// names, in either of PostgreSQL's forms (a URL, or keyword=value pairs). It is
+// read with the driver's own parser. A string that cannot be read is reported
+// once and never printed: it holds a password.
+func registerDatabaseHosts(setting, dsn string, logger ...*zap.Logger) {
+	if strings.TrimSpace(dsn) == "" {
+		return
+	}
+	// The URL's host is kept even if the driver cannot load the rest.
+	if u, err := url.Parse(dsn); err == nil && u.Host != "" {
+		SetNetworkTargetPlatformHosts(dsn)
+	}
+	parsed, err := pgconn.ParseConfig(dsn)
+	if err != nil {
+		if _, said := publishDSNUnread.LoadOrStore(setting, true); !said && len(logger) > 0 && logger[0] != nil {
+			logger[0].Warn("a database connection string was not understood, so its hosts may not be "+
+				"protected from being published; name them in NETWORK_TARGET_DENY_CIDRS",
+				zap.String("setting", setting))
+		}
+		return
+	}
+	hosts := []string{parsed.Host}
+	for _, f := range parsed.Fallbacks {
+		hosts = append(hosts, f.Host)
+	}
+	for _, h := range hosts {
+		// A path is a unix socket, not an address.
+		if !strings.HasPrefix(h, "/") {
+			SetNetworkTargetPlatformHosts(h)
+		}
+	}
 }
 
 // publishTargetRefusal judges a published application's target and its
@@ -238,16 +281,25 @@ func publishClassify(addr netip.Addr) string {
 	return ""
 }
 
-// platformAddrCache is the last answer of platformAddrs.
+// platformAddrCache holds the last answer for each of the platform's names, so
+// that one name's failed lookup costs only its own entry. The lock is never held
+// while a name is looked up: every dial through the guard passes here.
 var platformAddrCache struct {
-	mu      sync.Mutex
-	key     string       // the names looked up
-	at      time.Time    // when the answer below was made
-	addrs   []netip.Addr // the answer
-	problem string       // why the answer is incomplete; "" when complete
-	good    []netip.Addr // the last complete answer
-	goodAt  time.Time    // when good was made
+	mu    sync.Mutex
+	names map[string]*platformName
 }
+
+type platformName struct {
+	at     time.Time     // when the name was last looked up; zero = never
+	addrs  []netip.Addr  // the last good answer
+	goodAt time.Time     // when addrs was read; zero = never
+	busy   chan struct{} // closed when the lookup under way ends; nil = none
+}
+
+const (
+	platformLookupTimeout = 2 * time.Second
+	platformLookupWorkers = 8
+)
 
 // resetPublishPlatformCache forgets every answer; tests call it after they
 // change the resolver.
@@ -255,46 +307,94 @@ func resetPublishPlatformCache() {
 	c := &platformAddrCache
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.key, c.at, c.addrs, c.problem, c.good, c.goodAt = "", time.Time{}, nil, "", nil, time.Time{}
+	c.names = nil
 }
 
 // platformAddrs returns the addresses the platform's own names resolve to, and
 // why that list is incomplete ("" when it is complete). A name that does not
-// exist protects nothing and is skipped. A lookup that fails for any other
-// reason keeps the last complete answer while that is fresh, and otherwise makes
-// the list incomplete: the guard then refuses.
+// exist protects nothing. A lookup that fails for any other reason keeps the
+// name's last good answer while that is fresh, and otherwise makes the list
+// incomplete: the guard then refuses.
+//
+// Names due for a lookup are looked up together. While another judgement is
+// looking a name up, the last good answer is used; only a name with none is
+// waited for.
 func platformAddrs(names []string) ([]netip.Addr, string) {
 	c := &platformAddrCache
-	key := strings.Join(names, ",")
+	var due []*platformName
+	var dueNames []string
+	var wait []chan struct{}
+
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := guardNow()
-	if c.key == key && !c.at.IsZero() && now.Sub(c.at) < publishPlatformTTL {
-		return c.addrs, c.problem
+	if c.names == nil {
+		c.names = map[string]*platformName{}
 	}
-	var addrs []netip.Addr
-	problem := ""
+	now := guardNow()
 	for _, name := range names {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		ips, err := publishPlatformResolver.LookupNetIP(ctx, "ip", name)
-		cancel()
-		var dnsErr *net.DNSError
+		e := c.names[name]
+		if e == nil {
+			e = &platformName{}
+			c.names[name] = e
+		}
+		usable := !e.goodAt.IsZero() && now.Sub(e.goodAt) <= denylistMaxAge
 		switch {
-		case err == nil:
-			for _, ip := range ips {
-				addrs = append(addrs, ip.Unmap())
+		case e.busy != nil:
+			if !usable {
+				wait = append(wait, e.busy)
 			}
-		case errors.As(err, &dnsErr) && dnsErr.IsNotFound:
-			// Not a name the platform resolves: nothing to protect.
-		default:
-			problem = "a platform name could not be looked up"
+		case e.at.IsZero() || now.Sub(e.at) >= publishPlatformTTL:
+			e.busy = make(chan struct{})
+			due, dueNames = append(due, e), append(dueNames, name)
 		}
 	}
-	if problem == "" {
-		c.good, c.goodAt = addrs, now
-	} else if !c.goodAt.IsZero() && now.Sub(c.goodAt) <= denylistMaxAge {
-		addrs, problem = c.good, ""
+	resolver := publishPlatformResolver
+	c.mu.Unlock()
+
+	slots := make(chan struct{}, platformLookupWorkers)
+	var wg sync.WaitGroup
+	for i := range due {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func(e *platformName, name string) {
+			defer wg.Done()
+			defer func() { <-slots }()
+			ctx, cancel := context.WithTimeout(context.Background(), platformLookupTimeout)
+			defer cancel()
+			ips, err := resolver.LookupNetIP(ctx, "ip", name)
+			var dnsErr *net.DNSError
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			e.at = guardNow()
+			switch {
+			case err == nil:
+				e.addrs = make([]netip.Addr, 0, len(ips))
+				for _, ip := range ips {
+					e.addrs = append(e.addrs, ip.Unmap())
+				}
+				e.goodAt = e.at
+			case errors.As(err, &dnsErr) && dnsErr.IsNotFound:
+				// Not a name the platform resolves: nothing to protect.
+				e.addrs, e.goodAt = nil, e.at
+			}
+			close(e.busy)
+			e.busy = nil
+		}(due[i], dueNames[i])
 	}
-	c.key, c.at, c.addrs, c.problem = key, now, addrs, problem
-	return addrs, problem
+	wg.Wait()
+	for _, ch := range wait {
+		<-ch
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now = guardNow()
+	var addrs []netip.Addr
+	for _, name := range names {
+		e := c.names[name]
+		if e == nil || e.goodAt.IsZero() || now.Sub(e.goodAt) > denylistMaxAge {
+			return nil, "a platform name could not be looked up"
+		}
+		addrs = append(addrs, e.addrs...)
+	}
+	return addrs, ""
 }
