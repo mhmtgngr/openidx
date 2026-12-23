@@ -1914,13 +1914,16 @@ paths:
         own BrowZer route, is refused with 409 before the controller is changed.
         Admin role. The service is one of the organization's, or any for
         an install administrator; 404 otherwise, before the controller is
-        touched.
+        touched. While BrowZer is off on the install (ADR 0005) the request is
+        refused with 400 before anything is written.
       operationId: enableBrowzerOnService
       parameters:
         - $ref: '#/components/parameters/IdPath'
       responses:
         '200':
           description: BrowZer enabled on service
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
