@@ -27,6 +27,7 @@ import { LoadingSpinner } from '../components/ui/loading-spinner'
 import { QueryError } from '../components/query-error'
 import { useToast } from '../hooks/use-toast'
 import { api } from '../lib/api'
+import { BrowZerNote } from '../components/BrowZerNote'
 
 interface FeatureHealth {
   feature_name: string
@@ -354,6 +355,7 @@ export function ZeroTrustPage() {
                         <TableCell>
                           <div className="font-medium">{r.name}</div>
                           <div className="font-mono text-xs text-muted-foreground truncate max-w-[240px]">{r.from_url}</div>
+                          <BrowZerNote show={r.browzer_enabled} className="mt-1 max-w-[240px] text-xs text-amber-700 dark:text-amber-400" />
                         </TableCell>
                         <TableCell><MethodBadges r={r} /></TableCell>
                         <TableCell><PolicyBadges r={r} /></TableCell>
@@ -507,6 +509,7 @@ export function ZeroTrustPage() {
                         <TableCell>
                           <div className="font-medium">{r.name}</div>
                           <div className="font-mono text-xs text-muted-foreground truncate max-w-[240px]">{r.from_url}</div>
+                          <BrowZerNote show={r.browzer_enabled} className="mt-1 max-w-[240px] text-xs text-amber-700 dark:text-amber-400" />
                         </TableCell>
                         <TableCell>
                           <div className="flex flex-wrap gap-1">

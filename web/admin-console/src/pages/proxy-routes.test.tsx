@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -222,5 +222,16 @@ describe('ProxyRoutesPage', () => {
     expect(
       screen.getByText(/create a proxy route to get started/i),
     ).toBeInTheDocument()
+  })
+
+  it('carries the BrowZer note in quick create only while its BrowZer switch is on (ADR 0005)', async () => {
+    const user = userEvent.setup()
+    render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+    await user.click(await screen.findByRole('button', { name: /quick create/i }))
+    const dialog = await screen.findByRole('dialog')
+    const note = 'On this path OpenIDX does not decide per request; the kill switch removes only the Ziti sessions, and the Ziti identity when the account is closed.'
+    expect(within(dialog).queryByText(note)).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole('switch', { name: /browzer/i }))
+    expect(within(dialog).getByText(note)).toBeInTheDocument()
   })
 })

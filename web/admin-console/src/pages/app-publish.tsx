@@ -48,6 +48,7 @@ import { QueryError } from '../components/query-error'
 import { api } from '../lib/api'
 import { SiteSelect } from '../components/site-select'
 import { useToast } from '../hooks/use-toast'
+import { BrowZerNote } from '../components/BrowZerNote'
 
 // ---- Types ----
 
@@ -936,6 +937,7 @@ export function AppPublishPage() {
                 />
                 <Label htmlFor="enable-browzer">{t('pages.appPublish.publishDialog.enableBrowzer')}</Label>
               </div>
+              <BrowZerNote show={publishConfig.enable_browzer} />
             </div>
           </div>
           <DialogFooter>

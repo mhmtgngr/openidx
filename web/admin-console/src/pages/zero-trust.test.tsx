@@ -205,4 +205,21 @@ describe('ZeroTrustPage', () => {
     expect(await screen.findByText('Zero Trust Access')).toBeInTheDocument()
     expect(await screen.findByText('Sparse Route')).toBeInTheDocument()
   })
+
+  it('carries the BrowZer note on a BrowZer route row and on no other (ADR 0005)', async () => {
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url.includes('/access/overview')) {
+        return Promise.resolve({
+          ...overview,
+          routes: [{ ...overview.routes[0], browzer_enabled: true }, overview.routes[1]],
+        }) as ReturnType<typeof api.get>
+      }
+      return routeGet(url) as ReturnType<typeof api.get>
+    })
+    render(<ZeroTrustPage />, { wrapper: createWrapper() })
+    await screen.findByText('Internal Wiki')
+    const notes = screen.getAllByText('On this path OpenIDX does not decide per request; the kill switch removes only the Ziti sessions, and the Ziti identity when the account is closed.')
+    expect(notes).toHaveLength(1)
+    expect(notes[0].closest('tr')).toHaveTextContent('Internal Wiki')
+  })
 })

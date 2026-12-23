@@ -414,6 +414,7 @@ function RouteRow({ route }: { route: RouteAdvice }) {
               </Badge>
             )}
           </div>
+          <BrowZerNote show={route.browzer_enabled} className="mt-1 max-w-[22rem] text-xs text-amber-700 dark:text-amber-400" />
         </TableCell>
         <TableCell>
           <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${modeBadgeClass(route.effective_mode)}`}>
@@ -439,7 +440,6 @@ function RouteRow({ route }: { route: RouteAdvice }) {
       {open && (
         <TableRow className="bg-muted/30 hover:bg-muted/30">
           <TableCell colSpan={4} className="space-y-3 py-4">
-            <BrowZerNote show={route.browzer_enabled} />
             <div>
               <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('pages.zitiSetup.routes.dataPath')}</div>
               <p className="mt-1 font-mono text-xs">{route.next_hop}</p>

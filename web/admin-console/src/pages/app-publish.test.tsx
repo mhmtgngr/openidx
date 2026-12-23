@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -152,5 +152,33 @@ describe('AppPublishPage', () => {
     expect(
       await screen.findByText(/no apps registered yet/i),
     ).toBeInTheDocument()
+  })
+
+  it('carries the BrowZer note in the publish dialog only while BrowZer is ticked (ADR 0005)', async () => {
+    const user = userEvent.setup()
+    const path = {
+      id: 'p-1', app_id: 'app-1', path: '/reports', http_methods: ['GET'], classification: 'protected',
+      classification_source: 'auto', discovery_strategy: 'openapi', suggested_policy: '', require_auth: true,
+      allowed_roles: [], require_device_trust: false, published: false, route_id: null, metadata: {},
+      created_at: '2026-06-09T10:00:00Z', updated_at: '2026-06-09T10:00:00Z',
+    }
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url.includes('/paths')) return Promise.resolve({ paths: [path], total: 1 }) as ReturnType<typeof api.get>
+      return routeGet(url) as ReturnType<typeof api.get>
+    })
+    render(<AppPublishPage />, { wrapper: createWrapper() })
+    await screen.findByText('HR Portal')
+    // HR Portal is the only app with discovered paths, so its button is the enabled one.
+    const open = screen.getAllByRole('button', { name: /^paths/i }).find((b) => !b.hasAttribute('disabled'))!
+    await user.click(open)
+    const row = (await screen.findByText('/reports')).closest('tr')!
+    await user.click(within(row).getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: /publish selected/i }))
+
+    const dialog = await screen.findByRole('dialog')
+    const note = 'On this path OpenIDX does not decide per request; the kill switch removes only the Ziti sessions, and the Ziti identity when the account is closed.'
+    expect(within(dialog).queryByText(note)).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole('checkbox', { name: /browzer/i }))
+    expect(within(dialog).getByText(note)).toBeInTheDocument()
   })
 })

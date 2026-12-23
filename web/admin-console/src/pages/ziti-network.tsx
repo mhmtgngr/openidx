@@ -31,6 +31,7 @@ import {
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from '../components/ui/dropdown-menu'
 import { api } from '../lib/api'
+import { BrowZerNote } from '../components/BrowZerNote'
 import { QueryError } from '../components/query-error'
 import { isPlatformAdminRequired } from '../lib/platform-admin'
 import { useToast } from '../hooks/use-toast'
@@ -3578,7 +3579,10 @@ function RemoteAccessTab() {
                   const isBrowzerEnabled = !!(svc.browzer_path || svc.browzer_domain)
                   return (
                     <TableRow key={svc.id} className="hover:bg-muted/50">
-                      <TableCell className="font-medium">{svc.name}</TableCell>
+                      <TableCell className="font-medium">
+                        {svc.name}
+                        <BrowZerNote show={isBrowzerEnabled} className="mt-1 max-w-[16rem] text-xs font-normal text-amber-700 dark:text-amber-400" />
+                      </TableCell>
                       <TableCell className="text-sm text-muted-foreground">{svc.host}:{svc.port}</TableCell>
                       <TableCell>
                         <Input
