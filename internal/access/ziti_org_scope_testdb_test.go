@@ -152,7 +152,7 @@ func newZitiScopeFixture(t *testing.T) *zitiScopeFixture {
 	rc := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
 	t.Cleanup(func() { _ = rc.Close() })
 	redis := &database.RedisClient{Client: rc}
-	cfg := &config.Config{Environment: "production"}
+	cfg := &config.Config{Environment: "production", BrowZerEnabled: true} // BrowZer is frozen (ADR 0005); these tests drive it on
 	f.svc = NewService(db, redis, cfg, zap.NewNop())
 	f.svc.SetAuditService(NewUnifiedAuditService(db, zap.NewNop()))
 	zm := zitiManagerAgainst(t, f.stub, db)
