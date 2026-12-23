@@ -74,6 +74,63 @@ func noteZitiEnabled(enabled bool) { publishZitiOff.Store(!enabled) }
 // the publish guard can judge an address.
 func publishRoutersRequired() bool { return !publishZitiOff.Load() }
 
+// publishZitiSource is the service's Ziti connection, read each time the publish
+// guard reads the router hosts. Nil until RegisterRoutes sets it.
+var publishZitiSource atomic.Pointer[func() *ZitiManager]
+
+// The router hosts are read by the publish guard too, not only by the reconciler
+// and the network-resource write API. publishRouterReadMu serialises the reads;
+// publishRouterReadAt is the last attempt, for the retry bound.
+var (
+	publishRouterReadMu sync.Mutex
+	publishRouterReadAt time.Time
+)
+
+const (
+	publishRouterReadRetry   = 5 * time.Second
+	publishRouterReadTimeout = 10 * time.Second
+)
+
+// setPublishRouterSource records the function that yields the Ziti connection.
+func setPublishRouterSource(zitiFn func() *ZitiManager) { publishZitiSource.Store(&zitiFn) }
+
+// refreshPublishRouterHosts reads the router hosts through the service's Ziti
+// connection when the overlay is in use and this process's copy is not fresh.
+// It runs before each judgement. A read is attempted at most once per
+// publishRouterReadRetry, so a controller that cannot be read costs a judgement
+// one bounded attempt, not one per connection. A judgement that finds another
+// read under way does not wait for it: it is judged with what is known now, and
+// an incomplete list refuses.
+func refreshPublishRouterHosts() {
+	if !publishRoutersRequired() {
+		return
+	}
+	if ok, _ := routerHostsFresh(); ok {
+		return
+	}
+	p := publishZitiSource.Load()
+	if p == nil || *p == nil {
+		return
+	}
+	if !publishRouterReadMu.TryLock() {
+		return
+	}
+	defer publishRouterReadMu.Unlock()
+	if ok, _ := routerHostsFresh(); ok {
+		return
+	}
+	now := guardNow()
+	if !publishRouterReadAt.IsZero() && now.Sub(publishRouterReadAt) < publishRouterReadRetry {
+		return
+	}
+	publishRouterReadAt = now
+	ctx, cancel := context.WithTimeout(context.Background(), publishRouterReadTimeout)
+	defer cancel()
+	// refreshRouterHosts counts a failed read; the judgement then refuses while
+	// the list is not fresh.
+	_ = refreshRouterHosts(ctx, (*p)())
+}
+
 // noteZitiForPublish reads the effective Ziti setting at start-up: the stored
 // settings win over the configuration, and a setting that cannot be read counts
 // as enabled.
@@ -155,6 +212,7 @@ func publishReserved(addr netip.Addr) bool {
 // Ziti setting is seen at once.
 func publishClassify(addr netip.Addr) string {
 	addr = addr.Unmap()
+	refreshPublishRouterHosts()
 	g := buildTargetGuard(publishRoutersRequired())
 	if g.incomplete != "" {
 		return publishUnverifiable

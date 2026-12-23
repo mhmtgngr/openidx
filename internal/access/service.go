@@ -519,11 +519,13 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		// The platform's own endpoints, for the publish guard and the network
 		// guard alike (publish_target_guard.go). The overlay's effective state
 		// is read here too, so the publish guard knows whether to require the
-		// router hosts from the first request on.
+		// router hosts from the first request on, and the Ziti connection is
+		// what it reads them through when a judgement finds them not fresh.
 		if svc.config != nil {
 			setPublishPlatform(svc.config)
 			svc.noteZitiForPublish()
 		}
+		setPublishRouterSource(svc.ziti)
 		api.GET("/network-resources", adminOnly, svc.handleListNetworkResources)
 		api.POST("/network-resources", adminOnly, svc.handleCreateNetworkResource)
 		api.POST("/network-resources/import", adminOnly, svc.handleImportNetworkResources)

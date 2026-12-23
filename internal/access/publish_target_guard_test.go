@@ -140,12 +140,32 @@ func pinPublishGuard(t *testing.T, dns *fakeDNS, nw *fakeNet) {
 	publishOutbound = func() *netutil.OutboundGuard { return g }
 	publishPlatformResolver = dns
 	publishZitiOff.Store(true)
+	prevSource := publishZitiSource.Swap(nil)
 	resetPublishPlatformCache()
 	t.Cleanup(func() {
 		publishOutbound = prevOutbound
 		publishPlatformResolver = prevResolver
 		publishZitiOff.Store(prevOff)
+		publishZitiSource.Store(prevSource)
 		resetPublishPlatformCache()
+	})
+}
+
+// pinPublishRouterSource gives the publish guard the connection it reads the
+// router hosts through, for the rest of the test. A nil result means the
+// controller cannot be reached. The read throttle starts clear.
+func pinPublishRouterSource(t *testing.T, zitiFn func() *ZitiManager) {
+	t.Helper()
+	publishRouterReadMu.Lock()
+	prevAt := publishRouterReadAt
+	publishRouterReadAt = time.Time{}
+	publishRouterReadMu.Unlock()
+	prev := publishZitiSource.Swap(&zitiFn)
+	t.Cleanup(func() {
+		publishZitiSource.Store(prev)
+		publishRouterReadMu.Lock()
+		publishRouterReadAt = prevAt
+		publishRouterReadMu.Unlock()
 	})
 }
 
@@ -302,6 +322,80 @@ func TestThePublishGuardNeedsNoControllerWithZitiOffAndRefusesEverythingWhenAHal
 		withPlatformHosts(t, "https://gone.corp.example:1280")
 		if err := publishOutbound().CheckURL(ctx, "http://10.0.0.5/"); err != nil {
 			t.Fatalf("a platform name that does not resolve made the guard refuse a private target: %v", err)
+		}
+	})
+}
+
+// With Ziti on, the router hosts are part of the platform's addresses, and the
+// publish guard reads them itself when a judgement finds them not fresh. An
+// install without the reconciler, or one that has just started, is not refused
+// every target until something else happens to read them.
+func TestThePublishGuardReadsTheRouterHostsItNeedsFromTheController(t *testing.T) {
+	ctx := context.Background()
+	// A controller that lists one router, whose advertised addresses are the
+	// platform's own.
+	controller := func(t *testing.T) *ZitiManager {
+		t.Helper()
+		f := newFakeNetCtrl()
+		f.routers = []interface{}{map[string]interface{}{
+			"id": "er-1", "hostname": "10.0.0.77", "roleAttributes": []string{"ziti-routers"},
+			"supportedProtocols": map[string]string{"tls": "tls://10.0.0.78:3022"},
+		}}
+		return newNetTestManager(t, f)
+	}
+	dns := func() *fakeDNS { return newFakeDNS(map[string]string{"app.corp.example": "10.0.0.5"}) }
+
+	t.Run("ziti on and router hosts never read: the controller is read and a private target is accepted", func(t *testing.T) {
+		pinPublishGuard(t, dns(), &fakeNet{})
+		pinPublishZiti(t, true)
+		staleRouterHosts(t)
+		zm := controller(t)
+		pinPublishRouterSource(t, func() *ZitiManager { return zm })
+		if err := publishOutbound().CheckURL(ctx, "http://10.0.0.5/"); err != nil {
+			t.Fatalf("with Ziti on and the controller readable, a private target was refused: %v", err)
+		}
+	})
+	t.Run("ziti on and the controller read: a router's own addresses are refused and a private target is still accepted", func(t *testing.T) {
+		pinPublishGuard(t, dns(), &fakeNet{})
+		pinPublishZiti(t, true)
+		staleRouterHosts(t)
+		zm := controller(t)
+		pinPublishRouterSource(t, func() *ZitiManager { return zm })
+		if err := publishOutbound().CheckURL(ctx, "http://10.0.0.5/"); err != nil {
+			t.Fatalf("with Ziti on and the controller readable, a private target was refused: %v", err)
+		}
+		for _, u := range []string{"http://10.0.0.77/", "https://10.0.0.78:3022/"} {
+			mustRefuseDestination(t, publishOutbound().CheckURL(ctx, u), "platform's own addresses")
+		}
+	})
+	t.Run("ziti on and the controller cannot be read: the target is refused, and the controller is asked once per retry interval", func(t *testing.T) {
+		pinPublishGuard(t, dns(), &fakeNet{})
+		pinPublishZiti(t, true)
+		staleRouterHosts(t)
+		var asked atomic.Int64
+		pinPublishRouterSource(t, func() *ZitiManager { asked.Add(1); return nil })
+		mustRefuseDestination(t, publishOutbound().CheckURL(ctx, "http://10.0.0.5/"), "unverifiable")
+		mustRefuseDestination(t, publishOutbound().CheckURL(ctx, "http://10.0.0.5/"), "unverifiable")
+		if n := asked.Load(); n != 1 {
+			t.Fatalf("the controller was asked %d times within one retry interval, want 1", n)
+		}
+		moveGuardClock(t, publishRouterReadRetry)
+		mustRefuseDestination(t, publishOutbound().CheckURL(ctx, "http://10.0.0.5/"), "unverifiable")
+		if n := asked.Load(); n != 2 {
+			t.Fatalf("the controller was asked %d times after the retry interval, want 2", n)
+		}
+	})
+	t.Run("ziti off: the controller is not read for a judgement and a private target is accepted", func(t *testing.T) {
+		pinPublishGuard(t, dns(), &fakeNet{})
+		pinPublishZiti(t, false)
+		staleRouterHosts(t)
+		var asked atomic.Int64
+		pinPublishRouterSource(t, func() *ZitiManager { asked.Add(1); return nil })
+		if err := publishOutbound().CheckURL(ctx, "http://10.0.0.5/"); err != nil {
+			t.Fatalf("with Ziti off, a private target was refused: %v", err)
+		}
+		if n := asked.Load(); n != 0 {
+			t.Fatalf("with Ziti off the controller was asked %d times, want 0", n)
 		}
 	})
 }
