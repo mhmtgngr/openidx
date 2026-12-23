@@ -105,6 +105,13 @@ paths:
           description: Redirect to OpenIDX `/oauth/authorize`, with `idp_hint` when `idp` is given
         '400':
           description: The identity provider is unknown or not enabled
+        '403':
+          description: >-
+            The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
+            that carries a proxy session of another application's host, from another origin,
+            is refused unless it is a top-level GET navigation or the origin is named on the
+            route. Under observe (the default) a cross-origin write the origin check refuses is
+            answered the same way; the body names the refusal.
 
   /access/.auth/callback:
     get:
@@ -115,8 +122,10 @@ paths:
         cookie, which is good on this host only, and redirects to the target
         the login stored, checked again against the login's rule. The callback
         serves no page on any host: a `login_session` in the link is not read,
-        and without `code` and `state` the answer is a 400. Sign-in credentials
-        are asked for only by OpenIDX's own login UI.
+        and without `code` and `state` the answer is a 400. The sign-in completes
+        only in the browser that started it: one without the pre-login cookie that
+        `/access/.auth/login` set is answered 400 and gets no session. Sign-in
+        credentials are asked for only by OpenIDX's own login UI.
       operationId: oauthCallback
       x-openidx-handler: internal/access.(*Service).handleCallback
       security: []
@@ -134,6 +143,13 @@ paths:
           description: Redirect after successful authentication
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          description: >-
+            The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
+            that carries a proxy session of another application's host, from another origin,
+            is refused unless it is a top-level GET navigation or the origin is named on the
+            route. Under observe (the default) a cross-origin write the origin check refuses is
+            answered the same way; the body names the refusal.
 
   /access/.auth/logout:
     get:
@@ -198,6 +214,13 @@ paths:
           description: >-
             The proxy session store or the user's revocation mark cannot be
             read.
+        '403':
+          description: >-
+            The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
+            that carries a proxy session of another application's host, from another origin,
+            is refused unless it is a top-level GET navigation or the origin is named on the
+            route. Under observe (the default) a cross-origin write the origin check refuses is
+            answered the same way; the body names the refusal.
 
   /access/.auth/idps:
     get:
@@ -215,6 +238,13 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/IdpSummary'
+        '403':
+          description: >-
+            The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
+            that carries a proxy session of another application's host, from another origin,
+            is refused unless it is a top-level GET navigation or the origin is named on the
+            route. Under observe (the default) a cross-origin write the origin check refuses is
+            answered the same way; the body names the refusal.
 
   /access/.auth/justify:
     get:
@@ -246,6 +276,13 @@ paths:
           description: The cookie names no live session; sign in first
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
+            that carries a proxy session of another application's host, from another origin,
+            is refused unless it is a top-level GET navigation or the origin is named on the
+            route. Under observe (the default) a cross-origin write the origin check refuses is
+            answered the same way; the body names the refusal.
         '404':
           $ref: '#/components/responses/NotFound'
     post:
@@ -365,6 +402,7 @@ paths:
         response says what the installation actually enforces, so a caller
         never claims "only these people" where assignment or device trust is
         not enforced.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: publishDarkApp
       x-openidx-handler: internal/access.(*Service).handlePublishDarkApp
       requestBody:
@@ -581,6 +619,7 @@ paths:
         Admin only. Backends may be supplied inline; the pool and its members are
         written in one transaction, so a refused create leaves nothing behind. A
         new pool serves nothing until a route sets `upstream_pool_id` to it.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: createUpstreamPool
       requestBody:
         required: true
@@ -612,6 +651,8 @@ paths:
                   items:
                     $ref: '#/components/schemas/UpstreamPoolMemberInput'
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '201': { description: Created }
         '400': { description: A value the pool cannot carry; the message names the field }
         '409': { description: The name is taken, or a backend is listed twice }
@@ -706,6 +747,8 @@ paths:
     post:
       tags: [Upstream Pools]
       summary: Add a backend to a pool
+      description: >-
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: addUpstreamPoolMember
       requestBody:
         required: true
@@ -714,6 +757,8 @@ paths:
             schema:
               $ref: '#/components/schemas/UpstreamPoolMemberInput'
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '201': { description: Added }
         '400': { description: A value the backend cannot carry; the message names the field }
         '404': { description: Pool not found in this organization }
@@ -828,6 +873,7 @@ paths:
         `X-Auth-Request-*`), in any case; such a route is refused with 400.
         A host is served by one enabled route in the whole installation: a
         `from_url` whose host another enabled route serves is refused with 409.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: createRoute
       requestBody:
         required: true
@@ -836,6 +882,8 @@ paths:
             schema:
               $ref: '#/components/schemas/ProxyRouteCreate'
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '201':
           description: Route created
           content:
@@ -878,6 +926,7 @@ paths:
         header the proxy writes from the signed-in session is refused with 400.
         A new `from_url`, or enabling the route, is held to the same rule: 409
         when another enabled route serves the host.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: updateRoute
       parameters:
         - $ref: '#/components/parameters/IdPath'
@@ -888,6 +937,8 @@ paths:
             schema:
               $ref: '#/components/schemas/ProxyRouteCreate'
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Route updated
           content:
@@ -1164,6 +1215,7 @@ paths:
         attributes are managed by OpenIDX, another organization's or the
         install's service name, or named by a policy the organization does
         not own.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: createZitiService
       requestBody:
         required: true
@@ -1172,6 +1224,8 @@ paths:
             schema:
               $ref: '#/components/schemas/ZitiServiceCreate'
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '201':
           description: Ziti service created
           content:
@@ -1291,10 +1345,15 @@ paths:
       description: >-
         Admin role. 409 when service_name is another organization's or one
         of the install's own services.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: enableZitiOnRoute
       parameters:
         - $ref: '#/components/parameters/IdPath'
       responses:
+        '400':
+          $ref: '#/components/responses/TargetRefused'
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Ziti enabled on route
           content:
@@ -1938,10 +1997,13 @@ paths:
         an install administrator; 404 otherwise, before the controller is
         touched. While BrowZer is off on the install (ADR 0005) the request is
         refused with 400 before anything is written.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: enableBrowzerOnService
       parameters:
         - $ref: '#/components/parameters/IdPath'
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: BrowZer enabled on service
         '400':
@@ -5101,6 +5163,8 @@ paths:
     post:
       tags: [Published Applications]
       summary: Register app
+      description: >-
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: registerApp
       x-openidx-handler: internal/access.(*Service).handleRegisterApp
       requestBody:
@@ -5111,6 +5175,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -5192,6 +5258,7 @@ paths:
       description: >-
         The app's one route is created on its public host, and is refused with
         409 when an enabled route other than the app's own serves that host.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: consolidateApp
       x-openidx-handler: internal/access.(*Service).handleConsolidateApp
       requestBody:
@@ -5202,6 +5269,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -5345,6 +5414,7 @@ paths:
       description: >-
         The app's route is created on its public host, and is refused with 409
         when an enabled route other than the app's own serves that host.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: publishPaths
       x-openidx-handler: internal/access.(*Service).handlePublishPaths
       requestBody:
@@ -5355,6 +5425,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -5390,6 +5462,7 @@ paths:
         when an enabled route other than the app's own serves that host. The
         route and its application are written together: a failure answers 500
         and changes nothing. The application starts with nobody assigned.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: publishApp
       x-openidx-handler: internal/access.(*Service).handlePublishApp
       requestBody:
@@ -5409,6 +5482,8 @@ paths:
                     Slug of the site whose routers host the route when it is
                     Ziti-enabled. Empty is the default site; unknown is 400.
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -8403,6 +8478,7 @@ paths:
         route whose service name is another organization's or one of the
         install's own services is not created, and its name is listed in
         `name_conflicts`.
+        A refused target answers `400` with `code: target_refused` and the list `target_refused` naming each refused entry, and nothing is created. While the guard cannot yet tell the platform's own addresses, the answer is `503` with the same code.
       operationId: bulkRoutes
       x-openidx-handler: internal/access.(*Service).handleBulkRoutes
       requestBody:
@@ -8413,6 +8489,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -8472,6 +8550,7 @@ paths:
         BrowZer flag is off (BrowZer is frozen, ADR 0005), and nothing is
         written. When the Ziti or BrowZer step fails, the answer is 502 and the
         route is removed again: a failed call leaves no route behind.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: quickCreate
       x-openidx-handler: internal/access.(*Service).handleQuickCreate
       requestBody:
@@ -8607,6 +8686,8 @@ paths:
     post:
       tags: [Services]
       summary: Enable brow zer feature
+      description: >-
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: enableBrowZerFeature
       x-openidx-handler: internal/access.(*Service).handleEnableBrowZerFeature
       requestBody:
@@ -8617,6 +8698,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -8683,6 +8766,7 @@ paths:
         service's ENCRYPTION_KEY and never returned. An enable that leaves the
         password out keeps the stored one if it names the same protocol, host,
         port and user, and connects without one otherwise.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: enableGuacamoleFeature
       x-openidx-handler: internal/access.(*Service).handleEnableGuacamoleFeature
       requestBody:
@@ -8693,6 +8777,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -8755,6 +8841,7 @@ paths:
         Admin role. 400 when ziti_service_name, or the name derived from
         the route, is another organization's or one of the install's own
         services.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: enableZitiFeature
       x-openidx-handler: internal/access.(*Service).handleEnableZitiFeature
       requestBody:
@@ -8765,6 +8852,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -11663,6 +11752,25 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/RouteHostConflict'
+
+    TargetRefused:
+      description: >-
+        A target address is refused: a loopback, link-local, multicast or reserved address,
+        the platform's own addresses (its database, cache, controller, routers and host), or a
+        name that resolves to one. The body has `code: target_refused`; nothing is saved.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TargetNotJudged:
+      description: >-
+        A target cannot be judged yet, so it is not saved: the platform's own addresses are not
+        known, which with the Ziti overlay on means the controller's router list has expired.
+        The body has `code: target_refused`. Try again once the controller answers.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
 
   schemas:
     Error:
