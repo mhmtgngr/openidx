@@ -200,7 +200,15 @@ func RevokeUserTokens(ctx context.Context, client redis.UniversalClient, userID 
 		// log without the cleaning that field gets.
 		return errors.New("no redis client: cannot revoke the user's tokens")
 	}
-	return client.Set(ctx, UserTokensRevokedAtKey(userID), MarkerValue(time.Now()), MarkerTTL).Err()
+	if err := client.Set(ctx, UserTokensRevokedAtKey(userID), MarkerValue(time.Now()), MarkerTTL).Err(); err != nil {
+		return err
+	}
+	// Whoever carries an open connection of this user looks at it now. The
+	// error is dropped: the mark stands, and they read it on their own clock.
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cutPublishTimeout)
+	defer cancel()
+	_ = PublishCut(pctx, client, CutSignal{UserID: userID})
+	return nil
 }
 
 // noClient reports whether client is unusable -- nil, or a NIL POINTER WEARING

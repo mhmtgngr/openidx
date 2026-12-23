@@ -199,3 +199,21 @@ func TestRevokeUserTokensWithoutRedisReportsRatherThanPretending(t *testing.T) {
 		t.Error("RevokeUserTokens with no client returned nil: the caller would record a severance that did not happen")
 	}
 }
+
+func TestLogoutAllSignalsTheCut(t *testing.T) {
+	svc, _ := revocationMarkerService(t)
+	ctx := context.Background()
+	sub := svc.redis.RevocationDB().Subscribe(ctx, revocation.CutChannel)
+	t.Cleanup(func() { _ = sub.Close() })
+	if _, err := sub.Receive(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.MarkUserTokensRevoked(ctx, "22222222-0000-0000-0000-000000000009"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sub.Channel():
+	case <-time.After(2 * time.Second):
+		t.Error("logout-all was not signalled to the proxy replicas")
+	}
+}

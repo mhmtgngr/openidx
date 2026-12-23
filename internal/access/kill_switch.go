@@ -97,10 +97,17 @@ type KillSwitchResult struct {
 	ZitiIdentityDeleted bool  `json:"ziti_identity_deleted"`
 	// DevicesSuspended is how many of the user's active agents a disabling
 	// kill switch suspended.
-	DevicesSuspended     int       `json:"devices_suspended"`
-	ZitiControllerOnline bool      `json:"ziti_controller_online"`
-	Warnings             []string  `json:"warnings,omitempty"`
-	ExecutedAt           time.Time `json:"executed_at"`
+	DevicesSuspended     int  `json:"devices_suspended"`
+	ZitiControllerOnline bool `json:"ziti_controller_online"`
+	// OpenConnectionsClosed counts the connections of the user on published
+	// applications that the replicas answering closed for this press.
+	OpenConnectionsClosed int `json:"open_connections_closed"`
+	// OpenConnectionsNotReached says what the press could not close or could
+	// not confirm: a replica that did not answer, or a route whose data path is
+	// at the edge. Empty when there is nothing; each entry is also a warning.
+	OpenConnectionsNotReached []string  `json:"open_connections_not_reached"`
+	Warnings                  []string  `json:"warnings,omitempty"`
+	ExecutedAt                time.Time `json:"executed_at"`
 }
 
 // handleUserKillSwitch severs one user's live access across IAM, PAM and Ziti.
@@ -164,14 +171,16 @@ func (s *Service) handleUserKillSwitch(c *gin.Context) {
 			"ziti_edge_sessions_terminated":  result.ZitiEdgeSessions,
 			"ziti_api_sessions_terminated":   result.ZitiAPISessions,
 			"ziti_identity_deleted":          result.ZitiIdentityDeleted,
+			"open_connections_closed":        result.OpenConnectionsClosed,
 		}
 		if err := s.auditService.RecordEvent(ctx, "openidx", "user.kill_switch", "", userID, c.ClientIP(), details); err != nil {
 			s.logger.Warn("kill-switch: unified audit write failed", zap.Error(err))
 		}
 	}
 	s.logAuditEvent(c, "user_kill_switch", userID, "user", map[string]interface{}{
-		"reason":       req.Reason,
-		"disable_user": req.DisableUser,
+		"reason":                  req.Reason,
+		"disable_user":            req.DisableUser,
+		"open_connections_closed": result.OpenConnectionsClosed,
 	})
 
 	c.JSON(http.StatusOK, result)
@@ -184,7 +193,11 @@ func (s *Service) executeKillSwitch(ctx context.Context, orgID, userID, username
 		UserID:     userID,
 		Username:   username,
 		ExecutedAt: time.Now().UTC(),
+
+		OpenConnectionsNotReached: []string{},
 	}
+	pressed := time.Now()
+	var proxyRouteIDs []string
 	safeUserID := logsafe.Clean(userID)
 	warn := func(step string, err error) {
 		s.logger.Warn("kill-switch: step failed",
@@ -288,14 +301,17 @@ func (s *Service) executeKillSwitch(ctx context.Context, orgID, userID, username
 		//orgscope:ignore kill switch on one user; ends that user's application sessions in every organization, and the caller's right over the user was checked in handleUserKillSwitch
 		`UPDATE proxy_sessions SET revoked = true
 		  WHERE user_id = $1 AND (revoked IS NULL OR revoked = false) AND expires_at > NOW()
-		  RETURNING session_token`, userID); err != nil {
+		  RETURNING session_token, COALESCE(route_id::text, '')`, userID); err != nil {
 		warn("revoke_proxy_sessions", err)
 	} else {
 		var tokenHashes []string
 		for proxyRows.Next() {
-			var h string
-			if err := proxyRows.Scan(&h); err == nil {
+			var h, routeID string
+			if err := proxyRows.Scan(&h, &routeID); err == nil {
 				tokenHashes = append(tokenHashes, h)
+				if routeID != "" {
+					proxyRouteIDs = append(proxyRouteIDs, routeID)
+				}
 			}
 		}
 		rowsErr := proxyRows.Err()
@@ -329,6 +345,10 @@ func (s *Service) executeKillSwitch(ctx context.Context, orgID, userID, username
 			warn("revoke_proxy_sessions", errors.New(msg))
 		}
 	}
+
+	// The mark and the session writes stand: close what is open here, and have
+	// the other replicas do the same. Their answers are read at the end.
+	liveCut := s.signalLiveCut(ctx, userID, pressed)
 
 	// API keys are standing credentials, not live sessions — they are revoked
 	// only when the account itself is being disabled.
@@ -472,6 +492,8 @@ func (s *Service) executeKillSwitch(ctx context.Context, orgID, userID, username
 		res.Warnings = append(res.Warnings,
 			"ziti: controller not connected — network sessions not severed (deprovision sweep will reconcile once connected)")
 	}
+
+	s.reportLiveCut(ctx, liveCut, res, proxyRouteIDs, warn)
 
 	s.logger.Info("kill-switch executed",
 		zap.String("user_id", safeUserID),

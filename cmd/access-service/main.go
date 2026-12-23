@@ -495,6 +495,10 @@ func main() {
 	// any path — the PAM counterpart of the Ziti deprovision sweep.
 	accessService.StartLifecycleEnforcement(bgCtx, 30*time.Second)
 
+	// Open connections on published applications close as soon as another
+	// service or replica signals a cut, and this replica answers for them.
+	accessService.StartLiveCutSubscriber(bgCtx)
+
 	// Resolve the OpenZiti connection: persisted admin-panel settings win, else
 	// env (cfg.Ziti*). Lets a box that booted disabled be connected later from
 	// the panel with no restart, and vice-versa.

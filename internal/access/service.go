@@ -2206,6 +2206,9 @@ func (s *Service) handleRevokeSession(c *gin.Context) {
 		return
 	}
 
+	// The row is revoked: whoever carries a connection of this session looks now.
+	s.signalSessionCut(c.Request.Context(), id)
+
 	if err := s.redis.Client.Del(c.Request.Context(), "proxy_session:"+tokenHash).Err(); err != nil {
 		// The row reads revoked and the session still works. Say which is
 		// true; a retry finds the row again and deletes the blob.
@@ -2471,6 +2474,7 @@ func (s *Service) handleLogout(c *gin.Context) {
 				s.logger.Error("logout could not drop the session marker the proxy reads; "+
 					"the session may still be usable", zap.Error(derr))
 			}
+			s.signalSessionCut(c.Request.Context(), sessionID)
 		}
 	}
 

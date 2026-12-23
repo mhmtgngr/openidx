@@ -71,6 +71,10 @@ var errAccessCut = errors.New("access to this connection was cut")
 type liveRegistry struct {
 	mu    sync.Mutex
 	conns map[*liveConn]struct{}
+	// cuts is what was cut and has ended, for the answer to a cut that asks
+	// how many connections it closed.
+	cuts []liveCut
+	id   string // this replica's name among the replicas
 }
 
 func (r *liveRegistry) add(lc *liveConn) {
@@ -86,6 +90,7 @@ func (r *liveRegistry) remove(lc *liveConn) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.conns, lc)
+	r.noteCut(lc)
 }
 
 // liveConn is one request or upgraded connection. Everything it is judged by is
@@ -111,8 +116,9 @@ type liveConn struct {
 
 	mu       sync.Mutex
 	timer    *time.Timer
-	done     bool     // the handler has returned
-	reason   string   // why it was cut; empty while it has access
+	done     bool   // the handler has returned
+	reason   string // why it was cut; empty while it has access
+	cutAt    time.Time
 	sent     bool     // the response's status has been written
 	answered bool     // the refusal is being written in the response's place
 	hijacked net.Conn // the client's connection, once upgraded
@@ -126,6 +132,7 @@ func (lc *liveConn) cut(reason string) {
 		return
 	}
 	lc.reason = reason
+	lc.cutAt = time.Now()
 	// The client side first: once the context is cancelled the handler runs
 	// on, and it must not be able to finish the answer as if it were whole.
 	switch {
@@ -411,6 +418,20 @@ func (s *Service) armRecheck(lc *liveConn, after time.Duration) {
 // a period after this one started, so a slow check does not stretch the bound.
 func (s *Service) recheck(lc *liveConn) {
 	start := time.Now()
+	if reason := s.judgeWithin(lc); reason != "" {
+		lc.cut(reason)
+		return
+	}
+	wait := liveRecheckEvery - time.Since(start)
+	if wait < 0 {
+		wait = 0
+	}
+	s.armRecheck(lc, wait)
+}
+
+// judgeWithin is judgeLive held to liveCheckBudget: a connection that cannot be
+// judged in time is one that cannot be verified.
+func (s *Service) judgeWithin(lc *liveConn) string {
 	ctx, cancel := context.WithTimeout(orgctx.WithBypassRLS(context.Background()), liveCheckBudget)
 	defer cancel()
 
@@ -426,23 +447,14 @@ func (s *Service) recheck(lc *liveConn) {
 		}
 		verdict <- reason
 	}()
-	var reason string
 	select {
-	case reason = <-verdict:
+	case reason := <-verdict:
+		return reason
 	case <-ctx.Done():
 		s.logger.Error("an open connection's access was not verified in time; it is closed",
 			logsafe.String("route_id", lc.routeID))
-		reason = cutUnverified
+		return cutUnverified
 	}
-	if reason != "" {
-		lc.cut(reason)
-		return
-	}
-	wait := liveRecheckEvery - time.Since(start)
-	if wait < 0 {
-		wait = 0
-	}
-	s.armRecheck(lc, wait)
 }
 
 // judgeLive answers why lc's access has ended, or "" while it has not. An error

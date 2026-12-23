@@ -1104,21 +1104,6 @@ func accessTokenBlacklistKey(token string) string {
 	return revocation.AccessTokenBlacklistKey(token)
 }
 
-// userTokensRevokedAtKey returns the Redis key recording the most recent
-// "revoke everything for this user" timestamp. Any access token that dates
-// from at or before the value at this key is considered revoked
-// (revocation.Cutoff.Revokes).
-//
-// The format lives in internal/revocation because this service is not the only
-// writer: governance sets the same marker when an access review revokes
-// somebody's access. It used to set a DIFFERENT key -- the format came from
-// internal/auth's TokenService, which no binary reaches -- so that revocation
-// was written where nothing read it and the reviewed user's session kept
-// working.
-func userTokensRevokedAtKey(userID string) string {
-	return revocation.UserTokensRevokedAtKey(userID)
-}
-
 // MarkAccessTokenRevoked adds an access token to the revocation blacklist.
 // `expiresAt` is used as the Redis TTL — once the token would have expired on
 // its own, the blacklist entry can be garbage-collected. If Redis is
@@ -1149,8 +1134,7 @@ func (s *Service) MarkUserTokensRevoked(ctx context.Context, userID string) erro
 	}
 	// 7 days is comfortably longer than the configured access-token lifetime
 	// (3600s by default) and bounds memory at one short string per user.
-	return s.redis.RevocationDB().Set(ctx, userTokensRevokedAtKey(userID),
-		revocation.MarkerValue(time.Now()), revocation.MarkerTTL).Err()
+	return revocation.RevokeUserTokens(ctx, s.redis.RevocationDB(), userID)
 }
 
 // IsAccessTokenRevoked returns true when either (a) the token's own

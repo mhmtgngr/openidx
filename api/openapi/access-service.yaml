@@ -9088,7 +9088,12 @@ paths:
         Severs the user's live access across IAM, PAM and Ziti. The IAM part
         includes the user's sessions on published applications at the access
         proxy (`proxy_sessions_revoked` in the result), which are refused on
-        their next request.
+        their next request. The user's open connections on published
+        applications are closed on every replica
+        (`open_connections_closed`). `open_connections_not_reached` lists
+        what could not be closed or confirmed, a replica that did not answer
+        or a pool-backed route whose data path is the edge; it is empty when
+        there is nothing, and each entry is also in `warnings`.
       operationId: userKillSwitch
       x-openidx-handler: internal/access.(*Service).handleUserKillSwitch
       requestBody:
