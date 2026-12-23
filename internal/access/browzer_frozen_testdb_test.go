@@ -271,3 +271,85 @@ func TestQuickCreateRemovesAnImperativeZitiServiceWhenABrowZerStepFails(t *testi
 		t.Errorf("the published Ziti service was not kept (created=%v, deleted=%v)", okCreated, ctrl.deletedID(okID))
 	}
 }
+
+// TestQuickCreateRollbackKeepsAZitiServiceItDidNotMake: the rollback deletes a
+// controller service by its name, so it may only do that for a service this
+// request made. A name the same organization already records, or one that only
+// the controller holds, is somebody else's: the failed request removes its own
+// route and leaves the service alone. The allowed side (a service the request
+// made is deleted) is TestQuickCreateRemovesAnImperativeZitiServiceWhenABrowZerStepFails.
+func TestQuickCreateRollbackKeepsAZitiServiceItDidNotMake(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		recorded bool // the organization has a ziti_services row for the name
+	}{
+		{name: "recorded by this organization", recorded: true},
+		{name: "held by the controller only", recorded: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newQuickCreateFixture(t, false, false)
+			app := fmt.Sprintf("held-%d", time.Now().UnixNano())
+			svcName := "openidx-" + app
+
+			var mu sync.Mutex
+			var deleted []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/authenticate"):
+					_, _ = w.Write([]byte(`{"data":{"token":"t"}}`))
+				case r.Method == http.MethodPost:
+					// The controller refuses a second entity with a taken name.
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":{"code":"COULD_NOT_VALIDATE"}}`))
+				case r.Method == http.MethodDelete:
+					deleted = append(deleted, r.URL.Path)
+					_, _ = w.Write([]byte(`{"data":{}}`))
+				case strings.HasSuffix(r.URL.Path, "/services"):
+					_, _ = fmt.Fprintf(w, `{"data":[{"id":"held-1","name":%q}]}`, svcName)
+				default:
+					_, _ = w.Write([]byte(`{"data":[]}`))
+				}
+			}))
+			t.Cleanup(srv.Close)
+			zm := newTestZitiManager(t, srv.URL)
+			zm.db = f.s.db
+			f.s.zitiProvider = newZitiProviderWith(zm)
+			f.s.featureManager.SetZitiManager(zm)
+
+			if tc.recorded {
+				if _, err := f.s.db.Pool.Exec(f.ctx, `
+					INSERT INTO ziti_services (id, ziti_id, name, protocol, host, port, enabled, org_id)
+					VALUES (gen_random_uuid(), 'held-1', $1, 'tcp', 'app.example.test', 8080, true, $2::uuid)`,
+					svcName, f.org); err != nil {
+					t.Fatalf("record the existing service: %v", err)
+				}
+			}
+
+			code, body := f.post(fmt.Sprintf(`{"name":%q,"target_url":"http://app.example.test:8080","domain":"%s.example.test","ziti_enabled":true}`, app, app))
+			if code != http.StatusBadGateway {
+				t.Fatalf("status %d (%v), want 502", code, body)
+			}
+			if routes, _ := f.rows(app); routes != 0 {
+				t.Errorf("the failed request left %d route row(s)", routes)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(deleted) != 0 {
+				t.Errorf("the rollback deleted entities it did not make: %v", deleted)
+			}
+			if tc.recorded {
+				var rows int
+				if err := f.s.db.Pool.QueryRow(f.ctx,
+					`SELECT COUNT(*) FROM ziti_services WHERE name=$1 AND org_id=$2::uuid`, svcName, f.org).Scan(&rows); err != nil {
+					t.Fatalf("count ziti_services: %v", err)
+				}
+				if rows != 1 {
+					t.Errorf("the existing service's row is gone")
+				}
+			}
+		})
+	}
+}

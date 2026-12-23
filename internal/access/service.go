@@ -3239,8 +3239,7 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 	// one that makes it: a name already in use belongs to something else.
 	ownService := false
 	if req.ZitiEnabled || req.BrowzerEnabled {
-		claimed, cErr := zitiServiceNameClaimed(c.Request.Context(), s.db, org.ID, serviceName)
-		ownService = cErr == nil && !claimed
+		ownService = s.zitiServiceNameUnused(c.Request.Context(), org.ID, serviceName)
 	}
 	if req.ZitiEnabled {
 		// Parse target URL to get host/port for Ziti
@@ -3295,6 +3294,32 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 	c.JSON(http.StatusCreated, result)
 }
 
+// zitiServiceNameUnused reports whether nothing holds a controller service name
+// yet: no other organization or install service (zitiServiceNameClaimed), no
+// service, route or PAM entry of this organization, and no service on the
+// controller. Only then may a failed quick create delete what carries the name.
+// A check that cannot be made reads as "held": leaving a service behind is
+// recoverable, deleting one that serves another route is not.
+func (s *Service) zitiServiceNameUnused(ctx context.Context, orgID, name string) bool {
+	claimed, err := zitiServiceNameClaimed(ctx, s.db, orgID, name)
+	if err != nil || claimed {
+		return false
+	}
+	var recorded bool
+	if err := s.db.Pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM ziti_services WHERE name = $1 AND org_id = $2)
+		     OR EXISTS (SELECT 1 FROM proxy_routes WHERE ziti_service_name = $1 AND org_id = $2)
+		     OR EXISTS (SELECT 1 FROM pam_entries WHERE ziti_service_name = $1 AND org_id = $2)`,
+		name, orgID).Scan(&recorded); err != nil || recorded {
+		return false
+	}
+	if zm := s.ziti(); zm != nil {
+		id, err := zm.serviceIDByName(ctx, name)
+		return err == nil && id == ""
+	}
+	return true
+}
+
 // quickCreateRollbackTimeout bounds the rollback of a failed quick create.
 const quickCreateRollbackTimeout = 30 * time.Second
 
@@ -3302,8 +3327,8 @@ const quickCreateRollbackTimeout = 30 * time.Second
 // overlay steps failed: the route's Ziti service and policies on the controller,
 // then the route row (its feature rows go with it, ON DELETE CASCADE). The
 // service is looked up both by the route (reconciler-recorded rows) and by its
-// name (the imperative path records none), and only when ownService says this
-// request created the name. The caller answers the error, so a failure here is
+// name (the imperative path records none), and by name only when ownService says
+// nothing held the name before this request's own step. The caller answers the error, so a failure here is
 // logged and the answer is not changed.
 //
 // The request may already be gone (the client left, the gateway timed out), and
