@@ -1882,6 +1882,9 @@ paths:
     post:
       tags: [BrowZer]
       summary: Enable BrowZer
+      description: >-
+        Creates the BrowZer objects on the controller. While BrowZer is off on
+        the install (ADR 0005) the request is refused with 400.
       operationId: enableBrowzer
       responses:
         '200':
@@ -1890,6 +1893,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BrowzerStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
 
   /api/v1/access/ziti/browzer/disable:
     post:

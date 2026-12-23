@@ -70,6 +70,11 @@ func TestBrowZerEnableEntryPointsRefuseWhileBrowZerIsOff(t *testing.T) {
 			method:  http.MethodPost, path: "/api/v1/access/ziti/browzer/services/svc-1/enable", body: `{"domain":"app.example.test"}`,
 		},
 		{
+			name:    "install-wide enable",
+			handler: func(s *Service) func(*gin.Context) { return s.handleEnableBrowZer },
+			method:  http.MethodPost, path: "/api/v1/access/ziti/browzer/enable", body: "{}",
+		},
+		{
 			name:    "app publish with enable_browzer",
 			handler: func(s *Service) func(*gin.Context) { return s.handlePublishPaths },
 			method:  http.MethodPost, path: "/api/v1/access/apps/app-1/publish-paths", body: `{"path_ids":["p-1"],"enable_browzer":true}`,

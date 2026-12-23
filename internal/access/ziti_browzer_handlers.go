@@ -51,6 +51,9 @@ func (s *Service) handleBrowZerStatus(c *gin.Context) {
 
 // handleEnableBrowZer creates all BrowZer resources on the Ziti controller
 func (s *Service) handleEnableBrowZer(c *gin.Context) {
+	if s.refuseBrowZerWhileOff(c) {
+		return
+	}
 	if s.ziti() == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "ziti not initialized"})
 		return
