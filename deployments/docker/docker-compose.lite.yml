@@ -29,8 +29,9 @@
 # default 3000). PostgreSQL, the session Redis and the services' own ports are
 # published on 127.0.0.1 for debugging and for psql. The profiles' ports are too.
 # Application hosts (OPENIDX_APPS_DOMAIN) use the console's nginx on a second
-# port, OPENIDX_APPS_PORT (default 8443, on 127.0.0.1); see the admin-console
-# service.
+# port, OPENIDX_APPS_PORT (default 8443, on 127.0.0.1). That port is published
+# by docker-compose.lite.apps.yml, which scripts/lite-up.sh adds when the
+# domain is set; without the domain it is not published and not bound.
 #
 # MEMORY. Every container has a limit. The core stack's limits add up to
 # 2080 MiB:
@@ -557,6 +558,9 @@ services:
     restart: unless-stopped
     environment:
       - APP_ENV=development
+      # The apps domain (slice 4a): the public host of a published application
+      # is <app>.<this domain> when the publisher gives none. Empty is unset.
+      - ACCESS_APPS_DOMAIN=${OPENIDX_APPS_DOMAIN:-}
       # As for admin-api: no anonymous callers on the access data API.
       - ACCESS_API_REQUIRE_AUTH=true
       - LOG_LEVEL=${OPENIDX_LOG_LEVEL:-info}
@@ -662,11 +666,8 @@ services:
     ports:
       # The one port meant to be reached from other machines.
       - "${OPENIDX_CONSOLE_BIND:-0.0.0.0}:${OPENIDX_CONSOLE_PORT:-3000}:8080"
-      # Application hosts, TLS. Bound to 127.0.0.1 unless OPENIDX_APPS_BIND says
-      # otherwise. Nothing listens inside the container on 8443 until the apps
-      # domain is set. Set OPENIDX_APPS_PORT to 443 for sign-in to work (the
-      # return address carries the port the browser used).
-      - "${OPENIDX_APPS_BIND:-127.0.0.1}:${OPENIDX_APPS_PORT:-8443}:8443"
+      # The application port is in docker-compose.lite.apps.yml, not here: a
+      # published host port is bound even when nothing listens behind it.
     depends_on:
       oauth-service:
         condition: service_healthy
