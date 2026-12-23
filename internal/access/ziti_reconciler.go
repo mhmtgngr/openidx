@@ -45,6 +45,9 @@ func isRouterHosted(mode string) bool {
 
 // DesiredRoute is the reconciler's view of a ziti-enabled proxy_route.
 type DesiredRoute struct {
+	// TargetPin is proxy_routes.target_pin: the address to_url's host was
+	// judged at when it was saved (publish_target_pin.go).
+	TargetPin      string
 	ServiceName    string
 	ToURL          string
 	HostingMode    string
@@ -395,7 +398,7 @@ func (rec *ZitiReconciler) loadDesiredRoutes(ctx context.Context) ([]DesiredRout
 		`SELECT ziti_service_name, to_url, COALESCE(hosting_mode,'identity'), COALESCE(browzer_enabled,false), COALESCE(org_id::text,''),
 		        COALESCE((SELECT id::text FROM applications WHERE route_id = proxy_routes.id AND enabled = true ORDER BY id LIMIT 1), ''),
 		        COALESCE(require_device_trust, false), COALESCE(requires_application, false),
-		        COALESCE((SELECT slug FROM sites WHERE sites.id = proxy_routes.site_id), '')
+		        COALESCE((SELECT slug FROM sites WHERE sites.id = proxy_routes.site_id), ''), target_pin
 		 FROM proxy_routes
 		 WHERE ziti_enabled = true AND enabled = true
 		   AND ziti_service_name IS NOT NULL AND ziti_service_name != ''`)
@@ -406,7 +409,7 @@ func (rec *ZitiReconciler) loadDesiredRoutes(ctx context.Context) ([]DesiredRout
 	var out []DesiredRoute
 	for rows.Next() {
 		var d DesiredRoute
-		if err := rows.Scan(&d.ServiceName, &d.ToURL, &d.HostingMode, &d.BrowZerEnabled, &d.OrgID, &d.ApplicationID, &d.RequireDeviceTrust, &d.RequiresApplication, &d.SiteSlug); err != nil {
+		if err := rows.Scan(&d.ServiceName, &d.ToURL, &d.HostingMode, &d.BrowZerEnabled, &d.OrgID, &d.ApplicationID, &d.RequireDeviceTrust, &d.RequiresApplication, &d.SiteSlug, &d.TargetPin); err != nil {
 			rec.logger.Warn("reconciler: scan route failed", zap.Error(err))
 			continue
 		}
@@ -431,7 +434,12 @@ func (rec *ZitiReconciler) loadDesiredRoutes(ctx context.Context) ([]DesiredRout
 // at. Direct mode targets the route's to_url; hop mode targets the shared hop
 // nginx at the route's per-app port (stamped in reconcileOnce via assignHopPorts),
 // falling back to the base hop addr if HopPort wasn't stamped.
-func (rec *ZitiReconciler) hostV1Target(d DesiredRoute) (string, int) {
+//
+// In direct mode the address is one the publish guard has judged, the pinned one
+// when the route has it: the router dials what it is given, so it is given no
+// name (publish_target_pin.go). A refused target is an error. Hop mode targets
+// the platform's own hop and is not judged here; the hop's configuration is.
+func (rec *ZitiReconciler) hostV1Target(ctx context.Context, d DesiredRoute) (string, int, error) {
 	if d.EffectiveMode() == HostingModeHop {
 		h, base := ParseHopAddr(rec.hopAddr)
 		if rec.hopHost != "" {
@@ -441,9 +449,28 @@ func (rec *ZitiReconciler) hostV1Target(d DesiredRoute) (string, int) {
 		if p == 0 {
 			p = base
 		}
-		return h, p
+		return h, p, nil
 	}
-	return parseHostPort(d.ToURL)
+	host, port := parseHostPort(d.ToURL)
+	addr, err := emitAddress(ctx, host, d.TargetPin)
+	if err != nil {
+		return "", 0, fmt.Errorf("target refused: %w", err)
+	}
+	return addr, port, nil
+}
+
+// detachRefusedHost takes the route's host.v1 config off an existing service
+// whose target is refused, so that what an earlier pass wrote does not stay
+// dialable. While the guard cannot judge, nothing is changed: what is there was
+// written from a judgement, and the next pass judges again.
+func (rec *ZitiReconciler) detachRefusedHost(ctx context.Context, zm *ZitiManager, serviceID, serviceName string, cause error) error {
+	if publishUnverifiableRefusal(cause) {
+		return cause
+	}
+	if err := zm.detachServiceConfig(ctx, serviceID, serviceName+"-host"); err != nil {
+		return fmt.Errorf("%w; and its old host config could not be detached: %v", cause, err)
+	}
+	return cause
 }
 
 // ensureService makes sure the Ziti service exists with its role attribute.
@@ -459,7 +486,10 @@ func (rec *ZitiReconciler) ensureService(ctx context.Context, zm *ZitiManager, d
 		// the target in place (same config id, still attached), so the route
 		// self-heals without manual deletion.
 		if isRouterHosted(d.EffectiveMode()) {
-			host, port := rec.hostV1Target(d)
+			host, port, herr := rec.hostV1Target(ctx, d)
+			if herr != nil {
+				return rec.detachRefusedHost(ctx, zm, existing.ID, d.ServiceName, herr)
+			}
 			cfgID, cerr := zm.CreateHostV1ConfigFixed(ctx, d.ServiceName+"-host", host, port)
 			if cerr != nil {
 				return cerr
@@ -481,7 +511,10 @@ func (rec *ZitiReconciler) ensureService(ctx context.Context, zm *ZitiManager, d
 	var err error
 	switch {
 	case isRouterHosted(d.EffectiveMode()):
-		host, port := rec.hostV1Target(d)
+		host, port, herr := rec.hostV1Target(ctx, d)
+		if herr != nil {
+			return herr
+		}
 		cfgID, cerr := zm.CreateHostV1ConfigFixed(ctx, d.ServiceName+"-host", host, port)
 		if cerr != nil {
 			return cerr

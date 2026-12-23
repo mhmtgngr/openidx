@@ -30,7 +30,7 @@ import (
 
 const zitiBrowzerSchema = `
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
-CREATE TABLE IF NOT EXISTS proxy_routes (
+CREATE TABLE IF NOT EXISTS proxy_routes (target_pin TEXT NOT NULL DEFAULT '', 
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name VARCHAR(255), description TEXT, from_url TEXT, to_url TEXT,
     require_auth BOOLEAN DEFAULT true, enabled BOOLEAN DEFAULT true,

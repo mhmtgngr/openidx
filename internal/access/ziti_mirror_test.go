@@ -263,7 +263,7 @@ var mirrorSchema = []string{
 		route_id UUID, enabled BOOLEAN DEFAULT true,
 		org_id UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000010',
 		updated_at TIMESTAMPTZ DEFAULT NOW())`,
-	`CREATE TABLE proxy_routes (
+	`CREATE TABLE proxy_routes (target_pin TEXT NOT NULL DEFAULT '', 
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 		org_id UUID, to_url TEXT, enabled BOOLEAN DEFAULT true,
 		ziti_enabled BOOLEAN DEFAULT false, ziti_service_name VARCHAR(255))`,

@@ -111,6 +111,11 @@ func (s *Service) enableFeature(c *gin.Context, routeID string, feature FeatureN
 		return
 	}
 
+	// The hosts a feature is pointed at are addresses like a route's target.
+	if refusedTargetHost(c, "ziti_host", req.ZitiHost) || refusedTargetHost(c, "guacamole_host", req.GuacamoleHost) {
+		return
+	}
+
 	config := &FeatureConfig{
 		ZitiServiceName:   req.ZitiServiceName,
 		ZitiHost:          req.ZitiHost,

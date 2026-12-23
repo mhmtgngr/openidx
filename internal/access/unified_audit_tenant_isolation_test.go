@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS users (
 	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 	org_id UUID,
 	email VARCHAR(255));
-CREATE TABLE IF NOT EXISTS proxy_routes (
+CREATE TABLE IF NOT EXISTS proxy_routes (target_pin TEXT NOT NULL DEFAULT '', 
 	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 	org_id UUID,
 	name VARCHAR(255));

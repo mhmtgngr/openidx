@@ -777,7 +777,12 @@ func (s *Service) provisionGuacamoleForRoute(ctx context.Context, route *ProxyRo
 	connName := fmt.Sprintf("openidx-%s-%s", route.RouteType, route.Name)
 	params := map[string]string{}
 
-	connID, err := s.guacamoleClient.CreateConnection(connName, route.RouteType, route.RemoteHost, route.RemotePort, params)
+	// The gateway connects to what it is given, so it is given a judged address.
+	dialHost, err := emitAddress(ctx, route.RemoteHost, "")
+	if err != nil {
+		return fmt.Errorf("target refused: %w", err)
+	}
+	connID, err := s.guacamoleClient.CreateConnection(connName, route.RouteType, dialHost, route.RemotePort, params)
 	if err != nil {
 		return fmt.Errorf("failed to create guacamole connection: %w", err)
 	}

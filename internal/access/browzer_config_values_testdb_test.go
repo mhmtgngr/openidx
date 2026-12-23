@@ -109,7 +109,7 @@ func TestTheBrowZerConfigurationCarriesOnlyRouteValuesItCanWriteSafely(t *testin
 		t.Errorf("the vhost configuration lost the plain direct route:\n%s", vhost)
 	}
 	if !strings.Contains(string(hop), "location = / { return 302 /psm/; }") ||
-		!strings.Contains(string(hop), "proxy_pass https://psm-backend.example.test/psm;") {
+		!strings.Contains(string(hop), "proxy_pass https://10.0.0.250/psm;") {
 		t.Errorf("the hop configuration lost the plain hop route:\n%s", hop)
 	}
 }

@@ -1887,8 +1887,28 @@ func (zm *ZitiManager) configTypeFallback(typeName string) string {
 
 // ---- Route Ziti Setup/Teardown ----
 
-// SetupZitiForRoute creates all Ziti resources needed for a proxy route
+// SetupZitiForRoute creates all Ziti resources needed for a proxy route. The
+// host is judged, and the host.v1 config is written with the judged address,
+// the route's pinned one when it has it (publish_target_pin.go).
 func (zm *ZitiManager) SetupZitiForRoute(ctx context.Context, routeID, serviceName, host string, port int) error {
+	pin := ""
+	if routeID != "" && zm.db != nil && zm.db.Pool != nil {
+		// An unread pin only means the name is resolved and judged now.
+		_ = zm.db.Pool.QueryRow(ctx,
+			//orgscope:ignore startup/infra Ziti provisioning; route keyed by globally-unique id
+			"SELECT target_pin FROM proxy_routes WHERE id=$1", routeID).Scan(&pin)
+	}
+	configAddr, err := emitAddress(ctx, host, pin)
+	if err != nil {
+		return fmt.Errorf("target refused: %w", err)
+	}
+	return zm.setupZitiForRoute(ctx, routeID, serviceName, host, configAddr, port)
+}
+
+// setupZitiForRoute is SetupZitiForRoute after the judgement: configAddr is what
+// the host.v1 config is written with. Only the platform's own BrowZer router
+// calls it directly, since its address is the platform's by design.
+func (zm *ZitiManager) setupZitiForRoute(ctx context.Context, routeID, serviceName, host, configAddr string, port int) error {
 	// 1. Create the Ziti service with host.v1 config so the tunneler knows where to forward.
 	// NOTE: this initial marshal is overwritten by svcPayload below before use; the dead
 	// literal is kept for now and should be removed in a focused cleanup.
@@ -1905,12 +1925,12 @@ func (zm *ZitiManager) SetupZitiForRoute(ctx context.Context, routeID, serviceNa
 		"configTypeId": zm.resolveConfigTypeID("host.v1"),
 		"data": map[string]interface{}{
 			"protocol":         "tcp",
-			"address":          host,
+			"address":          configAddr,
 			"port":             port,
 			"forwardProtocol":  true,
 			"allowedProtocols": []string{"tcp"},
 			"forwardAddress":   true,
-			"allowedAddresses": []string{host},
+			"allowedAddresses": []string{configAddr},
 			"forwardPort":      true,
 			"allowedPortRanges": []map[string]int{
 				{"low": port, "high": port},
@@ -3270,4 +3290,57 @@ func (zm *ZitiManager) serviceIDByName(ctx context.Context, name string) (string
 		}
 	}
 	return "", nil
+}
+
+// detachServiceConfig removes the config named configName from a service's
+// config list. A service without it is left alone.
+func (zm *ZitiManager) detachServiceConfig(ctx context.Context, serviceID, configName string) error {
+	data, status, err := zm.mgmtRequest("GET", "/edge/management/v1/configs?filter="+zitiFilterEquals("name", configName), nil)
+	if err != nil || status != http.StatusOK {
+		return fmt.Errorf("look up config %s: status %d: %v", configName, status, err)
+	}
+	var found struct {
+		Data []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &found); err != nil {
+		return fmt.Errorf("parse config lookup: %w", err)
+	}
+	ids := map[string]bool{}
+	for _, c := range found.Data {
+		if c.Name == configName {
+			ids[c.ID] = true
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	data, status, err = zm.mgmtRequest("GET", "/edge/management/v1/services/"+serviceID, nil)
+	if err != nil || status != http.StatusOK {
+		return fmt.Errorf("get service %s: status %d: %v", serviceID, status, err)
+	}
+	var svc struct {
+		Data struct {
+			Configs []string `json:"configs"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &svc); err != nil {
+		return fmt.Errorf("parse service config list: %w", err)
+	}
+	keep := []string{}
+	for _, c := range svc.Data.Configs {
+		if !ids[c] {
+			keep = append(keep, c)
+		}
+	}
+	if len(keep) == len(svc.Data.Configs) {
+		return nil
+	}
+	patch, _ := json.Marshal(map[string]interface{}{"configs": keep})
+	if _, ps, perr := zm.mgmtRequest("PATCH", "/edge/management/v1/services/"+serviceID, patch); perr != nil || (ps != http.StatusOK && ps != http.StatusAccepted) {
+		return fmt.Errorf("detach config %s from service %s: status %d: %v", configName, serviceID, ps, perr)
+	}
+	return nil
 }

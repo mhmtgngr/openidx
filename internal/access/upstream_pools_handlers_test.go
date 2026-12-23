@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS proxy_routes (
     browzer_enabled BOOLEAN DEFAULT false, ziti_enabled BOOLEAN DEFAULT false,
     ziti_service_name TEXT, landing_path TEXT DEFAULT '/',
     hosting_mode TEXT DEFAULT 'identity',
+    target_pin TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW(),
     upstream_pool_id UUID REFERENCES upstream_pools(id) ON DELETE SET NULL);`
 

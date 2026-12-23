@@ -35,6 +35,8 @@ type edgeRoute struct {
 	toURL    string
 	poolID   string // empty when the route uses to_url
 	priority int
+	// targetPin is proxy_routes.target_pin (publish_target_pin.go).
+	targetPin string
 	// requireAuth is the route's require_auth: its requests reach the pool
 	// only through forward-auth.
 	requireAuth bool
@@ -67,7 +69,7 @@ func upstreamFromToURL(raw string) (map[string]interface{}, error) {
 	return map[string]interface{}{
 		"type":   "roundrobin",
 		"scheme": scheme,
-		"nodes":  map[string]interface{}{fmt.Sprintf("%s:%d", u.Hostname(), p): 1},
+		"nodes":  map[string]interface{}{net.JoinHostPort(u.Hostname(), strconv.Itoa(p)): 1},
 	}, nil
 }
 
@@ -233,7 +235,7 @@ func queryEdgeRoutes(ctx context.Context, db *database.PostgresDB) ([]edgeRoute,
 	rows, err := db.Pool.Query(ctx,
 		//orgscope:ignore install-wide reconciler pass: renders desired edge state for every org into the shared data plane, mirroring queryBrowZerRoutes
 		`SELECT id::text, name, host, to_url, COALESCE(upstream_pool_id::text, ''), COALESCE(priority, 0),
-		        COALESCE(require_auth, true)
+		        COALESCE(require_auth, true), target_pin
 		 FROM proxy_routes
 		 WHERE enabled = true
 		   AND COALESCE(browzer_enabled, false) = false
@@ -249,7 +251,7 @@ func queryEdgeRoutes(ctx context.Context, db *database.PostgresDB) ([]edgeRoute,
 	var out []edgeRoute
 	for rows.Next() {
 		var r edgeRoute
-		if err := rows.Scan(&r.id, &r.name, &r.host, &r.toURL, &r.poolID, &r.priority, &r.requireAuth); err != nil {
+		if err := rows.Scan(&r.id, &r.name, &r.host, &r.toURL, &r.poolID, &r.priority, &r.requireAuth, &r.targetPin); err != nil {
 			return nil, fmt.Errorf("scan edge route: %w", err)
 		}
 		out = append(out, r)
@@ -281,11 +283,31 @@ func BuildEdgeRoutesForPools(ctx context.Context, db *database.PostgresDB, logge
 		return nil, err
 	}
 
+	// The edge connects to what it is given, so it is given judged addresses.
+	// While the guard cannot judge, the whole set is left as it is.
+	if err := judgePoolMembers(ctx, pools, logger); err != nil {
+		return nil, err
+	}
+
 	var out []apisixRoute
 	for _, r := range routes {
 		if r.poolID == "" {
 			continue
 		}
+		// The route's own target serves when its pool cannot.
+		target, err := emitTargetURL(ctx, r.toURL, r.targetPin)
+		switch {
+		case publishUnverifiableRefusal(err):
+			return nil, fmt.Errorf("judge the target of route %q: %w", r.name, err)
+		case err != nil:
+			// Left unusable: the route is rendered only if its pool serves.
+			target = refusedEdgeTarget(r.toURL)
+			if logger != nil {
+				logger.Warn("a route's own target is refused at the edge",
+					zap.String("route", r.name), zap.Error(err))
+			}
+		}
+		r.toURL = target
 		objs, err := buildEdgeRoute(r, pools, forwardAuthURI, logger)
 		if err != nil {
 			if logger != nil {
@@ -297,4 +319,41 @@ func BuildEdgeRoutesForPools(ctx context.Context, db *database.PostgresDB, logge
 		out = append(out, objs...)
 	}
 	return out, nil
+}
+
+// refusedEdgeTarget keeps a refused target's scheme, which its pool is rendered
+// with, and drops the host, so that it cannot be rendered as a node.
+func refusedEdgeTarget(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Scheme != "" {
+		return u.Scheme + ":"
+	}
+	return ""
+}
+
+// judgePoolMembers replaces each pool member's host with a judged address and
+// drops the members that are refused.
+func judgePoolMembers(ctx context.Context, pools map[string]*UpstreamPool, logger *zap.Logger) error {
+	for _, pool := range pools {
+		kept := pool.Members[:0:0]
+		for _, m := range pool.Members {
+			addr, err := emitAddress(ctx, m.Host, "")
+			switch {
+			case publishUnverifiableRefusal(err):
+				return fmt.Errorf("judge a member of pool %q: %w", pool.Name, err)
+			case err != nil:
+				if logger != nil {
+					logger.Warn("a pool member is refused at the edge",
+						zap.String("pool", pool.Name), zap.Error(err))
+				}
+				continue
+			}
+			if strings.Contains(addr, ":") {
+				addr = "[" + addr + "]" // a node is written host:port
+			}
+			m.Host = addr
+			kept = append(kept, m)
+		}
+		pool.Members = kept
+	}
+	return nil
 }

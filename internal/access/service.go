@@ -1693,6 +1693,13 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 		return
 	}
 
+	// The addresses the route names are judged now, and the target's address
+	// is kept for what is written to a router, a hop or the edge.
+	targetPin, err := judgePublishTarget(c.Request.Context(), req.ToURL)
+	if answerTargetRefused(c, "to_url", err) || refusedTargetHost(c, "remote_host", req.RemoteHost) {
+		return
+	}
+
 	_, err = s.db.Pool.Exec(c.Request.Context(),
 		`INSERT INTO proxy_routes (id, name, description, from_url, to_url, preserve_host,
 		  require_auth, allowed_roles, allowed_groups, policy_ids, idle_timeout, absolute_timeout,
@@ -1700,16 +1707,16 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 		  idp_id, route_type, remote_host, remote_port,
 		  reverify_interval, posture_check_ids, inline_policy,
 		  require_device_trust, allowed_countries, max_risk_score, landing_path, hosting_mode, org_id,
-		  upstream_pool_id)
+		  upstream_pool_id, target_pin)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-		         $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)`,
+		         $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)`,
 		id, req.Name, req.Description, req.FromURL, req.ToURL, req.PreserveHost,
 		requireAuth, rolesJSON, groupsJSON, policyJSON, req.IdleTimeout, req.AbsoluteTimeout,
 		corsJSON, headersJSON, enabled, req.Priority,
 		idpID, req.RouteType, req.RemoteHost, req.RemotePort,
 		req.ReverifyInterval, postureJSON, req.InlinePolicy,
 		req.RequireDeviceTrust, countriesJSON, req.MaxRiskScore, landingPath, hostingMode, org.ID,
-		poolID)
+		poolID, targetPin)
 	if err != nil {
 		// Another enabled route, in this organization or any other, already
 		// serves the host from_url names.
@@ -1825,6 +1832,7 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 	if req.FromURL != nil {
 		existing.FromURL = *req.FromURL
 	}
+	storedToURL, storedRemoteHost := existing.ToURL, existing.RemoteHost
 	if req.ToURL != nil {
 		existing.ToURL = *req.ToURL
 	}
@@ -1942,6 +1950,22 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 		return
 	}
 
+	// The route's addresses are judged on every save, whichever field is
+	// written, so a route stored before with a refused target cannot be put
+	// back into service. Two saves keep the stored target unjudged: switching
+	// the route off without touching its addresses, and editing a discovered
+	// route, whose ziti:// target names a service and not an address.
+	var targetPin *string
+	unchanged := existing.ToURL == storedToURL && existing.RemoteHost == storedRemoteHost
+	discovered := unchanged && strings.HasPrefix(existing.ToURL, "ziti://")
+	if !(unchanged && !existing.Enabled) && !discovered {
+		pin, err := judgePublishTarget(c.Request.Context(), existing.ToURL)
+		if answerTargetRefused(c, "to_url", err) || refusedTargetHost(c, "remote_host", existing.RemoteHost) {
+			return
+		}
+		targetPin = &pin
+	}
+
 	_, err = s.db.Pool.Exec(c.Request.Context(),
 		`UPDATE proxy_routes SET name=$1, description=$2, from_url=$3, to_url=$4,
 		  preserve_host=$5, require_auth=$6, allowed_roles=$7, allowed_groups=$8,
@@ -1950,7 +1974,8 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 		  idp_id=$16, route_type=$17, remote_host=$18, remote_port=$19,
 		  reverify_interval=$20, posture_check_ids=$21, inline_policy=$22,
 		  require_device_trust=$23, allowed_countries=$24, max_risk_score=$25,
-		  landing_path=$26, hosting_mode=$27, upstream_pool_id=$28, updated_at=NOW()
+		  landing_path=$26, hosting_mode=$27, upstream_pool_id=$28,
+		  target_pin=COALESCE($31, target_pin), updated_at=NOW()
 		 WHERE id=$29 AND org_id=$30`,
 		existing.Name, existing.Description, existing.FromURL, existing.ToURL,
 		existing.PreserveHost, existing.RequireAuth, rolesJSON, groupsJSON,
@@ -1959,7 +1984,7 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 		idpID, existing.RouteType, existing.RemoteHost, existing.RemotePort,
 		existing.ReverifyInterval, postureJSON, existing.InlinePolicy,
 		existing.RequireDeviceTrust, countriesJSON, existing.MaxRiskScore,
-		existing.LandingPath, existing.HostingMode, poolID, id, org.ID)
+		existing.LandingPath, existing.HostingMode, poolID, id, org.ID, targetPin)
 	if err != nil {
 		// A new from_url, or enabling the route, puts it on a host another
 		// enabled route already serves.
@@ -2949,7 +2974,7 @@ func (s *Service) EnsureBrowZerRouterService(ctx context.Context, zm *ZitiManage
 
 	// 1. Create or find the service
 	var serviceID string
-	err := zm.SetupZitiForRoute(ctx, "", BrowZerRouterServiceName, routerHost, routerPort)
+	err := zm.setupZitiForRoute(ctx, "", BrowZerRouterServiceName, routerHost, routerHost, routerPort)
 	if err != nil {
 		s.logger.Debug("SetupZitiForRoute returned (service may already exist)", zap.Error(err))
 	}
@@ -3086,17 +3111,22 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 		return
 	}
 
+	targetPin, err := judgePublishTarget(c.Request.Context(), req.TargetURL)
+	if answerTargetRefused(c, "target_url", err) {
+		return
+	}
+
 	_, err = s.db.Pool.Exec(c.Request.Context(),
 		`INSERT INTO proxy_routes (id, name, from_url, to_url, require_auth, enabled, priority,
 		  route_type, allowed_roles, allowed_groups,
 		  idle_timeout, absolute_timeout, max_risk_score,
-		  allowed_countries, cors_allowed_origins, custom_headers, policy_ids, posture_check_ids, org_id)
+		  allowed_countries, cors_allowed_origins, custom_headers, policy_ids, posture_check_ids, org_id, target_pin)
 		 VALUES ($1, $2, $3, $4, $5, true, 0,
 		         $6, $7, $8,
 		         900, 43200, 100,
-		         '[]', '[]', '{}', '[]', '[]', $9)`,
+		         '[]', '[]', '{}', '[]', '[]', $9, $10)`,
 		routeID, req.Name, fromURL, req.TargetURL, requireAuth,
-		req.RouteType, rolesJSON, groupsJSON, org.ID)
+		req.RouteType, rolesJSON, groupsJSON, org.ID, targetPin)
 	if err != nil {
 		if s.answerRouteHostTaken(c, org.ID, fromURL, err) {
 			return

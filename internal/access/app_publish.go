@@ -225,6 +225,9 @@ func (s *Service) handleRegisterApp(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid target_url"})
 		return
 	}
+	if refusedTargetURL(c, "target_url", req.TargetURL) || refusedTargetURL(c, "spec_url", req.SpecURL) {
+		return
+	}
 
 	id := uuid.New().String()
 	ctx := c.Request.Context()
@@ -536,6 +539,11 @@ func (s *Service) resolveAppPublicHost(explicit, appName string) (string, error)
 // anything is deleted. A failure at any step leaves the host as it was. appDesc
 // is the application's description and tileURL the link its launcher tile opens.
 func (s *Service) ensureHostRoute(ctx context.Context, orgID, appName, appDesc, fromURL, targetURL, tileURL string, preserveHost bool) (string, error) {
+	// An app registered before targets were judged at save is judged here.
+	pin, err := judgePublishTarget(ctx, targetURL)
+	if err != nil {
+		return "", err
+	}
 	holder, err := s.enabledRouteOnHost(ctx, fromURL)
 	if err != nil {
 		return "", fmt.Errorf("check who serves %s: %w", fromURL, err)
@@ -543,7 +551,7 @@ func (s *Service) ensureHostRoute(ctx context.Context, orgID, appName, appDesc, 
 	if holder != nil && (holder.OrgID != orgID || holder.FromURL != fromURL) {
 		return "", &routeHostTakenError{Holder: holder}
 	}
-	routeID, err := s.replacePublishedRoute(ctx, orgID, appName, appDesc, fromURL, targetURL, tileURL, preserveHost)
+	routeID, err := s.replacePublishedRoute(ctx, orgID, appName, appDesc, fromURL, targetURL, pin, tileURL, preserveHost)
 	switch {
 	case isRouteHostTaken(err):
 		return "", s.routeHostTaken(ctx, fromURL)
@@ -556,7 +564,7 @@ func (s *Service) ensureHostRoute(ctx context.Context, orgID, appName, appDesc, 
 // replacePublishedRoute is the write behind ensureHostRoute. The transaction
 // rolls back on any error, so the previous route on the host, its application
 // and its assignments are still there when it returns an error.
-func (s *Service) replacePublishedRoute(ctx context.Context, orgID, appName, appDesc, fromURL, targetURL, tileURL string, preserveHost bool) (string, error) {
+func (s *Service) replacePublishedRoute(ctx context.Context, orgID, appName, appDesc, fromURL, targetURL, targetPin, tileURL string, preserveHost bool) (string, error) {
 	tx, err := s.db.Pool.Begin(ctx)
 	if err != nil {
 		return "", fmt.Errorf("begin the publish of %s: %w", fromURL, err)
@@ -577,12 +585,12 @@ func (s *Service) replacePublishedRoute(ctx context.Context, orgID, appName, app
 			inline_policy, require_device_trust, max_risk_score,
 			allowed_groups, policy_ids, cors_allowed_origins, custom_headers,
 			posture_check_ids, allowed_countries, idle_timeout, absolute_timeout, org_id,
-			requires_application)
+			requires_application, target_pin)
 		VALUES ($1, $2, $3, $4, $5, $6, true, '[]', true, 50, 'http',
 			'', false, 100,
-			'[]', '[]', '[]', '{}', '[]', '[]', 900, 43200, $7, true)`,
+			'[]', '[]', '[]', '{}', '[]', '[]', 900, 43200, $7, true, $8)`,
 		routeID, appName, fmt.Sprintf("Published app %q", appName),
-		fromURL, strings.TrimSuffix(targetURL, "/"), preserveHost, orgID); err != nil {
+		fromURL, strings.TrimSuffix(targetURL, "/"), preserveHost, orgID, targetPin); err != nil {
 		return "", err
 	}
 	// The application that decides the route. Nobody is assigned yet: the
@@ -670,7 +678,7 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 
 	// ONE host route for the whole app.
 	appRouteID, err := s.ensureHostRoute(ctx, org.ID, appName, appDesc, fromURL, targetURL, fromURL+landingPath, true)
-	if s.answerRouteHostTaken(c, org.ID, fromURL, err) {
+	if answerTargetRefused(c, "target_url", err) || s.answerRouteHostTaken(c, org.ID, fromURL, err) {
 		return
 	}
 	if err != nil {
@@ -838,7 +846,7 @@ func (s *Service) handlePublishApp(c *gin.Context) {
 	}
 
 	routeID, err := s.ensureHostRoute(ctx, org.ID, appName, appDesc, fromURL, targetURL, publicURL, preserveHost)
-	if s.answerRouteHostTaken(c, org.ID, fromURL, err) {
+	if answerTargetRefused(c, "target_url", err) || s.answerRouteHostTaken(c, org.ID, fromURL, err) {
 		return
 	}
 	if err != nil {
@@ -1440,7 +1448,7 @@ func (s *Service) handleConsolidateApp(c *gin.Context) {
 		userID = uid.(string)
 	}
 	routeID, paths, err := s.consolidateApp(c.Request.Context(), org.ID, appID, userID)
-	if s.answerRouteHostTaken(c, org.ID, "", err) {
+	if answerTargetRefused(c, "target_url", err) || s.answerRouteHostTaken(c, org.ID, "", err) {
 		return
 	}
 	if err != nil {
@@ -1469,6 +1477,11 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 		`SELECT name, COALESCE(description,''), target_url, COALESCE(public_host,'') FROM published_apps WHERE id=$1 AND org_id=$2`,
 		appID, orgID).Scan(&appName, &appDesc, &targetURL, &publicHostCol); err != nil {
 		return "", 0, fmt.Errorf("app not found: %w", err)
+	}
+	// Judged before anything is torn down: a refused target must leave the
+	// app's routes as they are.
+	if _, err := judgePublishTarget(ctx, targetURL); err != nil {
+		return "", 0, err
 	}
 	publicHost, err := s.resolveAppPublicHost(publicHostCol, appName)
 	if err != nil {

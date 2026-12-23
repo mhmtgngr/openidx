@@ -275,13 +275,28 @@ type browzerRouteInfo struct {
 	pathPrefix  string
 	landingPath string
 	hostingMode string
+	// upstream is what a generated nginx block connects to: toURL with its host
+	// replaced by the judged address (publish_target_pin.go). upstreamRefused
+	// says the target is refused, and upstreamUnjudged that the guard could not
+	// judge it.
+	upstream         string
+	upstreamRefused  bool
+	upstreamUnjudged bool
+}
+
+// connectTo is the URL a generated block proxies to.
+func (r browzerRouteInfo) connectTo() string {
+	if r.upstream != "" {
+		return r.upstream
+	}
+	return r.toURL
 }
 
 // queryBrowZerRoutes fetches all BrowZer-enabled routes from the database
 func (tm *BrowZerTargetManager) queryBrowZerRoutes(ctx context.Context) ([]browzerRouteInfo, error) {
 	rows, err := tm.db.Pool.Query(ctx,
 		//orgscope:ignore install-wide BrowZer bootstrapper config generation; the shared bootstrapper serves every ziti+browzer-enabled route across all orgs into one config file
-		`SELECT from_url, COALESCE(host, ''), to_url, ziti_service_name, COALESCE(landing_path, '/'), COALESCE(hosting_mode, 'identity')
+		`SELECT from_url, COALESCE(host, ''), to_url, ziti_service_name, COALESCE(landing_path, '/'), COALESCE(hosting_mode, 'identity'), target_pin
 		 FROM proxy_routes
 		 WHERE ziti_enabled = true
 		   AND browzer_enabled = true
@@ -296,8 +311,8 @@ func (tm *BrowZerTargetManager) queryBrowZerRoutes(ctx context.Context) ([]browz
 
 	var routes []browzerRouteInfo
 	for rows.Next() {
-		var fromURL, host, toURL, serviceName, landingPath, hostingMode string
-		if err := rows.Scan(&fromURL, &host, &toURL, &serviceName, &landingPath, &hostingMode); err != nil {
+		var fromURL, host, toURL, serviceName, landingPath, hostingMode, targetPin string
+		if err := rows.Scan(&fromURL, &host, &toURL, &serviceName, &landingPath, &hostingMode, &targetPin); err != nil {
 			tm.logger.Warn("Failed to scan route row", zap.Error(err))
 			continue
 		}
@@ -336,6 +351,24 @@ func (tm *BrowZerTargetManager) queryBrowZerRoutes(ctx context.Context) ([]browz
 				zap.String("reason", reason),
 				logsafe.String("from_url", fromURL), logsafe.String("service", serviceName))
 			continue
+		}
+
+		// A hop or shared-router block connects to the target itself, so it is
+		// given a judged address. A direct route's address is the reconciler's
+		// to write. A refused route stays in the list: hop ports are assigned
+		// from the whole set, and dropping one would move the others.
+		if info.hostingMode != HostingModeDirect {
+			upstream, err := emitTargetURL(ctx, toURL, targetPin)
+			switch {
+			case err == nil:
+				info.upstream = upstream
+			case publishUnverifiableRefusal(err):
+				info.upstreamUnjudged = true
+			default:
+				info.upstreamRefused = true
+				tm.logger.Warn("a BrowZer route's target is refused; its block answers 502",
+					zap.String("reason", err.Error()), logsafe.String("service", serviceName))
+			}
 		}
 
 		routes = append(routes, info)
@@ -530,6 +563,10 @@ func (tm *BrowZerTargetManager) GenerateBrowZerRouterConfig(ctx context.Context)
 		return nil, err
 	}
 
+	if err := unjudgedUpstream(routes); err != nil {
+		return nil, err
+	}
+
 	// Separate path-based routes from vhost routes
 	type routeMapping struct {
 		pathPrefix string
@@ -549,11 +586,14 @@ func (tm *BrowZerTargetManager) GenerateBrowZerRouterConfig(ctx context.Context)
 		if isRouterHosted(r.hostingMode) {
 			continue // per-app direct/hop route: hosted by the edge router (host.v1), not the shared browzer-router
 		}
+		if r.upstreamRefused {
+			continue
+		}
 		// Vhost routes: different domain, root path
 		if r.hostname != domain {
 			vhosts = append(vhosts, vhostMapping{
 				hostname:    r.hostname,
-				upstream:    browzerUpstream(r.toURL),
+				upstream:    browzerUpstream(r.connectTo()),
 				landingPath: r.landingPath,
 			})
 			continue
@@ -563,7 +603,7 @@ func (tm *BrowZerTargetManager) GenerateBrowZerRouterConfig(ctx context.Context)
 			continue
 		}
 
-		upstream := browzerUpstream(r.toURL)
+		upstream := browzerUpstream(r.connectTo())
 		isGuac := false
 
 		// Special case: Guacamole routes use the ZBR proxy for fetch tunnel injection
@@ -855,6 +895,11 @@ func buildBrowZerHopConfig(routes []browzerRouteInfo, basePort int) string {
 		}
 		fmt.Fprintf(&b, "\nserver {\n")
 		fmt.Fprintf(&b, "    listen %d;\n", ports[r.serviceName])
+		if r.upstreamRefused {
+			// The port stays this route's, and nothing is connected.
+			fmt.Fprintf(&b, "    # %s\n    server_name _;\n    return 502;\n}\n", r.hostname)
+			continue
+		}
 		b.WriteString("    server_name _;\n")
 		// Land the bare host on the app's real entry path when it serves under a
 		// subpath (e.g. /ui/). The BrowZer/OIDC round-trip returns to "/", which
@@ -868,7 +913,7 @@ func buildBrowZerHopConfig(routes []browzerRouteInfo, basePort int) string {
 		// browzerUpstream rewrites a host-loopback upstream (127.0.0.1) to the
 		// host-loopback alias (BROWZER_HOST_LOOPBACK_ALIAS, e.g. 10.0.2.2) so a
 		// slirp4netns hop container can reach an app bound to the host loopback.
-		fmt.Fprintf(&b, "        proxy_pass %s;\n", browzerUpstream(r.toURL))
+		fmt.Fprintf(&b, "        proxy_pass %s;\n", browzerUpstream(r.connectTo()))
 		if upstreamHTTPS {
 			b.WriteString("        proxy_ssl_server_name on;\n")
 			fmt.Fprintf(&b, "        proxy_ssl_name %s;\n", r.hostname)
@@ -903,6 +948,9 @@ func buildBrowZerHopConfig(routes []browzerRouteInfo, basePort int) string {
 func (tm *BrowZerTargetManager) GenerateBrowZerHopConfig(ctx context.Context) ([]byte, error) {
 	routes, err := tm.queryBrowZerRoutes(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := unjudgedUpstream(routes); err != nil {
 		return nil, err
 	}
 	// tm.hopPort is the BASE port; assignHopPorts derives each route's listen port.
@@ -1078,4 +1126,15 @@ func writeBrowZerCallerHeaders(b *strings.Builder) {
 // browzerBlankedHeaders is what writeBrowZerCallerHeaders sets empty.
 func browzerBlankedHeaders() []string {
 	return append(namedIdentityHeaders(), "Remote-User")
+}
+
+// unjudgedUpstream refuses to generate while a target cannot be judged: the
+// configuration already written, with addresses judged then, stays in place.
+func unjudgedUpstream(routes []browzerRouteInfo) error {
+	for _, r := range routes {
+		if r.upstreamUnjudged {
+			return fmt.Errorf("the target of BrowZer route %s is %s", r.hostname, publishUnverifiable)
+		}
+	}
+	return nil
 }

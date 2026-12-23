@@ -202,6 +202,13 @@ func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
 			toURL := fmt.Sprintf("http://%s:%d", serviceHost, servicePort)
 			routeName := fmt.Sprintf("browzer-%s", serviceName)
 
+			// The service's host was typed in when it was created; it is judged
+			// before it becomes a route's target.
+			targetPin, pinErr := judgePublishTarget(c.Request.Context(), toURL)
+			if answerTargetRefused(c, "host", pinErr) {
+				return
+			}
+
 			// Delete any existing route for this service, then insert fresh.
 			//
 			// The delete used to be unchecked, and from_url carries no unique
@@ -219,9 +226,9 @@ func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
 				return
 			}
 			_, dbErr := s.db.Pool.Exec(c.Request.Context(),
-				`INSERT INTO proxy_routes (name, description, from_url, to_url, require_auth, enabled, priority, ziti_enabled, ziti_service_name, browzer_enabled, org_id)
-				 VALUES ($1, $2, $3, $4, true, true, 10, true, $5, true, $6)`,
-				routeName, fmt.Sprintf("BrowZer path route for %s", serviceName), fromURL, toURL, serviceName, org.ID,
+				`INSERT INTO proxy_routes (name, description, from_url, to_url, require_auth, enabled, priority, ziti_enabled, ziti_service_name, browzer_enabled, org_id, target_pin)
+				 VALUES ($1, $2, $3, $4, true, true, 10, true, $5, true, $6, $7)`,
+				routeName, fmt.Sprintf("BrowZer path route for %s", serviceName), fromURL, toURL, serviceName, org.ID, targetPin,
 			)
 			if isRouteHostTaken(dbErr) {
 				respondRouteHostTaken(c, org.ID, s.routeHostTaken(c.Request.Context(), fromURL))
@@ -253,6 +260,13 @@ func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
 			toURL := fmt.Sprintf("http://%s:%d", serviceHost, servicePort)
 			routeName := fmt.Sprintf("browzer-vhost-%s", serviceName)
 
+			// The service's host was typed in when it was created; it is judged
+			// before it becomes a route's target.
+			targetPin, pinErr := judgePublishTarget(c.Request.Context(), toURL)
+			if answerTargetRefused(c, "host", pinErr) {
+				return
+			}
+
 			// Same replacement, same reason: two vhost routes for one domain
 			// is not a state the router or the BrowZer config can resolve.
 			if _, delErr := s.db.Pool.Exec(c.Request.Context(),
@@ -265,9 +279,9 @@ func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
 				return
 			}
 			_, dbErr := s.db.Pool.Exec(c.Request.Context(),
-				`INSERT INTO proxy_routes (name, description, from_url, to_url, require_auth, enabled, priority, ziti_enabled, ziti_service_name, browzer_enabled, org_id)
-				 VALUES ($1, $2, $3, $4, true, true, 10, true, $5, true, $6)`,
-				routeName, fmt.Sprintf("BrowZer vhost route for %s", serviceName), fromURL, toURL, serviceName, org.ID,
+				`INSERT INTO proxy_routes (name, description, from_url, to_url, require_auth, enabled, priority, ziti_enabled, ziti_service_name, browzer_enabled, org_id, target_pin)
+				 VALUES ($1, $2, $3, $4, true, true, 10, true, $5, true, $6, $7)`,
+				routeName, fmt.Sprintf("BrowZer vhost route for %s", serviceName), fromURL, toURL, serviceName, org.ID, targetPin,
 			)
 			if isRouteHostTaken(dbErr) {
 				respondRouteHostTaken(c, org.ID, s.routeHostTaken(c.Request.Context(), fromURL))

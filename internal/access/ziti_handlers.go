@@ -217,6 +217,17 @@ func (s *Service) handleCreateZitiService(c *gin.Context) {
 		return
 	}
 
+	// The host is judged, and the router is told the address it was judged at:
+	// it would otherwise resolve the name itself, whenever it dials.
+	targetAddr, err := emitAddress(c.Request.Context(), req.Host, "")
+	if answerTargetRefused(c, "host", err) {
+		return
+	}
+	if err != nil {
+		apperrors.HandleErrorWithLogger(c, apperrors.Internal("judge the service's host", err), s.logger)
+		return
+	}
+
 	view, ok := s.zitiViewFor(c)
 	if !ok {
 		return
@@ -271,7 +282,7 @@ func (s *Service) handleCreateZitiService(c *gin.Context) {
 	}
 	zitiID, err := s.ziti().ProvisionDialableService(c.Request.Context(), DialableServiceSpec{
 		Name:              req.Name,
-		TargetHost:        req.Host,
+		TargetHost:        targetAddr,
 		TargetPort:        req.Port,
 		InterceptAddress:  interceptAddr,
 		DialIdentityRoles: dialRoles,
@@ -621,6 +632,9 @@ func (s *Service) handleEnableZitiOnRoute(c *gin.Context) {
 	}
 
 	if err := s.ziti().SetupZitiForRoute(c.Request.Context(), routeID, req.ServiceName, req.Host, req.Port); err != nil {
+		if answerTargetRefused(c, "host", err) {
+			return
+		}
 		apperrors.HandleErrorWithLogger(c, apperrors.Internal("Failed to enable Ziti on route", err), s.logger)
 		return
 	}

@@ -1931,5 +1931,12 @@ func allMigrations() []*Migration {
 			UpSQL:       publishedRouteApplicationUp,
 			DownSQL:     publishedRouteApplicationDown,
 		},
+		{
+			Version:     273,
+			Name:        "route_target_pin",
+			Description: "proxy_routes gains target_pin, the address a route's target was judged at when it was saved; router, BrowZer hop and edge configuration is written with that address.",
+			UpSQL:       routeTargetPinUp,
+			DownSQL:     routeTargetPinDown,
+		},
 	}
 }
