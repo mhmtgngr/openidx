@@ -104,6 +104,41 @@ Then load `https://secops.tdv.org` in a browser → OpenIDX login → the app re
 
 ---
 
+## Application hosts on the built-in proxy
+
+A request whose `Host` is the host of an enabled route, and not one of
+OpenIDX's own (`ACCESS_PROXY_DOMAIN`, and the hosts of `PUBLIC_BASE_URL`,
+`OAUTH_ISSUER` and `APISIX_FORWARD_AUTH_URI`), is served by a chain of its own.
+
+- Every path outside `/access/.auth/` goes to the application, including
+  `/api/...`, `/health`, `/metrics` and `/access/...`. The access service adds
+  none of its security headers, no `Access-Control-Allow-Origin: *`, no blanket
+  answer to `OPTIONS` and no general rate limit. The route's session,
+  assignment, rules and audit apply, and so does the cross-origin write check.
+- One path has an exception: `/api/v1/access/auth/decide` carrying
+  `X-Forwarded-Uri`, `X-Forwarded-Method`, `X-Original-Uri` or `X-Original-Url`
+  is refused with 403, so an edge that asks forward-auth with the application's
+  `Host` does not read the application's answer as an admission. Ask it at the
+  access service's own host.
+- Without a session, a navigation is redirected to sign in. A navigation is a
+  request with `Sec-Fetch-Mode: navigate` or `Sec-Fetch-Dest: document`; from a
+  browser that sends neither header, a `GET` whose `Accept` names `text/html`.
+  Every other request (XHR, fetch, a WebSocket upgrade) gets 401 with the
+  header `X-OpenIDX-Session-Required: true` and does not reach the application.
+  A front end can reload the page when it sees that header.
+- A CORS preflight carries no cookie. `cors_preflight_mode` on the route
+  (route API; no console field yet) says what happens to one:
+  `refuse` (default); `proxy`, answered by the proxy for an origin on
+  `cors_allowed_origins`; or `forward`, sent to the application for a listed
+  origin, without identity. Origins are matched exactly and there is no
+  wildcard. An `OPTIONS` that is not a preflight needs a session like any other
+  request. A route with `require_auth: false` forwards everything.
+- On the APISIX edge (`APISIX_EDGE_ENABLED`), the reconciler routes each
+  enabled application host to the access service at the address of
+  `APISIX_FORWARD_AUTH_URI`, except BrowZer routes and pool-backed routes,
+  which keep their own edge routes. With that setting empty, no such route is
+  generated.
+
 ## 3. Hosting mode: direct vs hop
 
 | Use **hop** when… | Use **direct** when… |
