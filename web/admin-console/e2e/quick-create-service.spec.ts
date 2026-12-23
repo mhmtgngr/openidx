@@ -60,19 +60,19 @@ test.describe('Quick Create BrowZer Service', () => {
     await expect(page.getByPlaceholder('browzer.localtest.me')).toBeVisible();
   });
 
-  test('should have Ziti and BrowZer toggles enabled by default', async ({ page }) => {
+  test('should default to Ziti on and BrowZer off', async ({ page }) => {
     await page.goto('/proxy-routes');
 
     await page.getByRole('button', { name: /quick create/i }).click();
 
     await expect(page.locator('text=Quick Create BrowZer Service')).toBeVisible();
 
-    // Both toggles should be checked by default
+    // BrowZer is frozen (ADR 0005): a BrowZer route is an explicit choice
     const zitiSwitch = page.locator('label:has-text("Ziti Network") >> button[role="switch"]');
     const browzerSwitch = page.locator('label:has-text("BrowZer Access") >> button[role="switch"]');
 
     await expect(zitiSwitch).toHaveAttribute('data-state', 'checked');
-    await expect(browzerSwitch).toHaveAttribute('data-state', 'checked');
+    await expect(browzerSwitch).toHaveAttribute('data-state', 'unchecked');
   });
 
   test('should create service via quick-create API', async ({ page }) => {
@@ -109,6 +109,7 @@ test.describe('Quick Create BrowZer Service', () => {
     await page.getByPlaceholder('my-internal-app').fill('test-app');
     await page.getByPlaceholder('http://internal-app:8080').fill('http://test-service:3000');
     await page.getByPlaceholder('browzer.localtest.me').fill('test.localtest.me');
+    await page.locator('label:has-text("BrowZer Access") >> button[role="switch"]').click();
 
     // Submit
     await page.getByRole('button', { name: /create service/i }).click();
@@ -159,16 +160,13 @@ test.describe('Quick Create BrowZer Service', () => {
     await page.getByPlaceholder('http://internal-app:8080').fill('http://internal:8080');
     await page.getByPlaceholder('browzer.localtest.me').fill('ziti-browzer.localtest.me');
 
-    // Disable BrowZer toggle
-    const browzerSwitch = page.locator('label:has-text("BrowZer Access") >> button[role="switch"]');
-    await browzerSwitch.click();
-
+    // BrowZer is left at its default, off
     // Submit
     await page.getByRole('button', { name: /create service/i }).click();
 
     await expect(page.getByText('Service created').first()).toBeVisible({ timeout: 5000 });
 
-    // Verify BrowZer was disabled in request
+    // Verify BrowZer is off in the request
     expect(capturedRequest).toBeTruthy();
     expect((capturedRequest as Record<string, unknown>).browzer_enabled).toBe(false);
     expect((capturedRequest as Record<string, unknown>).ziti_enabled).toBe(true);
@@ -183,8 +181,7 @@ test.describe('Quick Create BrowZer Service', () => {
     const zitiSwitch = page.locator('label:has-text("Ziti Network") >> button[role="switch"]');
     const browzerSwitch = page.locator('label:has-text("BrowZer Access") >> button[role="switch"]');
 
-    // Disable both
-    await browzerSwitch.click();
+    // BrowZer starts off; turn Ziti off too
     await zitiSwitch.click();
 
     // Verify both are unchecked
@@ -206,6 +203,8 @@ test.describe('Quick Create BrowZer Service', () => {
 
     const zitiSwitch = page.locator('label:has-text("Ziti Network") >> button[role="switch"]');
     const browzerSwitch = page.locator('label:has-text("BrowZer Access") >> button[role="switch"]');
+
+    await browzerSwitch.click();
 
     // Both should be checked
     await expect(zitiSwitch).toHaveAttribute('data-state', 'checked');
@@ -496,6 +495,7 @@ test.describe('Quick Create with Path Prefix', () => {
     await page.getByPlaceholder('my-internal-app').fill('path-app');
     await page.getByPlaceholder('http://internal-app:8080').fill('http://demo-app:8090');
     await page.getByPlaceholder('/demo').fill('/demo');
+    await page.locator('label:has-text("BrowZer Access") >> button[role="switch"]').click();
 
     await page.getByRole('button', { name: /create service/i }).click();
     await expect(page.getByText('Service created').first()).toBeVisible({ timeout: 5000 });
