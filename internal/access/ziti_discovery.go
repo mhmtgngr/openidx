@@ -281,10 +281,12 @@ func (s *Service) importZitiService(ctx context.Context, req *ImportServiceReque
 		return nil, fmt.Errorf("failed to create proxy route: %w", err)
 	}
 
-	// Link in ziti_services table
+	// Link in ziti_services table. host and port are NOT NULL; an imported
+	// service has no address of its own here, so it takes the mirror's
+	// placeholder (ziti_mirror.go upsertMirrorService).
 	_, err = s.db.Pool.Exec(ctx, `
-		INSERT INTO ziti_services (id, ziti_id, name, route_id, enabled, org_id)
-		VALUES ($1, $2, $3, $4, true, $5)
+		INSERT INTO ziti_services (id, ziti_id, name, host, port, route_id, enabled, org_id)
+		VALUES ($1, $2, $3, 'unknown', 0, $4, true, $5)
 	`, uuid.New().String(), req.ZitiID, service.Name, routeID, org.ID)
 	if err != nil {
 		// Rollback the route. A failed rollback leaves a proxy_route with
