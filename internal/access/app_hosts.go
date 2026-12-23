@@ -46,7 +46,7 @@ const decidePath = "/api/v1/access/auth/decide"
 // application's own and reload the page to sign in.
 const sessionRequiredHeader = "X-OpenIDX-Session-Required"
 
-// The values of proxy_routes.cors_preflight_mode (migration 273): who answers
+// The values of proxy_routes.cors_preflight_mode (migration 274): who answers
 // a CORS preflight that carries no session.
 const (
 	preflightRefuse  = "refuse"

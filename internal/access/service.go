@@ -83,7 +83,7 @@ type ProxyRoute struct {
 	// application it admits nobody.
 	RequiresApplication bool `json:"requires_application"`
 	// CORSPreflightMode says who answers a CORS preflight that carries no
-	// session (migration 273, app_hosts.go): "refuse", "proxy" from
+	// session (migration 274, app_hosts.go): "refuse", "proxy" from
 	// CORSAllowedOrigins, or "forward" to the application for a listed origin.
 	CORSPreflightMode string `json:"cors_preflight_mode"`
 	// UpstreamPoolID points the route at an upstream pool instead of the single

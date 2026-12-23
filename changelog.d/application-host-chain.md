@@ -25,7 +25,7 @@
   service's own name with its namespace are never application hosts.
 
 ### Upgrade notes
-- Migration 273 adds `proxy_routes.cors_preflight_mode`, `refuse` for every
+- Migration 274 adds `proxy_routes.cors_preflight_mode`, `refuse` for every
   route. A cross-origin caller whose preflight the service used to answer now
   gets 403: set `proxy` or `forward` and list its origin.
 - An application that relied on the access service's security headers must send
