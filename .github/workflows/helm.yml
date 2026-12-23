@@ -14,6 +14,7 @@ on:
       - 'cmd/backup/**'
       - 'internal/migrations/**'
       - 'scripts/check-chart-images*.sh'
+      - 'scripts/check-chart-app-hosts*.sh'
       - 'scripts/ci-retry.sh'
       # kind-cell also builds identity-service and oauth-service from this
       # tree and runs them behind the pooler, the plane split and the cell
@@ -35,6 +36,7 @@ on:
       - 'cmd/backup/**'
       - 'internal/migrations/**'
       - 'scripts/check-chart-images*.sh'
+      - 'scripts/check-chart-app-hosts*.sh'
       - 'scripts/ci-retry.sh'
       # kind-cell also builds identity-service and oauth-service from this
       # tree and runs them behind the pooler, the plane split and the cell
@@ -96,6 +98,13 @@ jobs:
 
       - name: Lint
         run: helm lint "$CHART"
+
+      # The application-host Ingress (ingress.appHosts): the wildcard rule and
+      # its TLS secret, no catch-all, the organization-header removal, the
+      # overlay identity as a Secret, and the refusals. Its off-by-default case
+      # is a byte-for-byte render against the default values.
+      - name: Application-host Ingress self-test
+        run: bash scripts/check-chart-app-hosts.test.sh
 
       # The global-scale plan (line 22) has said since 2026-09-13 that
       # `make k8s-chaos` (static) runs on every PR. Nothing ran it, and when

@@ -1,0 +1,90 @@
+{{- /*
+Application hosts (ingress.appHosts): *.<domain> reaches the access service.
+
+Each application published through the overlay is served at its own name under
+the apps domain. This Ingress has exactly one rule, the wildcard, and no default
+backend: a host name outside the domain matches nothing here and the controller
+answers it with its own 404. It is not a catch-all, and the API Ingress's rules
+(which name hosts or are empty) do not change.
+
+Client organization headers. The access service resolves the organization from
+the X-Org-Slug header first (internal/common/middleware/tenant_resolver.go), and
+a request that reaches it through this Ingress has no gateway in front of it to
+set that header. So the controller removes X-Org-Slug and X-Org-ID from the
+request before it is proxied: a value the client sent never reaches the decision.
+more_clear_input_headers is the headers-more module the ingress-nginx image
+ships, and it needs allow-snippet-annotations=true like the origin-verify check.
+
+Overlay identity. The proxy reaches the applications through the OpenZiti
+identity mounted at /ziti. With the dynamic-enrollment emptyDir that identity is
+lost on every restart, so this rule refuses to render without
+accessService.ziti.identitySecret: the identity is a Secret the operator holds.
+
+Shared upstream. The access-service Service is one upstream for the remote-support
+Ingress, which hashes its session paths on $remote_support_session
+(templates/remote-support-ingress.yaml). ingress-nginx keeps one hash per upstream,
+so this Ingress carries the same upstream-hash-by, or the controller would pick
+one of the two configurations and remote-support sessions would stop meeting on
+one pod. The cost is on this host: its requests carry no session id, so the hash
+key is empty and every application request hashes to the same pod. That is a
+known limit of the shared upstream, not a property this Ingress intends. Not
+verified on a live controller.
+*/ -}}
+{{- $ah := default dict .Values.ingress.appHosts }}
+{{- if and .Values.ingress.enabled .Values.accessService.enabled $ah.enabled }}
+{{- $domain := required "ingress.appHosts.domain is required when ingress.appHosts.enabled is set: the bare apps domain, for example apps.example.com" $ah.domain }}
+{{- if or (contains "*" $domain) (contains "/" $domain) (hasPrefix "." $domain) (hasSuffix "." $domain) }}
+{{- fail (printf "ingress.appHosts.domain must be the bare apps domain, for example apps.example.com (got %q): the rule adds the *. itself" $domain) }}
+{{- end }}
+{{- $tls := required "ingress.appHosts.tlsSecretName is required when ingress.appHosts.enabled is set: the Secret holding the certificate for *.<domain>" $ah.tlsSecretName }}
+{{- if .Values.accessService.ziti.enabled }}
+{{- $_ := required "accessService.ziti.identitySecret is required when ingress.appHosts.enabled is set: the overlay identity must be a Secret, not the emptyDir of dynamic enrollment" .Values.accessService.ziti.identitySecret }}
+{{- end }}
+{{- $rs := default dict .Values.accessService.remoteSupport }}
+{{- $sticky := default dict $rs.stickyIngress }}
+{{- $wild := printf "*.%s" $domain }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "openidx.fullname" . }}-app-hosts
+  labels:
+    {{- include "openidx.labels" . | nindent 4 }}
+    app.kubernetes.io/component: access-service
+  annotations:
+    {{- with $ah.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- if $sticky.enabled }}
+    # Same hash as templates/remote-support-ingress.yaml: one hash per upstream.
+    nginx.ingress.kubernetes.io/upstream-hash-by: "$remote_support_session"
+    {{- end }}
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      {{- if .Values.edge.originVerify.header }}
+      # Origin cloaking, as on the API Ingress (templates/ingress.yaml).
+      if ($http_{{ .Values.edge.originVerify.header | lower | replace "-" "_" }} != "{{ required "edge.originVerify.value is required when edge.originVerify.header is set" .Values.edge.originVerify.value }}") {
+        return 403;
+      }
+      {{- end }}
+      # The organization is the access service's to decide, from the host and
+      # the token, never from a header the client sent.
+      more_clear_input_headers "X-Org-Slug" "X-Org-ID";
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  tls:
+    - hosts:
+        - {{ $wild | quote }}
+      secretName: {{ $tls | quote }}
+  rules:
+    - host: {{ $wild | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "openidx.fullname" . }}-access-service
+                port:
+                  name: http
+{{- end }}

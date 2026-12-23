@@ -1435,6 +1435,35 @@ ingress:
         - path: /
           pathType: Prefix
   tls: []
+  # Application hosts (templates/app-hosts-ingress.yaml): *.<domain> is routed to
+  # the access service, the proxy that serves the applications published through
+  # the overlay. Each application gets its own name under the domain, so this is
+  # a wildcard, not a catch-all: a name outside the domain matches no rule here.
+  # Off by default; with it off the chart renders exactly what it rendered before.
+  #
+  # Needs ingress.enabled, accessService.enabled and an ingress-nginx controller
+  # (the annotations below and the configuration-snippet are its vocabulary).
+  # The overlay identity must be a Secret (accessService.ziti.identitySecret), not
+  # the emptyDir used for dynamic enrollment, because the proxy reaches the
+  # applications through it.
+  appHosts:
+    enabled: false
+    # The bare apps domain, e.g. apps.example.com. The rule is *.<domain>; a
+    # wildcard here is refused. Set it to a name you own.
+    domain: ""
+    # The Secret holding the certificate for *.<domain>. A wildcard certificate
+    # needs a DNS-01 issuer, so it is the operator's or cert-manager's to create.
+    tlsSecretName: ""
+    # Application traffic: uploads up to 1 GB, event streams and WebSockets that
+    # sit quiet for minutes, and first bytes that take tens of seconds. Read and
+    # send timeouts are idle time between reads, so they must exceed the quietest
+    # legitimate stream (900 s covers a 10-minute event stream with a 6-minute
+    # silent WebSocket). Buffering is off so event streams are not held back.
+    annotations:
+      nginx.ingress.kubernetes.io/proxy-body-size: "1g"
+      nginx.ingress.kubernetes.io/proxy-read-timeout: "900"
+      nginx.ingress.kubernetes.io/proxy-send-timeout: "900"
+      nginx.ingress.kubernetes.io/proxy-buffering: "off"
 
 # Service Account
 serviceAccount:
