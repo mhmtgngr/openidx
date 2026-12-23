@@ -379,7 +379,7 @@ func main() {
 		_, apisixHopPort := access.ParseHopAddr(cfg.ZitiBrowZerHopAddr)
 		apisixRec := access.NewAPISIXReconciler(db, log, apisixClient, browzerTargetManager,
 			access.APISIXRouteOpts(cfg.APISIXBootstrapperNode, apisixHopPort, access.SplitCSV(cfg.BrowZerOIDCCallbackPaths),
-				cfg.APISIXForwardAuthURI))
+				cfg.APISIXForwardAuthURI).ServingApplicationHosts(cfg))
 		browzerTargetManager.SetAPISIXReconciler(apisixRec)
 		go func() {
 			if err := apisixRec.Reconcile(bgCtx); err != nil {

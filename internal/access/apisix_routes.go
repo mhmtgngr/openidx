@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/openidx/openidx/internal/common/config"
 )
 
 // apisixRouteOpts carries the static inputs for the generated BrowZer routes.
@@ -15,6 +17,9 @@ type apisixRouteOpts struct {
 	// forwardAuthURI is the access service's decide endpoint as APISIX
 	// reaches it; pool-backed routes that require sign-in carry it.
 	forwardAuthURI string
+	// ownHosts are OpenIDX's own host names. Nil leaves application hosts to
+	// whatever else serves them; ServingApplicationHosts sets it.
+	ownHosts map[string]bool
 }
 
 // apisixRoute is a single Admin API route object: PUT .../routes/<name> with body.
@@ -157,4 +162,12 @@ func buildBrowZerAPISIXRoutes(routes []browzerRouteInfo, opts apisixRouteOpts) [
 		}
 	}
 	return out
+}
+
+// ServingApplicationHosts makes the pass render a route to the access service
+// for every application host (BuildEdgeRoutesForApplicationHosts). cfg names
+// OpenIDX's own hosts, which get none.
+func (o apisixRouteOpts) ServingApplicationHosts(cfg *config.Config) apisixRouteOpts {
+	o.ownHosts = openidxHosts(cfg)
+	return o
 }

@@ -174,31 +174,84 @@ func buildEdgeRoute(r edgeRoute, pools map[string]*UpstreamPool, forwardAuthURI 
 	// The sign-in flow on the application's host reaches the access
 	// service without forward-auth, which would otherwise answer every one
 	// of its requests with a redirect back to itself.
-	port := auth.Port()
-	if port == "" {
-		port = "80"
-		if strings.EqualFold(auth.Scheme, "https") {
-			port = "443"
-		}
-	}
 	flow := map[string]interface{}{
 		"name":     name + "-auth",
 		"hosts":    []string{host},
 		"uri":      "/access/.auth/*",
 		"priority": r.priority + 1,
 		"plugins":  map[string]interface{}{"proxy-rewrite": stripIdentity},
-		"upstream": map[string]interface{}{
-			"type":      "roundrobin",
-			"scheme":    strings.ToLower(auth.Scheme),
-			"pass_host": "pass",
-			"nodes":     map[string]interface{}{net.JoinHostPort(auth.Hostname(), port): 1},
-		},
+		"upstream": accessServiceUpstream(auth),
 	}
 	fb, err := json.Marshal(flow)
 	if err != nil {
 		return nil, err
 	}
 	return append(out, apisixRoute{name: name + "-auth", body: fb}), nil
+}
+
+// accessServiceUpstream is the access service as an edge upstream, at the
+// address of its decide endpoint, with the browser's Host kept.
+func accessServiceUpstream(decide *url.URL) map[string]interface{} {
+	port := decide.Port()
+	if port == "" {
+		port = "80"
+		if strings.EqualFold(decide.Scheme, "https") {
+			port = "443"
+		}
+	}
+	return map[string]interface{}{
+		"type":      "roundrobin",
+		"scheme":    strings.ToLower(decide.Scheme),
+		"pass_host": "pass",
+		"nodes":     map[string]interface{}{net.JoinHostPort(decide.Hostname(), port): 1},
+	}
+}
+
+// BuildEdgeRoutesForApplicationHosts renders, for every enabled route served
+// by the access service (neither BrowZer's nor a pool's), a route sending its
+// host to the access service: the sign-in, the rules and the upstream call are
+// all there, so the edge asks forward-auth nothing.
+//
+// forwardAuthURI is where the edge reaches the access service; with none there
+// is no address to send the host to and nothing is rendered. A route on one of
+// ownHosts, or whose host is a wildcard, gets none: it would take OpenIDX's
+// own traffic.
+func BuildEdgeRoutesForApplicationHosts(ctx context.Context, db *database.PostgresDB, logger *zap.Logger,
+	forwardAuthURI string, ownHosts map[string]bool) ([]apisixRoute, error) {
+	decide, err := forwardAuthEndpoint(forwardAuthURI)
+	if err != nil {
+		if logger != nil {
+			logger.Warn("application hosts are not routed at the edge", zap.Error(err))
+		}
+		return nil, nil
+	}
+	routes, err := queryEdgeRoutes(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	var out []apisixRoute
+	for _, r := range routes {
+		if r.poolID != "" || r.host == "" || strings.Contains(r.host, "*") || ownHosts[routeHostName(r.host)] {
+			continue
+		}
+		name := edgeRouteName(r.id)
+		b, err := json.Marshal(map[string]interface{}{
+			"name":             name,
+			"hosts":            []string{r.host},
+			"uri":              "/*",
+			"priority":         r.priority,
+			"enable_websocket": true,
+			"plugins": map[string]interface{}{"proxy-rewrite": map[string]interface{}{
+				"headers": map[string]interface{}{"remove": namedIdentityHeaders()},
+			}},
+			"upstream": accessServiceUpstream(decide),
+		})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, apisixRoute{name: name, body: b})
+	}
+	return out, nil
 }
 
 // forwardAuthEndpoint is the access service's decide endpoint as the edge
