@@ -18,6 +18,7 @@ import (
 
 	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/database"
+	"github.com/openidx/openidx/internal/common/gatecookie"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
@@ -348,7 +349,7 @@ func TestLogoutWithOnlyTheCookieTellsTheRelyingParty(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	req := httptest.NewRequest(http.MethodGet, "/oauth/logout", nil)
-	req.AddCookie(&http.Cookie{Name: ssoCookieName, Value: token})
+	req.AddCookie(&http.Cookie{Name: gatecookie.SSO(true), Value: token})
 	c.Request = req.WithContext(orgctx.With(context.Background(), orgctx.Org{ID: ssoTestOrg}))
 	svc.handleLogout(c)
 	if w.Code != http.StatusOK {

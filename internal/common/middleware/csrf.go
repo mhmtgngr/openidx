@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/openidx/openidx/internal/common/gatecookie"
 	"github.com/openidx/openidx/internal/common/logsafe"
 )
 
@@ -56,7 +57,7 @@ func CSRFProtection(cfg CSRFConfig, logger *zap.Logger) gin.HandlerFunc {
 		sessionCookieNames := cfg.SessionCookieNames
 		if len(sessionCookieNames) == 0 {
 			// Default to the standard proxy session cookie
-			sessionCookieNames = []string{"_openidx_proxy_session"}
+			sessionCookieNames = gatecookie.ProxySessionNames()
 		}
 
 		// Only enforce when a session cookie is present (browser-based requests)
@@ -232,11 +233,8 @@ func SameSiteFromString(sameSite string) http.SameSite {
 // It includes the MFA session cookie in the list of cookies to check
 func MFACSRFConfig(trustedDomain string) CSRFConfig {
 	return CSRFConfig{
-		Enabled:       true,
-		TrustedDomain: trustedDomain,
-		SessionCookieNames: []string{
-			"_openidx_mfa_session",
-			"_openidx_proxy_session",
-		},
+		Enabled:            true,
+		TrustedDomain:      trustedDomain,
+		SessionCookieNames: append([]string{"_openidx_mfa_session"}, gatecookie.ProxySessionNames()...),
 	}
 }

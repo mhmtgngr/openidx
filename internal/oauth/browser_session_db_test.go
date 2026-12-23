@@ -13,6 +13,7 @@ import (
 
 	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/database"
+	"github.com/openidx/openidx/internal/common/gatecookie"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
@@ -415,7 +416,7 @@ func TestIssueAuthorizationCodeSetsSSOCookieThatAuthorizesNextRequest(t *testing
 	w := issue(svc)
 	ck := setSSOCookie(w)
 	if ck == nil {
-		t.Fatalf("issueAuthorizationCode must set %s; Set-Cookie=%v", ssoCookieName, w.Header().Values("Set-Cookie"))
+		t.Fatalf("issueAuthorizationCode must set %s; Set-Cookie=%v", gatecookie.SSO(true), w.Header().Values("Set-Cookie"))
 	}
 	if !ck.HttpOnly || ck.SameSite != http.SameSiteLaxMode || ck.Path != "/" || ck.MaxAge != int(ssoCookieTTL/time.Second) {
 		t.Fatalf("cookie attributes: HttpOnly=%v SameSite=%v Path=%q MaxAge=%d", ck.HttpOnly, ck.SameSite, ck.Path, ck.MaxAge)
@@ -457,7 +458,7 @@ func TestLogoutRevokesTheBrowserSession(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	req := httptest.NewRequest(http.MethodGet, "/oauth/logout", nil)
-	req.AddCookie(&http.Cookie{Name: ssoCookieName, Value: token})
+	req.AddCookie(&http.Cookie{Name: gatecookie.SSO(true), Value: token})
 	c.Request = req.WithContext(orgctx.With(ctx, orgctx.Org{ID: ssoTestOrg}))
 	svc.handleLogout(c)
 	if w.Code != http.StatusOK {

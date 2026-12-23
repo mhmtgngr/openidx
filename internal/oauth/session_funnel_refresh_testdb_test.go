@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/openidx/openidx/internal/common/gatecookie"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
@@ -135,7 +136,7 @@ func TestASessionOAuthEndedStaysEndedAfterItsMarkerExpires(t *testing.T) {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
 		req := httptest.NewRequest(http.MethodPost, "/oauth/logout", nil)
-		req.AddCookie(&http.Cookie{Name: ssoCookieName, Value: cookie})
+		req.AddCookie(&http.Cookie{Name: gatecookie.SSO(true), Value: cookie})
 		c.Request = req.WithContext(f.orgCtx)
 		f.svc.handleLogout(c)
 		if w.Code != http.StatusOK {

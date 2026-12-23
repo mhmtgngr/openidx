@@ -14,6 +14,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
+	"github.com/openidx/openidx/internal/common/gatecookie"
 	"github.com/openidx/openidx/internal/revocation"
 )
 
@@ -112,7 +113,7 @@ func TestASignInAfterALogoutInTheSameSecondIsNotRevoked(t *testing.T) {
 	authorize := func(t *testing.T, cookie string) string {
 		t.Helper()
 		q := authorizeRequest(nil)
-		w := serve(r, http.MethodGet, "/oauth/authorize?"+q.Encode(), "", "", "Cookie", ssoCookieName+"="+cookie)
+		w := serve(r, http.MethodGet, "/oauth/authorize?"+q.Encode(), "", "", "Cookie", gatecookie.SSO(true)+"="+cookie)
 		u := locationOf(t, w)
 		code := u.Query().Get("code")
 		if code == "" {

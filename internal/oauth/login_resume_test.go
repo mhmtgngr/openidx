@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/openidx/openidx/internal/common/database"
+	"github.com/openidx/openidx/internal/common/gatecookie"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
@@ -63,7 +64,7 @@ func resumeLogin(t *testing.T, svc *Service, cookie string, body string) *httpte
 	req := httptest.NewRequest(http.MethodPost, "/oauth/login/resume", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if cookie != "" {
-		req.AddCookie(&http.Cookie{Name: ssoCookieName, Value: cookie})
+		req.AddCookie(&http.Cookie{Name: gatecookie.SSO(true), Value: cookie})
 	}
 	c.Request = req.WithContext(orgctx.With(context.Background(), orgctx.Org{ID: ssoTestOrg}))
 	svc.handleLoginResume(c)
