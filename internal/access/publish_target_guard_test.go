@@ -62,6 +62,12 @@ func (d *fakeDNS) fail(name string) {
 	d.failing[name] = true
 }
 
+func (d *fakeDNS) recover(name string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.failing, name)
+}
+
 func (d *fakeDNS) LookupNetIP(_ context.Context, _ string, host string) ([]netip.Addr, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

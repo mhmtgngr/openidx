@@ -15,6 +15,9 @@ import (
 	"github.com/openidx/openidx/internal/common/netutil"
 )
 
+// publishUnresolved is netutil's reason for a name that did not resolve.
+const publishUnresolved = "could not be resolved"
+
 // A TARGET IS JUDGED WHEN IT IS SAVED, AND WRITTEN OUT AS THE ADDRESS IT WAS
 // JUDGED AT.
 //
@@ -147,6 +150,15 @@ func emitTargetURL(ctx context.Context, raw, pin string) (string, error) {
 func publishUnverifiableRefusal(err error) bool {
 	var de *netutil.DestinationError
 	return errors.As(err, &de) && strings.Contains(de.Reason, publishUnverifiable)
+}
+
+// publishUnjudgedRefusal reports whether err says the target was not checked:
+// the guard could not judge, or the name could not be looked up. Neither says
+// the address is one that is refused.
+func publishUnjudgedRefusal(err error) bool {
+	var de *netutil.DestinationError
+	return publishUnverifiableRefusal(err) ||
+		errors.As(err, &de) && de.Reason == publishUnresolved
 }
 
 // answerTargetRefused writes the answer for a refused address and reports

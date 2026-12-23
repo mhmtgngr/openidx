@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -74,6 +75,14 @@ type BrowZerTargetManager struct {
 	oidcCallbacks    []string
 	apisixReconciler *APISIXReconciler
 	mu               sync.Mutex
+
+	// judged holds the last judged upstream of each route's target, so that a
+	// target that cannot be judged for a while keeps it (publish_target_pin.go).
+	judged sync.Map
+	// rejudge is the pending second attempt at targets that could not be judged.
+	rejudgeMu      sync.Mutex
+	rejudge        *time.Timer
+	rejudgeStopped bool
 }
 
 // NewBrowZerTargetManager creates a new target manager
@@ -277,8 +286,9 @@ type browzerRouteInfo struct {
 	hostingMode string
 	// upstream is what a generated nginx block connects to: toURL with its host
 	// replaced by the judged address (publish_target_pin.go). upstreamRefused
-	// says the target is refused, and upstreamUnjudged that the guard could not
-	// judge it.
+	// says the target is refused, and upstreamUnjudged that it could not be
+	// judged and no earlier judgement of it is known. Either way no block
+	// connects it.
 	upstream         string
 	upstreamRefused  bool
 	upstreamUnjudged bool
@@ -359,12 +369,24 @@ func (tm *BrowZerTargetManager) queryBrowZerRoutes(ctx context.Context) ([]browz
 		// from the whole set, and dropping one would move the others.
 		if info.hostingMode != HostingModeDirect {
 			upstream, err := emitTargetURL(ctx, toURL, targetPin)
+			judgedKey := serviceName + "\x00" + toURL + "\x00" + targetPin
 			switch {
 			case err == nil:
 				info.upstream = upstream
-			case publishUnverifiableRefusal(err):
-				info.upstreamUnjudged = true
+				tm.judged.Store(judgedKey, upstream)
+			case publishUnjudgedRefusal(err):
+				// Not refused, not checked: the address checked last is kept,
+				// and without one the route waits for the next attempt.
+				if last, ok := tm.judged.Load(judgedKey); ok {
+					info.upstream = last.(string)
+				} else {
+					info.upstreamUnjudged = true
+					tm.logger.Warn("a BrowZer route's target could not be checked; its block answers 502 until it is",
+						zap.String("reason", err.Error()), logsafe.String("service", serviceName))
+					tm.scheduleRejudge()
+				}
 			default:
+				tm.judged.Delete(judgedKey)
 				info.upstreamRefused = true
 				tm.logger.Warn("a BrowZer route's target is refused; its block answers 502",
 					zap.String("reason", err.Error()), logsafe.String("service", serviceName))
@@ -563,10 +585,6 @@ func (tm *BrowZerTargetManager) GenerateBrowZerRouterConfig(ctx context.Context)
 		return nil, err
 	}
 
-	if err := unjudgedUpstream(routes); err != nil {
-		return nil, err
-	}
-
 	// Separate path-based routes from vhost routes
 	type routeMapping struct {
 		pathPrefix string
@@ -586,7 +604,7 @@ func (tm *BrowZerTargetManager) GenerateBrowZerRouterConfig(ctx context.Context)
 		if isRouterHosted(r.hostingMode) {
 			continue // per-app direct/hop route: hosted by the edge router (host.v1), not the shared browzer-router
 		}
-		if r.upstreamRefused {
+		if r.upstreamRefused || r.upstreamUnjudged {
 			continue
 		}
 		// Vhost routes: different domain, root path
@@ -895,7 +913,7 @@ func buildBrowZerHopConfig(routes []browzerRouteInfo, basePort int) string {
 		}
 		fmt.Fprintf(&b, "\nserver {\n")
 		fmt.Fprintf(&b, "    listen %d;\n", ports[r.serviceName])
-		if r.upstreamRefused {
+		if r.upstreamRefused || r.upstreamUnjudged {
 			// The port stays this route's, and nothing is connected.
 			fmt.Fprintf(&b, "    # %s\n    server_name _;\n    return 502;\n}\n", r.hostname)
 			continue
@@ -948,9 +966,6 @@ func buildBrowZerHopConfig(routes []browzerRouteInfo, basePort int) string {
 func (tm *BrowZerTargetManager) GenerateBrowZerHopConfig(ctx context.Context) ([]byte, error) {
 	routes, err := tm.queryBrowZerRoutes(ctx)
 	if err != nil {
-		return nil, err
-	}
-	if err := unjudgedUpstream(routes); err != nil {
 		return nil, err
 	}
 	// tm.hopPort is the BASE port; assignHopPorts derives each route's listen port.
@@ -1128,13 +1143,46 @@ func browzerBlankedHeaders() []string {
 	return append(namedIdentityHeaders(), "Remote-User")
 }
 
-// unjudgedUpstream refuses to generate while a target cannot be judged: the
-// configuration already written, with addresses judged then, stays in place.
-func unjudgedUpstream(routes []browzerRouteInfo) error {
-	for _, r := range routes {
-		if r.upstreamUnjudged {
-			return fmt.Errorf("the target of BrowZer route %s is %s", r.hostname, publishUnverifiable)
-		}
+// publishRejudgeAfter is how long after a target could not be checked the
+// files are written again: the reconciler's own cadence.
+var publishRejudgeAfter = 30 * time.Second // a variable so a test can shorten it
+
+// scheduleRejudge arranges for the router and hop files to be written again,
+// once: a write that still cannot check a target arranges the next one. It does
+// not take tm.mu, which the caller may hold.
+func (tm *BrowZerTargetManager) scheduleRejudge() {
+	tm.rejudgeMu.Lock()
+	defer tm.rejudgeMu.Unlock()
+	if tm.rejudge != nil || tm.rejudgeStopped {
+		return
 	}
-	return nil
+	tm.rejudge = time.AfterFunc(publishRejudgeAfter, func() {
+		tm.rejudgeMu.Lock()
+		tm.rejudge = nil
+		stopped := tm.rejudgeStopped
+		tm.rejudgeMu.Unlock()
+		if stopped {
+			return
+		}
+		ctx := orgctx.WithBypassRLS(context.Background())
+		tm.mu.Lock()
+		defer tm.mu.Unlock()
+		for _, write := range []func(context.Context) error{tm.writeRouterConfigLocked, tm.writeHopConfigLocked} {
+			if err := write(ctx); err != nil {
+				tm.logger.Warn("writing the BrowZer configuration again failed", zap.Error(err))
+				tm.scheduleRejudge()
+			}
+		}
+	})
+}
+
+// stopRejudge ends the second attempts.
+func (tm *BrowZerTargetManager) stopRejudge() {
+	tm.rejudgeMu.Lock()
+	defer tm.rejudgeMu.Unlock()
+	tm.rejudgeStopped = true
+	if tm.rejudge != nil {
+		tm.rejudge.Stop()
+		tm.rejudge = nil
+	}
 }
