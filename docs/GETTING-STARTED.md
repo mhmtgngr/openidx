@@ -211,10 +211,53 @@ allows it. Put TLS in front for anything but a trial.
 
 **Ports.** Only the console (`OPENIDX_CONSOLE_PORT`, default 3000) listens
 beyond 127.0.0.1. PostgreSQL (5432), the session Redis (6379) and the
-services (8001–8007) are published on 127.0.0.1 for debugging.
+services (8001–8007) are published on 127.0.0.1 for debugging. The application
+port (`OPENIDX_APPS_PORT`, default 8443) is published on 127.0.0.1 too, and
+nothing listens on it until an apps domain is set.
 
-**What it is not.** It runs `APP_ENV=development` with no TLS and rate
-limiting off. `ADMIN_API_REQUIRE_AUTH` and `ACCESS_API_REQUIRE_AUTH` are on,
+**Application hosts (optional).** To open a published application at its own
+name, `https://<app>.<apps domain>`, set four values in `.env` (or the
+environment) before the first start, or add them and run `docker compose -f
+deployments/docker/docker-compose.lite.yml up -d admin-console`:
+
+- `OPENIDX_APPS_DOMAIN`: the domain the applications sit under, for example
+  `apps.example.com`. A registered domain of your own, separate from the
+  console's origin.
+- `OPENIDX_APPS_TLS_CERT` and `OPENIDX_APPS_TLS_KEY`: absolute host paths of
+  the certificate chain and its private key. A wildcard certificate for
+  `*.<apps domain>` is needed. The product has no ACME client, and a wildcard
+  certificate needs a DNS-01 challenge or a certificate you already hold. The
+  key must be readable by UID 1001, the user the console's nginx runs as.
+- `OPENIDX_APPS_BIND` and `OPENIDX_APPS_PORT` (optional): the address and port
+  to publish. The default is `127.0.0.1:8443`. Sign-in needs the browser's
+  address to be `https://<app>.<apps domain>` with no port, so publish port 443
+  (`OPENIDX_APPS_PORT=443`, a privileged port) or put a load balancer that
+  forwards 443 in front.
+
+The console's nginx then answers `*.<apps domain>` on that port with TLS, and
+passes each request to access-service with the original Host. It does not use
+the console's headers, compression or 10 MB body limit; it allows 1 GB request
+bodies, passes event streams and WebSocket upgrades unbuffered, and holds a
+connection for up to an hour without traffic. A name no application owns gets
+no answer: the connection is closed. The edge drops any `X-Org-Slug` and
+`Forwarded` the client sent, and sets `X-Forwarded-For`, `X-Forwarded-Proto`,
+`X-Forwarded-Host` and `X-Real-IP` itself, so no client-sent organization or
+scheme reaches the access decision. Who may open an application is decided by
+access-service, as on the console's own proxy routes (assignment).
+
+Sign-in returns to `https://<app>.<apps domain>/access/.auth/callback`. The
+access service builds that address from the scheme the edge reports
+(`X-Forwarded-Proto`, which is `https` on this port) and the Host it received.
+The publish step registers the same address with the `access-proxy` client
+(`https`). Both agree when the apps domain is set. The console's own address
+(`OPENIDX_PUBLIC_URL`) is unchanged; it stays the token issuer.
+
+Changing the domain or the certificate later: set the new values and restart
+`admin-console`. Unset them and restart to go back to the console's names only.
+
+**What it is not.** It runs `APP_ENV=development` with no TLS on the console
+and rate limiting off. TLS is on only for application hosts, and only when
+their domain and certificate are set. `ADMIN_API_REQUIRE_AUTH` and `ACCESS_API_REQUIRE_AUTH` are on,
 so the admin and access APIs refuse anonymous callers even so. For
 production use the Helm chart (`docs/DEPLOYMENT.md`).
 
