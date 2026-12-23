@@ -574,3 +574,28 @@ func ValidatePolicy(expr string) error {
 	_, err := ParsePolicy(expr)
 	return err
 }
+
+// policyRequestInputs reports whether a parsed rule reads the request's method
+// and its target. A rule that reads neither does not depend on the request.
+func policyRequestInputs(n PolicyNode) (method, path bool) {
+	switch v := n.(type) {
+	case *andNode:
+		lm, lp := policyRequestInputs(v.left)
+		rm, rp := policyRequestInputs(v.right)
+		return lm || rm, lp || rp
+	case *orNode:
+		lm, lp := policyRequestInputs(v.left)
+		rm, rp := policyRequestInputs(v.right)
+		return lm || rm, lp || rp
+	case *notNode:
+		return policyRequestInputs(v.child)
+	case *comparisonNode:
+		switch v.variable {
+		case "request.method":
+			return true, false
+		case "request.path":
+			return false, true
+		}
+	}
+	return false, false
+}

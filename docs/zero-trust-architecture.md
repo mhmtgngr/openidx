@@ -40,10 +40,12 @@ trust and posture. Order, each step short-circuits to DENY or adds risk:
 4. **Device trust** — `require_device_trust` and session not trusted → DENY (step-up).
 5. **Posture** — `posture_check_ids`; posture score below threshold → +risk / DENY.
 6. **Risk cap** — accumulated `risk_score` > `max_risk_score` → DENY (step-up).
-7. **Inline policy DSL** — `inline_policy` evaluated against the request context → DENY if false.
+7. **Inline policy DSL** — `inline_policy` evaluated against the request context → DENY if false. A rule reads `user.email`, `user.roles`, `request.ip`, `device.trusted`, `device.posture_score`, `time.hour`, `geo.country`, `session.risk_score`, `request.method` and `request.path`. The last two are the method and request-target of the request being decided, query string included, as sent: on the built-in proxy they are the request the proxy carries, and under forward-auth they are the edge's `X-Forwarded-Method` and `X-Forwarded-Uri`. A live request that does not state them is refused by a rule that reads them. The target is not normalised, so write a path rule as an anchored pattern on the target as sent.
 
 Continuous verification (`continuous_verify.go`) re-checks live sessions and can
-flag step-up mid-session.
+flag step-up mid-session. It has no request, so it skips an inline policy rule
+that reads `request.method` or `request.path` (every request judges that rule);
+the route's other conditions are still judged.
 
 ## Where each control lives
 

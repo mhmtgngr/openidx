@@ -331,3 +331,27 @@ func TestTokenize_EmptyArray(t *testing.T) {
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(tokens), 4) // var, op, [, ], EOF
 }
+
+// A rule reports the request inputs it reads: its method, its target, both or
+// neither. A string that spells a variable name reads nothing.
+func TestInlinePolicyRequestInputs(t *testing.T) {
+	tests := []struct {
+		name         string
+		expr         string
+		method, path bool
+	}{
+		{"method only", `request.method == "GET"`, true, false},
+		{"target under NOT, with a user term", `NOT (request.path matches "^/a") AND user.email == "x@example.com"`, false, true},
+		{"a string is not a variable", `user.email == "request.path"`, false, false},
+		{"both under OR", `request.method == "GET" OR (request.path contains "/x" AND user.email == "a@example.com")`, true, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			node, err := ParsePolicy(tt.expr)
+			require.NoError(t, err)
+			method, path := policyRequestInputs(node)
+			assert.Equal(t, tt.method, method, "reads request.method")
+			assert.Equal(t, tt.path, path, "reads request.path")
+		})
+	}
+}

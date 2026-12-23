@@ -33,8 +33,17 @@ type AccessContext struct {
 	PostureScore   float64
 	PostureResults []PostureCheckResult
 	Timestamp      time.Time
+	// OriginalMethod and OriginalURI are the method and request-target that the
+	// route's inline policy reads as request.method and request.path: the
+	// request being decided, the proxy's own on the built-in proxy and the
+	// edge's forwarded ones under forward-auth. Empty only where there is no
+	// request, which is continuous verification.
 	OriginalMethod string
 	OriginalURI    string
+	// forRequest is set by buildAccessContext. A context for a live request
+	// refuses a rule that reads an input the request did not state, instead of
+	// judging it on an empty value.
+	forRequest bool
 }
 
 // AccessDecision is the result of context-aware evaluation
@@ -45,8 +54,11 @@ type AccessDecision struct {
 	RiskScore      int    `json:"risk_score"`
 }
 
-// buildAccessContext gathers all contextual information about the current request
-func (s *Service) buildAccessContext(c *gin.Context, route *ProxyRoute, session *ProxySession) (*AccessContext, error) {
+// buildAccessContext gathers all contextual information about the current
+// request. method and target are the ones the request states for the route's
+// rule (see AccessContext.OriginalMethod). They are parameters with no default,
+// so every decision path states them explicitly rather than leaving them out.
+func (s *Service) buildAccessContext(c *gin.Context, route *ProxyRoute, session *ProxySession, method, target string) (*AccessContext, error) {
 	ctx := c.Request.Context()
 	ac := &AccessContext{
 		Session:   session,
@@ -54,6 +66,11 @@ func (s *Service) buildAccessContext(c *gin.Context, route *ProxyRoute, session 
 		ClientIP:  c.ClientIP(),
 		UserAgent: c.Request.UserAgent(),
 		Timestamp: time.Now(),
+		// Upper-cased because Go's server accepts any token as a method: a
+		// lower-case "delete" would otherwise pass request.method != "DELETE".
+		OriginalMethod: strings.ToUpper(method),
+		OriginalURI:    target,
+		forRequest:     true,
 	}
 
 	// IP geolocation
@@ -252,20 +269,7 @@ func (s *Service) judgeRouteContext(ac *AccessContext, riskScore int, routeCondi
 
 	// 7. Inline policy DSL evaluation
 	if ac.Route.InlinePolicy != "" {
-		policyCtx := &PolicyContext{
-			UserEmail:     ac.Session.Email,
-			UserRoles:     ac.Session.Roles,
-			RequestIP:     ac.ClientIP,
-			DeviceTrusted: ac.DeviceTrusted,
-			PostureScore:  ac.PostureScore,
-			TimeHour:      ac.Timestamp.Hour(),
-			GeoCountry:    ac.GeoCountry,
-			RiskScore:     riskScore,
-			RequestMethod: ac.OriginalMethod,
-			RequestPath:   ac.OriginalURI,
-		}
-
-		allowed, err := EvaluatePolicyString(ac.Route.InlinePolicy, policyCtx)
+		node, err := ParsePolicy(ac.Route.InlinePolicy)
 		if err != nil {
 			s.logger.Error("Inline policy evaluation error", zap.Error(err))
 			// Fail closed
@@ -275,11 +279,51 @@ func (s *Service) judgeRouteContext(ac *AccessContext, riskScore int, routeCondi
 				RiskScore: riskScore,
 			}
 		}
-		if !allowed {
+		readsMethod, readsPath := policyRequestInputs(node)
+		unstated := (readsMethod && ac.OriginalMethod == "") || (readsPath && ac.OriginalURI == "")
+		switch {
+		case unstated && ac.forRequest:
+			// A live request must say what its rule reads. An empty value would
+			// satisfy an exclusion and fail an allow-list, and neither is a decision.
 			return &AccessDecision{
 				Allowed:   false,
-				Reason:    "access denied: inline policy denied",
+				Reason:    "access denied: this route's rule reads the request's method or path, and they were not stated",
 				RiskScore: riskScore,
+			}
+		case unstated:
+			// Continuous verification has no request, so a rule about one is not
+			// judged here. Every request judges it; the route's own conditions above
+			// are still judged.
+		default:
+			policyCtx := &PolicyContext{
+				UserEmail:     ac.Session.Email,
+				UserRoles:     ac.Session.Roles,
+				RequestIP:     ac.ClientIP,
+				DeviceTrusted: ac.DeviceTrusted,
+				PostureScore:  ac.PostureScore,
+				TimeHour:      ac.Timestamp.Hour(),
+				GeoCountry:    ac.GeoCountry,
+				RiskScore:     riskScore,
+				RequestMethod: ac.OriginalMethod,
+				RequestPath:   ac.OriginalURI,
+			}
+
+			allowed, err := EvaluatePolicy(node, policyCtx)
+			if err != nil {
+				s.logger.Error("Inline policy evaluation error", zap.Error(err))
+				// Fail closed
+				return &AccessDecision{
+					Allowed:   false,
+					Reason:    "access denied: policy evaluation error",
+					RiskScore: riskScore,
+				}
+			}
+			if !allowed {
+				return &AccessDecision{
+					Allowed:   false,
+					Reason:    "access denied: inline policy denied",
+					RiskScore: riskScore,
+				}
 			}
 		}
 	}
@@ -601,16 +645,15 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 	}
 	// The request's situation first — the device, the country, the risk it
 	// carries — so the shared decision judges the resource's conditions for
-	// real instead of listing them unjudged.
-	accessCtx, err := s.buildAccessContext(c, route, session)
+	// real instead of listing them unjudged. The method and target are the
+	// edge's own statement: no fallback to this sub-request's method, so a
+	// rule that reads them is refused when the edge says nothing.
+	accessCtx, err := s.buildAccessContext(c, route, session, c.GetHeader("X-Forwarded-Method"), originalURI)
 	if err != nil {
 		s.logger.Error("Failed to build access context", zap.Error(err))
 		c.JSON(http.StatusForbidden, gin.H{"error": "context evaluation failed"})
 		return
 	}
-	// Set request method/path in context for DSL evaluation
-	accessCtx.OriginalMethod = originalMethod
-	accessCtx.OriginalURI = originalURI
 	risk, early := s.scoreAccessContext(accessCtx)
 	if early != nil {
 		s.refuseOnContext(c, route, session, early, originalURI, originalMethod)

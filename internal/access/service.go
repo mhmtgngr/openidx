@@ -2569,7 +2569,9 @@ func (s *Service) handleProxy(c *gin.Context) {
 		// The request's situation first — the device, the country, the risk it
 		// carries — so the shared decision judges the resource's conditions for
 		// real instead of listing them unjudged.
-		accessCtx, ctxErr := s.buildAccessContext(c, route, session)
+		// The method and target are this request's own, never a header's: the
+		// rule judges the request the proxy carries.
+		accessCtx, ctxErr := s.buildAccessContext(c, route, session, c.Request.Method, c.Request.URL.RequestURI())
 		if ctxErr != nil {
 			s.logger.Error("Failed to build access context", zap.Error(ctxErr))
 			c.JSON(http.StatusForbidden, gin.H{"error": "context evaluation failed"})
@@ -2577,7 +2579,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 		}
 		risk, early := s.scoreAccessContext(accessCtx)
 		if early != nil {
-			s.refuseOnContext(c, route, session, early, c.Request.URL.Path, "")
+			s.refuseOnContext(c, route, session, early, c.Request.URL.Path, c.Request.Method)
 			return
 		}
 
@@ -2603,7 +2605,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 		// the inline policy.
 		decision := s.judgeRouteContext(accessCtx, risk, !conditionsRuled)
 		if !decision.Allowed {
-			s.refuseOnContext(c, route, session, decision, c.Request.URL.Path, "")
+			s.refuseOnContext(c, route, session, decision, c.Request.URL.Path, c.Request.Method)
 			return
 		}
 		session.RiskScore = decision.RiskScore
