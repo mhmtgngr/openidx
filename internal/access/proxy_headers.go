@@ -5,10 +5,12 @@ package access
 // What an application receives and what the browser receives from it are
 // decided here, next to the proxy: which requests are never carried (TRACE,
 // CONNECT, protocol upgrades other than a WebSocket), the scheme the edge
-// declared, and the response headers the proxy may touch (Set-Cookie lines that
+// declared, and the response headers the proxy may touch: Set-Cookie lines that
 // name the proxy's own cookie or widen the Domain, a 101 answer nobody asked
-// for, and a Content-Type it must not sniff). Everything else in a response is
-// the application's and is passed through.
+// for, a Content-Type it must not sniff, and the headers it adds where the
+// application sent none (HSTS over HTTPS; frame-ancestors 'self' and nosniff,
+// each switchable per route). Everything else in a response is the application's
+// and is passed through.
 
 import (
 	"errors"

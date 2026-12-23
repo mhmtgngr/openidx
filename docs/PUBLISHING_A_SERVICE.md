@@ -144,6 +144,23 @@ The request is judged in the route's organization on every path; an
   origin, without identity. Origins are matched exactly and there is no
   wildcard. An `OPTIONS` that is not a preflight needs a session like any other
   request. A route with `require_auth: false` forwards everything.
+- Response headers on an application host. The proxy changes an application's
+  answer only in these ways: it adds `Strict-Transport-Security:
+  max-age=31536000` on an HTTPS request (it replaces the application's own
+  value); it adds `Content-Security-Policy: frame-ancestors 'self'` and
+  `X-Content-Type-Options: nosniff` where the application sent none (the
+  framing header is not added when the application sent `X-Frame-Options` or
+  its own `frame-ancestors`); it drops a `Set-Cookie` that carries the proxy's
+  session cookie name, and removes a `Domain` attribute that is wider than the
+  application's host. Every other header is the application's, as sent. A
+  route turns the two additions off with `frame_ancestors_off` and
+  `nosniff_off` (route API, default false; no console field yet). An
+  application that serves a page to be framed by another site sets its own
+  `frame-ancestors` policy, which the proxy then leaves alone.
+- The proxy sends the application `X-Forwarded-Proto: https` when the browser
+  connected over HTTPS, or when a trusted hop (`OIDX_TRUSTED_PROXIES`,
+  `OIDX_EDGE_TRUSTED_CIDRS`) declares it. The edge in front of the service must
+  be in one of those lists, or the application sees `http`.
 - On the APISIX edge (`APISIX_EDGE_ENABLED`), the reconciler routes each
   enabled application host to the access service at the address of
   `APISIX_FORWARD_AUTH_URI`, except BrowZer routes and pool-backed routes,
