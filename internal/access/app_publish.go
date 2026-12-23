@@ -558,6 +558,7 @@ func (s *Service) ensureHostRoute(ctx context.Context, orgID, appName, appDesc, 
 	case err != nil:
 		return "", err
 	}
+	s.reconcileApplicationHosts(ctx)
 	return routeID, nil
 }
 

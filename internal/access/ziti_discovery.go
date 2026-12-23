@@ -299,6 +299,7 @@ func (s *Service) importZitiService(ctx context.Context, req *ImportServiceReque
 		}
 		return nil, fmt.Errorf("failed to link Ziti service: %w", err)
 	}
+	s.reconcileApplicationHosts(ctx)
 
 	// Create feature record
 	if s.featureManager != nil {
