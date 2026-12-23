@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	edge_apis "github.com/openziti/sdk-golang/edge-apis"
 	"github.com/openziti/sdk-golang/ziti"
 	"github.com/openziti/sdk-golang/ziti/edge"
@@ -2205,73 +2207,80 @@ func (zm *ZitiManager) TeardownZitiServiceByName(ctx context.Context, serviceNam
 	return nil
 }
 
-func (zm *ZitiManager) TeardownZitiForRoute(ctx context.Context, routeID string) error {
-	// Records the teardown removed from the controller but not from the
-	// database; reported once at the end so the rest of the teardown still runs.
+// teardownZitiService removes one Ziti service from the controller and from the
+// rows that record it: hosting, its policies, its host.v1 config and its
+// service-edge-router policy. It returns the names of the rows it could not
+// delete after the controller had; the caller reports them.
+func (zm *ZitiManager) teardownZitiService(ctx context.Context, zitiServiceID, serviceName string) []string {
 	var undeleted []string
+	// Stop hosting the service first
+	zm.StopHostingService(serviceName)
+	// Delete service policies first
+	rows, _ := zm.db.Pool.Query(ctx,
+		//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; policies keyed by globally-unique ziti service name
+		"SELECT ziti_id FROM ziti_service_policies WHERE name LIKE $1",
+		fmt.Sprintf("%%-%s", serviceName))
+	if rows != nil {
+		for rows.Next() {
+			var policyZitiID string
+			rows.Scan(&policyZitiID)
+			zm.DeleteServicePolicy(ctx, policyZitiID)
+		}
+		rows.Close()
+	}
+	// The controller side of the teardown has already happened by the time
+	// these two run, so a discarded error is the same divergence the Ziti
+	// handlers carried before: the network changed and the record did not.
+	// What is left behind is a ziti_services / ziti_service_policies row
+	// naming a service the controller no longer has -- which the console
+	// lists as live and the reconciler treats as existing.
+	//
+	// Neither returns early: the rest of the teardown is worth finishing.
+	// They are collected and reported after it.
+	if _, err := zm.db.Pool.Exec(ctx,
+		//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; policies keyed by globally-unique ziti service name
+		"DELETE FROM ziti_service_policies WHERE name LIKE $1",
+		fmt.Sprintf("%%-%s", serviceName)); err != nil {
+		zm.logger.Error("deleted a service's policies on the controller but not the rows recording them",
+			zap.String("service", logsafe.Clean(serviceName)), zap.Error(err))
+		undeleted = append(undeleted, "ziti_service_policies")
+	}
 
+	// Delete the service
+	zm.DeleteService(ctx, zitiServiceID)
+	if _, err := zm.db.Pool.Exec(ctx,
+		//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; service keyed by globally-unique ziti service name / route id
+		"DELETE FROM ziti_services WHERE ziti_id=$1", zitiServiceID); err != nil {
+		zm.logger.Error("deleted a service on the controller but not the row recording it",
+			zap.String("service", logsafe.Clean(serviceName)), zap.Error(err))
+		undeleted = append(undeleted, "ziti_services")
+	}
+
+	// Remove the name-keyed host.v1 config and service-edge-router policy.
+	// These are NOT tracked in ziti_service_policies, so the loop above
+	// misses them — without this they orphan on the controller (the
+	// openidx-<svc>-host config + openidx-serp-<svc> policy left behind by a
+	// route delete or rename).
+	if err := zm.deleteEdgeEntityByName(ctx, "configs", serviceName+"-host"); err != nil {
+		zm.logger.Warn("teardown: delete host.v1 config", zap.String("svc", serviceName), zap.Error(err))
+	}
+	if err := zm.deleteEdgeEntityByName(ctx, "service-edge-router-policies", "openidx-serp-"+serviceName); err != nil {
+		zm.logger.Warn("teardown: delete service-edge-router policy", zap.String("svc", serviceName), zap.Error(err))
+	}
+	return undeleted
+}
+
+func (zm *ZitiManager) TeardownZitiForRoute(ctx context.Context, routeID string) error {
 	// Find service for this route
 	var zitiServiceID, serviceName string
+	var undeleted []string
 	err := zm.db.Pool.QueryRow(ctx,
 		//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; service keyed by globally-unique ziti service name / route id
 		"SELECT ziti_id, name FROM ziti_services WHERE route_id=$1", routeID).Scan(&zitiServiceID, &serviceName)
 	if err != nil {
 		zm.logger.Debug("No ziti service found for route", zap.String("route_id", routeID))
 	} else {
-		// Stop hosting the service first
-		zm.StopHostingService(serviceName)
-		// Delete service policies first
-		rows, _ := zm.db.Pool.Query(ctx,
-			//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; policies keyed by globally-unique ziti service name
-			"SELECT ziti_id FROM ziti_service_policies WHERE name LIKE $1",
-			fmt.Sprintf("%%-%s", serviceName))
-		if rows != nil {
-			for rows.Next() {
-				var policyZitiID string
-				rows.Scan(&policyZitiID)
-				zm.DeleteServicePolicy(ctx, policyZitiID)
-			}
-			rows.Close()
-		}
-		// The controller side of the teardown has already happened by the time
-		// these two run, so a discarded error is the same divergence the Ziti
-		// handlers carried before: the network changed and the record did not.
-		// What is left behind is a ziti_services / ziti_service_policies row
-		// naming a service the controller no longer has -- which the console
-		// lists as live and the reconciler treats as existing.
-		//
-		// Neither returns early: the rest of the teardown is worth finishing.
-		// They are collected and reported after it.
-		if _, err := zm.db.Pool.Exec(ctx,
-			//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; policies keyed by globally-unique ziti service name
-			"DELETE FROM ziti_service_policies WHERE name LIKE $1",
-			fmt.Sprintf("%%-%s", serviceName)); err != nil {
-			zm.logger.Error("deleted a service's policies on the controller but not the rows recording them",
-				zap.String("service", logsafe.Clean(serviceName)), zap.Error(err))
-			undeleted = append(undeleted, "ziti_service_policies")
-		}
-
-		// Delete the service
-		zm.DeleteService(ctx, zitiServiceID)
-		if _, err := zm.db.Pool.Exec(ctx,
-			//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; service keyed by globally-unique ziti service name / route id
-			"DELETE FROM ziti_services WHERE route_id=$1", routeID); err != nil {
-			zm.logger.Error("deleted a service on the controller but not the row recording it",
-				zap.String("service", logsafe.Clean(serviceName)), zap.Error(err))
-			undeleted = append(undeleted, "ziti_services")
-		}
-
-		// Remove the name-keyed host.v1 config and service-edge-router policy.
-		// These are NOT tracked in ziti_service_policies, so the loop above
-		// misses them — without this they orphan on the controller (the
-		// openidx-<svc>-host config + openidx-serp-<svc> policy left behind by a
-		// route delete or rename).
-		if err := zm.deleteEdgeEntityByName(ctx, "configs", serviceName+"-host"); err != nil {
-			zm.logger.Warn("teardown: delete host.v1 config", zap.String("svc", serviceName), zap.Error(err))
-		}
-		if err := zm.deleteEdgeEntityByName(ctx, "service-edge-router-policies", "openidx-serp-"+serviceName); err != nil {
-			zm.logger.Warn("teardown: delete service-edge-router policy", zap.String("svc", serviceName), zap.Error(err))
-		}
+		undeleted = zm.teardownZitiService(ctx, zitiServiceID, serviceName)
 	}
 
 	// Update the route
@@ -2290,6 +2299,38 @@ func (zm *ZitiManager) TeardownZitiForRoute(ctx context.Context, routeID string)
 	}
 
 	zm.logger.Info("Ziti teardown complete for route", zap.String("route_id", routeID))
+	return nil
+}
+
+// DiscardZitiServiceNamed removes an organization's Ziti service by its name,
+// for a route whose quick create failed after the service was made. The
+// imperative provisioning path records the service with no route id, so
+// TeardownZitiForRoute cannot find it. The row, when there is one, is torn down
+// with its policies and hosting; then the name-keyed teardown removes whatever
+// the controller still holds under the name (the row is optional: its insert is
+// only a warning when it fails). The caller must have checked that the name was
+// not claimed before its own step ran, because this deletes whatever service
+// carries it.
+func (zm *ZitiManager) DiscardZitiServiceNamed(ctx context.Context, orgID, serviceName string) error {
+	var undeleted []string
+	var zitiServiceID string
+	err := zm.db.Pool.QueryRow(ctx,
+		//orgscope:ignore quick-create rollback; the service row is keyed by the organization and its globally-unique ziti service name
+		"SELECT ziti_id FROM ziti_services WHERE name=$1 AND org_id=$2", serviceName, orgID).Scan(&zitiServiceID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return fmt.Errorf("find ziti service %q: %w", serviceName, err)
+	default:
+		undeleted = zm.teardownZitiService(ctx, zitiServiceID, serviceName)
+	}
+	if err := zm.TeardownZitiServiceByName(ctx, serviceName); err != nil {
+		return err
+	}
+	if len(undeleted) > 0 {
+		return fmt.Errorf("the ziti service %q was torn down on the controller but %s still name it",
+			serviceName, strings.Join(undeleted, " and "))
+	}
 	return nil
 }
 

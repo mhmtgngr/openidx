@@ -3111,6 +3111,17 @@ func (s *Service) EnsureBrowZerRouterService(ctx context.Context, zm *ZitiManage
 	}
 }
 
+// refuseBrowZerWhileOff answers 400 and reports true when this install's BrowZer
+// flag is off (ADR 0005, BrowZer is frozen). Every request that would make a
+// route a BrowZer route calls it before anything is written.
+func (s *Service) refuseBrowZerWhileOff(c *gin.Context) bool {
+	if s.config != nil && s.config.BrowZerEnabled {
+		return false
+	}
+	c.JSON(http.StatusBadRequest, gin.H{"error": "BrowZer is not enabled on this install (ADR 0005), so a BrowZer route cannot be created or enabled. Use Ziti only."})
+	return true
+}
+
 // handleQuickCreate creates a proxy route with Ziti and BrowZer enabled in a single API call.
 // This eliminates the multi-step process of creating a route, enabling Ziti, and enabling BrowZer separately.
 func (s *Service) handleQuickCreate(c *gin.Context) {
@@ -3139,8 +3150,7 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 
 	// BrowZer is frozen (ADR 0005). With the install's flag off, a BrowZer route
 	// is refused before anything is written.
-	if req.BrowzerEnabled && (s.config == nil || !s.config.BrowZerEnabled) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "BrowZer is not enabled on this install, so a BrowZer route cannot be created (ADR 0005). Create the route with Ziti only."})
+	if req.BrowzerEnabled && s.refuseBrowZerWhileOff(c) {
 		return
 	}
 	// The overlay steps need the feature manager; without it the route would be
@@ -3224,10 +3234,17 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 	// Enable Ziti if requested. A failure takes the route back out and answers
 	// an error status: a 201 with the error in a field tells the console the
 	// application was published when it was not.
+	serviceName := fmt.Sprintf("openidx-%s", req.Name)
+	// The rollback may delete the Ziti service only when this request is the
+	// one that makes it: a name already in use belongs to something else.
+	ownService := false
+	if req.ZitiEnabled || req.BrowzerEnabled {
+		claimed, cErr := zitiServiceNameClaimed(c.Request.Context(), s.db, org.ID, serviceName)
+		ownService = cErr == nil && !claimed
+	}
 	if req.ZitiEnabled {
 		// Parse target URL to get host/port for Ziti
 		host, port := parseHostPort(req.TargetURL)
-		serviceName := fmt.Sprintf("openidx-%s", req.Name)
 
 		zitiConfig := &FeatureConfig{
 			ZitiServiceName: serviceName,
@@ -3237,7 +3254,7 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 
 		if err := s.featureManager.EnableFeature(c.Request.Context(), routeID, FeatureZiti, zitiConfig, userID); err != nil {
 			s.logger.Error("Quick-create: failed to enable Ziti", zap.Error(err))
-			s.discardQuickCreate(c, routeID, org.ID, false)
+			s.discardQuickCreate(c, routeID, org.ID, serviceName, ownService, false)
 			c.JSON(http.StatusBadGateway, gin.H{"error": "failed to enable Ziti, route not created: " + err.Error()})
 			return
 		}
@@ -3250,7 +3267,7 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 	if req.BrowzerEnabled {
 		if err := s.featureManager.EnableFeature(c.Request.Context(), routeID, FeatureBrowZer, &FeatureConfig{}, userID); err != nil {
 			s.logger.Error("Quick-create: failed to enable BrowZer", zap.Error(err))
-			s.discardQuickCreate(c, routeID, org.ID, true)
+			s.discardQuickCreate(c, routeID, org.ID, serviceName, ownService, true)
 			c.JSON(http.StatusBadGateway, gin.H{"error": "failed to enable BrowZer, route not created: " + err.Error()})
 			return
 		}
@@ -3278,16 +3295,31 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 	c.JSON(http.StatusCreated, result)
 }
 
+// quickCreateRollbackTimeout bounds the rollback of a failed quick create.
+const quickCreateRollbackTimeout = 30 * time.Second
+
 // discardQuickCreate takes back what a quick create wrote before one of its
-// overlay steps failed: the route's Ziti service and policies on the controller
-// (when there is a controller to write to), then the route row. Its feature rows
-// go with it (ON DELETE CASCADE). The caller answers the error, so a failure
-// here is logged and the answer is not changed.
-func (s *Service) discardQuickCreate(c *gin.Context, routeID, orgID string, browzer bool) {
-	ctx := c.Request.Context()
+// overlay steps failed: the route's Ziti service and policies on the controller,
+// then the route row (its feature rows go with it, ON DELETE CASCADE). The
+// service is looked up both by the route (reconciler-recorded rows) and by its
+// name (the imperative path records none), and only when ownService says this
+// request created the name. The caller answers the error, so a failure here is
+// logged and the answer is not changed.
+//
+// The request may already be gone (the client left, the gateway timed out), and
+// the rollback must still finish, so it runs on a context that cannot be
+// cancelled, with its own deadline.
+func (s *Service) discardQuickCreate(c *gin.Context, routeID, orgID, serviceName string, ownService, browzer bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), quickCreateRollbackTimeout)
+	defer cancel()
 	if zm := s.ziti(); zm != nil {
 		if err := zm.TeardownZitiForRoute(ctx, routeID); err != nil {
 			s.logger.Warn("Quick-create: ziti teardown after a failed step", logsafe.String("route_id", routeID), zap.Error(err))
+		}
+		if ownService {
+			if err := zm.DiscardZitiServiceNamed(ctx, orgID, serviceName); err != nil {
+				s.logger.Warn("Quick-create: ziti service removal after a failed step", logsafe.String("service", logsafe.Clean(serviceName)), zap.Error(err))
+			}
 		}
 	}
 	if _, err := s.db.Pool.Exec(ctx, `DELETE FROM proxy_routes WHERE id=$1 AND org_id=$2`, routeID, orgID); err != nil {

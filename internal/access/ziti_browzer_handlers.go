@@ -91,6 +91,9 @@ func (s *Service) handleDisableBrowZer(c *gin.Context) {
 // attribute publishes the service to every BrowZer user of the install, so an
 // organization's admin publishes only the organization's own services.
 func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
+	if s.refuseBrowZerWhileOff(c) {
+		return
+	}
 	if s.ziti() == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "ziti not initialized"})
 		return

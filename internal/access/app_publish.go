@@ -637,6 +637,9 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if req.EnableBrowzer && s.refuseBrowZerWhileOff(c) {
+		return
+	}
 
 	org, err := orgctx.From(ctx)
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/database"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
@@ -106,6 +107,7 @@ func browzerFixture(t *testing.T) (*Service, *zitiStub, *database.PostgresDB, co
 
 	svc := &Service{
 		db:           db,
+		config:       &config.Config{BrowZerEnabled: true}, // BrowZer is frozen (ADR 0005); these tests drive it on
 		logger:       zap.NewNop(),
 		zitiProvider: newZitiProviderWith(zitiManagerAgainst(t, stub, db)),
 	}

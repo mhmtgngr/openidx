@@ -77,6 +77,9 @@ func (s *Service) handleDisableZitiFeature(c *gin.Context) {
 
 // handleEnableBrowZerFeature enables BrowZer on a service
 func (s *Service) handleEnableBrowZerFeature(c *gin.Context) {
+	if s.refuseBrowZerWhileOff(c) {
+		return
+	}
 	routeID := c.Param("id")
 	s.enableFeature(c, routeID, FeatureBrowZer)
 }
