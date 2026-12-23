@@ -1723,7 +1723,7 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 	// The addresses the route names are judged now, and the target's address
 	// is kept for what is written to a router, a hop or the edge.
 	targetPin, err := judgePublishTarget(c.Request.Context(), req.ToURL)
-	if answerTargetRefused(c, "to_url", err) || refusedTargetHost(c, "remote_host", req.RemoteHost) {
+	if refusedJudgement(c, "to_url", err) || refusedTargetHost(c, "remote_host", req.RemoteHost) {
 		return
 	}
 
@@ -2011,7 +2011,7 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 	discovered := unchanged && strings.HasPrefix(existing.ToURL, "ziti://")
 	if !(unchanged && !existing.Enabled) && !discovered {
 		pin, err := judgePublishTarget(c.Request.Context(), existing.ToURL)
-		if answerTargetRefused(c, "to_url", err) || refusedTargetHost(c, "remote_host", existing.RemoteHost) {
+		if refusedJudgement(c, "to_url", err) || refusedTargetHost(c, "remote_host", existing.RemoteHost) {
 			return
 		}
 		targetPin = &pin
@@ -3268,7 +3268,7 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 	}
 
 	targetPin, err := judgePublishTarget(c.Request.Context(), req.TargetURL)
-	if answerTargetRefused(c, "target_url", err) {
+	if refusedJudgement(c, "target_url", err) {
 		return
 	}
 

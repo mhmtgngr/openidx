@@ -176,13 +176,29 @@ func answerTargetRefused(c *gin.Context, field string, err error) bool {
 	return true
 }
 
+// refusedJudgement answers the request when the judgement of an address did
+// not succeed, and reports whether it did. A failure the guard did not name as
+// a refusal is answered 503 as well: an address that could not be judged is
+// not saved. The guard returns only refusals today; this holds the callers to
+// that if it ever returns anything else.
+func refusedJudgement(c *gin.Context, field string, err error) bool {
+	if err == nil {
+		return false
+	}
+	if answerTargetRefused(c, field, err) {
+		return true
+	}
+	c.JSON(http.StatusServiceUnavailable, gin.H{"error": field + ": the address could not be checked", "code": "target_refused"})
+	return true
+}
+
 // refusedTargetURL judges a URL field that must be http or https; "" is
 // accepted. It answers the request and reports true when the field is refused.
 func refusedTargetURL(c *gin.Context, field, raw string) bool {
 	if raw == "" {
 		return false
 	}
-	return answerTargetRefused(c, field, publishOutbound().CheckURL(c.Request.Context(), raw))
+	return refusedJudgement(c, field, publishOutbound().CheckURL(c.Request.Context(), raw))
 }
 
 // refusedTargetHost judges a bare host field; "" is accepted. It answers the
@@ -192,5 +208,5 @@ func refusedTargetHost(c *gin.Context, field, host string) bool {
 		return false
 	}
 	_, err := publishHostAddrs(c.Request.Context(), host)
-	return answerTargetRefused(c, field, err)
+	return refusedJudgement(c, field, err)
 }

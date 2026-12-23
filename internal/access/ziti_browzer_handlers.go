@@ -190,7 +190,7 @@ func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
 		// The service's host was typed in when it was created; it is judged
 		// before it becomes a route's target.
 		targetPin, pinErr := judgePublishTarget(c.Request.Context(), toURL)
-		if answerTargetRefused(c, "host", pinErr) {
+		if refusedJudgement(c, "host", pinErr) {
 			return
 		}
 		if pathFromURL != "" {
