@@ -198,7 +198,7 @@ export function ServiceFeaturePanel({ routeId, routeType, onUpdate }: ServiceFea
           </div>
 
           {/* BrowZer Feature (only if Ziti is enabled) */}
-          <div className={`flex items-center justify-between p-4 border rounded-lg ${!features.ziti?.enabled ? 'opacity-50' : ''}`}>
+          <div data-feature="browzer" className={`flex items-center justify-between p-4 border rounded-lg ${!features.ziti?.enabled ? 'opacity-50' : ''}`}>
             <div className="flex items-center gap-3">
               <FeatureIcon feature="browzer" />
               <div>
@@ -206,6 +206,12 @@ export function ServiceFeaturePanel({ routeId, routeType, onUpdate }: ServiceFea
                 <div className="text-sm text-muted-foreground">
                   {t('pages.proxyRoutes.serviceFeatures.browzerDesc')}
                 </div>
+                {features.browzer?.enabled && (
+                  // ADR 0005: this path is judged at the tunnel, not per request.
+                  <p className="mt-1 text-sm text-amber-700 dark:text-amber-400" role="note">
+                    {t('pages.proxyRoutes.serviceFeatures.browzerNote')}
+                  </p>
+                )}
               </div>
             </div>
             <div className="flex items-center gap-3">

@@ -6844,6 +6844,7 @@ const en = {
         zitiDesc: 'Route traffic through secure Ziti overlay network',
         browzer: 'BrowZer',
         browzerDesc: 'Enable browser-native Ziti access (requires Ziti)',
+        browzerNote: 'On this path OpenIDX does not decide per request; the kill switch removes only the Ziti sessions, and the Ziti identity when the account is closed.',
         guacamole: 'Guacamole Remote Access',
         guacamoleDesc: 'Clientless {{protocol}} access through browser',
         health: {

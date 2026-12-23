@@ -6817,6 +6817,7 @@ const tr: typeof en = {
         zitiDesc: 'Trafiği güvenli Ziti kaplama ağı üzerinden yönlendirin',
         browzer: 'BrowZer',
         browzerDesc: 'Tarayıcı yerel Ziti erişimini etkinleştirin (Ziti gerekir)',
+        browzerNote: 'Bu yolda OpenIDX istek başına karar vermez; acil kesme yalnızca Ziti oturumlarını, hesap kapatılırsa Ziti kimliğini siler.',
         guacamole: 'Guacamole Uzak Erişim',
         guacamoleDesc: 'Tarayıcı üzerinden istemcisiz {{protocol}} erişimi',
         health: {
