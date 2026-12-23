@@ -118,8 +118,7 @@ the rest of this runbook describes: set `ENFORCEMENT_OBSERVE_UNTIL` and
 then flip back. This puts every application in observe mode for that window, not
 only the repaired ones.
 
-Re-publishing an app replaces its route and resets who is assigned to it. Assign
-the people again after a re-publish.
+Publishing an app again keeps its route and who is assigned to it.
 
 ## The bypass role (before `APP_ENV=production`)
 

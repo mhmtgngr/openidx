@@ -127,6 +127,7 @@ type PublishResult struct {
 	TotalFailed    int                  `json:"total_failed"`
 	Published      []PublishedPathRoute `json:"published"`
 	Errors         []string             `json:"errors,omitempty"`
+	Message        string               `json:"message,omitempty"`
 }
 
 type PublishedPathRoute struct {
@@ -526,88 +527,6 @@ func (s *Service) resolveAppPublicHost(explicit, appName string) (string, error)
 	return strings.Trim(h, "/"), nil
 }
 
-// ensureHostRoute makes the single host-level proxy route for an app
-// (delete-then-insert keyed by from_url, so re-publishing the same host is
-// idempotent), and the application that decides it, in one transaction. from_url
-// is always a bare host (no path). Returns the route id.
-//
-// A host is served by one enabled route in the whole installation (migration
-// v211). The route this replaces is the one the delete removes: this
-// organization's route with the same from_url, and its application with it.
-// Any other enabled route on the host, another organization's or another of
-// this organization's, refuses the publish with a *routeHostTakenError, before
-// anything is deleted. A failure at any step leaves the host as it was. appDesc
-// is the application's description and tileURL the link its launcher tile opens.
-func (s *Service) ensureHostRoute(ctx context.Context, orgID, appName, appDesc, fromURL, targetURL, tileURL string, preserveHost bool) (string, error) {
-	// An app registered before targets were judged at save is judged here.
-	pin, err := judgePublishTarget(ctx, targetURL)
-	if err != nil {
-		return "", err
-	}
-	holder, err := s.enabledRouteOnHost(ctx, fromURL)
-	if err != nil {
-		return "", fmt.Errorf("check who serves %s: %w", fromURL, err)
-	}
-	if holder != nil && (holder.OrgID != orgID || holder.FromURL != fromURL) {
-		return "", &routeHostTakenError{Holder: holder}
-	}
-	routeID, err := s.replacePublishedRoute(ctx, orgID, appName, appDesc, fromURL, targetURL, pin, tileURL, preserveHost)
-	switch {
-	case isRouteHostTaken(err):
-		return "", s.routeHostTaken(ctx, fromURL)
-	case err != nil:
-		return "", err
-	}
-	s.reconcileApplicationHosts(ctx)
-	return routeID, nil
-}
-
-// replacePublishedRoute is the write behind ensureHostRoute. The transaction
-// rolls back on any error, so the previous route on the host, its application
-// and its assignments are still there when it returns an error.
-func (s *Service) replacePublishedRoute(ctx context.Context, orgID, appName, appDesc, fromURL, targetURL, targetPin, tileURL string, preserveHost bool) (string, error) {
-	tx, err := s.db.Pool.Begin(ctx)
-	if err != nil {
-		return "", fmt.Errorf("begin the publish of %s: %w", fromURL, err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	routeID := uuid.New().String()
-	// from_url carries only a non-unique index, so a delete that silently failed
-	// left the old route in place and the insert below added a second one for
-	// the same host -- two routes matching the same request, and which one the
-	// data plane picks is not defined. Refuse to publish rather than leave that.
-	//orgscope:ignore publish host route upsert; scoped by org_id in the statements
-	if _, err := tx.Exec(ctx, `DELETE FROM proxy_routes WHERE from_url=$1 AND org_id=$2`, fromURL, orgID); err != nil {
-		return "", fmt.Errorf("clear the existing route for %s: %w", fromURL, err)
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO proxy_routes (id, name, description, from_url, to_url,
-			preserve_host, require_auth, allowed_roles, enabled, priority, route_type,
-			inline_policy, require_device_trust, max_risk_score,
-			allowed_groups, policy_ids, cors_allowed_origins, custom_headers,
-			posture_check_ids, allowed_countries, idle_timeout, absolute_timeout, org_id,
-			requires_application, target_pin)
-		VALUES ($1, $2, $3, $4, $5, $6, true, '[]', true, 50, 'http',
-			'', false, 100,
-			'[]', '[]', '[]', '{}', '[]', '[]', 900, 43200, $7, true, $8)`,
-		routeID, appName, fmt.Sprintf("Published app %q", appName),
-		fromURL, strings.TrimSuffix(targetURL, "/"), preserveHost, orgID, targetPin); err != nil {
-		return "", err
-	}
-	// The application that decides the route. Nobody is assigned yet: the
-	// administrator assigns people or groups before anyone can open it.
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO applications (id, client_id, name, description, type, protocol, base_url, redirect_uris, enabled, route_id, org_id)
-		VALUES ($1, $2, $3, $4, 'proxy', 'proxy', $5, '{}', true, $6, $7)`,
-		uuid.New().String(), appTileClientID(routeID), appName, appDesc, tileURL, routeID, orgID); err != nil {
-		return "", fmt.Errorf("create the application of %s: %w", fromURL, err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return "", fmt.Errorf("commit the publish of %s: %w", fromURL, err)
-	}
-	return routeID, nil
-}
-
 // registerAccessProxyCallback adds the per-host forward-auth callback to the
 // shared access-proxy OAuth client (for the authenticated access-proxy path).
 func (s *Service) registerAccessProxyCallback(ctx context.Context, publicHost string) {
@@ -681,8 +600,10 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 	fromURL := "https://" + publicHost
 
 	// ONE host route for the whole app.
-	appRouteID, err := s.ensureHostRoute(ctx, org.ID, appName, appDesc, fromURL, targetURL, fromURL+landingPath, true)
-	if answerTargetRefused(c, "target_url", err) || s.answerRouteHostTaken(c, org.ID, fromURL, err) {
+	route, err := s.ensureHostRoute(ctx, hostPublish{orgID: org.ID, appID: appID, appName: appName, appDesc: appDesc,
+		fromURL: fromURL, targetURL: targetURL, tileURL: fromURL + landingPath})
+	appRouteID := route.ID
+	if answerTargetRefused(c, "target_url", err) || answerPublishRefused(c, err) || s.answerRouteHostTaken(c, org.ID, fromURL, err) {
 		return
 	}
 	if err != nil {
@@ -759,6 +680,7 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 
 	s.healthEngine.HealRoute(ctx, appRouteID)
 
+	result.Message = s.publishMessage(ctx, org.ID, route)
 	c.JSON(http.StatusOK, result)
 }
 
@@ -806,29 +728,33 @@ func (s *Service) handlePublishApp(c *gin.Context) {
 		return
 	}
 
-	var appName, appDesc, targetURL string
+	var appName, appDesc, targetURL, storedHost, storedLanding string
 	err = s.db.Pool.QueryRow(ctx,
-		`SELECT name, COALESCE(description,''), target_url FROM published_apps WHERE id=$1 AND org_id=$2`, appID, org.ID).
-		Scan(&appName, &appDesc, &targetURL)
+		`SELECT name, COALESCE(description,''), target_url, COALESCE(public_host,''), COALESCE(landing_path,'')
+		 FROM published_apps WHERE id=$1 AND org_id=$2`, appID, org.ID).
+		Scan(&appName, &appDesc, &targetURL, &storedHost, &storedLanding)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "app not found"})
 		return
 	}
 
-	// Resolve the public host: explicit request value, else slug + base domain.
-	publicHost, herr := s.resolveAppPublicHost(req.PublicHost, appName)
+	// Resolve the public host: explicit request value, else the one the app is
+	// published on, else slug + base domain.
+	explicit := req.PublicHost
+	if strings.TrimSpace(explicit) == "" {
+		explicit = storedHost
+	}
+	publicHost, herr := s.resolveAppPublicHost(explicit, appName)
 	if herr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": herr.Error()})
 		return
 	}
 
-	preserveHost := true
-	if req.PreserveHost != nil {
-		preserveHost = *req.PreserveHost
-	}
-
 	// Landing path the tile opens at — "/" unless the app's UI lives elsewhere.
 	landingPath := strings.TrimSpace(req.LandingPath)
+	if landingPath == "" {
+		landingPath = storedLanding
+	}
 	if landingPath == "" {
 		landingPath = "/"
 	}
@@ -849,8 +775,10 @@ func (s *Service) handlePublishApp(c *gin.Context) {
 		return
 	}
 
-	routeID, err := s.ensureHostRoute(ctx, org.ID, appName, appDesc, fromURL, targetURL, publicURL, preserveHost)
-	if answerTargetRefused(c, "target_url", err) || s.answerRouteHostTaken(c, org.ID, fromURL, err) {
+	route, err := s.ensureHostRoute(ctx, hostPublish{orgID: org.ID, appID: appID, appName: appName, appDesc: appDesc,
+		fromURL: fromURL, targetURL: targetURL, tileURL: publicURL, preserveHost: req.PreserveHost})
+	routeID := route.ID
+	if answerTargetRefused(c, "target_url", err) || answerPublishRefused(c, err) || s.answerRouteHostTaken(c, org.ID, fromURL, err) {
 		return
 	}
 	if err != nil {
@@ -858,10 +786,13 @@ func (s *Service) handlePublishApp(c *gin.Context) {
 		return
 	}
 
-	if err := s.appWrite(ctx, "record route site",
-		`UPDATE proxy_routes SET site_id=$1 WHERE id=$2 AND org_id=$3`, siteID, routeID, org.ID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "The route was created but its site could not be recorded; publish it again."})
-		return
+	// A publish that names no site leaves an existing route where it is.
+	if route.Created || strings.TrimSpace(req.Site) != "" {
+		if err := s.appWrite(ctx, "record route site",
+			`UPDATE proxy_routes SET site_id=$1 WHERE id=$2 AND org_id=$3`, siteID, routeID, org.ID); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "The route was saved but its site could not be recorded; publish it again."})
+			return
+		}
 	}
 	s.registerAccessProxyCallback(ctx, publicHost)
 
@@ -882,16 +813,12 @@ func (s *Service) handlePublishApp(c *gin.Context) {
 		"public_host": publicHost, "route_id": routeID,
 	})
 
-	message := "App published. Nobody is assigned yet: assign people or groups before anyone can open it."
-	if !s.config.AccessAssignmentEnforce {
-		message = "App published. Assignment is not enforced on this install: every signed-in user of the organization can open it."
-	}
 	c.JSON(http.StatusOK, PublishAppResult{
 		PublicHost: publicHost,
 		PublicURL:  publicURL,
 		RouteID:    routeID,
 		TileID:     appTileClientID(routeID),
-		Message:    message,
+		Message:    s.publishMessage(ctx, org.ID, route),
 	})
 }
 
@@ -1451,8 +1378,9 @@ func (s *Service) handleConsolidateApp(c *gin.Context) {
 	if uid, exists := c.Get("user_id"); exists {
 		userID = uid.(string)
 	}
-	routeID, paths, err := s.consolidateApp(c.Request.Context(), org.ID, appID, userID)
-	if answerTargetRefused(c, "target_url", err) || s.answerRouteHostTaken(c, org.ID, "", err) {
+	route, paths, err := s.consolidateApp(c.Request.Context(), org.ID, appID, userID)
+	routeID := route.ID
+	if answerTargetRefused(c, "target_url", err) || answerPublishRefused(c, err) || s.answerRouteHostTaken(c, org.ID, "", err) {
 		return
 	}
 	if err != nil {
@@ -1464,70 +1392,56 @@ func (s *Service) handleConsolidateApp(c *gin.Context) {
 	})
 	c.JSON(http.StatusOK, gin.H{
 		"route_id": routeID, "paths_relinked": paths,
-		"message": "App consolidated to a single host route.",
+		"message": "App consolidated to a single host route. " + s.publishMessage(c.Request.Context(), org.ID, route),
 	})
 }
 
 // consolidateApp collapses all of an app's routes (the legacy per-path explosion)
-// into one canonical host route. It tears down each old route's Ziti service +
-// policies + host.v1 + SERP (via TeardownZitiForRoute, which must run BEFORE the
-// proxy_routes row is deleted — it reads ziti_services.route_id), deletes the old
-// routes + their per-route tiles, repoints discovered_paths to the canonical
-// route, re-enables Ziti/BrowZer once (clean service name), and regenerates the
-// edge (RegenerateConfigs prunes stale browzer-* APISIX routes). Idempotent.
-func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID string) (string, int, error) {
-	var appName, appDesc, targetURL, publicHostCol string
+// into one host route. It keeps one of them (consolidationRoutes), updated in
+// place with its application and assignments, or creates one when the app has
+// none. It tears down each superseded route's Ziti service + policies +
+// host.v1 + SERP (via TeardownZitiForRoute, which must run BEFORE the
+// proxy_routes row is deleted — it reads ziti_services.route_id), deletes the
+// superseded routes + their per-route tiles, repoints discovered_paths to the
+// kept route, re-enables Ziti/BrowZer once (clean service name) where that
+// needs doing, and regenerates the edge (RegenerateConfigs prunes stale
+// browzer-* APISIX routes). Idempotent.
+func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID string) (publishedRoute, int, error) {
+	none := publishedRoute{}
+	var appName, appDesc, targetURL, publicHostCol, landingPath string
 	if err := s.db.Pool.QueryRow(ctx,
-		`SELECT name, COALESCE(description,''), target_url, COALESCE(public_host,'') FROM published_apps WHERE id=$1 AND org_id=$2`,
-		appID, orgID).Scan(&appName, &appDesc, &targetURL, &publicHostCol); err != nil {
-		return "", 0, fmt.Errorf("app not found: %w", err)
+		`SELECT name, COALESCE(description,''), target_url, COALESCE(public_host,''), COALESCE(NULLIF(landing_path,''),'/') FROM published_apps WHERE id=$1 AND org_id=$2`,
+		appID, orgID).Scan(&appName, &appDesc, &targetURL, &publicHostCol, &landingPath); err != nil {
+		return none, 0, fmt.Errorf("app not found: %w", err)
 	}
 	// Judged before anything is torn down: a refused target must leave the
 	// app's routes as they are.
 	if _, err := judgePublishTarget(ctx, targetURL); err != nil {
-		return "", 0, err
+		return none, 0, err
 	}
 	publicHost, err := s.resolveAppPublicHost(publicHostCol, appName)
 	if err != nil {
-		return "", 0, err
+		return none, 0, err
 	}
 	fromURL := "https://" + publicHost
 
-	// Collect every existing route for this app: those linked from discovered_paths
-	// plus any proxy_route on this host (the exploded per-path ones carry a path).
-	routeIDs := map[string]bool{}
-	if rows, e := s.db.Pool.Query(ctx,
-		`SELECT DISTINCT route_id FROM discovered_paths WHERE app_id=$1 AND route_id IS NOT NULL AND org_id=$2`, appID, orgID); e == nil {
-		for rows.Next() {
-			var id string
-			if rows.Scan(&id) == nil {
-				routeIDs[id] = true
-			}
-		}
-		rows.Close()
-	}
-	if rows, e := s.db.Pool.Query(ctx,
-		//orgscope:ignore scoped by org_id in predicate
-		`SELECT id FROM proxy_routes WHERE org_id=$1 AND (from_url=$2 OR from_url LIKE $3)`,
-		orgID, fromURL, fromURL+"/%"); e == nil {
-		for rows.Next() {
-			var id string
-			if rows.Scan(&id) == nil {
-				routeIDs[id] = true
-			}
-		}
-		rows.Close()
+	own, keep, err := s.consolidationRoutes(ctx, orgID, appID, fromURL)
+	if err != nil {
+		return none, 0, err
 	}
 
-	// Did the app have Ziti/BrowZer on any route?
+	// Did the app have Ziti/BrowZer on any route? The kept route's overlay
+	// stays as it is when it already has the clean service name.
+	canonicalSvc := "openidx-" + sanitizeName(appName)
+	keepOverlay := keep != nil && keep.ziti && keep.zitiService == canonicalSvc
 	var hadZiti, hadBrowzer bool
-	for id := range routeIDs {
-		var z, b bool
-		s.db.Pool.QueryRow(ctx,
-			//orgscope:ignore app consolidation reads each of the app's own routes by globally-unique primary-key id
-			`SELECT COALESCE(ziti_enabled,false), COALESCE(browzer_enabled,false) FROM proxy_routes WHERE id=$1`, id).Scan(&z, &b)
-		hadZiti = hadZiti || z
-		hadBrowzer = hadBrowzer || b
+	routeIDs := map[string]bool{} // the routes whose overlay is torn down
+	for _, r := range own {
+		hadZiti = hadZiti || r.ziti
+		hadBrowzer = hadBrowzer || r.browzer
+		if r != keep || (r.ziti && !keepOverlay) {
+			routeIDs[r.id] = true
+		}
 	}
 
 	// Tear down Ziti for each old route BEFORE deleting the rows (teardown reads
@@ -1546,7 +1460,6 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 	// (openidx-<app><path>, the old derivation), excluding the canonical
 	// openidx-<app>. Precise computation avoids matching a different app's prefix.
 	if zm != nil {
-		canonicalSvc := "openidx-" + sanitizeName(appName)
 		if rows, e := s.db.Pool.Query(ctx, `SELECT path FROM discovered_paths WHERE app_id=$1 AND org_id=$2`, appID, orgID); e == nil {
 			var paths []string
 			for rows.Next() {
@@ -1566,39 +1479,53 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 			}
 		}
 	}
-	// Unlink discovered_paths first (FK is ON DELETE SET NULL; unlink keeps it
-	// explicit). Consolidation replaces many per-path routes with one host
-	// route, so a delete that fails leaves an old route still serving beside
-	// the new one -- the operator is told the app was consolidated and the
-	// stale route keeps answering. Refuse rather than half-consolidate.
-	if err := s.appWrite(ctx, "unlink paths from old routes",
-		`UPDATE discovered_paths SET route_id=NULL WHERE app_id=$1 AND org_id=$2`, appID, orgID); err != nil {
-		return "", 0, fmt.Errorf("unlink paths from their old routes: %w", err)
-	}
-	for id := range routeIDs {
-		if err := s.appWrite(ctx, "delete superseded route",
-			`DELETE FROM proxy_routes WHERE id=$1 AND org_id=$2`, id, orgID); err != nil {
-			return "", 0, fmt.Errorf("remove the superseded route %s: %w", id, err)
+	// The kept route first: a publish that fails leaves every route in place.
+	if keep != nil && routeIDs[keep.id] {
+		if err := s.appWrite(ctx, "clear the kept route's overlay", `
+			UPDATE proxy_routes SET ziti_enabled=false, browzer_enabled=false, ziti_service_name=NULL WHERE id=$1 AND org_id=$2`,
+			keep.id, orgID); err != nil {
+			return none, 0, fmt.Errorf("clear the overlay of the kept route: %w", err)
 		}
-		s.deleteAppTile(ctx, id)
+		if err := s.appWrite(ctx, "clear the kept route's features",
+			`DELETE FROM service_features WHERE route_id=$1 AND org_id=$2 AND feature_name IN ('ziti','browzer')`,
+			keep.id, orgID); err != nil {
+			return none, 0, fmt.Errorf("clear the features of the kept route: %w", err)
+		}
 	}
-
-	// One canonical host route.
-	canonicalID, err := s.ensureHostRoute(ctx, orgID, appName, appDesc, fromURL, targetURL, fromURL+"/", true)
+	p := hostPublish{orgID: orgID, appID: appID, appName: appName, appDesc: appDesc,
+		fromURL: fromURL, targetURL: targetURL, tileURL: fromURL + landingPath}
+	if keep != nil {
+		p.keepRouteID = keep.id
+	}
+	route, err := s.ensureHostRoute(ctx, p)
 	if err != nil {
-		return "", 0, err
+		return none, 0, err
 	}
+	canonicalID := route.ID
 	res, err := s.db.Pool.Exec(ctx,
 		`UPDATE discovered_paths SET route_id=$1, published=true, updated_at=NOW() WHERE app_id=$2 AND org_id=$3`, canonicalID, appID, orgID)
 	if err != nil {
 		// The canonical route exists but nothing points at it: the app would
 		// report zero published paths over a route that is serving all of them.
-		return "", 0, fmt.Errorf("point the app's paths at the canonical route: %w", err)
+		return none, 0, fmt.Errorf("point the app's paths at the canonical route: %w", err)
 	}
 	pathCount := int(res.RowsAffected())
 
+	// A delete that fails leaves an old route beside the kept one; the app is
+	// not reported as consolidated.
+	for _, r := range own {
+		if r == keep {
+			continue
+		}
+		if err := s.appWrite(ctx, "delete superseded route",
+			`DELETE FROM proxy_routes WHERE id=$1 AND org_id=$2`, r.id, orgID); err != nil {
+			return none, 0, fmt.Errorf("remove the superseded route %s: %w", r.id, err)
+		}
+		s.deleteAppTile(ctx, r.id)
+	}
+
 	// Re-enable Ziti/BrowZer once on the canonical route (clean service name).
-	if hadZiti && s.featureManager != nil {
+	if hadZiti && !keepOverlay && s.featureManager != nil {
 		host, port := parseTargetHostPort(targetURL)
 		cfgJSON, _ := json.Marshal(map[string]interface{}{
 			"ziti_service_name": "openidx-" + sanitizeName(appName),
@@ -1619,7 +1546,7 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 		UPDATE published_apps SET public_host=$1, status='published',
 			total_paths_published=(SELECT COUNT(*) FROM discovered_paths WHERE app_id=$2 AND published=true AND org_id=$3),
 			updated_at=NOW() WHERE id=$2 AND org_id=$3`, publicHost, appID, orgID); err != nil {
-		return "", 0, fmt.Errorf("record the consolidated app: %w", err)
+		return none, 0, fmt.Errorf("record the consolidated app: %w", err)
 	}
 
 	// Regenerate the edge (prunes stale browzer-* APISIX routes) + reconcile Ziti.
@@ -1630,7 +1557,7 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 	}
 	s.enqueueReconcile()
 	s.healthEngine.HealRoute(ctx, canonicalID)
-	return canonicalID, pathCount, nil
+	return route, pathCount, nil
 }
 
 // handleGetAppZitiServices returns Ziti services linked to a published app

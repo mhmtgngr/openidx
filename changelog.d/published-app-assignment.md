@@ -14,5 +14,4 @@
   after the upgrade until an administrator assigns them. List the affected apps before upgrading and assign them, or
   use an observe window: see `docs/runbooks/enforce-rollout.md`, "Migration 272".
 - A route whose application is disabled or deleted is closed under enforcement; before, it was open.
-- Re-publishing an app resets who is assigned to it. Assign the people again after a re-publish.
 - A service account admitted to a published app is refused (`service_token_route_needs_a_person`).

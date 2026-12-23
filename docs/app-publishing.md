@@ -309,7 +309,7 @@ App Publish page) does four things in one step:
    reads it. Nobody is assigned: an administrator assigns people or groups to
    the application (Applications page, or Manage Access on the route) before
    they can open it, and under enforcement a route with no assignee admits
-   nobody. Re-publishing the app replaces the route and resets its assignments.
+   nobody.
 3. Appends `https://<host>/access/.auth/callback` to the `access-proxy` OAuth
    client's redirect URIs — so SSO round-trips without a manual OAuth edit.
 4. Records `public_host` + `landing_path` on `published_apps`.
@@ -325,8 +325,26 @@ Request body (all optional):
 ```
 
 If `public_host` is a bare label, the server appends `ACCESS_APPS_DOMAIN`
-(e.g. `apps.tdv.org` → `netgraph.apps.tdv.org`). Re-publishing the same app is
-idempotent (route keyed by `from_url`, tile keyed by `client_id=proxy-app-<id>`).
+(e.g. `apps.tdv.org` → `netgraph.apps.tdv.org`).
+
+### Publishing again
+
+An application has one host route, remembered on the route. Publishing it again
+(`publish-app`, `publish` or `consolidate`) updates that route and its
+application in place. The route id, the application id, the assignments and the
+route's own settings (roles, groups, policies, posture checks, device trust,
+countries, risk score, timeouts, CORS, custom headers, enabled) stay. The
+publish writes the name, the description, the target, the `Host` header choice
+and the launcher link; a field the request leaves out keeps its value. On a new
+host the same route moves there, and the old host is no longer served by it.
+
+`consolidate` merges an app's per-path routes into one. It keeps the route that
+serves the host and deletes the others, and answers 409, changing nothing, when
+a route it would delete has an assignment or a restriction the kept one does
+not have.
+
+Deleting a published app's record does not delete its route. A later app of the
+same name cannot publish onto that host until the route is deleted.
 
 A host is served by one enabled route in the whole installation. Publishing
 onto a host that another enabled route serves -- another organization's, or a

@@ -1952,5 +1952,12 @@ func allMigrations() []*Migration {
 			UpSQL:       proxyHeaderSwitchesUp,
 			DownSQL:     proxyHeaderSwitchesDown,
 		},
+		{
+			Version:     276,
+			Name:        "published_app_route",
+			Description: "proxy_routes gains published_app_id, the published application a route was made for, so that publishing it again updates that route and keeps its assignments and restrictions. Routes already published are linked where exactly one application can claim them.",
+			UpSQL:       publishedAppRouteUp,
+			DownSQL:     publishedAppRouteDown,
+		},
 	}
 }

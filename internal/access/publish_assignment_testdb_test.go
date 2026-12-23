@@ -119,7 +119,7 @@ func refusingApplicationInsert(t *testing.T, p *proxyFlow) {
 		`CREATE OR REPLACE FUNCTION refuse_publish_application() RETURNS trigger LANGUAGE plpgsql AS
 		 $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$`,
 		`DROP TRIGGER IF EXISTS refuse_publish_application ON applications`,
-		`CREATE TRIGGER refuse_publish_application BEFORE INSERT ON applications
+		`CREATE TRIGGER refuse_publish_application BEFORE INSERT OR UPDATE ON applications
 		 FOR EACH ROW WHEN (NEW.client_id LIKE 'proxy-app-%') EXECUTE FUNCTION refuse_publish_application()`,
 	} {
 		if _, err := p.f.db.Pool.Exec(p.f.ctx, stmt); err != nil {
@@ -465,23 +465,17 @@ func TestRepublishingAnAppLeavesOneRouteWithOneApplication(t *testing.T) {
 	if status, body := p.publishAs(t, "publish-app", appID, p.f.adminA, p.f.orgA, "", host, "/"); status != http.StatusOK {
 		t.Fatalf("second publish: %d %s", status, body)
 	}
-	second := routeOn(t, p, host)
-	if second == "" || second == first {
-		t.Fatalf("the second publish left route %q on the host, want a new one", second)
+	if second := routeOn(t, p, host); second != first {
+		t.Fatalf("the second publish left route %q on the host, want %q", second, first)
 	}
-	if n := countOf(t, p, `SELECT COUNT(*) FROM proxy_routes WHERE from_url = $1 AND enabled`, "https://"+host); n != 1 {
-		t.Errorf("%d enabled routes serve the host, want 1", n)
+	if n := countOf(t, p, `SELECT COUNT(*) FROM proxy_routes WHERE from_url = $1`, "https://"+host); n != 1 {
+		t.Errorf("%d routes serve the host, want 1", n)
 	}
-	if n := countOf(t, p, `SELECT COUNT(*) FROM applications WHERE route_id = $1::uuid`, second); n != 1 {
-		t.Errorf("%d applications link the new route, want 1", n)
+	if n := countOf(t, p, `SELECT COUNT(*) FROM applications WHERE route_id = $1::uuid`, first); n != 1 {
+		t.Errorf("%d applications link the route, want 1", n)
 	}
-	if n := countOf(t, p, `SELECT COUNT(*) FROM applications WHERE route_id = $1::uuid OR client_id = $2`, first, "proxy-app-"+first); n != 0 {
-		t.Errorf("%d applications still point at the superseded route", n)
-	}
-	// Re-publishing resets who is assigned (migration 272 design, question 2 a):
-	// a person is refused until an administrator assigns them again.
 	setEnforcement(p, true)
-	if r := p.get(t, host, "/", p.proxyCookieAs(t, p.f.userA, "user-a@example.test", host), nil); r.status != http.StatusForbidden {
-		t.Errorf("after a re-publish the previously assigned user: %d %s, want 403", r.status, r.body)
+	if r := p.get(t, host, "/", p.proxyCookieAs(t, p.f.userA, "user-a@example.test", host), nil); r.status != http.StatusOK {
+		t.Errorf("after a re-publish the previously assigned user: %d %s, want 200", r.status, r.body)
 	}
 }

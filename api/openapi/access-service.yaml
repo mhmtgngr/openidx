@@ -5261,8 +5261,11 @@ paths:
       tags: [Published Applications]
       summary: Consolidate app
       description: >-
-        The app's one route is created on its public host, and is refused with
-        409 when an enabled route other than the app's own serves that host.
+        Merges the app's routes into one host route. A route the app already has
+        is kept and updated in place, with its application, assignments and
+        settings. Refused with 409, before anything changes, when an enabled
+        route that is not the app's serves the host, or when deleting a
+        superseded route would lose assignments or restrictions.
         A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: consolidateApp
       x-openidx-handler: internal/access.(*Service).handleConsolidateApp
@@ -5417,8 +5420,10 @@ paths:
       tags: [Published Applications]
       summary: Publish paths
       description: >-
-        The app's route is created on its public host, and is refused with 409
-        when an enabled route other than the app's own serves that host.
+        Creates the app's route on its public host, or updates the one the app
+        has, moving it when the host changes; its application, assignments and
+        settings stay. Refused with 409 when an enabled route other than the
+        app's own serves that host.
         A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: publishPaths
       x-openidx-handler: internal/access.(*Service).handlePublishPaths
@@ -5463,10 +5468,14 @@ paths:
       tags: [Published Applications]
       summary: Publish app
       description: >-
-        The app's route is created on its public host, and is refused with 409
+        Creates the app's route on its public host, or updates the one the app
+        has, moving it when the host changes; its application, assignments and
+        settings stay, and a field the request leaves out (public_host,
+        landing_path, preserve_host, site) keeps its value. Refused with 409
         when an enabled route other than the app's own serves that host. The
         route and its application are written together: a failure answers 500
-        and changes nothing. The application starts with nobody assigned.
+        and changes nothing. A new application starts with nobody assigned; the
+        message says which of the two happened.
         A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: publishApp
       x-openidx-handler: internal/access.(*Service).handlePublishApp
@@ -5485,7 +5494,8 @@ paths:
                   type: string
                   description: >-
                     Slug of the site whose routers host the route when it is
-                    Ziti-enabled. Empty is the default site; unknown is 400.
+                    Ziti-enabled. Empty is the default site for a new route and
+                    leaves an existing route where it is; unknown is 400.
       responses:
         '503':
           $ref: '#/components/responses/TargetNotJudged'
