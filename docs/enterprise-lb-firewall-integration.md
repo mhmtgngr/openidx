@@ -63,7 +63,7 @@ Doğrulama uç noktası ve uygulamaya iletilen kimlik başlıkları projede tan�
 | Karar uç noktası | `POST/GET /api/v1/access/auth/decide` |
 | OpenIDX'e iletilen | `Authorization`, `Cookie`, `X-Forwarded-For`, `X-Real-IP` |
 | Uygulamaya eklenen | `X-Forwarded-User`, `X-Forwarded-Email`, `X-Forwarded-Name`, `X-Forwarded-Roles`, `X-Forwarded-Route`, `X-Risk-Score` (kimlik yoksa boş) |
-| İstemcininkinin yerine konan | `Cookie` (OpenIDX'in `_openidx_proxy_session` çerezi çıkarılmış), `Authorization` (OpenIDX isteği bu başlıkla doğruladıysa boş) |
+| İstemcininkinin yerine konan | `Cookie` (OpenIDX'in oturum açma çerezleri çıkarılmış), `Authorization` (OpenIDX isteği bu başlıkla doğruladıysa boş) |
 
 > Kaynak: `deployments/docker/apisix/apisix.yaml` (forward-auth örneği) ve
 > `internal/access/service.go` (`/auth/decide` rota kaydı).

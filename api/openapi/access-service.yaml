@@ -138,11 +138,26 @@ paths:
   /access/.auth/logout:
     get:
       tags: [Auth]
+      summary: Logout (refused)
+      description: >-
+        Signs nobody out. A link or an image on any page can send a GET, so
+        signing out takes a same-origin POST.
+      operationId: logoutRefused
+      x-openidx-handler: internal/access.(*Service).refuseLogoutGet
+      security: []
+      responses:
+        '405':
+          description: "Use POST. The answer names it in `Allow`."
+    post:
+      tags: [Auth]
       summary: Logout
       description: >-
         Ends the proxy session the cookie names, clears the cookie and
         redirects to `redirect_url` when it passes the login's rule, and to
-        `/access/.auth/login` otherwise.
+        `/access/.auth/login` otherwise. Only a same-origin request is
+        accepted: `Sec-Fetch-Site: same-origin`, or, from a browser that sends
+        no Fetch Metadata, an `Origin` (else `Referer`) naming the host and
+        port the request is addressed to.
       operationId: logout
       x-openidx-handler: internal/access.(*Service).handleLogout
       security: []
@@ -152,8 +167,10 @@ paths:
           schema:
             type: string
       responses:
-        '302':
-          description: Redirect to login after logout
+        '303':
+          description: Redirect after logout
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /access/.auth/session:
     get:
@@ -1969,8 +1986,8 @@ paths:
         the upstream request in place of the caller's: `X-Forwarded-User`,
         `X-Forwarded-Email`, `X-Forwarded-Name`, `X-Forwarded-Roles`,
         `X-Forwarded-Route` and `X-Risk-Score`, empty where there is no
-        identity; the caller's `Cookie` without the proxy's
-        `_openidx_proxy_session`, when the caller sent it; and an empty
+        identity; the caller's `Cookie` without OpenIDX's
+        sign-in cookies, when the caller sent any; and an empty
         `Authorization` when the access service authenticated the request with
         it. The edge must copy all of them onto the upstream request. A proxy
         session is accepted for the host in `X-Forwarded-Host` only when it
@@ -2013,8 +2030,8 @@ paths:
         the upstream request in place of the caller's: `X-Forwarded-User`,
         `X-Forwarded-Email`, `X-Forwarded-Name`, `X-Forwarded-Roles`,
         `X-Forwarded-Route` and `X-Risk-Score`, empty where there is no
-        identity; the caller's `Cookie` without the proxy's
-        `_openidx_proxy_session`, when the caller sent it; and an empty
+        identity; the caller's `Cookie` without OpenIDX's
+        sign-in cookies, when the caller sent any; and an empty
         `Authorization` when the access service authenticated the request with
         it. The edge must copy all of them onto the upstream request. A proxy
         session is accepted for the host in `X-Forwarded-Host` only when it

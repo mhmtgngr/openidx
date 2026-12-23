@@ -26,7 +26,7 @@ import (
 //   - the cookie names no live session: the cookie is cleared, and the answer is
 //     401 when the user is cut (dead cookie below), otherwise the sign-in redirect.
 func (s *Service) cookieSession(c *gin.Context, host string) (session *ProxySession, handled bool) {
-	cookie, err := c.Cookie(proxySessionCookie)
+	cookie, err := s.proxyCookie(c)
 	if err != nil || cookie == "" {
 		return nil, false
 	}
@@ -130,7 +130,7 @@ func (s *Service) clearProxySessionCookie(c *gin.Context) {
 	// transport and is covered by session_cookie_test.go.
 	// nosemgrep: go.lang.security.audit.net.cookie-missing-secure.cookie-missing-secure
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     proxySessionCookie,
+		Name:     s.proxyCookieName(c),
 		Value:    "",
 		MaxAge:   -1,
 		Path:     "/",

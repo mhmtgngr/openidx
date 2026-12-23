@@ -115,7 +115,7 @@ func (f *ruleInputsFixture) proxyRequest(t *testing.T, method, target string, ex
 		t.Fatal(err)
 	}
 	req.Host = f.host
-	req.AddCookie(&http.Cookie{Name: proxySessionCookie, Value: f.cookie})
+	req.AddCookie(&http.Cookie{Name: plainSessionName, Value: f.cookie})
 	for k, v := range extra {
 		req.Header[k] = v
 	}
@@ -135,7 +135,7 @@ func (f *ruleInputsFixture) forwardAuth(h http.Header) int {
 	for k, v := range h {
 		req.Header[k] = v
 	}
-	req.AddCookie(&http.Cookie{Name: proxySessionCookie, Value: f.cookie})
+	req.AddCookie(&http.Cookie{Name: plainSessionName, Value: f.cookie})
 	w := httptest.NewRecorder()
 	f.decide.ServeHTTP(w, req)
 	return w.Code

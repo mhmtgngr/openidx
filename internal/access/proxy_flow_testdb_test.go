@@ -42,6 +42,9 @@ type proxyFlow struct {
 	// ownHost is ACCESS_PROXY_DOMAIN:port, where the external identity
 	// provider's callback lands.
 	ownHost string
+	// preLogin is the pre-login cookie the browser holds after starting the
+	// sign-in of a state, as "name=value".
+	preLogin map[string]string
 }
 
 const (
@@ -169,14 +172,27 @@ func (p *proxyFlow) startSignIn(t *testing.T, host string, query url.Values) str
 	if err != nil || u.Query().Get("state") == "" {
 		t.Fatalf("login on %s went to %q, want an authorize URL carrying a state", host, r.location)
 	}
+	p.keepPreLogin(u.Query().Get("state"), r.cookies)
 	return u.Query().Get("state")
+}
+
+// keepPreLogin keeps the pre-login cookie a login response set for state.
+func (p *proxyFlow) keepPreLogin(state string, cookies []*http.Cookie) {
+	for _, ck := range cookies {
+		if strings.HasSuffix(ck.Name, plainLoginName) {
+			if p.preLogin == nil {
+				p.preLogin = map[string]string{}
+			}
+			p.preLogin[state] = signedIn(ck)
+		}
+	}
 }
 
 // finishSignIn is the identity provider sending the browser back to the
 // callback on host with a code for state.
 func (p *proxyFlow) finishSignIn(t *testing.T, host, state string) flowResponse {
 	t.Helper()
-	r := p.get(t, host, "/access/.auth/callback?code=code-"+state+"&state="+url.QueryEscape(state), "", nil)
+	r := p.get(t, host, "/access/.auth/callback?code=code-"+state+"&state="+url.QueryEscape(state), p.preLogin[state], nil)
 	if r.status != http.StatusFound {
 		t.Fatalf("callback on %s: %d %s", host, r.status, r.body)
 	}
@@ -193,7 +209,7 @@ func (p *proxyFlow) signIn(t *testing.T, host, redirectURL string) (cookie *http
 	}
 	r := p.finishSignIn(t, host, p.startSignIn(t, host, q))
 	for _, ck := range r.cookies {
-		if ck.Name == "_openidx_proxy_session" && ck.Value != "" {
+		if strings.HasSuffix(ck.Name, plainSessionName) && ck.Value != "" {
 			cookie = ck
 		}
 	}
@@ -422,24 +438,25 @@ func TestSigningInOnAnApplicationHostOnlyRedirectsAndSetsTheProxyCookie(t *testi
 	if state == "" {
 		t.Fatal("the authorize URL carries no state")
 	}
-	if n := len(second.Result().Cookies()); n != 0 {
-		t.Errorf("sign-in: %d cookies set, want none", n)
+	login := second.Result().Cookies()
+	if len(login) != 1 || login[0].Name != hostLoginName {
+		t.Fatalf("sign-in set %v, want exactly %s", login, hostLoginName)
 	}
 	noPage("sign-in", second)
 
 	// The callback exchanges the code, sets the proxy cookie and goes back.
-	third := send("/access/.auth/callback?code=code-"+state+"&state="+url.QueryEscape(state), nil)
+	third := send("/access/.auth/callback?code=code-"+state+"&state="+url.QueryEscape(state), login[0])
 	if third.Code != http.StatusFound || third.Header().Get("Location") != "/payslips" {
 		t.Fatalf("callback: %d to %q, want 302 to /payslips", third.Code, third.Header().Get("Location"))
 	}
 	var session *http.Cookie
 	for _, ck := range third.Result().Cookies() {
-		if ck.Name == "_openidx_proxy_session" {
+		if ck.Name == hostSessionName {
 			session = ck
 		}
 	}
 	if n := len(third.Result().Cookies()); n != 1 || session == nil {
-		t.Fatalf("callback set %d cookies, want exactly _openidx_proxy_session", n)
+		t.Fatalf("callback set %d cookies, want exactly %s", n, hostSessionName)
 	}
 	if !session.HttpOnly || session.SameSite != http.SameSiteLaxMode || session.Domain != "" {
 		t.Errorf("proxy cookie HttpOnly=%v SameSite=%v Domain=%q, want HttpOnly, Lax and host-only",

@@ -462,7 +462,8 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 	{
 		auth.GET("/login", svc.handleLogin)
 		auth.GET("/callback", svc.handleCallback)
-		auth.GET("/logout", svc.handleLogout)
+		auth.GET("/logout", svc.refuseLogoutGet)
+		auth.POST("/logout", svc.handleLogout)
 		auth.GET("/session", svc.handleSessionInfo)
 		auth.GET("/idps", svc.handleIDPDiscovery)
 		// Purpose justification (route_justification.go): the form on the
@@ -2268,9 +2269,16 @@ func (s *Service) handleLogin(c *gin.Context) {
 	}
 	redirectURL := s.redirectTarget(c, c.Query("redirect_url"), fallback)
 
+	browser, err := s.bindSignInToBrowser(c)
+	if err != nil {
+		s.logger.Error("a sign-in could not be bound to its browser", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "sign-in could not be started"})
+		return
+	}
 	sessionData, _ := json.Marshal(map[string]string{
 		"verifier":     verifier,
 		"redirect_url": redirectURL,
+		"browser":      browser,
 	})
 	s.redis.Client.Set(c.Request.Context(), "access_oauth_state:"+state, sessionData, 10*time.Minute)
 
@@ -2330,16 +2338,28 @@ func (s *Service) handleCallback(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid or expired state"})
 		return
 	}
-	s.redis.Client.Del(c.Request.Context(), "access_oauth_state:"+state)
 
 	var storedState struct {
 		Verifier    string `json:"verifier"`
 		RedirectURL string `json:"redirect_url"`
+		Browser     string `json:"browser"`
 	}
 	// A state written before B1.5 may still carry idp_id/idp_issuer; those
 	// fields are ignored and the code is exchanged with OpenIDX as for any
 	// other sign-in.
 	json.Unmarshal(stateData, &storedState)
+
+	// Only the browser that started the sign-in completes it. A refusal leaves
+	// the state for that browser; consuming it is one step, so two callbacks of
+	// one state cannot both go on.
+	if !s.startedThisSignIn(c, storedState.Browser) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "sign-in was not started in this browser"})
+		return
+	}
+	if err := s.redis.Client.GetDel(c.Request.Context(), "access_oauth_state:"+state).Err(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid or expired state"})
+		return
+	}
 
 	// Exchange code for tokens (callback URL must match what was sent to the authorize endpoint)
 	callbackHost := c.Request.Host
@@ -2400,7 +2420,7 @@ func (s *Service) handleCallback(c *gin.Context) {
 	// transport and is covered by session_cookie_test.go.
 	// nosemgrep: go.lang.security.audit.net.cookie-missing-secure.cookie-missing-secure
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     "_openidx_proxy_session",
+		Name:     s.proxyCookieName(c),
 		Value:    session.SessionToken,
 		MaxAge:   session.AbsoluteTimeout(),
 		Path:     "/",
@@ -2421,7 +2441,11 @@ func (s *Service) handleCallback(c *gin.Context) {
 }
 
 func (s *Service) handleLogout(c *gin.Context) {
-	cookie, err := c.Cookie("_openidx_proxy_session")
+	if !s.sameOriginWrite(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "sign out from a page of this site"})
+		return
+	}
+	cookie, err := s.proxyCookie(c)
 	if err == nil && cookie != "" {
 		// Find and revoke session
 		var sessionID string
@@ -2449,7 +2473,8 @@ func (s *Service) handleLogout(c *gin.Context) {
 	s.clearProxySessionCookie(c)
 
 	// Signing out needs no session, so this redirect is anybody's to write.
-	c.Redirect(http.StatusFound, s.redirectTarget(c, c.Query("redirect_url"), "/access/.auth/login"))
+	// 303, so the browser follows with a GET.
+	c.Redirect(http.StatusSeeOther, s.redirectTarget(c, c.Query("redirect_url"), "/access/.auth/login"))
 }
 
 func (s *Service) handleSessionInfo(c *gin.Context) {
@@ -3634,7 +3659,7 @@ func (sess *ProxySession) AbsoluteTimeout() int {
 // there. A session is now good on the host it was issued for and refused on
 // every other, as is one issued before sessions carried their host.
 func (s *Service) getSessionFromRequest(c *gin.Context, host string) (*ProxySession, error) {
-	cookie, err := c.Cookie(proxySessionCookie)
+	cookie, err := s.proxyCookie(c)
 	if err != nil || cookie == "" {
 		return nil, nil
 	}
@@ -3751,7 +3776,7 @@ func (s *Service) updateSessionActivity(c *gin.Context, session *ProxySession) {
 	// remaining absolute TTL so absolute expiry (the "expires" field) still applies
 	// independently. Best-effort — a failure just means the next request re-reads a
 	// slightly stale last_active.
-	cookie, err := c.Cookie("_openidx_proxy_session")
+	cookie, err := s.proxyCookie(c)
 	if err != nil || cookie == "" {
 		return
 	}
@@ -3781,7 +3806,7 @@ func (s *Service) updateSessionActivity(c *gin.Context, session *ProxySession) {
 // revokeIdleProxySession tears down an idle-expired cookie session: it deletes
 // the Redis blob and marks the proxy_sessions row revoked (both best-effort).
 func (s *Service) revokeIdleProxySession(c *gin.Context, session *ProxySession) {
-	if cookie, err := c.Cookie("_openidx_proxy_session"); err == nil && cookie != "" {
+	if cookie, err := s.proxyCookie(c); err == nil && cookie != "" {
 		s.redis.Client.Del(c.Request.Context(), "proxy_session:"+hashToken(cookie))
 	}
 	s.clearProxySessionCookie(c)

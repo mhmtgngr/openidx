@@ -54,7 +54,7 @@ func TestRevokingAProxySessionEndsIt(t *testing.T) {
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	send := func(req *http.Request, token string) (int, string) {
 		t.Helper()
-		req.AddCookie(&http.Cookie{Name: "_openidx_proxy_session", Value: token})
+		req.AddCookie(&http.Cookie{Name: hostSessionName, Value: token})
 		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatalf("%s %s: %v", req.Method, req.URL, err)
@@ -184,7 +184,7 @@ func TestTheIdleRefreshCannotBringARevokedSessionBack(t *testing.T) {
 		t.Helper()
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
-		c.Request.AddCookie(&http.Cookie{Name: "_openidx_proxy_session", Value: s.token})
+		c.Request.AddCookie(&http.Cookie{Name: hostSessionName, Value: s.token})
 		e.svc.updateSessionActivity(c, &ProxySession{ID: s.id, LastActiveAt: time.Now().Add(-time.Minute)})
 	}
 

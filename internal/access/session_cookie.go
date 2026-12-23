@@ -8,8 +8,8 @@ import (
 	"github.com/openidx/openidx/internal/common/config"
 )
 
-// sessionCookieSecure decides the Secure flag for `_openidx_proxy_session`,
-// the cookie that carries a ZTNA proxy session.
+// sessionCookieSecure decides the Secure flag for the proxy session cookie, and
+// with it the __Host- prefix of its name (gate_cookies.go).
 //
 // The three call sites used to pass `config.IsProduction()` directly, which is
 // wrong in one direction that matters: an install whose APP_ENV is anything

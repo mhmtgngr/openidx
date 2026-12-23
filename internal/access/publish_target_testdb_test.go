@@ -44,7 +44,7 @@ func TestTheProxyOpensAPrivateTargetAndDoesNotDialAPlatformAddressStoredBeforeTh
 		t.Helper()
 		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/payslips", nil)
 		req.Host = host
-		req.AddCookie(&http.Cookie{Name: "_openidx_proxy_session", Value: token})
+		req.AddCookie(&http.Cookie{Name: hostSessionName, Value: token})
 		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatalf("GET %s: %v", host, err)

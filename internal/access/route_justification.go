@@ -128,7 +128,7 @@ func justifyPageCSP(nonce string) string {
 // caller with no proxy cookie is refused (401) before anything is read: the
 // proxy only sends a signed-in browser here.
 func (s *Service) justifyContext(c *gin.Context) (*ProxyRoute, *ProxySession, bool) {
-	if cookie, err := c.Cookie(proxySessionCookie); err != nil || cookie == "" {
+	if cookie, err := s.proxyCookie(c); err != nil || cookie == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "sign in to the application first"})
 		return nil, nil, false
 	}

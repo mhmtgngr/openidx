@@ -123,7 +123,7 @@ func TestRouteJustificationAsksBeforeTheApplicationOpens(t *testing.T) {
 		if accept != "" {
 			req.Header.Set("Accept", accept)
 		}
-		req.AddCookie(&http.Cookie{Name: proxySessionCookie, Value: cookie})
+		req.AddCookie(&http.Cookie{Name: plainSessionName, Value: cookie})
 		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -220,7 +220,7 @@ func TestRouteJustificationAsksBeforeTheApplicationOpens(t *testing.T) {
 		req.Header.Set("X-Forwarded-Uri", "/salaries")
 		req.Header.Set("X-Forwarded-Method", http.MethodGet)
 		req.Header.Set("Accept", accept)
-		req.AddCookie(&http.Cookie{Name: proxySessionCookie, Value: cookie})
+		req.AddCookie(&http.Cookie{Name: plainSessionName, Value: cookie})
 		w := httptest.NewRecorder()
 		fr.ServeHTTP(w, req)
 		return w

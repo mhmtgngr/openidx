@@ -8,11 +8,9 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-)
 
-// proxySessionCookie carries a proxy session. It is the proxy's credential and
-// nobody else's: the applications behind the proxy are never sent it.
-const proxySessionCookie = "_openidx_proxy_session"
+	"github.com/openidx/openidx/internal/common/gatecookie"
+)
 
 // proxyIdentityHeaders tell an upstream who the caller is. The proxy writes
 // them from the verified session and from nothing else: a caller's own copies
@@ -100,22 +98,24 @@ func deleteProxyOwnedHeaders(h http.Header) {
 	}
 }
 
-// stripProxySessionCookie removes the proxy's session cookie from h's Cookie
-// header and leaves every other cookie as the browser sent it. It reports
-// whether there was one to remove.
+// stripProxySessionCookie removes OpenIDX's sign-in cookies (gatecookie.IsGate:
+// the proxy session, the pre-login and the SSO cookie, under either name) from
+// h's Cookie header and leaves every other cookie as the browser sent it. They
+// are the proxy's credentials: the applications behind it are never sent them.
+// It reports whether there was one to remove.
 func stripProxySessionCookie(h http.Header) bool {
 	lines := h.Values("Cookie")
 	kept := make([]string, 0, len(lines))
 	removed := false
 	for _, line := range lines {
-		if !strings.Contains(line, proxySessionCookie) {
+		if !strings.Contains(strings.ToLower(line), "openidx") {
 			kept = append(kept, line)
 			continue
 		}
 		var parts []string
 		for _, part := range strings.Split(line, ";") {
 			p := strings.TrimSpace(part)
-			if name, _, _ := strings.Cut(p, "="); strings.TrimSpace(name) == proxySessionCookie {
+			if name, _, _ := strings.Cut(p, "="); gatecookie.IsGate(name) {
 				removed = true
 				continue
 			}

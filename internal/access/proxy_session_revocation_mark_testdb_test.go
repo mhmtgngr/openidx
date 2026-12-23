@@ -131,7 +131,7 @@ func newMarkProbe(t *testing.T, e *adminGateEngine, user, org string) *markProbe
 func (p *markProbe) send(req *http.Request, token string, asCaller bool) probeAnswer {
 	p.t.Helper()
 	if token != "" {
-		req.AddCookie(&http.Cookie{Name: proxySessionCookie, Value: token})
+		req.AddCookie(&http.Cookie{Name: hostSessionName, Value: token})
 	}
 	if asCaller {
 		req.Header.Set("X-Test-Caller", p.decider)
@@ -182,7 +182,7 @@ func (p *markProbe) justify(host, token string) probeAnswer {
 // clearsProxyCookie reports whether a response removes the proxy session cookie.
 func clearsProxyCookie(h http.Header) bool {
 	for _, v := range h.Values("Set-Cookie") {
-		if strings.HasPrefix(v, proxySessionCookie+"=;") && strings.Contains(v, "Max-Age=0") {
+		if strings.HasPrefix(v, hostSessionName+"=;") && strings.Contains(v, "Max-Age=0") {
 			return true
 		}
 	}
@@ -192,7 +192,7 @@ func clearsProxyCookie(h http.Header) bool {
 // setsProxyCookie reports whether a response sets or removes the proxy session cookie.
 func setsProxyCookie(h http.Header) bool {
 	for _, v := range h.Values("Set-Cookie") {
-		if strings.HasPrefix(v, proxySessionCookie+"=") {
+		if strings.HasPrefix(v, hostSessionName+"=") {
 			return true
 		}
 	}

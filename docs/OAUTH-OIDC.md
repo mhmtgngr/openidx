@@ -283,7 +283,9 @@ Before, both parameters were ignored and the request went ahead without the
 
 ### Single Sign-On across applications
 A login completion (password, MFA, passwordless, social, or after consent) sets
-a browser cookie, `openidx_sso` (HttpOnly, SameSite=Lax, Secure, 24h). Secure
+a browser cookie, `openidx_sso` (HttpOnly, SameSite=Lax, Secure, 24h). Where the
+issuer is an `https` URL the cookie is named `__Host-openidx_sso` and only that
+name is read, so a page on a sibling host cannot plant it. Secure
 is unconditional: the cookie is a credential, and the issuer is served over
 https wherever it is deployed (the compose stack terminates TLS at
 `oauth.localtest.me:8446`); a plain-http developer instance gets no SSO. It holds a random token that the session Redis maps to the identity
