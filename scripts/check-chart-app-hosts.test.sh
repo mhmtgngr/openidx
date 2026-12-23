@@ -97,6 +97,11 @@ elif case == "limits":
     for k in ("proxy-read-timeout", "proxy-send-timeout"):
         assert int(a["nginx.ingress.kubernetes.io/" + k]) >= 900, (k, a)
     assert a["nginx.ingress.kubernetes.io/proxy-buffering"] == "off", a
+elif case == "header-limit":
+    # 32 KiB of request headers pass on application names: the controller's own
+    # buffers (4 KiB per line by default) are raised on this host's server block.
+    s = app_ingress()["metadata"]["annotations"].get("nginx.ingress.kubernetes.io/server-snippet", "")
+    assert "client_header_buffer_size 4k;" in s and "large_client_header_buffers 4 64k;" in s, s
 elif case == "org-header":
     s = snippet(app_ingress())
     assert CLEAR in s, s
@@ -190,6 +195,7 @@ expect_render "wildcard rule reaches the access service on http" rule "${AH[@]}"
 expect_render "the wildcard host has its own TLS secret" tls "${AH[@]}"
 expect_render "no catch-all: every rule host is a wildcard under the domain" no-catch-all "${AH[@]}"
 expect_render "body limit and timeouts fit application traffic" limits "${AH[@]}"
+expect_render "a 32 KiB header passes on application names" header-limit "${AH[@]}"
 expect_render "the client's organization headers are removed before the access service" org-header "${AH[@]}"
 expect_render "the removal survives the origin-verify snippet" org-header-with-origin-verify "${AH[@]}" \
   --set edge.originVerify.header=X-Edge-Verify --set edge.originVerify.value=render-only-edge-value

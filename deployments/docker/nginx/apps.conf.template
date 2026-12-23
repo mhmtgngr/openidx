@@ -56,6 +56,17 @@ server {
     client_body_timeout 60s;
     send_timeout 900s;
 
+    # Request headers of up to 32 KiB pass (the console's limit is 4 KiB), and
+    # the upstream's response headers fit the larger buffer.
+    client_header_buffer_size 4k;
+    large_client_header_buffers 4 64k;
+    proxy_buffer_size 16k;
+    proxy_buffers 8 16k;
+
+    # One page's concurrent requests are counted against this block's own
+    # ceiling; the console's 100 per address (nginx.conf) is not this block's.
+    limit_conn perip 500;
+
     # Streams are not held back: no response or request buffering, and no gzip,
     # which would collect an event stream before sending it.
     gzip off;

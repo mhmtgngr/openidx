@@ -69,6 +69,13 @@ metadata:
     {{- with $ah.annotations }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
+    # Request headers of up to 32 KiB pass on application names (the controller's
+    # default is 4 KiB per line). A server snippet, so only this host's server
+    # block changes; a controller that refuses snippets takes the same two
+    # directives from its ConfigMap, which then applies to every host.
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 4k;
+      large_client_header_buffers 4 64k;
     nginx.ingress.kubernetes.io/configuration-snippet: |
       {{- if .Values.edge.originVerify.header }}
       # Origin cloaking, as on the API Ingress (templates/ingress.yaml).
