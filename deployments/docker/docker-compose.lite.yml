@@ -29,7 +29,7 @@
 # default 3000). PostgreSQL, the session Redis and the services' own ports are
 # published on 127.0.0.1 for debugging and for psql. The profiles' ports are too.
 # Application hosts (OPENIDX_APPS_DOMAIN) use the console's nginx on a second
-# port, OPENIDX_APPS_PORT (default 8443, on 127.0.0.1). That port is published
+# port, OPENIDX_APPS_PORT (default 443, on 127.0.0.1). That port is published
 # by docker-compose.lite.apps.yml, which scripts/lite-up.sh adds when the
 # domain is set; without the domain it is not published and not bound.
 #

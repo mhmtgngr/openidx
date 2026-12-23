@@ -149,6 +149,11 @@ env_get() { # env_get KEY -> the value in .env, empty when absent
 # variable wins over .env, as it does for compose's own interpolation.
 if [ -n "${OPENIDX_APPS_DOMAIN:-$(env_get OPENIDX_APPS_DOMAIN)}" ]; then
   COMPOSE_ARGS+=(-f "$APPS_OVERRIDE")
+  apps_port="${OPENIDX_APPS_PORT:-$(env_get OPENIDX_APPS_PORT)}"
+  if [ -n "$apps_port" ] && [ "$apps_port" != "443" ]; then
+    echo "warning: OPENIDX_APPS_PORT is $apps_port. Sign-in on an application host works only on browser port 443:" >&2
+    echo "warning: put something in front that forwards 443 to $apps_port, or remove OPENIDX_APPS_PORT." >&2
+  fi
 fi
 
 # env_set KEY VALUE: replace or append one line. Written to a temporary file

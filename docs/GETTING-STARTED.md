@@ -212,7 +212,7 @@ allows it. Put TLS in front for anything but a trial.
 **Ports.** Only the console (`OPENIDX_CONSOLE_PORT`, default 3000) listens
 beyond 127.0.0.1. PostgreSQL (5432), the session Redis (6379) and the
 services (8001–8007) are published on 127.0.0.1 for debugging. The application
-port (`OPENIDX_APPS_PORT`, default 8443) is published only when an apps domain
+port (`OPENIDX_APPS_PORT`, default 443) is published only when an apps domain
 is set (below).
 
 **Application hosts (optional).** To open a published application at its own
@@ -232,10 +232,12 @@ the domain is set. By hand, the same compose command is
   certificate needs a DNS-01 challenge or a certificate you already hold. The
   key must be readable by UID 1001, the user the console's nginx runs as.
 - `OPENIDX_APPS_BIND` and `OPENIDX_APPS_PORT` (optional): the address and port
-  to publish. The default is `127.0.0.1:8443`. Sign-in needs the browser's
-  address to be `https://<app>.<apps domain>` with no port, so publish port 443
-  (`OPENIDX_APPS_PORT=443`, a privileged port) or put a load balancer that
-  forwards 443 in front.
+  to publish. The default is `127.0.0.1:443`. Sign-in needs the browser's
+  address to be `https://<app>.<apps domain>` with no port, so 443 is the only
+  browser port that works. Set another port (for example where 443 is taken, or
+  Docker cannot bind a privileged port) only with a load balancer in front that
+  listens on 443 and forwards to it; `scripts/lite-up.sh` warns when the port is
+  not 443.
 
 The console's nginx then answers `*.<apps domain>` on that port with TLS, and
 passes each request to access-service with the original Host. It does not use

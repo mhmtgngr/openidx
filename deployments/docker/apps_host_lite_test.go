@@ -397,7 +397,8 @@ func composeServiceBlock(t *testing.T, text, name string) string {
 // builds the public host of a published application from it). The application
 // port is not in the base file: Docker binds a published host port whether or
 // not anything listens behind it, so an install without the apps domain would
-// fail on a host where 8443 is taken. The override file publishes it.
+// fail on a host where the port is taken. The override file publishes it, on
+// 443 by default: sign-in works on no other browser port.
 func TestAppsHostLiteComposeWiresTheEdge(t *testing.T) {
 	body, err := os.ReadFile(liteComposePath)
 	if err != nil {
@@ -433,7 +434,7 @@ func TestAppsHostLiteComposeWiresTheEdge(t *testing.T) {
 		t.Fatalf("read %s: %v", liteAppsOverridePath, err)
 	}
 	overrideConsole := composeServiceBlock(t, string(override), "admin-console")
-	if !strings.Contains(overrideConsole, `"${OPENIDX_APPS_BIND:-127.0.0.1}:${OPENIDX_APPS_PORT:-8443}:8443"`) {
+	if !strings.Contains(overrideConsole, `"${OPENIDX_APPS_BIND:-127.0.0.1}:${OPENIDX_APPS_PORT:-443}:8443"`) {
 		t.Error("the override file must publish the application port on 127.0.0.1 unless OPENIDX_APPS_BIND says otherwise")
 	}
 
@@ -766,5 +767,39 @@ func TestAppsHostLiteDocsDescribeTheEdgeAccurately(t *testing.T) {
 	guide, _ := os.ReadFile("../../docs/GETTING-STARTED.md")
 	if !strings.Contains(string(guide), "up -d admin-console access-service") {
 		t.Error("the guide must say to recreate admin-console and access-service with up -d")
+	}
+}
+
+// lite-up.sh says so when the apps domain is set and the port is one sign-in
+// does not work on, and says nothing for 443 or without a domain.
+func TestLiteUpWarnsWhenTheApplicationPortIsNot443(t *testing.T) {
+	script, err := os.ReadFile(liteUpPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", liteUpPath, err)
+	}
+	start := strings.Index(string(script), "# The application port is published only with the apps domain.")
+	end := strings.Index(string(script), "# env_set KEY VALUE")
+	if start < 0 || end < start {
+		t.Fatal("cannot find the apps-domain block of lite-up.sh")
+	}
+	block := string(script)[start:end]
+	for _, tc := range []struct {
+		domain, port string
+		warns        bool
+	}{
+		{"apps.example.test", "", false},
+		{"apps.example.test", "443", false},
+		{"apps.example.test", "8443", true},
+		{"", "8443", false},
+	} {
+		cmd := exec.Command("bash", "-c", "set -euo pipefail\nCOMPOSE_ARGS=()\nAPPS_OVERRIDE=x.yml\nenv_get() { :; }\n"+block)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "OPENIDX_APPS_DOMAIN=" + tc.domain, "OPENIDX_APPS_PORT=" + tc.port}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("domain %q port %q: %v: %s", tc.domain, tc.port, err, out)
+		}
+		if got := strings.Contains(string(out), "forwards 443"); got != tc.warns {
+			t.Errorf("domain %q port %q: warned=%v, want %v: %s", tc.domain, tc.port, got, tc.warns, out)
+		}
 	}
 }

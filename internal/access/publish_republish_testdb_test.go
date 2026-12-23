@@ -2,6 +2,7 @@ package access
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -339,5 +340,44 @@ func TestConsolidationKeepsAssignmentsAndRestrictionsOrRefuses(t *testing.T) {
 				t.Errorf("the superseded path route is still there")
 			}
 		})
+	}
+}
+
+// Sign-in on a published application's host sends a return address the
+// access-proxy client holds. With a port in the Host it does not: 443 is the
+// only browser port sign-in works on.
+func TestSignInOnAPublishedHostReturnsToARegisteredAddressOnlyWithoutAPort(t *testing.T) {
+	p := newProxyFlow(t)
+	upstream := newRecordingUpstream(t)
+	host := p.routeHost("callback")
+	appID := seedPublishedApp(t, p, p.f.orgA, "callback-"+p.f.suffix, upstream.srv.URL, host, "/")
+	if status, body := p.publishAs(t, "publish-app", appID, p.f.adminA, p.f.orgA, "", host, "/"); status != http.StatusOK {
+		t.Fatalf("publish: %d %s", status, body)
+	}
+	// What the edge sets on a request it terminated TLS for.
+	edge := http.Header{"Accept": {"text/html"}, "X-Forwarded-Proto": {"https"}}
+	registered := func(asked string) (string, bool) {
+		t.Helper()
+		r := p.get(t, asked, "/", "", edge)
+		if r.status != http.StatusFound {
+			t.Fatalf("%s without a session: %d %s", asked, r.status, r.body)
+		}
+		step, err := url.Parse(r.location)
+		if err != nil {
+			t.Fatalf("%s: %q", asked, r.location)
+		}
+		login := p.get(t, asked, step.RequestURI(), "", edge)
+		to, err := url.Parse(login.location)
+		if err != nil || to.Query().Get("redirect_uri") == "" {
+			t.Fatalf("%s: sign-in sends %q", asked, login.location)
+		}
+		uri := to.Query().Get("redirect_uri")
+		return uri, countOf(t, p, `SELECT COUNT(*) FROM oauth_clients WHERE client_id = 'access-proxy' AND redirect_uris @> to_jsonb($1::text)`, uri) > 0
+	}
+	if uri, ok := registered(host); !ok {
+		t.Errorf("sign-in on %s returns to %q, which the access-proxy client does not hold", host, uri)
+	}
+	if uri, ok := registered(host + ":8443"); ok {
+		t.Errorf("sign-in on a port returns to %q, which is registered; 443 is the documented only port", uri)
 	}
 }
