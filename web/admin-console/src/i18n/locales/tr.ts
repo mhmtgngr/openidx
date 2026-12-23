@@ -8287,6 +8287,7 @@ const tr: typeof en = {
         partPrivSessions: '{{n}} ayrıcalıklı oturum',
         partPamGrants: '{{n}} PAM bağlantı yetkisi',
         partNetwork: '{{n}} ağ oturumu',
+        notReachedTitle: 'Kapandığı doğrulanamayan açık bağlantılar',
       },
     },
     oauthPlayground: {

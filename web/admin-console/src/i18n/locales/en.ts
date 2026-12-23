@@ -8348,6 +8348,7 @@ const en = {
         partPrivSessions: '{{n}} privileged sessions',
         partPamGrants: '{{n}} PAM connection grants',
         partNetwork: '{{n}} network sessions',
+        notReachedTitle: 'Open connections not confirmed closed',
       },
     },
     // OAuth Playground. The protocol's own parameter names (code_verifier,

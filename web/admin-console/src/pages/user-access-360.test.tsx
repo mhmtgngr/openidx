@@ -265,4 +265,31 @@ describe('UserAccess360Page', () => {
       expect.objectContaining({ disable_user: false }),
     )
   })
+
+  // What the press could not close is listed and stays on the page; a press
+  // that reached everything lists nothing.
+  it.each([
+    [['replica r-2 did not answer: closes by its own recheck within 5 seconds', 'route "wiki": the data path is at the edge; open connections not closed']],
+    [[]],
+  ])('lists what the kill switch could not reach: %j', async (notReached) => {
+    vi.mocked(api.post).mockResolvedValueOnce({
+      user_disabled: false,
+      open_connections_closed: 1,
+      open_connections_not_reached: notReached,
+    } as never)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('heading', { name: 'alice' })
+    await user.click(screen.getByRole('button', { name: /kill switch/i }))
+    await user.click(await screen.findByRole('button', { name: /sever all access/i }))
+    await vi.waitFor(() => expect(toastSpy).toHaveBeenCalled())
+
+    if (notReached.length === 0) {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      return
+    }
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/not confirmed closed/i)
+    for (const entry of notReached) expect(alert).toHaveTextContent(entry)
+  })
 })
