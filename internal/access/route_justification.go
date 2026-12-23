@@ -16,9 +16,10 @@ package access
 // keyed to that session and route), and served under a policy that admits
 // nothing but its own nonce'd style and posting to itself.
 //
-// A bearer-token caller has no proxy session to remember the answer on, so
-// on a route that requires a justification it is refused with
-// justification_required; such a route is for people in a browser.
+// A machine has no proxy session to remember the answer on, and a route that
+// requires a justification admits no service token, so such a route is for
+// people in a browser. A bearer that is not a session of the route is refused
+// before this gate, with credential_not_for_route.
 
 import (
 	"bytes"

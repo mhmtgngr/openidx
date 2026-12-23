@@ -60,6 +60,29 @@ func presentedServiceToken(c *gin.Context) string {
 	return tok
 }
 
+// refuseBearerWithoutRouteSession answers a request on a route that asks for
+// sign-in which carries an Authorization bearer and no session of the route,
+// and no service token the route admits (serviceTokenReach has decided that
+// before the person paths). On an application's hostname only a credential
+// issued for the route is one, so any other bearer, an OpenIDX access token
+// among them, is refused without being read: whether it is good makes no
+// difference to the answer. It returns true when it has answered; false
+// leaves the request to the sign-in redirect, as a request with no bearer.
+func (s *Service) refuseBearerWithoutRouteSession(c *gin.Context, route *ProxyRoute, path string) bool {
+	scheme, _, _ := strings.Cut(c.GetHeader("Authorization"), " ")
+	if !strings.EqualFold(scheme, "Bearer") {
+		return false
+	}
+	s.logAuditEvent(c, "proxy_access_denied", route.ID, "proxy_route", map[string]interface{}{
+		"reason": "credential_not_for_route", "credential": "bearer", "path": path,
+	})
+	c.JSON(http.StatusUnauthorized, gin.H{
+		"error": "this credential was not issued for this application",
+		"code":  "credential_not_for_route",
+	})
+	return true
+}
+
 // routeNeedsAPerson names what on route only a person can satisfy, or "".
 func routeNeedsAPerson(route *ProxyRoute, appID string) string {
 	switch {

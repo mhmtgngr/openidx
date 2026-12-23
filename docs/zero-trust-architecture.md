@@ -67,7 +67,7 @@ Client ──HTTPS──> nginx / APISIX (TLS terminate, X-Forwarded-Proto, geo 
               access service · handleProxy (service.go:1450)
                       │  findRouteByHost (service.go:2044)
                       ▼
-              session resolve (cookie / bearer)
+              session resolve (route cookie / service token)
                       │  none? → OAuth PKCE login at /access/.auth/login
                       ▼
               buildAccessContext (context_evaluator.go:44)

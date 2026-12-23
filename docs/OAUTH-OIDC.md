@@ -737,10 +737,9 @@ issuer then adds `"openidx_api": true` to that application's access tokens.
 
 - **Required** by every OpenIDX API that takes a bearer — the admin,
   identity, governance, provisioning and access APIs, the MCP gateway, device
-  enrolment, the audit stream and bearer access through the access proxy —
-  and by this service's account endpoints: `/oauth/logout-all`,
-  `/oauth/session-info`, social account linking and the SAML IdP's bearer
-  sign-in. A token without the claim is answered `401`
+  enrolment and the audit stream — and by this service's account endpoints:
+  `/oauth/logout-all`, `/oauth/session-info`, social account linking and the
+  SAML IdP's bearer sign-in. A token without the claim is answered `401`
   (`this application may not call the OpenIDX API`).
 - **Not required** by the endpoints a relying party calls: `/oauth/userinfo`,
   introspection, revocation and logout accept any valid access token. API keys

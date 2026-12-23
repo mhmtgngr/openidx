@@ -900,8 +900,10 @@ paths:
       description: >-
         Admin only. Turns purpose justification on or off for one route and
         sets how long an answer holds for a proxy session (5 to 1440 minutes,
-        default 480). Audited as proxy_route_justification_set. A bearer
-        caller on a route that asks is refused with justification_required.
+        default 480). Audited as proxy_route_justification_set. A route that
+        asks is for people in a browser: an API bearer with no session of the
+        route is refused with credential_not_for_route, and a service token
+        with service_token_route_needs_a_person.
       operationId: setRouteJustification
       x-openidx-handler: internal/access.(*Service).handleSetRouteJustification
       parameters:
@@ -1957,8 +1959,10 @@ paths:
         `Authorization` when the access service authenticated the request with
         it. The edge must copy all of them onto the upstream request. A proxy
         session is accepted for the host in `X-Forwarded-Host` only when it
-        was issued for that host. Refusing sign-in, it redirects to
-        `/access/.auth/login`.
+        was issued for that host. A request that presents `Authorization: Bearer`
+        and has no proxy session for the host is answered `401`
+        (`credential_not_for_route`), unless it is a service token the route
+        admits. Refusing sign-in, it redirects to `/access/.auth/login`.
       operationId: authDecidePost
       requestBody:
         required: true
@@ -1990,8 +1994,10 @@ paths:
         `Authorization` when the access service authenticated the request with
         it. The edge must copy all of them onto the upstream request. A proxy
         session is accepted for the host in `X-Forwarded-Host` only when it
-        was issued for that host. Refusing sign-in, it redirects to
-        `/access/.auth/login`.
+        was issued for that host. A request that presents `Authorization: Bearer`
+        and has no proxy session for the host is answered `401`
+        (`credential_not_for_route`), unless it is a service token the route
+        admits. Refusing sign-in, it redirects to `/access/.auth/login`.
       operationId: authDecideGet
       parameters:
         - name: uri

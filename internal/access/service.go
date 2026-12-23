@@ -140,8 +140,8 @@ type ProxySession struct {
 	// callback and read by nothing until this field existed.
 	IDPName string `json:"idp_name,omitempty"`
 	// bearer is the Authorization header value the proxy authenticated this
-	// request with, when it came from getSessionFromBearer. The proxy removes
-	// exactly that value before the request goes upstream.
+	// request with, when it came from a service token the route admits. The
+	// proxy removes exactly that value before the request goes upstream.
 	bearer string
 	// orgID is the organization of the route the session was signed in on,
 	// which is where its roles hold: a proxy session is accepted only on that
@@ -2487,8 +2487,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 	if route.RequireAuth && !machine {
 		session = sessionOnRoute(s.getSessionFromRequest(c, host), route)
 		// Enforce the route's idle timeout on the cookie session: if it has been
-		// idle longer than idle_timeout, revoke it and re-auth. (Bearer tokens
-		// carry their own JWT expiry, so this only applies to the cookie path.)
+		// idle longer than idle_timeout, revoke it and re-auth.
 		if session != nil && isIdleExpired(route, session, time.Now()) {
 			s.revokeIdleProxySession(c, session)
 			s.logAuditEvent(c, "proxy_session_idle_expired", route.ID, "proxy_route", map[string]interface{}{
@@ -2497,10 +2496,9 @@ func (s *Service) handleProxy(c *gin.Context) {
 			})
 			session = nil
 		}
-		if session == nil {
-			// Also check for Bearer token, held to this route's organization
-			// as the cookie session is.
-			session = sessionOnRoute(s.getSessionFromBearer(c), route)
+		// A bearer with no session of the route is refused, not sent to sign in.
+		if session == nil && s.refuseBearerWithoutRouteSession(c, route, c.Request.URL.Path) {
+			return
 		}
 		if session == nil {
 			// Redirect to login, back to this path on this host afterwards.
@@ -3354,7 +3352,7 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 // in on one organization's route carries that organization's roles, and is not
 // accepted on another organization's route, even on the same host -- a host
 // can pass from one organization to another once the first disables its
-// route. A bearer session carries its token's own organization binding.
+// route.
 func sessionOnRoute(session *ProxySession, route *ProxyRoute) *ProxySession {
 	if session == nil || route == nil || session.orgID == "" || session.orgID == route.OrgID {
 		return session
@@ -3453,72 +3451,6 @@ func isIdleExpired(route *ProxyRoute, session *ProxySession, now time.Time) bool
 	return now.Sub(session.LastActiveAt) > time.Duration(route.IdleTimeout)*time.Second
 }
 
-func (s *Service) getSessionFromBearer(c *gin.Context) *ProxySession {
-	authHeader := c.GetHeader("Authorization")
-	if !strings.HasPrefix(authHeader, "Bearer ") {
-		return nil
-	}
-	token := strings.TrimPrefix(authHeader, "Bearer ")
-
-	// SECURITY (P0-1): verify the bearer's signature + expiry against the OAuth
-	// JWKS before trusting any claim. A forged/unsigned token must yield no
-	// session — the request then falls through to unauthenticated handling,
-	// exactly as a missing cookie does. Never build a ProxySession from
-	// unverified claims. If JWKS is unconfigured, verification fails → no
-	// session (fail-closed: bearer auth is unavailable, never forgeable).
-	//
-	// The token must also name the organization it was minted in, which
-	// VerifyBearerToken enforces. It is not compared with the organization
-	// the tenant resolver chose for this request, as the API validators
-	// compare it: a proxied request is resolved by the route its host
-	// matched (findRouteByHost reads across organizations), not by
-	// X-Org-Slug, so the resolver's answer says nothing about which tenant's
-	// application is being reached.
-	claims, err := middleware.VerifyBearerToken(s.oauthJWKSURL, token)
-	if err != nil {
-		s.logger.Debug("bearer token rejected", zap.Error(err))
-		return nil
-	}
-
-	userID, _ := claims["sub"].(string)
-	// A proxy session is a person's. A machine token (client_credentials)
-	// names no subject, and a session built from it was a session of nobody:
-	// it passed a route that asks only for a signed-in caller, with an empty
-	// user id for every later check to look up.
-	if userID == "" {
-		s.logger.Debug("bearer token names no subject; not a proxy session")
-		return nil
-	}
-	// The organization the token was minted in, which VerifyBearerToken has
-	// already required. sessionOnRoute holds a session to its organization's
-	// routes and accepts one that names none; a bearer session used to name
-	// none, so a token from one organization passed another organization's
-	// route, its roles judged against that route's.
-	orgID, err := middleware.TokenOrgID(claims)
-	if err != nil || orgID == "" {
-		return nil
-	}
-	email, _ := claims["email"].(string)
-	name, _ := claims["name"].(string)
-	loginSID, _ := claims["sid"].(string)
-	var roles []string
-	if r, ok := claims["roles"].([]interface{}); ok {
-		for _, role := range r {
-			roles = append(roles, fmt.Sprint(role))
-		}
-	}
-
-	return &ProxySession{
-		loginSessionID: loginSID,
-		UserID:         userID,
-		Email:          email,
-		Name:           name,
-		Roles:          roles,
-		bearer:         authHeader,
-		orgID:          orgID,
-	}
-}
-
 func (s *Service) updateSessionActivity(c *gin.Context, session *ProxySession) {
 	ctx := c.Request.Context()
 
@@ -3527,7 +3459,7 @@ func (s *Service) updateSessionActivity(c *gin.Context, session *ProxySession) {
 	// last 30s. Keeps the hot path from doing an extra DB write + three Redis ops
 	// on every proxied request; the idle window still slides with <=30s lag.
 	// (session.LastActiveAt was just read from the blob by getSessionFromRequest;
-	// bearer sessions have it zero, so they skip the throttle and no-op below on
+	// service-token sessions have it zero, so they skip the throttle and no-op below on
 	// the empty id / absent cookie.)
 	if !session.LastActiveAt.IsZero() && time.Since(session.LastActiveAt) < 30*time.Second {
 		return
@@ -3690,9 +3622,9 @@ type tokenResponse struct {
 // token endpoint (handleCallback), per OIDC Core §3.1.3.7. External IdPs are
 // never spoken to by the proxy (B1.5): their tokens are verified by the OAuth
 // service's federation callback. NEVER call it on a client-supplied bearer:
-// that is the P0-1 unsigned-JWT auth bypass. The bearer path
-// (getSessionFromBearer) uses middleware.VerifyBearerToken, which verifies the
-// signature + expiry against the OAuth JWKS — use that for any client token.
+// that is the P0-1 unsigned-JWT auth bypass. Any client token is verified with
+// middleware.VerifyBearerToken, which checks the signature + expiry against the
+// OAuth JWKS.
 func (s *Service) parseTokenClaims(tokenString string) (map[string]interface{}, error) {
 	parts := strings.Split(tokenString, ".")
 	if len(parts) != 3 {

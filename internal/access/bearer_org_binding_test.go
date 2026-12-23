@@ -193,3 +193,21 @@ func TestEnrollBindsASessionToItsOrganization(t *testing.T) {
 		t.Errorf("a token naming no organization enrolled a device for %q by %s", sub, method)
 	}
 }
+
+// machineBearer signs a client_credentials-shaped access token: an application
+// allowed to call the API, in org, with no subject.
+func machineBearer(t *testing.T, org string) string {
+	t.Helper()
+	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+		"sub": "", "client_id": "batch-job", "aud": "batch-job",
+		middleware.APIAccessClaim: true, middleware.OrgIDClaim: org,
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	tok.Header["kid"] = bearerKid
+	tok.Header["typ"] = middleware.AccessTokenType
+	signed, err := tok.SignedString(bearerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
+}

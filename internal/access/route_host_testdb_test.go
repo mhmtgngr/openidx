@@ -166,9 +166,11 @@ func TestAnotherOrganizationCannotTakeARoutesHost(t *testing.T) {
 	if n := evilUp.count(); n != 0 {
 		t.Errorf("the other organization's upstream received %d requests for the host", n)
 	}
-	// Forward-auth resolves the host to the same route.
+	// Forward-auth resolves the host to the same route. The route's session
+	// passes it; the bearer is what the access API's middleware checks.
 	resp, body = p.send(t, http.MethodGet, proxyFlowDomain, "/api/v1/access/auth/decide", http.Header{
 		"Authorization":    {"Bearer " + p.issuer.bearer(t, p.f.userA, p.f.orgA, "staff")},
+		"Cookie":           {signedIn(session)},
 		"X-Forwarded-Host": {host},
 		"X-Forwarded-Uri":  {"/payslips"},
 	}, "")

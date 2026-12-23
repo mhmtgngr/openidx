@@ -120,10 +120,12 @@ Limits, stated plainly:
 - **A reason, not an approval.** Nobody checks the reason before the
   application opens; it is a record to review later. Approval before access
   is a separate piece of work.
-- **People in a browser.** An API call, or a token presented as
-  `Authorization: Bearer`, on a route that asks is refused with
-  `justification_required`: there is no browser session to remember the
-  answer on.
+- **People in a browser.** An API call made with the route's session and no
+  reason on record is refused with `justification_required`: there is no
+  browser session to remember the answer on. An OpenIDX access token presented
+  as `Authorization: Bearer` is not a session on an application's hostname at
+  all: a request that carries one and no session of the route is refused with
+  `401` and `credential_not_for_route`.
 
 ## Service tokens: a machine reaching a web application
 
@@ -134,7 +136,8 @@ can expire or be revoked). The route must name the account:
 `POST /api/v1/access/routes/{id}/service-accounts` with its
 `service_account_id` (audited as `proxy_route_service_account_admitted`;
 remove with `DELETE .../service-accounts/{sa}`). The caller then sends
-`Authorization: Bearer oidx_...`.
+`Authorization: Bearer oidx_...`. An OpenIDX access token is not accepted
+there, only a service account's key.
 
 What the application sees: `X-Forwarded-User: service-account:<id>` and
 `X-Forwarded-Roles: service_account`, written by the proxy. The key itself is

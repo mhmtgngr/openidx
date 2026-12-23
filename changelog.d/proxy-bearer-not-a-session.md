@@ -1,0 +1,7 @@
+### Security
+- **An OpenIDX access token is no longer a session on an application's hostname.** A route that asks for sign-in admits a person on the route's own session and a machine on a service token the route admits. A request that presents an API bearer and no such session is refused with `401` and `credential_not_for_route`, is not forwarded, and is audited as `proxy_access_denied`. Forward-auth refuses it the same way.
+
+### Upgrade notes
+- **Scripts that call a proxied application with a user's access token stop working.** Their first request gets `401 credential_not_for_route`. Give them a service account admitted to the route instead, which works only on routes that do not need a person. Find the callers in the audit log: `proxy_access_denied` with reason `credential_not_for_route`.
+- **An expired route session with the application's own `Authorization` header now gets `401`, not the sign-in redirect.** The application's page script receives JSON where it used to receive a redirect.
+- **On installs that run the access API with hard authentication, a person can no longer pass a forward-auth route with an API bearer.** That is `APP_ENV` other than `development`, or `ACCESS_API_REQUIRE_AUTH=true`, which the production compose file, the Helm chart and the lite compose file set. A browser sends no API bearer, so it could not pass such a route before this change either; the bearer was the only way a person got through. Those routes now admit service tokens only. Rewiring the decision endpoint is a separate change.

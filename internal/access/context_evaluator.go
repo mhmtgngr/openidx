@@ -531,8 +531,7 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 
 	// Authenticate
 	session := sessionOnRoute(s.getSessionFromRequest(c, originalHost), route)
-	// Enforce the route's idle timeout on the cookie session (bearer tokens carry
-	// their own expiry). Mirrors handleProxy.
+	// Enforce the route's idle timeout on the cookie session. Mirrors handleProxy.
 	if session != nil && isIdleExpired(route, session, time.Now()) {
 		s.revokeIdleProxySession(c, session)
 		s.logAuditEvent(c, "proxy_session_idle_expired", route.ID, "proxy_route", map[string]interface{}{
@@ -541,9 +540,9 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 		})
 		session = nil
 	}
-	if session == nil {
-		// A bearer is held to the route's organization as the cookie is.
-		session = sessionOnRoute(s.getSessionFromBearer(c), route)
+	// A bearer with no session of the route is refused, not sent to sign in.
+	if session == nil && s.refuseBearerWithoutRouteSession(c, route, originalURI) {
+		return
 	}
 	if session == nil {
 		// Redirect to login with path-only redirect_url.
@@ -702,9 +701,10 @@ func (s *Service) handleValidatePolicy(c *gin.Context) {
 
 // forwardAuthConsumedAuthorization reports whether the access service
 // authenticated this forward-auth request with its Authorization header:
-// through its own bearer session, or through the bearer middleware in front of
-// the endpoint, which binds a subject only from a credential it verified.
-// Either way the header is an OpenIDX credential, and not the application's.
+// through a service token the route admits, or through the bearer middleware
+// in front of the endpoint, which binds a subject only from a credential it
+// verified. Either way the header is an OpenIDX credential, and not the
+// application's.
 func forwardAuthConsumedAuthorization(c *gin.Context, session *ProxySession) bool {
 	if c.GetHeader("Authorization") == "" {
 		return false
