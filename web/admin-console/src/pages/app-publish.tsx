@@ -48,6 +48,7 @@ import { QueryError } from '../components/query-error'
 import { api } from '../lib/api'
 import { SiteSelect } from '../components/site-select'
 import { useToast } from '../hooks/use-toast'
+import { serverErrorText } from '../lib/server-error'
 import { BrowZerNote } from '../components/BrowZerNote'
 
 // ---- Types ----
@@ -205,7 +206,7 @@ export function AppPublishPage() {
     onError: (error: Error) => {
       toast({
         title: t('pages.appPublish.toasts.registerFailed'),
-        description: error.message,
+        description: serverErrorText(error, error.message),
         variant: 'destructive',
       })
     },
@@ -224,7 +225,7 @@ export function AppPublishPage() {
     onError: (error: Error) => {
       toast({
         title: t('pages.appPublish.toasts.deleteFailed'),
-        description: error.message,
+        description: serverErrorText(error, error.message),
         variant: 'destructive',
       })
     },
@@ -244,7 +245,7 @@ export function AppPublishPage() {
     onError: (error: Error) => {
       toast({
         title: t('pages.appPublish.toasts.discoveryFailed'),
-        description: error.message,
+        description: serverErrorText(error, error.message),
         variant: 'destructive',
       })
     },
@@ -262,7 +263,7 @@ export function AppPublishPage() {
     onError: (error: Error) => {
       toast({
         title: t('pages.appPublish.toasts.updateFailed'),
-        description: error.message,
+        description: serverErrorText(error, error.message),
         variant: 'destructive',
       })
     },
@@ -285,7 +286,7 @@ export function AppPublishPage() {
     onError: (error: Error) => {
       toast({
         title: t('pages.appPublish.toasts.publishFailed'),
-        description: error.message,
+        description: serverErrorText(error, error.message),
         variant: 'destructive',
       })
     },
@@ -312,7 +313,7 @@ export function AppPublishPage() {
     onError: (error: Error) => {
       toast({
         title: t('pages.appPublish.toasts.publishFailed'),
-        description: error.message,
+        description: serverErrorText(error, error.message),
         variant: 'destructive',
       })
     },

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -13,8 +13,9 @@ vi.mock('../lib/api', () => ({
   },
 }))
 
+const toastMock = vi.hoisted(() => vi.fn())
 vi.mock('../hooks/use-toast', () => ({
-  useToast: () => ({ toast: vi.fn() }),
+  useToast: () => ({ toast: toastMock }),
 }))
 
 import { AppPublishPage } from './app-publish'
@@ -180,5 +181,49 @@ describe('AppPublishPage', () => {
     expect(within(dialog).queryByText(note)).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole('checkbox', { name: /browzer/i }))
     expect(within(dialog).getByText(note)).toBeInTheDocument()
+  })
+
+  describe('refused registrations show the server sentence', () => {
+    async function submitRegistration(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(screen.getByRole('button', { name: /register app/i }))
+      const name = await screen.findByPlaceholderText(/my internal app/i)
+      await user.type(name, 'wiki')
+      await user.type(screen.getByPlaceholderText('http://internal-app:8080'), 'http://console.example.test')
+      await user.click(screen.getByRole('button', { name: /^register$/i }))
+    }
+
+    it('a target_refused answer shows its error text as the server wrote it', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      const sentence = 'target_url: the host is an address OpenIDX itself serves'
+      vi.mocked(api.post).mockRejectedValueOnce({
+        response: { status: 400, data: { error: sentence, code: 'target_refused', field: 'target_url', host: 'console.example.test' } },
+      })
+      render(<AppPublishPage />, { wrapper: createWrapper() })
+      await screen.findByText('App Publish')
+      await submitRegistration(user)
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: sentence, variant: 'destructive' })))
+    })
+
+    it('a 409 answer shows its message', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      const sentence = 'an application with this target is already published'
+      vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 409, data: { error: sentence } } })
+      render(<AppPublishPage />, { wrapper: createWrapper() })
+      await screen.findByText('App Publish')
+      await submitRegistration(user)
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: sentence })))
+    })
+
+    it('an answer with no readable body keeps the error message of the request', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      vi.mocked(api.post).mockRejectedValueOnce({ message: 'Request failed with status code 502', response: { status: 502, data: '<html>bad gateway</html>' } })
+      render(<AppPublishPage />, { wrapper: createWrapper() })
+      await screen.findByText('App Publish')
+      await submitRegistration(user)
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: 'Request failed with status code 502' })))
+    })
   })
 })
