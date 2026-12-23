@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"time"
 
@@ -269,12 +268,8 @@ func (s *Service) testUpstreamConnectivity(ctx context.Context, route *ProxyRout
 		Details: make(map[string]interface{}),
 	}
 
-	client := &http.Client{
-		Timeout: 10 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse // Don't follow redirects
-		},
-	}
+	// The publish guard judges the connection; a redirect is the answer.
+	client := publishOutbound().Client(10 * time.Second)
 
 	start := time.Now()
 	resp, err := client.Get(route.ToURL)
@@ -407,8 +402,11 @@ func (s *Service) testTCPConnectivity(ctx context.Context, host string, port int
 
 	start := time.Now()
 
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	conn, err := dialer.DialContext(ctx, "tcp", address)
+	// The publish guard judges the address, on every port: the platform's own
+	// addresses answer "refused by policy", not an open port.
+	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	conn, err := publishOutbound().DialContext(dctx, "tcp", address)
 	result.LatencyMs = time.Since(start).Milliseconds()
 
 	if err != nil {

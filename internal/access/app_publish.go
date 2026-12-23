@@ -923,6 +923,15 @@ func (s *Service) runAppDiscovery(ctx context.Context, appID, orgID string) {
 		return
 	}
 
+	// The target and the specification are judged before discovery connects to
+	// them, so the operator reads why nothing was found (publish_target_guard.go).
+	if refusal := publishTargetRefusal(ctx, targetURL, specURL); refusal != "" {
+		_ = s.appWrite(ctx, "record discovery refusal",
+			`UPDATE published_apps SET status='error', discovery_error=$1, updated_at=NOW() WHERE id=$2 AND org_id=$3`,
+			refusal, appID, orgID)
+		return
+	}
+
 	var allPaths []DiscoveredPath
 	var strategies []string
 
@@ -1036,7 +1045,7 @@ func (s *Service) discoverFromOpenAPI(ctx context.Context, targetURL, specURL st
 		urls = append(urls, base+p)
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := publishOutbound().Client(10 * time.Second)
 
 	for _, u := range urls {
 		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
@@ -1125,12 +1134,7 @@ var commonProbePaths = []string{
 
 func (s *Service) discoverFromProbing(ctx context.Context, targetURL string) ([]DiscoveredPath, error) {
 	base := strings.TrimSuffix(targetURL, "/")
-	client := &http.Client{
-		Timeout: 5 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	client := publishOutbound().Client(5 * time.Second)
 
 	var discovered []DiscoveredPath
 	for _, path := range commonProbePaths {
@@ -1157,7 +1161,7 @@ func (s *Service) discoverFromProbing(ctx context.Context, targetURL string) ([]
 
 func (s *Service) discoverFromSitemap(ctx context.Context, targetURL string) ([]DiscoveredPath, error) {
 	base := strings.TrimSuffix(targetURL, "/")
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := publishOutbound().Client(10 * time.Second)
 	var discovered []DiscoveredPath
 
 	// Try sitemap.xml
@@ -1232,7 +1236,7 @@ func (s *Service) discoverFromHTMLCrawl(ctx context.Context, targetURL string) (
 		return nil, err
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := publishOutbound().Client(10 * time.Second)
 	req, err := http.NewRequestWithContext(ctx, "GET", base+"/", nil)
 	if err != nil {
 		return nil, err

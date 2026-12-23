@@ -67,7 +67,9 @@ Full detail: `docs/OPENIDX_CLIENTLESS_EDGE_ARCHITECTURE.md`.
 - **Name:** `secops`
 - **Public host (from_url):** `https://secops.tdv.org`
 - **Upstream (to_url):** the real backend, e.g. `https://192.168.x.y` (HTTPS),
-  `http://192.168.x.y:8080` (HTTP), or `http://127.0.0.1:9000` (local/dark).
+  `http://192.168.x.y:8080` (HTTP), or `http://192.168.x.y:9000` (local/dark). A
+  loopback address such as `127.0.0.1` is refused: the access service does not
+  connect to its own host or to the platform's addresses.
 - **Hosting mode:** see §3. Use **hop** for external/HTTPS/Host-routed apps,
   **direct** for a local dark service with a browser-trusted cert (or HTTP).
 
@@ -104,7 +106,7 @@ Then load `https://secops.tdv.org` in a browser → OpenIDX login → the app re
 
 | Use **hop** when… | Use **direct** when… |
 |---|---|
-| Upstream is **external** / on another host | Upstream is **local/dark** (`127.0.0.1`) |
+| Upstream is **external** / on another host | Upstream is **local/dark** (a private address on another host, not loopback) |
 | Upstream is **HTTPS** (esp. with a self-signed/expired/wrong-host cert) | Upstream presents a **browser-trusted** cert, or is plain HTTP |
 | App is **Host-routed** (vhost-sensitive, IIS/.NET, etc.) | App doesn't care about the Host header |
 | App has its **own external OIDC** (form_post callbacks) | Simple app, no nested OIDC |
@@ -141,7 +143,7 @@ the upstream's cert state:
 | **Self-signed / expired / wrong hostname / untrusted CA** | **hop mode**, `to_url=https://…` | The hop connects with `proxy_ssl_verify off` — it does **not** validate the upstream cert, so a bad cert just works. |
 | **No TLS (HTTP only)** | any mode, `to_url=http://…` | No cert involved. Hop proxies `http→upstream`. |
 | **Valid, browser-trusted cert** | **direct** or hop | Direct works because the browser (end-to-end WASM TLS) trusts it. |
-| **Valid cert but local/dark service** | **direct**, `to_url=https://…` | End-to-end WASM TLS straight to the dark upstream. |
+| **Valid cert on a private address** | **direct**, `to_url=https://…` | End-to-end WASM TLS straight to the upstream. Not loopback: loopback is refused. |
 
 **Critical rule:** for an HTTPS upstream with an **invalid** cert, use **hop**, not
 direct. In **direct** mode the BrowZer WASM does end-to-end TLS and the **browser**

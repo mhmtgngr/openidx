@@ -421,9 +421,9 @@ func (s *Service) checkUpstreamHealth(ctx context.Context, toURL string) *Upstre
 		Status: "unknown",
 	}
 
-	client := &http.Client{
-		Timeout: 10 * time.Second,
-	}
+	// The target is an address an organization typed in: the publish guard
+	// judges the connection, and a redirect is the answer (publish_target_guard.go).
+	client := publishOutbound().Client(10 * time.Second)
 
 	start := time.Now()
 	resp, err := client.Get(toURL)

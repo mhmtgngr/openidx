@@ -516,8 +516,13 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		// rule set across. Targets name internal addresses, so reads are
 		// admin-only like the route table.
 		// A target may not name the controller (network_target_guard.go).
+		// The platform's own endpoints, for the publish guard and the network
+		// guard alike (publish_target_guard.go). The overlay's effective state
+		// is read here too, so the publish guard knows whether to require the
+		// router hosts from the first request on.
 		if svc.config != nil {
-			SetNetworkTargetPlatformHosts(append([]string{svc.config.ZitiCtrlURL}, strings.Split(svc.config.ZitiCtrlURLs, ",")...)...)
+			setPublishPlatform(svc.config)
+			svc.noteZitiForPublish()
 		}
 		api.GET("/network-resources", adminOnly, svc.handleListNetworkResources)
 		api.POST("/network-resources", adminOnly, svc.handleCreateNetworkResource)
@@ -2657,6 +2662,12 @@ func (s *Service) handleProxy(c *gin.Context) {
 	proxy := &httputil.ReverseProxy{
 		Rewrite: proxyRewrite(target, route, session, c.ClientIP()),
 	}
+	// The upstream is an address an organization typed in: every connection is
+	// judged by the publish guard when it is made, so a target that names the
+	// platform's own address is not connected, whenever the route was stored
+	// (publish_target_guard.go). The Ziti transport below replaces it when the
+	// route is carried by the overlay.
+	proxy.Transport = publishOutbound().Transport()
 
 	// Use Ziti transport if the route has Ziti enabled and ZitiManager is available
 	if route.ZitiEnabled && route.ZitiServiceName != "" && s.ziti() != nil && s.ziti().IsInitialized() {
@@ -3009,7 +3020,7 @@ func (s *Service) EnsureBrowZerRouterService(ctx context.Context, zm *ZitiManage
 	s.logger.Info("Waiting for Ziti SDK to discover browzer-router-zt service...")
 	time.Sleep(10 * time.Second)
 
-	if hostErr := zm.HostService(BrowZerRouterServiceName, routerHost, routerPort); hostErr != nil {
+	if hostErr := zm.HostPlatformService(BrowZerRouterServiceName, routerHost, routerPort); hostErr != nil {
 		s.logger.Error("Failed to host BrowZer router Ziti service", zap.Error(hostErr))
 	} else {
 		s.logger.Info("BrowZer router Ziti service hosted successfully")

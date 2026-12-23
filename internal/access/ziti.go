@@ -92,6 +92,8 @@ type hostedService struct {
 	cancel     context.CancelFunc
 	targetHost string
 	targetPort int
+	// platform marks a service the platform serves for itself (HostPlatformService).
+	platform bool
 }
 
 // ZitiServiceInfo represents a Ziti service from the management API
@@ -343,6 +345,17 @@ func (zm *ZitiManager) Close() {
 // freshly-restarted controller no longer makes hosting fail outright — it keeps
 // retrying until a live terminator is registered.
 func (zm *ZitiManager) HostService(serviceName, targetHost string, targetPort int) error {
+	return zm.hostService(serviceName, targetHost, targetPort, false)
+}
+
+// HostPlatformService hosts a service the platform serves for itself, whose
+// target is one of its own addresses: the BrowZer router. Its connections are
+// not judged by the publish guard, which refuses exactly those addresses.
+func (zm *ZitiManager) HostPlatformService(serviceName, targetHost string, targetPort int) error {
+	return zm.hostService(serviceName, targetHost, targetPort, true)
+}
+
+func (zm *ZitiManager) hostService(serviceName, targetHost string, targetPort int, platform bool) error {
 	if !zm.initialized {
 		return fmt.Errorf("ziti SDK not initialized, cannot host service")
 	}
@@ -354,7 +367,7 @@ func (zm *ZitiManager) HostService(serviceName, targetHost string, targetPort in
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	hs := &hostedService{cancel: cancel, targetHost: targetHost, targetPort: targetPort}
+	hs := &hostedService{cancel: cancel, targetHost: targetHost, targetPort: targetPort, platform: platform}
 	zm.hostedServices[serviceName] = hs
 	zm.hostedMu.Unlock()
 
@@ -422,7 +435,7 @@ func (zm *ZitiManager) serveHostedService(ctx context.Context, hs *hostedService
 		for {
 			conn, err := listener.AcceptEdge()
 			if err == nil {
-				go zm.forwardHTTPConnection(conn, targetAddr, serviceName)
+				go zm.forwardHTTPConnection(conn, targetAddr, serviceName, hs.platform)
 				continue
 			}
 			select {
@@ -547,7 +560,7 @@ func (zm *ZitiManager) reconcileHosting() {
 		}
 		zm.hostedMu.Unlock()
 
-		if err := zm.HostService(name, hs.targetHost, hs.targetPort); err != nil {
+		if err := zm.hostService(name, hs.targetHost, hs.targetPort, hs.platform); err != nil {
 			zm.logger.Error("Failed to re-host service after reconnect",
 				zap.String("service", name), zap.Error(err))
 		}
@@ -573,7 +586,7 @@ func (zm *ZitiManager) callerIdentity(ctx context.Context, callerID string) (ema
 	return email, name, roles, err
 }
 
-func (zm *ZitiManager) forwardHTTPConnection(zitiConn edge.Conn, targetAddr, serviceName string) {
+func (zm *ZitiManager) forwardHTTPConnection(zitiConn edge.Conn, targetAddr, serviceName string, platform bool) {
 	callerID := zitiConn.SourceIdentifier()
 
 	// BrowZer JS SDK doesn't set SourceIdentifier — resolve via management API
@@ -605,6 +618,11 @@ func (zm *ZitiManager) forwardHTTPConnection(zitiConn edge.Conn, targetAddr, ser
 	target, _ := url.Parse("http://" + targetAddr)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: zitiProxyRewrite(target, callerID, email, strings.TrimSpace(name), roles),
+	}
+	if !platform {
+		// The target is an address an organization typed in: the publish guard
+		// judges each connection (publish_target_guard.go).
+		proxy.Transport = publishOutbound().Transport()
 	}
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		zm.logger.Error("Ziti HTTP proxy error",

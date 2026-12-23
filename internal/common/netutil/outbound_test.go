@@ -554,3 +554,79 @@ func TestTheDestinationErrorReadsAsASentence(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// A caller can bring its own judgement of addresses. The access service's
+// publish guard refuses the platform's own addresses and allows private ones,
+// which the default judgement does not. What the classifier allows is allowed,
+// the checked address is the one dialled, and the default is unchanged.
+func TestAGuardWithItsOwnClassifierAllowsWhatThatClassifierAllows(t *testing.T) {
+	platformOwn := netip.MustParseAddr("10.0.0.9")
+	classify := func(a netip.Addr) string {
+		if a.Unmap() == platformOwn {
+			return "is one of the platform's own addresses"
+		}
+		return ""
+	}
+	r := newResolver(map[string][]string{
+		"app.corp.example":      {"10.0.0.5"},
+		"platform.corp.example": {"10.0.0.9"},
+		// The name is allowed when it is saved and is the platform's own
+		// address when it is used.
+		"moved.corp.example": {"10.0.0.5", "10.0.0.9"},
+	})
+	var mu sync.Mutex
+	var dialed []string
+	dial := func(_ context.Context, _, address string) (net.Conn, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		dialed = append(dialed, address)
+		return nil, errors.New("test dialer: no connection")
+	}
+	allowNothing, _ := ParseAllowlist("")
+	g := NewOutboundGuard(allowNothing).WithProxy(nil).WithResolver(r).WithDialer(dial).WithClassifier(classify)
+	ctx := context.Background()
+
+	// Allowed: a private address passes the check at save and is dialled at
+	// the address that was checked.
+	if err := g.CheckURL(ctx, "http://10.0.0.5:8080/"); err != nil {
+		t.Fatalf("a private address the classifier allows was refused at save: %v", err)
+	}
+	_, err := g.Client(5 * time.Second).Get("http://app.corp.example:8080/")
+	if errors.Is(err, ErrDestinationNotAllowed) {
+		t.Fatalf("the classifier allows 10.0.0.5 but the connection was refused: %v", err)
+	}
+	mu.Lock()
+	if len(dialed) != 1 || dialed[0] != "10.0.0.5:8080" {
+		t.Errorf("dialed %v, want exactly the checked address 10.0.0.5:8080", dialed)
+	}
+	mu.Unlock()
+	if addrs, err := g.Addrs(ctx, "app.corp.example"); err != nil || len(addrs) != 1 || addrs[0] != netip.MustParseAddr("10.0.0.5") {
+		t.Errorf("Addrs = %v, %v; want the checked address 10.0.0.5", addrs, err)
+	}
+
+	// Refused: the address the classifier names, as a literal, as a name that
+	// resolves to it at save, and as a name that moves to it after the save.
+	mustRefuse(t, g.CheckURL(ctx, "http://10.0.0.9/"), "platform's own addresses")
+	mustRefuse(t, g.CheckURL(ctx, "https://platform.corp.example/"), "platform's own addresses")
+	if _, err := g.Addrs(ctx, "platform.corp.example"); !errors.Is(err, ErrDestinationNotAllowed) {
+		t.Errorf("Addrs returned %v for a name the classifier refuses", err)
+	}
+	if err := g.CheckURL(ctx, "http://moved.corp.example:8080/"); err != nil {
+		t.Fatalf("at save time the name is allowed: %v", err)
+	}
+	mu.Lock()
+	before := len(dialed)
+	mu.Unlock()
+	_, err = g.Client(5 * time.Second).Get("http://moved.corp.example:8080/")
+	mustRefuse(t, err, "platform's own addresses")
+	mu.Lock()
+	if len(dialed) != before {
+		t.Errorf("the guard dialed %v after the name moved to the platform's address", dialed[before:])
+	}
+	mu.Unlock()
+
+	// The default guard is unchanged: the same private address is refused as
+	// private, whatever the classifier of another guard says.
+	def := NewOutboundGuard(allowNothing).WithProxy(nil).WithResolver(r)
+	mustRefuse(t, def.CheckURL(ctx, "http://10.0.0.5/"), "private")
+}

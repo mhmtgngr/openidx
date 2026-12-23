@@ -208,6 +208,9 @@ type OutboundGuard struct {
 	allow    Allowlist
 	resolver Resolver
 	dial     func(ctx context.Context, network, address string) (net.Conn, error)
+	// classify judges one address: the kind of address it refuses, or "" to
+	// allow it. internalReason unless WithClassifier replaces it.
+	classify func(netip.Addr) string
 	// proxy is the HTTP(S)_PROXY decision. A proxied request is checked
 	// before it is handed over, since the proxy resolves and connects;
 	// proxyAddrs are the proxies' own addresses, which DialContext lets
@@ -240,6 +243,7 @@ func NewOutboundGuard(allow Allowlist) *OutboundGuard {
 		allow:    allow,
 		resolver: net.DefaultResolver,
 		dial:     d.DialContext,
+		classify: internalReason,
 	}).WithProxy(http.ProxyFromEnvironment)
 }
 
@@ -247,6 +251,19 @@ func NewOutboundGuard(allow Allowlist) *OutboundGuard {
 func (g *OutboundGuard) WithResolver(r Resolver) *OutboundGuard {
 	c := g.changed()
 	c.resolver = r
+	return c
+}
+
+// WithClassifier returns a copy of g that judges addresses with f instead of
+// the default rule, which refuses every private address. f returns the kind
+// of address it refuses ("a loopback address") or "" to allow it; the
+// allowlist still wins over a refusal. A nil f restores the default.
+func (g *OutboundGuard) WithClassifier(f func(netip.Addr) string) *OutboundGuard {
+	c := g.changed()
+	if f == nil {
+		f = internalReason
+	}
+	c.classify = f
 	return c
 }
 
@@ -321,7 +338,7 @@ func (g *OutboundGuard) CheckURL(ctx context.Context, raw string) error {
 func (g *OutboundGuard) addrsFor(ctx context.Context, host, network string) ([]netip.Addr, error) {
 	host = strings.TrimSuffix(host, ".")
 	if ip, err := netip.ParseAddr(host); err == nil {
-		if r := internalReason(ip); r != "" && !g.allow.allowsAddr(ip) {
+		if r := g.classify(ip); r != "" && !g.allow.allowsAddr(ip) {
 			return nil, &DestinationError{Host: host, Reason: "is " + r}
 		}
 		return []netip.Addr{ip.Unmap()}, nil
@@ -334,11 +351,25 @@ func (g *OutboundGuard) addrsFor(ctx context.Context, host, network string) ([]n
 		return addrs, nil
 	}
 	for _, ip := range addrs {
-		if r := internalReason(ip); r != "" && !g.allow.allowsAddr(ip) {
+		if r := g.classify(ip); r != "" && !g.allow.allowsAddr(ip) {
 			return nil, &DestinationError{Host: host, Reason: "resolves to " + r}
 		}
 	}
 	return addrs, nil
+}
+
+// Addrs resolves host and returns the addresses the guard allows for it, the
+// ones DialContext would dial. A caller that makes its own connection and must
+// name the checked address (a literal written to another component) uses this.
+func (g *OutboundGuard) Addrs(ctx context.Context, host string) ([]netip.Addr, error) {
+	return g.addrsFor(ctx, host, "ip")
+}
+
+// Transport returns the guard's transport, for an httputil.ReverseProxy or any
+// client that must hold its connections to the same decision: every
+// connection is dialled through DialContext.
+func (g *OutboundGuard) Transport() http.RoundTripper {
+	return g.transport()
 }
 
 // DialContext opens a connection for an organization-configured request: it
