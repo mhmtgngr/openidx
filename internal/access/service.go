@@ -225,6 +225,8 @@ type Service struct {
 	// assignCache memoizes the assignment predicate used by the same overlay,
 	// keyed by "userID|applicationID" with a short TTL.
 	assignCache sync.Map
+	// live is the open connections of this replica (live_connections.go).
+	live liveRegistry
 }
 
 // handleAgentDownload serves the per-OS agent installers + manifest + APK
@@ -2856,7 +2858,7 @@ func (s *Service) forwardToApplication(c *gin.Context, route *ProxyRoute, sessio
 		json.NewEncoder(w).Encode(gin.H{"error": "upstream unavailable"})
 	}
 
-	proxy.ServeHTTP(c.Writer, c.Request)
+	s.serveCuttable(c, route, session, proxy)
 	// The application's status is the answer, an empty 404 included: without
 	// this gin writes its own "404 page not found" after it.
 	c.Writer.WriteHeaderNow()
