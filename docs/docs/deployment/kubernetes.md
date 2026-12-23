@@ -85,6 +85,20 @@ your own names, with a `tls` entry for each, as below. The first API host is
 also the access proxy's host for vendor-access links unless
 `config.accessProxyDomain` is set; with no host, those links are refused.
 
+Applications published through the overlay are reached at their own names
+under an apps domain. Set `ingress.appHosts.enabled: true`, `domain` (the bare
+domain, for example `apps.example.com`; the rule is `*.apps.example.com`) and
+`tlsSecretName` (a Secret holding a certificate for that wildcard, which needs a
+DNS-01 issuer). The rule goes to the access service and nowhere else; a name
+outside the domain is not routed by it. The chart also requires
+`accessService.ziti.identitySecret`, the Secret holding the overlay identity, so
+the proxy's identity survives a restart. The rule removes the `X-Org-Slug` and
+`X-Org-ID` headers a client sends, so the organization is decided from the host
+and the token. Its annotations allow 1 GB uploads and 15-minute idle timeouts;
+change them under `ingress.appHosts.annotations`. It needs ingress-nginx with
+snippet annotations enabled, as the origin-verify check already does. The
+default is off, and with it off the chart renders what it did before.
+
 Or create a `values-production.yaml`:
 
 ```yaml
