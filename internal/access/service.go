@@ -3137,6 +3137,19 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 		req.ZitiEnabled = true
 	}
 
+	// BrowZer is frozen (ADR 0005). With the install's flag off, a BrowZer route
+	// is refused before anything is written.
+	if req.BrowzerEnabled && (s.config == nil || !s.config.BrowZerEnabled) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "BrowZer is not enabled on this install, so a BrowZer route cannot be created (ADR 0005). Create the route with Ziti only."})
+		return
+	}
+	// The overlay steps need the feature manager; without it the route would be
+	// created without the features the caller asked for.
+	if (req.ZitiEnabled || req.BrowzerEnabled) && s.featureManager == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "the overlay is not available on this install"})
+		return
+	}
+
 	if req.RouteType == "" {
 		req.RouteType = "http"
 	}
@@ -3208,8 +3221,10 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 		"message": "route created",
 	}
 
-	// Enable Ziti if requested
-	if req.ZitiEnabled && s.featureManager != nil {
+	// Enable Ziti if requested. A failure takes the route back out and answers
+	// an error status: a 201 with the error in a field tells the console the
+	// application was published when it was not.
+	if req.ZitiEnabled {
 		// Parse target URL to get host/port for Ziti
 		host, port := parseHostPort(req.TargetURL)
 		serviceName := fmt.Sprintf("openidx-%s", req.Name)
@@ -3222,23 +3237,25 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 
 		if err := s.featureManager.EnableFeature(c.Request.Context(), routeID, FeatureZiti, zitiConfig, userID); err != nil {
 			s.logger.Error("Quick-create: failed to enable Ziti", zap.Error(err))
-			result["ziti_error"] = err.Error()
-		} else {
-			result["ziti_enabled"] = true
-			result["ziti_service_name"] = serviceName
-			s.logger.Info("Quick-create: Ziti enabled", zap.String("service", serviceName))
+			s.discardQuickCreate(c, routeID, org.ID, false)
+			c.JSON(http.StatusBadGateway, gin.H{"error": "failed to enable Ziti, route not created: " + err.Error()})
+			return
 		}
+		result["ziti_enabled"] = true
+		result["ziti_service_name"] = serviceName
+		s.logger.Info("Quick-create: Ziti enabled", zap.String("service", serviceName))
 	}
 
-	// Enable BrowZer if requested (Ziti must have succeeded)
-	if req.BrowzerEnabled && s.featureManager != nil && result["ziti_error"] == nil {
+	// Enable BrowZer if requested (BrowZer implies Ziti, which has succeeded)
+	if req.BrowzerEnabled {
 		if err := s.featureManager.EnableFeature(c.Request.Context(), routeID, FeatureBrowZer, &FeatureConfig{}, userID); err != nil {
 			s.logger.Error("Quick-create: failed to enable BrowZer", zap.Error(err))
-			result["browzer_error"] = err.Error()
-		} else {
-			result["browzer_enabled"] = true
-			s.logger.Info("Quick-create: BrowZer enabled")
+			s.discardQuickCreate(c, routeID, org.ID, true)
+			c.JSON(http.StatusBadGateway, gin.H{"error": "failed to enable BrowZer, route not created: " + err.Error()})
+			return
 		}
+		result["browzer_enabled"] = true
+		s.logger.Info("Quick-create: BrowZer enabled")
 
 		if req.PathPrefix != "" {
 			result["path_prefix"] = req.PathPrefix
@@ -3259,6 +3276,27 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 	})
 
 	c.JSON(http.StatusCreated, result)
+}
+
+// discardQuickCreate takes back what a quick create wrote before one of its
+// overlay steps failed: the route's Ziti service and policies on the controller
+// (when there is a controller to write to), then the route row. Its feature rows
+// go with it (ON DELETE CASCADE). The caller answers the error, so a failure
+// here is logged and the answer is not changed.
+func (s *Service) discardQuickCreate(c *gin.Context, routeID, orgID string, browzer bool) {
+	ctx := c.Request.Context()
+	if zm := s.ziti(); zm != nil {
+		if err := zm.TeardownZitiForRoute(ctx, routeID); err != nil {
+			s.logger.Warn("Quick-create: ziti teardown after a failed step", logsafe.String("route_id", routeID), zap.Error(err))
+		}
+	}
+	if _, err := s.db.Pool.Exec(ctx, `DELETE FROM proxy_routes WHERE id=$1 AND org_id=$2`, routeID, orgID); err != nil {
+		s.logger.Error("Quick-create: could not remove the route after a failed step", logsafe.String("route_id", routeID), zap.Error(err))
+		return
+	}
+	if browzer {
+		s.refreshBrowZerEdge(ctx)
+	}
 }
 
 func (s *Service) findRouteByHost(ctx context.Context, host string) (*ProxyRoute, error) {
