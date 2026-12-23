@@ -27,6 +27,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -64,10 +65,14 @@ type KillSwitchResult struct {
 	// refuse the access token the user is already holding.
 	AccessTokensRevoked bool  `json:"iam_access_tokens_revoked"`
 	APIKeysRevoked      int64 `json:"iam_api_keys_revoked"`
-	CheckoutsRevoked    int64 `json:"pam_checkouts_revoked"`
-	VaultGrantsExpired  int64 `json:"pam_vault_grants_expired"`
-	JITGrantsRevoked    int64 `json:"pam_jit_grants_revoked"`
-	GuacSessionsKilled  int   `json:"pam_privileged_sessions_terminated"`
+	// ProxySessionsRevoked counts the user's sessions on published applications
+	// that the press ended. A session whose blob the press could not delete is
+	// still refused: the user's revocation mark is read on every cookie request.
+	ProxySessionsRevoked int64 `json:"proxy_sessions_revoked"`
+	CheckoutsRevoked     int64 `json:"pam_checkouts_revoked"`
+	VaultGrantsExpired   int64 `json:"pam_vault_grants_expired"`
+	JITGrantsRevoked     int64 `json:"pam_jit_grants_revoked"`
+	GuacSessionsKilled   int   `json:"pam_privileged_sessions_terminated"`
 	// The PAM entry surface. Until these were added the emergency control
 	// left a user holding every PAM connection grant they had, every launch
 	// approval already given to them, every exclusive lease, every live entry
@@ -142,6 +147,7 @@ func (s *Service) handleUserKillSwitch(c *gin.Context) {
 			"reason":                         req.Reason,
 			"user_disabled":                  result.UserDisabled,
 			"iam_sessions_revoked":           result.SessionsRevoked,
+			"proxy_sessions_revoked":         result.ProxySessionsRevoked,
 			"iam_refresh_tokens_revoked":     result.RefreshTokensRevoked,
 			"iam_access_tokens_revoked":      result.AccessTokensRevoked,
 			"iam_api_keys_revoked":           result.APIKeysRevoked,
@@ -269,6 +275,59 @@ func (s *Service) executeKillSwitch(ctx context.Context, orgID, userID, username
 		warn("revoke_sessions", err)
 	} else {
 		res.SessionsRevoked = tag.RowsAffected()
+	}
+
+	// Application sessions on published routes. The proxy refuses a session whose
+	// user has a revocation mark at or after the session's date, on every cookie
+	// request, so the mark written above already cuts them. Ending the rows and
+	// blobs here makes the session list and the sessions agree with that at once.
+	// Found by user, not by organization: a session carries the organization of
+	// the route it was signed in on, and the caller's right over the user was
+	// checked by handleUserKillSwitch.
+	if proxyRows, err := s.db.Pool.Query(orgctx.WithBypassRLS(ctx),
+		//orgscope:ignore kill switch on one user; ends that user's application sessions in every organization, and the caller's right over the user was checked in handleUserKillSwitch
+		`UPDATE proxy_sessions SET revoked = true
+		  WHERE user_id = $1 AND (revoked IS NULL OR revoked = false) AND expires_at > NOW()
+		  RETURNING session_token`, userID); err != nil {
+		warn("revoke_proxy_sessions", err)
+	} else {
+		var tokenHashes []string
+		for proxyRows.Next() {
+			var h string
+			if err := proxyRows.Scan(&h); err == nil {
+				tokenHashes = append(tokenHashes, h)
+			}
+		}
+		rowsErr := proxyRows.Err()
+		proxyRows.Close()
+		if rowsErr != nil {
+			warn("revoke_proxy_sessions", rowsErr)
+		}
+		res.ProxySessionsRevoked = int64(len(tokenHashes))
+		undeleted := 0
+		var delErr error
+		for _, h := range tokenHashes {
+			if s.redis == nil {
+				undeleted++
+				continue
+			}
+			if err := s.redis.Client.Del(ctx, "proxy_session:"+h).Err(); err != nil {
+				undeleted++
+				delErr = err
+			}
+		}
+		if undeleted > 0 {
+			msg := fmt.Sprintf("%d application session(s) are marked revoked but could not be removed from the session store", undeleted)
+			if res.AccessTokensRevoked {
+				msg += "; the revocation mark still refuses them"
+			} else {
+				msg += ", and no revocation mark stands for the user, so they stay usable until they expire"
+			}
+			if delErr != nil {
+				msg += fmt.Sprintf(" (last error: %v)", delErr)
+			}
+			warn("revoke_proxy_sessions", errors.New(msg))
+		}
 	}
 
 	// API keys are standing credentials, not live sessions — they are revoked
@@ -420,6 +479,7 @@ func (s *Service) executeKillSwitch(ctx context.Context, orgID, userID, username
 		zap.String("reason", logsafe.Clean(reason)),
 		zap.Bool("disable_user", disableUser),
 		zap.Int64("sessions_revoked", res.SessionsRevoked),
+		zap.Int64("proxy_sessions_revoked", res.ProxySessionsRevoked),
 		zap.Int64("checkouts_revoked", res.CheckoutsRevoked),
 		zap.Int("guac_sessions_killed", res.GuacSessionsKilled),
 		zap.Int64("pam_entry_grants_expired", res.PamEntryGrantsExpired),

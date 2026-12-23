@@ -162,7 +162,9 @@ paths:
       description: >-
         Reports the proxy session the cookie names. A session is good on the
         host whose sign-in set its cookie, on any port, and nowhere else: on
-        another host the answer is 401.
+        another host the answer is 401. A session the user's revocation mark
+        reaches is answered 401 and ended; a session or mark that cannot be
+        read is answered 503.
       operationId: getSessionInfo
       x-openidx-handler: internal/access.(*Service).handleSessionInfo
       security: []
@@ -175,6 +177,10 @@ paths:
                 $ref: '#/components/schemas/SessionInfo'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: >-
+            The proxy session store or the user's revocation mark cannot be
+            read.
 
   /access/.auth/idps:
     get:
@@ -1963,7 +1969,12 @@ paths:
         was issued for that host. A request that presents `Authorization: Bearer`
         and has no proxy session for the host is answered `401`
         (`credential_not_for_route`), unless it is a service token the route
-        admits. Refusing sign-in, it redirects to `/access/.auth/login`.
+        admits. A session the user's revocation mark reaches (any revoke-all: a
+        disable, a removed role or group, sign-out everywhere, the kill switch)
+        is answered `401` with `access revoked`, is ended and its cookie is
+        cleared. A cookie that names no live session is cleared. Refusing
+        sign-in, it redirects to `/access/.auth/login`. When the session or
+        the mark cannot be read, the answer is `503` and nothing is forwarded.
       operationId: authDecidePost
       requestBody:
         required: true
@@ -1982,6 +1993,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '503':
+          description: >-
+            The proxy session store or the user's revocation mark cannot be
+            read. The request is not forwarded and the session cookie is kept.
     get:
       tags: [Auth Decision]
       summary: Auth decision endpoint (GET)
@@ -1998,7 +2013,12 @@ paths:
         was issued for that host. A request that presents `Authorization: Bearer`
         and has no proxy session for the host is answered `401`
         (`credential_not_for_route`), unless it is a service token the route
-        admits. Refusing sign-in, it redirects to `/access/.auth/login`.
+        admits. A session the user's revocation mark reaches (any revoke-all: a
+        disable, a removed role or group, sign-out everywhere, the kill switch)
+        is answered `401` with `access revoked`, is ended and its cookie is
+        cleared. A cookie that names no live session is cleared. Refusing
+        sign-in, it redirects to `/access/.auth/login`. When the session or
+        the mark cannot be read, the answer is `503` and nothing is forwarded.
       operationId: authDecideGet
       parameters:
         - name: uri
@@ -2020,6 +2040,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '503':
+          description: >-
+            The proxy session store or the user's revocation mark cannot be
+            read. The request is not forwarded and the session cookie is kept.
 
   # --- Policy Validation ---
   /api/v1/access/routes/validate-policy:
@@ -8918,6 +8942,11 @@ paths:
     post:
       tags: [Users]
       summary: User kill switch
+      description: >-
+        Severs the user's live access across IAM, PAM and Ziti. The IAM part
+        includes the user's sessions on published applications at the access
+        proxy (`proxy_sessions_revoked` in the result), which are refused on
+        their next request.
       operationId: userKillSwitch
       x-openidx-handler: internal/access.(*Service).handleUserKillSwitch
       requestBody:

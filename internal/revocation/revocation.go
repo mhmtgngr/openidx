@@ -330,3 +330,36 @@ func IsAccessTokenRevoked(ctx context.Context, client redis.UniversalClient, tok
 	}
 	return cutoff.Revokes(issuedAt), nil
 }
+
+// IsUserCutOff reports whether the user's revoke-all marker stands at or after
+// the moment a credential dates from. It is for a credential that is not a
+// token and so has no signature to check: a proxy session, whose only date is
+// the one its holder's sign-in recorded.
+//
+// A credential that says no date is older than every marker, so any marker
+// cuts it. That is the one difference from IsAccessTokenRevoked, which lets an
+// undated token through. An error means the question could not be answered:
+// every caller must fail closed on it.
+func IsUserCutOff(ctx context.Context, client redis.UniversalClient, userID string, since IssuedAt) (bool, error) {
+	if noClient(client) {
+		return false, errors.New("revocation redis not configured")
+	}
+	if userID == "" {
+		return false, errors.New("no user to read the revocation marker for")
+	}
+	v, err := client.Get(ctx, UserTokensRevokedAtKey(userID)).Result()
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	cutoff, perr := ParseMarker(v)
+	if perr != nil {
+		return false, fmt.Errorf("unreadable revocation marker for user: %w", perr)
+	}
+	if since.Seconds <= 0 {
+		return true, nil
+	}
+	return cutoff.Revokes(since), nil
+}

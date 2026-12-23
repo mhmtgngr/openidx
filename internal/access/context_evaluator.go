@@ -574,7 +574,11 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 	}
 
 	// Authenticate
-	session := sessionOnRoute(s.getSessionFromRequest(c, originalHost), route)
+	cookieSess, handled := s.cookieSession(c, originalHost)
+	if handled {
+		return
+	}
+	session := sessionOnRoute(cookieSess, route)
 	// Enforce the route's idle timeout on the cookie session. Mirrors handleProxy.
 	if session != nil && isIdleExpired(route, session, time.Now()) {
 		s.revokeIdleProxySession(c, session)

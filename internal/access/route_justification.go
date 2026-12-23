@@ -138,7 +138,11 @@ func (s *Service) justifyContext(c *gin.Context) (*ProxyRoute, *ProxySession, bo
 		c.JSON(http.StatusNotFound, gin.H{"error": "nothing to justify here"})
 		return nil, nil, false
 	}
-	session := sessionOnRoute(s.getSessionFromRequest(c, host), route)
+	cookieSess, handled := s.cookieSession(c, host)
+	if handled {
+		return nil, nil, false
+	}
+	session := sessionOnRoute(cookieSess, route)
 	if session == nil || session.ID == "" {
 		c.Redirect(http.StatusFound, "/access/.auth/login?redirect_url="+url.QueryEscape(c.Query("redirect_url")))
 		return nil, nil, false

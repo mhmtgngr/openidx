@@ -23,6 +23,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	goredis "github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/abac"
@@ -33,6 +34,7 @@ import (
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/common/secretcrypt"
 	"github.com/openidx/openidx/internal/mcpserver"
+	"github.com/openidx/openidx/internal/revocation"
 	"github.com/openidx/openidx/internal/vault"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
@@ -154,6 +156,11 @@ type ProxySession struct {
 	// this field existed has none and its fresh-factor condition stays
 	// unjudged, as before.
 	loginSessionID string
+	// since is the date the session dates from: the grant time and issue time
+	// of the token it was signed in with, or the sign-in's own time when the
+	// token had neither. The user's revocation mark cuts a session it reaches
+	// (cookieSession). Zero only for a blob an earlier release wrote.
+	since revocation.IssuedAt
 }
 
 // Service provides access proxy operations
@@ -2068,20 +2075,19 @@ func (s *Service) handleListSessions(c *gin.Context) {
 // handleRevokeSession ends one of the organization's proxy sessions.
 //
 // A live session is the Redis blob under proxy_session:<hash of the cookie>, and
-// the proxy and forward-auth read that and nothing else (getSessionFromRequest).
-// The row keeps the same hash in session_token, so the revocation reaches the
-// blob through the row. It used to mark the row and delete a key named after the
-// row's id -- a key no session is stored under -- so a revoked session went on
-// working until its blob expired, up to twelve hours later, and the answer was
-// 200 whether or not anything had matched.
+// the proxy and forward-auth read that blob and the user's revocation mark
+// (cookieSession). The row keeps the same hash in session_token, so the
+// revocation reaches the blob through the row. It used to mark the row and delete
+// a key named after the row's id -- a key no session is stored under -- so a
+// revoked session went on working until its blob expired, up to twelve hours
+// later, and the answer was 200 whether or not anything had matched.
 //
-// Deleting the blob is the data plane's whole check, and it costs nothing per
-// proxied request: every path that revokes a row deletes its blob (sign-out, the
-// idle timeout, continuous verification, and this one), and the only write that
-// could bring a deleted blob back, the idle window's refresh in
-// updateSessionActivity, only updates a blob that still exists. A revoked marker
-// read on every request would need exactly the same writes and add a round trip
-// to each of them.
+// Deleting the blob is how one session is ended. The mark read is what covers the
+// paths that end a USER (a disable, a role or group removed, sign-out everywhere,
+// the kill switch): they cannot know which blobs exist, so they write the mark,
+// and every session the mark reaches is refused on its next request. This
+// revocation writes no mark, so a delete that Redis refuses leaves the session
+// live until it is retried, and the answer below says so.
 func (s *Service) handleRevokeSession(c *gin.Context) {
 	id := c.Param("id")
 	org, err := orgctx.From(c.Request.Context())
@@ -2352,26 +2358,17 @@ func (s *Service) handleLogout(c *gin.Context) {
 		}
 	}
 
-	// The Secure flag is computed, not a literal, so the scanner cannot see it;
-	// sessionCookieSecure (session_cookie.go) sets it from the request's real
-	// transport and is covered by session_cookie_test.go.
-	// nosemgrep: go.lang.security.audit.net.cookie-missing-secure.cookie-missing-secure
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     "_openidx_proxy_session",
-		Value:    "",
-		MaxAge:   -1,
-		Path:     "/",
-		Secure:   sessionCookieSecure(c, s.config),
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	s.clearProxySessionCookie(c)
 
 	// Signing out needs no session, so this redirect is anybody's to write.
 	c.Redirect(http.StatusFound, s.redirectTarget(c, c.Query("redirect_url"), "/access/.auth/login"))
 }
 
 func (s *Service) handleSessionInfo(c *gin.Context) {
-	session := s.getSessionFromRequest(c, s.browserHost(c))
+	session, handled := s.cookieSession(c, s.browserHost(c))
+	if handled {
+		return
+	}
 	if session == nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "no active session"})
 		return
@@ -2485,7 +2482,11 @@ func (s *Service) handleProxy(c *gin.Context) {
 		}
 	}
 	if route.RequireAuth && !machine {
-		session = sessionOnRoute(s.getSessionFromRequest(c, host), route)
+		cookieSess, handled := s.cookieSession(c, host)
+		if handled {
+			return
+		}
+		session = sessionOnRoute(cookieSess, route)
 		// Enforce the route's idle timeout on the cookie session: if it has been
 		// idle longer than idle_timeout, revoke it and re-auth.
 		if session != nil && isIdleExpired(route, session, time.Now()) {
@@ -3282,6 +3283,16 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 
 	expiresAt := time.Now().Add(12 * time.Hour)
 
+	// The session dates from the token it was signed in with, so a revocation
+	// mark written after the grant refuses it, including a code issued before a
+	// cut and redeemed after it. A token with neither date gets the sign-in's own
+	// time: a stored session is never undated.
+	since := issuedAt(claims)
+	if since.Seconds <= 0 {
+		now := time.Now()
+		since = revocation.IssuedAt{Seconds: now.Unix(), GrantedMicros: now.UnixMicro()}
+	}
+
 	// Proxy data-plane login: the session belongs to the route the user signed
 	// in on -- the one holding the host whose callback this is -- and to that
 	// route's organization. It used to take the organization the tenant
@@ -3316,16 +3327,18 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 	// OpenIDX access token is not kept: nothing read it back, and a copy in
 	// Redis is a credential for OpenIDX's own APIs.
 	sessionData, _ := json.Marshal(map[string]interface{}{
-		"id":          id,
-		"user_id":     userID,
-		"email":       email,
-		"name":        name,
-		"roles":       roles,
-		"org_id":      orgID,
-		"sid":         loginSID,
-		"host":        sessionHost(s.browserHost(c)),
-		"expires":     expiresAt.Unix(),
-		"last_active": time.Now().Unix(),
+		"id":            id,
+		"user_id":       userID,
+		"email":         email,
+		"name":          name,
+		"roles":         roles,
+		"org_id":        orgID,
+		"sid":           loginSID,
+		"host":          sessionHost(s.browserHost(c)),
+		"expires":       expiresAt.Unix(),
+		"last_active":   time.Now().Unix(),
+		"iat":           since.Seconds,
+		"granted_at_us": since.GrantedMicros,
 	})
 	s.redis.Client.Set(c.Request.Context(), "proxy_session:"+tokenHash, sessionData, 12*time.Hour)
 
@@ -3343,6 +3356,7 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 		LastActiveAt:   time.Now(),
 		ExpiresAt:      expiresAt,
 		orgID:          orgID,
+		since:          since,
 	}
 	if routeID != nil {
 		session.RouteID = *routeID
@@ -3369,6 +3383,12 @@ func (sess *ProxySession) AbsoluteTimeout() int {
 // getSessionFromRequest returns the proxy session the request's cookie names,
 // when it is live and was issued for host, the host the browser addressed.
 //
+// A nil session with a nil error means there is no live session for the cookie:
+// no cookie, no blob, a blob for another host, an expired blob, or a blob with no
+// user. An error means the session store could not be asked, and the caller must
+// not read that as "no session": a signed-in person would be sent to a sign-in
+// that cannot complete either (cookieSession).
+//
 // The session cookie is host-only, so a browser only ever sends it to the host
 // it was set on, and every proxied host gets a session of its own. The session
 // was nonetheless looked up by its token alone, and whoever held a copy of the
@@ -3376,21 +3396,27 @@ func (sess *ProxySession) AbsoluteTimeout() int {
 // application's logs -- could present it at any other route and be the user
 // there. A session is now good on the host it was issued for and refused on
 // every other, as is one issued before sessions carried their host.
-func (s *Service) getSessionFromRequest(c *gin.Context, host string) *ProxySession {
+func (s *Service) getSessionFromRequest(c *gin.Context, host string) (*ProxySession, error) {
 	cookie, err := c.Cookie(proxySessionCookie)
 	if err != nil || cookie == "" {
-		return nil
+		return nil, nil
+	}
+	if s.redis == nil || s.redis.Client == nil {
+		return nil, errors.New("the proxy session store is not configured")
 	}
 
 	tokenHash := hashToken(cookie)
 	data, err := s.redis.Client.Get(c.Request.Context(), "proxy_session:"+tokenHash).Bytes()
+	if errors.Is(err, goredis.Nil) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 
 	var sessionData map[string]interface{}
 	if err := json.Unmarshal(data, &sessionData); err != nil {
-		return nil
+		return nil, nil
 	}
 
 	issuedFor, _ := sessionData["host"].(string)
@@ -3400,13 +3426,13 @@ func (s *Service) getSessionFromRequest(c *gin.Context, host string) *ProxySessi
 				logsafe.String("session_id", fmt.Sprint(sessionData["id"])),
 				logsafe.String("issued_for", issuedFor), logsafe.String("host", sessionHost(host)))
 		}
-		return nil
+		return nil, nil
 	}
 
 	// Check expiry
 	expires, _ := sessionData["expires"].(float64)
 	if time.Now().Unix() > int64(expires) {
-		return nil
+		return nil, nil
 	}
 	// The absolute expiry has to survive the read, not just gate it. This
 	// function used to consume `expires` for the check above and drop it, while
@@ -3414,6 +3440,12 @@ func (s *Service) getSessionFromRequest(c *gin.Context, host string) *ProxySessi
 	// answered every live session with the zero time, and a consumer reading it
 	// to decide when to re-authenticate was told the session had already ended.
 	expiresAt := time.Unix(int64(expires), 0)
+
+	// A session with no user is not a session: it would name the user "<nil>".
+	userID, _ := sessionData["user_id"].(string)
+	if userID == "" {
+		return nil, nil
+	}
 
 	var roles []string
 	if r, ok := sessionData["roles"].([]interface{}); ok {
@@ -3427,19 +3459,25 @@ func (s *Service) getSessionFromRequest(c *gin.Context, host string) *ProxySessi
 		lastActive = time.Unix(int64(la), 0)
 	}
 
+	// The date the session dates from. A blob an earlier release wrote has none,
+	// and the mark check treats an undated session as older than every mark.
+	iat, _ := sessionData["iat"].(float64)
+	granted, _ := sessionData["granted_at_us"].(float64)
+
 	orgID, _ := sessionData["org_id"].(string)
 	loginSID, _ := sessionData["sid"].(string)
 	return &ProxySession{
 		loginSessionID: loginSID,
 		ID:             fmt.Sprint(sessionData["id"]),
-		UserID:         fmt.Sprint(sessionData["user_id"]),
+		UserID:         userID,
 		Email:          fmt.Sprint(sessionData["email"]),
 		Name:           fmt.Sprint(sessionData["name"]),
 		Roles:          roles,
 		LastActiveAt:   lastActive,
 		ExpiresAt:      expiresAt,
 		orgID:          orgID,
-	}
+		since:          revocation.IssuedAt{Seconds: int64(iat), GrantedMicros: int64(granted)},
+	}, nil
 }
 
 // isIdleExpired reports whether a cookie-backed proxy session has been idle
@@ -3509,6 +3547,7 @@ func (s *Service) revokeIdleProxySession(c *gin.Context, session *ProxySession) 
 	if cookie, err := c.Cookie("_openidx_proxy_session"); err == nil && cookie != "" {
 		s.redis.Client.Del(c.Request.Context(), "proxy_session:"+hashToken(cookie))
 	}
+	s.clearProxySessionCookie(c)
 	if session != nil && session.ID != "" {
 		if _, err := s.db.Pool.Exec(orgctx.WithBypassRLS(c.Request.Context()),
 			//orgscope:ignore data-plane revoke of the idle session by its primary key
