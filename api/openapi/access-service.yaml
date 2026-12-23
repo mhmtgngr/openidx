@@ -1954,6 +1954,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/RouteHostTaken'
+        '500':
+          $ref: '#/components/responses/ServerError'
 
   /api/v1/access/ziti/browzer/services/{id}/disable:
     post:
