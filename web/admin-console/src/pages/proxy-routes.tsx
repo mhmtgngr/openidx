@@ -26,6 +26,7 @@ import { Switch } from '../components/ui/switch'
 import { LoadingSpinner } from '../components/ui/loading-spinner'
 import { QueryError } from '../components/query-error'
 import { api } from '../lib/api'
+import { serverErrorText } from '../lib/server-error'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -84,6 +85,11 @@ interface ProxyRoute {
   // application is the actual grant.
   application_id?: string
   application_name?: string
+  // Absent on a service that predates migrations 274 and 275.
+  cors_preflight_mode?: string
+  cors_allowed_origins?: string[] | null
+  frame_ancestors_off?: boolean
+  nosniff_off?: boolean
 }
 
 // Ziti/BrowZer hosting mode. "identity" (Auto) lets the reconciler auto-select
@@ -93,6 +99,10 @@ interface ProxyRoute {
 const HOSTING_MODES = ['identity', 'hop', 'direct'] as const
 
 const ROUTE_TYPES = ['http', 'ssh', 'rdp', 'vnc', 'telnet'] as const
+
+// proxy_routes.cors_preflight_mode: who answers a CORS preflight that carries
+// no session. The labels and hints come from pages.proxyRoutes.cors.
+const CORS_MODES = ['refuse', 'proxy', 'forward'] as const
 
 const routeTypeIcon = (type: string) => {
   switch (type) {
@@ -140,6 +150,10 @@ export function ProxyRoutesPage() {
     max_risk_score: 100,
     landing_path: '/',
     hosting_mode: 'identity',
+    cors_preflight_mode: 'refuse',
+    cors_allowed_origins: '',
+    frame_ancestors_off: false,
+    nosniff_off: false,
   })
 
   const [quickFormData, setQuickFormData] = useState({
@@ -176,8 +190,8 @@ export function ProxyRoutesPage() {
       resetQuickForm()
       toast({ title: t('pages.proxyRoutes.toast.serviceCreated'), description: t('pages.proxyRoutes.toast.serviceCreatedDesc') })
     },
-    onError: () => {
-      toast({ title: t('common.error'), description: t('pages.proxyRoutes.toast.serviceCreateFailed'), variant: 'destructive' })
+    onError: (err) => {
+      toast({ title: t('common.error'), description: serverErrorText(err, t('pages.proxyRoutes.toast.serviceCreateFailed')), variant: 'destructive' })
     },
   })
 
@@ -198,8 +212,8 @@ export function ProxyRoutesPage() {
       resetForm()
       toast({ title: t('pages.proxyRoutes.toast.routeCreated'), description: t('pages.proxyRoutes.toast.routeCreatedDesc') })
     },
-    onError: () => {
-      toast({ title: t('common.error'), description: t('pages.proxyRoutes.toast.routeCreateFailed'), variant: 'destructive' })
+    onError: (err) => {
+      toast({ title: t('common.error'), description: serverErrorText(err, t('pages.proxyRoutes.toast.routeCreateFailed')), variant: 'destructive' })
     },
   })
 
@@ -213,8 +227,8 @@ export function ProxyRoutesPage() {
       setSelectedRoute(null)
       toast({ title: t('pages.proxyRoutes.toast.routeUpdated'), description: t('pages.proxyRoutes.toast.routeUpdatedDesc') })
     },
-    onError: () => {
-      toast({ title: t('common.error'), description: t('pages.proxyRoutes.toast.routeUpdateFailed'), variant: 'destructive' })
+    onError: (err) => {
+      toast({ title: t('common.error'), description: serverErrorText(err, t('pages.proxyRoutes.toast.routeUpdateFailed')), variant: 'destructive' })
     },
   })
 
@@ -272,6 +286,10 @@ export function ProxyRoutesPage() {
       max_risk_score: 100,
       landing_path: '/',
       hosting_mode: 'identity',
+      cors_preflight_mode: 'refuse',
+      cors_allowed_origins: '',
+      frame_ancestors_off: false,
+      nosniff_off: false,
     })
   }
 
@@ -301,6 +319,10 @@ export function ProxyRoutesPage() {
       max_risk_score: route.max_risk_score || 100,
       landing_path: route.landing_path || '/',
       hosting_mode: route.hosting_mode || 'identity',
+      cors_preflight_mode: route.cors_preflight_mode || 'refuse',
+      cors_allowed_origins: route.cors_allowed_origins?.join(', ') || '',
+      frame_ancestors_off: route.frame_ancestors_off ?? false,
+      nosniff_off: route.nosniff_off ?? false,
     })
     setEditModal(true)
   }
@@ -330,6 +352,10 @@ export function ProxyRoutesPage() {
       max_risk_score: formData.max_risk_score,
       landing_path: formData.landing_path,
       hosting_mode: formData.hosting_mode,
+      cors_preflight_mode: formData.cors_preflight_mode,
+      cors_allowed_origins: formData.cors_allowed_origins ? formData.cors_allowed_origins.split(',').map(s => s.trim()).filter(Boolean) : [],
+      frame_ancestors_off: formData.frame_ancestors_off,
+      nosniff_off: formData.nosniff_off,
     }
   }
 
@@ -827,6 +853,10 @@ function RouteForm({
     max_risk_score: number
     landing_path: string
     hosting_mode: string
+    cors_preflight_mode: string
+    cors_allowed_origins: string
+    frame_ancestors_off: boolean
+    nosniff_off: boolean
   }
   setFormData: (data: typeof formData) => void
   onSubmit: () => void
@@ -1065,6 +1095,59 @@ function RouteForm({
             onChange={(e) => setFormData({ ...formData, priority: parseInt(e.target.value) || 0 })}
           />
         </div>
+      </div>
+
+      {/* Advanced: browser-facing behaviour of the application host */}
+      <div className="space-y-3 p-3 bg-muted/40 rounded-lg border">
+        <p className="text-sm font-medium">{t('pages.proxyRoutes.cors.title')}</p>
+
+        <div className="space-y-2">
+          <Label htmlFor="proxy-routes-cors-mode">{t('pages.proxyRoutes.cors.mode')}</Label>
+          <Select value={formData.cors_preflight_mode} onValueChange={(value) => setFormData({ ...formData, cors_preflight_mode: value })}>
+            <SelectTrigger id="proxy-routes-cors-mode" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {CORS_MODES.map(value => (
+                <SelectItem key={value} value={value}>{t(`pages.proxyRoutes.cors.modes.${value}`)}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground">{t(`pages.proxyRoutes.cors.modeHints.${formData.cors_preflight_mode}`, { defaultValue: '' })}</p>
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="proxy-routes-cors-origins">{t('pages.proxyRoutes.cors.origins')}</Label>
+          <Input
+            id="proxy-routes-cors-origins"
+            value={formData.cors_allowed_origins}
+            onChange={(e) => setFormData({ ...formData, cors_allowed_origins: e.target.value })}
+            placeholder="https://app.example.test"
+          />
+          <p className="text-xs text-muted-foreground">{t('pages.proxyRoutes.cors.originsHelp')}</p>
+        </div>
+
+        <label className="flex items-start gap-2 text-sm">
+          <Switch
+            checked={formData.frame_ancestors_off}
+            onCheckedChange={(checked) => setFormData({ ...formData, frame_ancestors_off: checked })}
+          />
+          <span>
+            {t('pages.proxyRoutes.cors.frameAncestorsOff')}
+            <span className="block text-xs text-muted-foreground">{t('pages.proxyRoutes.cors.frameAncestorsHelp')}</span>
+          </span>
+        </label>
+
+        <label className="flex items-start gap-2 text-sm">
+          <Switch
+            checked={formData.nosniff_off}
+            onCheckedChange={(checked) => setFormData({ ...formData, nosniff_off: checked })}
+          />
+          <span>
+            {t('pages.proxyRoutes.cors.nosniffOff')}
+            <span className="block text-xs text-muted-foreground">{t('pages.proxyRoutes.cors.nosniffHelp')}</span>
+          </span>
+        </label>
       </div>
 
       <div className="flex items-center gap-6 flex-wrap">

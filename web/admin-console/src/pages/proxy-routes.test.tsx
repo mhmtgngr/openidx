@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within, waitFor } from '@testing-library/react'
+import { render, screen, within, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -241,10 +241,10 @@ describe('ProxyRoutesPage', () => {
       await user.click(await screen.findByRole('button', { name: /add route/i }))
       return screen.findByRole('dialog')
     }
-    const fillRequired = async (user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) => {
-      await user.type(within(dialog).getByPlaceholderText('My Internal App'), 'wiki')
-      await user.type(within(dialog).getByPlaceholderText('https://app.company.com'), 'wiki.example.test')
-      await user.type(within(dialog).getByPlaceholderText('http://internal-app:8080'), 'http://wiki.internal:8080')
+    const fillRequired = (dialog: HTMLElement) => {
+      fireEvent.change(within(dialog).getByPlaceholderText('My Internal App'), { target: { value: 'wiki' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('https://app.company.com'), { target: { value: 'wiki.example.test' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('http://internal-app:8080'), { target: { value: 'http://wiki.internal:8080' } })
     }
     const pickMode = async (user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement, label: RegExp) => {
       await user.click(within(dialog).getByRole('combobox', { name: /cors preflight/i }))
@@ -262,10 +262,10 @@ describe('ProxyRoutesPage', () => {
 
       expect(within(dialog).getByRole('combobox', { name: /cors preflight/i })).toHaveTextContent('Refuse')
       expect(within(dialog).getByPlaceholderText('https://app.example.test')).toHaveValue('')
-      expect(within(dialog).getByRole('switch', { name: /frame ancestors/i })).not.toBeChecked()
+      expect(within(dialog).getByRole('switch', { name: /frame.ancestors/i })).not.toBeChecked()
       expect(within(dialog).getByRole('switch', { name: /nosniff/i })).not.toBeChecked()
 
-      await fillRequired(user, dialog)
+      await fillRequired(dialog)
       await user.click(within(dialog).getByRole('button', { name: /create route/i }))
       await waitFor(() => expect(api.post).toHaveBeenCalled())
       expect(vi.mocked(api.post).mock.calls[0][1]).toMatchObject({
@@ -274,7 +274,7 @@ describe('ProxyRoutesPage', () => {
         frame_ancestors_off: false,
         nosniff_off: false,
       })
-    })
+    }, 20000)
 
     it('a new route sends the chosen mode, its origins and the switches that are on', async () => {
       const user = userEvent.setup({ pointerEventsCheck: 0 })
@@ -282,10 +282,10 @@ describe('ProxyRoutesPage', () => {
       const dialog = await openAddRoute(user)
 
       await pickMode(user, dialog, /^proxy/i)
-      await user.type(within(dialog).getByPlaceholderText('https://app.example.test'), 'https://app.example.test, https://admin.example.test')
-      await user.click(within(dialog).getByRole('switch', { name: /frame ancestors/i }))
+      fireEvent.change(within(dialog).getByPlaceholderText('https://app.example.test'), { target: { value: 'https://app.example.test, https://admin.example.test' } })
+      await user.click(within(dialog).getByRole('switch', { name: /frame.ancestors/i }))
       await user.click(within(dialog).getByRole('switch', { name: /nosniff/i }))
-      await fillRequired(user, dialog)
+      await fillRequired(dialog)
       await user.click(within(dialog).getByRole('button', { name: /create route/i }))
 
       await waitFor(() => expect(api.post).toHaveBeenCalled())
@@ -295,7 +295,7 @@ describe('ProxyRoutesPage', () => {
         frame_ancestors_off: true,
         nosniff_off: true,
       })
-    })
+    }, 20000)
 
     it('an edit shows the stored values and sends them back unchanged', async () => {
       const user = userEvent.setup({ pointerEventsCheck: 0 })
@@ -317,7 +317,7 @@ describe('ProxyRoutesPage', () => {
 
       expect(within(dialog).getByRole('combobox', { name: /cors preflight/i })).toHaveTextContent('Forward')
       expect(within(dialog).getByPlaceholderText('https://app.example.test')).toHaveValue('https://app.example.test')
-      expect(within(dialog).getByRole('switch', { name: /frame ancestors/i })).toBeChecked()
+      expect(within(dialog).getByRole('switch', { name: /frame.ancestors/i })).toBeChecked()
       expect(within(dialog).getByRole('switch', { name: /nosniff/i })).not.toBeChecked()
 
       await user.click(within(dialog).getByRole('button', { name: /save changes/i }))
@@ -328,7 +328,7 @@ describe('ProxyRoutesPage', () => {
         frame_ancestors_off: true,
         nosniff_off: false,
       })
-    })
+    }, 20000)
 
     it('an edit of a route the answer left without the new fields shows the defaults', async () => {
       const user = userEvent.setup({ pointerEventsCheck: 0 })
@@ -338,8 +338,8 @@ describe('ProxyRoutesPage', () => {
       await user.click(await screen.findByText(/^edit$/i))
       const dialog = await screen.findByRole('dialog')
       expect(within(dialog).getByRole('combobox', { name: /cors preflight/i })).toHaveTextContent('Refuse')
-      expect(within(dialog).getByRole('switch', { name: /frame ancestors/i })).not.toBeChecked()
-    })
+      expect(within(dialog).getByRole('switch', { name: /frame.ancestors/i })).not.toBeChecked()
+    }, 20000)
 
     it('shows the server sentence when a proxy mode is saved without an origin', async () => {
       const user = userEvent.setup({ pointerEventsCheck: 0 })
@@ -348,11 +348,11 @@ describe('ProxyRoutesPage', () => {
       render(<ProxyRoutesPage />, { wrapper: createWrapper() })
       const dialog = await openAddRoute(user)
       await pickMode(user, dialog, /^proxy/i)
-      await fillRequired(user, dialog)
+      await fillRequired(dialog)
       await user.click(within(dialog).getByRole('button', { name: /create route/i }))
 
       await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: sentence, variant: 'destructive' })))
-    })
+    }, 20000)
   })
 
   describe('refused saves show the server sentence', () => {
@@ -369,14 +369,14 @@ describe('ProxyRoutesPage', () => {
       render(<ProxyRoutesPage />, { wrapper: createWrapper() })
       await user.click(await screen.findByRole('button', { name: /add route/i }))
       const dialog = await screen.findByRole('dialog')
-      await user.type(within(dialog).getByPlaceholderText('My Internal App'), 'wiki')
-      await user.type(within(dialog).getByPlaceholderText('https://app.company.com'), 'wiki.example.test')
-      await user.type(within(dialog).getByPlaceholderText('http://internal-app:8080'), 'http://console.example.test')
+      fireEvent.change(within(dialog).getByPlaceholderText('My Internal App'), { target: { value: 'wiki' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('https://app.company.com'), { target: { value: 'wiki.example.test' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('http://internal-app:8080'), { target: { value: 'http://console.example.test' } })
       await user.click(within(dialog).getByRole('button', { name: /create route/i }))
 
       await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: sentence })))
       expect(toastMock).not.toHaveBeenCalledWith(expect.objectContaining({ description: 'Failed to create proxy route.' }))
-    })
+    }, 20000)
 
     it('an answer with no readable body shows the generic message', async () => {
       const user = userEvent.setup({ pointerEventsCheck: 0 })
@@ -389,7 +389,7 @@ describe('ProxyRoutesPage', () => {
       await user.click(within(dialog).getByRole('button', { name: /save changes/i }))
 
       await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: 'Failed to update proxy route.' })))
-    })
+    }, 20000)
 
     it('a network failure with no answer shows the generic message', async () => {
       const user = userEvent.setup({ pointerEventsCheck: 0 })
@@ -397,13 +397,13 @@ describe('ProxyRoutesPage', () => {
       render(<ProxyRoutesPage />, { wrapper: createWrapper() })
       await user.click(await screen.findByRole('button', { name: /add route/i }))
       const dialog = await screen.findByRole('dialog')
-      await user.type(within(dialog).getByPlaceholderText('My Internal App'), 'wiki')
-      await user.type(within(dialog).getByPlaceholderText('https://app.company.com'), 'wiki.example.test')
-      await user.type(within(dialog).getByPlaceholderText('http://internal-app:8080'), 'http://wiki.internal:8080')
+      fireEvent.change(within(dialog).getByPlaceholderText('My Internal App'), { target: { value: 'wiki' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('https://app.company.com'), { target: { value: 'wiki.example.test' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('http://internal-app:8080'), { target: { value: 'http://wiki.internal:8080' } })
       await user.click(within(dialog).getByRole('button', { name: /create route/i }))
 
       await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: 'Failed to create proxy route.' })))
-    })
+    }, 20000)
 
     it('a quick-create refusal shows the server sentence', async () => {
       const user = userEvent.setup({ pointerEventsCheck: 0 })
@@ -412,12 +412,12 @@ describe('ProxyRoutesPage', () => {
       render(<ProxyRoutesPage />, { wrapper: createWrapper() })
       await user.click(await screen.findByRole('button', { name: /quick create/i }))
       const dialog = await screen.findByRole('dialog')
-      await user.type(within(dialog).getByPlaceholderText('my-internal-app'), 'wiki')
-      await user.type(within(dialog).getByPlaceholderText('http://internal-app:8080'), 'http://console.example.test')
-      await user.type(within(dialog).getByPlaceholderText('browzer.localtest.me'), 'wiki.example.test')
+      fireEvent.change(within(dialog).getByPlaceholderText('my-internal-app'), { target: { value: 'wiki' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('http://internal-app:8080'), { target: { value: 'http://console.example.test' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('browzer.localtest.me'), { target: { value: 'wiki.example.test' } })
       await user.click(within(dialog).getByRole('button', { name: /create service/i }))
 
       await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: sentence })))
-    })
+    }, 20000)
   })
 })

@@ -6785,6 +6785,26 @@ const en = {
         creating: 'Creating...',
         submit: 'Create Service',
       },
+      cors: {
+        title: 'Browser access to this application',
+        mode: 'CORS preflight without a session',
+        modes: {
+          refuse: 'Refuse (default)',
+          proxy: 'Proxy answers',
+          forward: 'Forward to the application',
+        },
+        modeHints: {
+          refuse: 'A browser preflight that carries no session is refused. Cross-origin requests from the browser then cannot reach the application.',
+          proxy: 'The proxy answers a preflight from a listed origin itself, without asking the application. Use when the application cannot answer preflights.',
+          forward: 'A preflight from a listed origin is passed to the application, which answers it. Use when the application answers CORS itself.',
+        },
+        origins: 'Allowed origins (comma-separated)',
+        originsHelp: 'Pages on these origins, such as https://app.example.test, may call this application from a browser. Proxy and forward need at least one.',
+        frameAncestorsOff: 'Turn off the frame-ancestors header',
+        frameAncestorsHelp: 'By default other sites cannot frame this application. Turn this on only when another site must embed it.',
+        nosniffOff: 'Turn off the nosniff header',
+        nosniffHelp: 'By default browsers are told not to guess a response type. Turn this on only when the application depends on type sniffing.',
+      },
       form: {
         name: 'Name',
         routeType: 'Route Type',

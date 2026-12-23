@@ -6759,6 +6759,26 @@ const tr: typeof en = {
         creating: 'Oluşturuluyor...',
         submit: 'Servis Oluştur',
       },
+      cors: {
+        title: 'Bu uygulamaya tarayıcıdan erişim',
+        mode: 'Oturumsuz CORS ön kontrolü',
+        modes: {
+          refuse: 'Reddet (varsayılan)',
+          proxy: 'Vekil yanıtlar',
+          forward: 'Uygulamaya ilet',
+        },
+        modeHints: {
+          refuse: 'Oturum taşımayan tarayıcı ön kontrolü reddedilir. Tarayıcıdan farklı kökenli istekler uygulamaya ulaşamaz.',
+          proxy: 'Listelenen kökenden gelen ön kontrolü vekil, uygulamaya sormadan yanıtlar. Uygulama ön kontrolleri yanıtlayamıyorsa kullanın.',
+          forward: 'Listelenen kökenden gelen ön kontrol uygulamaya iletilir ve onu uygulama yanıtlar. CORS’u uygulama kendisi yanıtlıyorsa kullanın.',
+        },
+        origins: 'İzin verilen kökenler (virgülle ayrılmış)',
+        originsHelp: 'Bu köklerdeki sayfalar, örneğin https://app.example.test, bu uygulamaya tarayıcıdan erişebilir. Vekil ve ilet seçenekleri en az bir kök ister.',
+        frameAncestorsOff: 'frame-ancestors başlığını kapat',
+        frameAncestorsHelp: 'Varsayılan olarak başka siteler bu uygulamayı çerçeveleyemez. Yalnızca başka bir sitenin uygulamayı gömmesi gerekiyorsa açın.',
+        nosniffOff: 'nosniff başlığını kapat',
+        nosniffHelp: 'Varsayılan olarak tarayıcılara yanıt türünü tahmin etmemeleri söylenir. Yalnızca uygulama tür tahminine bağlıysa açın.',
+      },
       form: {
         name: 'Ad',
         routeType: 'Rota Türü',
