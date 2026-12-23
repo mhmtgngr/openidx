@@ -86,7 +86,7 @@ func (s *Service) refuseBearerWithoutRouteSession(c *gin.Context, route *ProxyRo
 // routeNeedsAPerson names what on route only a person can satisfy, or "".
 func routeNeedsAPerson(route *ProxyRoute, appID string) string {
 	switch {
-	case appID != "":
+	case appID != "" || route.RequiresApplication:
 		return "an application with assigned people"
 	case route.RequireJustification:
 		return "a reason"

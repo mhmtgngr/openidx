@@ -104,7 +104,7 @@ func (e *HealthEngine) HealRoute(ctx context.Context, routeID string) {
 		return
 	}
 	if err := e.svc.healRouteTile(ctx, routeID); err != nil {
-		e.logger.Debug("post-mutation tile heal", zap.String("route", routeID), zap.Error(err))
+		e.logger.Warn("post-mutation tile heal", zap.String("route", routeID), zap.Error(err))
 	}
 	e.svc.enqueueReconcile()
 }

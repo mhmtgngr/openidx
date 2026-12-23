@@ -5360,7 +5360,9 @@ paths:
       summary: Publish app
       description: >-
         The app's route is created on its public host, and is refused with 409
-        when an enabled route other than the app's own serves that host.
+        when an enabled route other than the app's own serves that host. The
+        route and its application are written together: a failure answers 500
+        and changes nothing. The application starts with nobody assigned.
       operationId: publishApp
       x-openidx-handler: internal/access.(*Service).handlePublishApp
       requestBody:

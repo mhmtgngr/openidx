@@ -1924,5 +1924,12 @@ func allMigrations() []*Migration {
 			UpSQL:       mcpConfirmUp,
 			DownSQL:     mcpConfirmDown,
 		},
+		{
+			Version:     272,
+			Name:        "published_route_application",
+			Description: "A route the publish paths made is decided by its application: proxy_routes gains requires_application. Each such route with no enabled application gets one (or its unlinked launcher tile is linked), with nobody assigned; the route's own groups and roles carry over, and each link is noted in migration_notes.",
+			UpSQL:       publishedRouteApplicationUp,
+			DownSQL:     publishedRouteApplicationDown,
+		},
 	}
 }

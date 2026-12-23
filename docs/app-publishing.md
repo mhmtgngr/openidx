@@ -280,7 +280,9 @@ OAuth clients, or the gate's `/oauth/authorize` will 400.
 For a "click a tile, the app opens" experience, an app can be published as a
 **one-click app**: it gets its own subdomain under a shared wildcard domain, a
 single wildcard TLS cert covers every app, and a launcher tile is auto-created
-so it shows up in **My Apps** for end users — no per-app proxy config.
+for it — no per-app proxy config. The tile is for the people an administrator
+assigns to the app: nobody is assigned when the app is published, so nobody can
+open it until one is (see the assign step below).
 
 ### How it works
 
@@ -289,9 +291,12 @@ App Publish page) does four things in one step:
 
 1. Creates a single **host-level proxy route** (`from_url = https://<host>`,
    `to_url = <target_url>`, `require_auth=true`, `preserve_host=true`).
-2. Upserts a row in `applications` (the launcher reads it) with
-   `base_url = https://<host><landing_path>`, so the app appears as a tile in
-   **My Apps** and opens in a new tab on click.
+2. Creates, in the same transaction as the route, a row in `applications`
+   linked to it, with `base_url = https://<host><landing_path>`. The launcher
+   reads it. Nobody is assigned: an administrator assigns people or groups to
+   the application (Applications page, or Manage Access on the route) before
+   they can open it, and under enforcement a route with no assignee admits
+   nobody. Re-publishing the app replaces the route and resets its assignments.
 3. Appends `https://<host>/access/.auth/callback` to the `access-proxy` OAuth
    client's redirect URIs — so SSO round-trips without a manual OAuth edit.
 4. Records `public_host` + `landing_path` on `published_apps`.

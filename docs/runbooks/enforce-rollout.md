@@ -64,6 +64,44 @@ restart. The startup log reports `open_gates: 0, fully_enforcing: true` and the
 console page shows every control green. Keep the audit query from step 2 as a
 dashboard panel: once enforcing, the same actions appear as `access.decision.deny`.
 
+## Migration 272: published applications
+
+Migration 272 makes a route the publish paths created (one-click, path or
+consolidate) depend on its application. It adds `proxy_routes.requires_application`,
+gives each such route an application when it has none (or links the unlinked tile
+an administrator's route edit left), and assigns nobody. The route's own allowed
+groups and roles carry over to that application, so the people the route already
+named keep access. Each link is noted in `migration_notes` (migration 272).
+
+On an installation that enforces assignment, a published app that had no
+assignment to anyone is refused from the upgrade until someone assigns it. A
+route whose application is disabled stays closed too: the migration does not
+re-enable it. Before upgrading, list the affected routes (read only):
+
+```sql
+SELECT r.org_id, r.id AS route_id, r.name, r.from_url
+  FROM proxy_routes r
+ WHERE r.enabled
+   AND ( r.description LIKE 'Published app "%'
+      OR EXISTS (SELECT 1 FROM published_apps pa WHERE pa.org_id = r.org_id
+                  AND COALESCE(pa.public_host, '') <> '' AND r.from_url = 'https://' || pa.public_host)
+      OR EXISTS (SELECT 1 FROM discovered_paths dp WHERE dp.route_id = r.id) )
+   AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.route_id = r.id AND a.enabled);
+```
+
+Assign the people or groups who should open each route (Applications page, or
+Manage Access on the route) before the upgrade, or run the observe window below.
+After the upgrade the same routes are listed by System Health as "no application".
+
+An installation that cannot take the interruption can use the observe window
+the rest of this runbook describes: set `ENFORCEMENT_OBSERVE_UNTIL` and
+`ACCESS_ASSIGNMENT_ENFORCE=false`, upgrade, read the would-deny report, assign,
+then flip back. This puts every application in observe mode for that window, not
+only the repaired ones.
+
+Re-publishing an app replaces its route and resets who is assigned to it. Assign
+the people again after a re-publish.
+
 ## The bypass role (before `APP_ENV=production`)
 
 Background work reads across tenants as a role with `BYPASSRLS`, not with a

@@ -293,7 +293,7 @@ export function AppPublishPage() {
   // One-click publish: expose the whole app at a public host + launcher tile.
   const publishApp = useMutation({
     mutationFn: (data: { public_host?: string; landing_path?: string; site?: string }) =>
-      api.post<{ public_url: string; public_host: string }>(
+      api.post<{ public_url: string; public_host: string; message?: string }>(
         `/api/v1/access/apps/${publishAppTarget!.id}/publish-app`,
         data,
       ),
@@ -303,7 +303,7 @@ export function AppPublishPage() {
       queryClient.invalidateQueries({ queryKey: ['my-applications'] })
       toast({
         title: t('pages.appPublish.toasts.appPublished'),
-        description: t('pages.appPublish.toasts.appPublishedDesc', { url: res.public_url }),
+        description: t('pages.appPublish.toasts.appPublishedDesc', { url: res.public_url, message: res.message ?? '' }),
       })
       setPublishAppOpen(false)
       setPublicHost('')

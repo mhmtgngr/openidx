@@ -5742,7 +5742,7 @@ const en = {
         title: 'Publish as one-click app',
         descriptionBefore: 'Expose ',
         descriptionAfter:
-          " at its own HTTPS host behind OpenIDX SSO and add it to every user's My Apps launcher.",
+          " at its own HTTPS host behind OpenIDX SSO. Assign people or groups to it: once assignment is enforced, only they can open it.",
         publicHost: 'Public host',
         publicHostHintBefore: 'The hostname users will open. If you enter just a label (e.g. ',
         publicHostHintAfter:
@@ -5768,7 +5768,7 @@ const en = {
         pathsPublishedDesc: '{{count}} paths published as proxy routes.',
         publishFailed: 'Publish Failed',
         appPublished: 'App Published',
-        appPublishedDesc: '{{url}} — now available in My Apps.',
+        appPublishedDesc: '{{url}} — {{message}}',
       },
     },
     windowsApps: {

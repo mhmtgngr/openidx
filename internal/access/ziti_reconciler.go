@@ -65,6 +65,10 @@ type DesiredRoute struct {
 	// AccessAssignmentEnforce is on; while it's off the marker is added beside the
 	// blanket grant instead of replacing it.
 	ApplicationID string
+	// RequiresApplication: the route was made by a publish path (migration 272).
+	// With enforcement on and no application, the route's dial policy admits
+	// nobody (desiredDialRoles).
+	RequiresApplication bool
 	// SiteSlug is the slug of the route's site (proxy_routes.site_id), "" for
 	// the default site. A router-hosted route is bound to that site's routers
 	// (#site-<slug>); the default site keeps #ziti-routers.
@@ -390,7 +394,7 @@ func (rec *ZitiReconciler) loadDesiredRoutes(ctx context.Context) ([]DesiredRout
 		//orgscope:ignore install-wide Ziti reconcile; keyed by globally-unique ziti_service_name across all orgs
 		`SELECT ziti_service_name, to_url, COALESCE(hosting_mode,'identity'), COALESCE(browzer_enabled,false), COALESCE(org_id::text,''),
 		        COALESCE((SELECT id::text FROM applications WHERE route_id = proxy_routes.id AND enabled = true ORDER BY id LIMIT 1), ''),
-		        COALESCE(require_device_trust, false),
+		        COALESCE(require_device_trust, false), COALESCE(requires_application, false),
 		        COALESCE((SELECT slug FROM sites WHERE sites.id = proxy_routes.site_id), '')
 		 FROM proxy_routes
 		 WHERE ziti_enabled = true AND enabled = true
@@ -402,7 +406,7 @@ func (rec *ZitiReconciler) loadDesiredRoutes(ctx context.Context) ([]DesiredRout
 	var out []DesiredRoute
 	for rows.Next() {
 		var d DesiredRoute
-		if err := rows.Scan(&d.ServiceName, &d.ToURL, &d.HostingMode, &d.BrowZerEnabled, &d.OrgID, &d.ApplicationID, &d.RequireDeviceTrust, &d.SiteSlug); err != nil {
+		if err := rows.Scan(&d.ServiceName, &d.ToURL, &d.HostingMode, &d.BrowZerEnabled, &d.OrgID, &d.ApplicationID, &d.RequireDeviceTrust, &d.RequiresApplication, &d.SiteSlug); err != nil {
 			rec.logger.Warn("reconciler: scan route failed", zap.Error(err))
 			continue
 		}
@@ -573,7 +577,7 @@ func (rec *ZitiReconciler) ensurePolicies(ctx context.Context, zm *ZitiManager, 
 	// Roles come from this branch's assignment work (a per-app marker beside, or
 	// under enforcement instead of, the blanket grant); the ForOrg variant is the
 	// mirror-writing path, so the row it upserts carries the route's org.
-	dialRoles, semantic := dialPolicyFor(dialIdentity, d.ApplicationID, rec.assignmentEnforce, d.RequireDeviceTrust)
+	dialRoles, semantic := desiredDialRoles(d, dialIdentity, rec.assignmentEnforce)
 	// Under enforcement an identity-mode app route's Dial policy no longer names
 	// #access-proxy-clients. That removes the unassigned tunnelers enrolled
 	// with it, and also the access proxy's own identity, which is created with
@@ -645,6 +649,21 @@ func dialPolicyFor(blanket, applicationID string, enforce, requireDeviceTrust bo
 		return []string{"#" + appMarkerAttr(applicationID), "#device-trusted"}, "AllOf"
 	}
 	return roles, "AnyOf"
+}
+
+// noApplicationAttr is a role attribute no identity carries. Application ids
+// are UUIDs, so no "app-<id>" marker equals it.
+const noApplicationAttr = "app-none"
+
+// desiredDialRoles is the role set of one route's dial policy. It is
+// dialPolicyFor, except that under enforcement a route a publish path made
+// with no application is dialable by no identity: the overlay must not keep a
+// blanket grant the proxy and forward-auth no longer honour.
+func desiredDialRoles(d DesiredRoute, blanket string, enforce bool) ([]string, string) {
+	if enforce && d.RequiresApplication && d.ApplicationID == "" {
+		return []string{"#" + noApplicationAttr}, "AnyOf"
+	}
+	return dialPolicyFor(blanket, d.ApplicationID, enforce, d.RequireDeviceTrust)
 }
 
 func dialIdentityRoles(blanket, applicationID string, enforce bool) []string {

@@ -78,6 +78,10 @@ type ProxyRoute struct {
 	// route_justification.go).
 	RequireJustification    bool `json:"require_justification"`
 	JustificationTTLMinutes int  `json:"justification_ttl_minutes"`
+	// RequiresApplication marks a route a publish path made (migration 272):
+	// under enforcement it is decided by its application, and with no enabled
+	// application it admits nobody.
+	RequiresApplication bool `json:"requires_application"`
 	// UpstreamPoolID points the route at an upstream pool instead of the single
 	// address in ToURL. Empty means "use to_url", which is what every route did
 	// before pools existed and what one still does when the pool it names has no
@@ -1448,6 +1452,7 @@ func (s *Service) handleListRoutes(c *gin.Context) {
 		        COALESCE(hosting_mode, 'identity'),
 		        COALESCE(upstream_pool_id::text, ''),
 		        COALESCE(require_justification, false), COALESCE(justification_ttl_minutes, 480),
+		        COALESCE(requires_application, false),
 		        created_at, updated_at,
 		        -- ORDER BY id LIMIT 1 mirrors appForRoute + ziti_reconciler's pick when
 		        -- more than one application links to the same route (Ruling 13: the
@@ -1477,7 +1482,7 @@ func (s *Service) handleListRoutes(c *gin.Context) {
 			&r.RequireDeviceTrust, &allowedCountries,
 			&r.MaxRiskScore, &guacConnID,
 			&r.LandingPath, &r.HostingMode, &r.UpstreamPoolID,
-			&r.RequireJustification, &r.JustificationTTLMinutes,
+			&r.RequireJustification, &r.JustificationTTLMinutes, &r.RequiresApplication,
 			&r.CreatedAt, &r.UpdatedAt,
 			&r.ApplicationID, &r.ApplicationName)
 		if err != nil {
@@ -2720,6 +2725,7 @@ func (s *Service) getRouteByID(ctx context.Context, id string) (*ProxyRoute, err
 		        COALESCE(hosting_mode, 'identity'),
 		        COALESCE(upstream_pool_id::text, ''),
 		        COALESCE(require_justification, false), COALESCE(justification_ttl_minutes, 480),
+		        COALESCE(requires_application, false),
 		        created_at, updated_at
 		 FROM proxy_routes WHERE id=$1`+orgFilter, args...).Scan(
 		&r.ID, &r.Name, &desc, &r.FromURL, &r.ToURL, &r.PreserveHost,
@@ -2731,7 +2737,7 @@ func (s *Service) getRouteByID(ctx context.Context, id string) (*ProxyRoute, err
 		&r.RequireDeviceTrust, &allowedCountries,
 		&r.MaxRiskScore, &guacConnID,
 		&r.LandingPath, &r.HostingMode, &r.UpstreamPoolID,
-		&r.RequireJustification, &r.JustificationTTLMinutes,
+		&r.RequireJustification, &r.JustificationTTLMinutes, &r.RequiresApplication,
 		&r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return nil, err
@@ -3183,6 +3189,7 @@ func (s *Service) findRouteByHost(ctx context.Context, host string) (*ProxyRoute
 		        COALESCE(require_device_trust, false), allowed_countries,
 		        COALESCE(max_risk_score, 100), guacamole_connection_id,
 		        COALESCE(require_justification, false), COALESCE(justification_ttl_minutes, 480),
+		        COALESCE(requires_application, false),
 		        created_at, updated_at, org_id::text
 		 FROM proxy_routes WHERE host = proxy_route_host($1) AND enabled = true
 		 LIMIT 1`, host).Scan(
@@ -3194,7 +3201,7 @@ func (s *Service) findRouteByHost(ctx context.Context, host string) (*ProxyRoute
 		&r.ReverifyInterval, &postureCheckIDs, &inlinePolicy,
 		&r.RequireDeviceTrust, &allowedCountries,
 		&r.MaxRiskScore, &guacConnID,
-		&r.RequireJustification, &r.JustificationTTLMinutes,
+		&r.RequireJustification, &r.JustificationTTLMinutes, &r.RequiresApplication,
 		&r.CreatedAt, &r.UpdatedAt, &r.OrgID)
 	if err != nil {
 		return nil, err

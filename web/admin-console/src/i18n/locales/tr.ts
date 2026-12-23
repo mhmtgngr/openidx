@@ -5735,7 +5735,7 @@ const tr: typeof en = {
         title: 'Tek tıkla uygulama olarak yayımla',
         descriptionBefore: 'Şunu yayımlayın: ',
         descriptionAfter:
-          ' — kendi HTTPS adresinde, OpenIDX SSO arkasında yayımlanır ve her kullanıcının Uygulamalarım başlatıcısına eklenir.',
+          ' — kendi HTTPS adresinde, OpenIDX SSO arkasında yayımlanır. Ona kişi veya grup atayın: atama zorunlu olduğunda yalnızca atananlar açabilir.',
         publicHost: 'Genel adres',
         publicHostHintBefore: 'Kullanıcıların açacağı sunucu adı. Yalnızca bir etiket girerseniz (örn. ',
         publicHostHintAfter:
@@ -5761,7 +5761,7 @@ const tr: typeof en = {
         pathsPublishedDesc: '{{count}} yol proxy rotası olarak yayımlandı.',
         publishFailed: 'Yayımlama Başarısız',
         appPublished: 'Uygulama Yayımlandı',
-        appPublishedDesc: '{{url}} — artık Uygulamalarım’da mevcut.',
+        appPublishedDesc: '{{url}} — {{message}}',
       },
     },
     windowsApps: {

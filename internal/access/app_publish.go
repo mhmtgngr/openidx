@@ -523,17 +523,19 @@ func (s *Service) resolveAppPublicHost(explicit, appName string) (string, error)
 	return strings.Trim(h, "/"), nil
 }
 
-// ensureHostRoute upserts the single host-level proxy route for an app
+// ensureHostRoute makes the single host-level proxy route for an app
 // (delete-then-insert keyed by from_url, so re-publishing the same host is
-// idempotent). from_url is always a bare host (no path) — Ziti/BrowZer and the
-// data-plane route match are per-host. Returns the route id.
+// idempotent), and the application that decides it, in one transaction. from_url
+// is always a bare host (no path). Returns the route id.
 //
 // A host is served by one enabled route in the whole installation (migration
-// v211). The route this replaces is the one the delete below removes: this
-// organization's route with the same from_url. Any other enabled route on the
-// host, another organization's or another of this organization's, refuses the
-// publish with a *routeHostTakenError, before anything is deleted.
-func (s *Service) ensureHostRoute(ctx context.Context, orgID, appName, fromURL, targetURL string, preserveHost bool) (string, error) {
+// v211). The route this replaces is the one the delete removes: this
+// organization's route with the same from_url, and its application with it.
+// Any other enabled route on the host, another organization's or another of
+// this organization's, refuses the publish with a *routeHostTakenError, before
+// anything is deleted. A failure at any step leaves the host as it was. appDesc
+// is the application's description and tileURL the link its launcher tile opens.
+func (s *Service) ensureHostRoute(ctx context.Context, orgID, appName, appDesc, fromURL, targetURL, tileURL string, preserveHost bool) (string, error) {
 	holder, err := s.enabledRouteOnHost(ctx, fromURL)
 	if err != nil {
 		return "", fmt.Errorf("check who serves %s: %w", fromURL, err)
@@ -541,49 +543,60 @@ func (s *Service) ensureHostRoute(ctx context.Context, orgID, appName, fromURL, 
 	if holder != nil && (holder.OrgID != orgID || holder.FromURL != fromURL) {
 		return "", &routeHostTakenError{Holder: holder}
 	}
-	// from_url carries only a non-unique index, so a delete that silently failed
-	// left the old route in place and the insert below added a second one for
-	// the same host -- two routes matching the same request, and which one the
-	// data plane picks is not defined. Refuse to publish rather than leave that.
-	//orgscope:ignore publish host route upsert; scoped by org_id in the statements
-	if _, err := s.db.Pool.Exec(ctx, `DELETE FROM proxy_routes WHERE from_url=$1 AND org_id=$2`, fromURL, orgID); err != nil {
-		return "", fmt.Errorf("clear the existing route for %s: %w", fromURL, err)
-	}
-	routeID := uuid.New().String()
-	_, err = s.db.Pool.Exec(ctx, `
-		INSERT INTO proxy_routes (id, name, description, from_url, to_url,
-			preserve_host, require_auth, allowed_roles, enabled, priority, route_type,
-			inline_policy, require_device_trust, max_risk_score,
-			allowed_groups, policy_ids, cors_allowed_origins, custom_headers,
-			posture_check_ids, allowed_countries, idle_timeout, absolute_timeout, org_id)
-		VALUES ($1, $2, $3, $4, $5, $6, true, '[]', true, 50, 'http',
-			'', false, 100,
-			'[]', '[]', '[]', '{}', '[]', '[]', 900, 43200, $7)`,
-		routeID, appName, fmt.Sprintf("Published app %q", appName),
-		fromURL, strings.TrimSuffix(targetURL, "/"), preserveHost, orgID)
-	if isRouteHostTaken(err) {
+	routeID, err := s.replacePublishedRoute(ctx, orgID, appName, appDesc, fromURL, targetURL, tileURL, preserveHost)
+	switch {
+	case isRouteHostTaken(err):
 		return "", s.routeHostTaken(ctx, fromURL)
-	}
-	if err != nil {
+	case err != nil:
 		return "", err
 	}
 	return routeID, nil
 }
 
-// upsertAppLauncherTile keeps the My Apps launcher tile in sync for a published
-// app. appID is the proxy route id (client_id "proxy-app-<appID>" is
-// deterministic, so this is idempotent). route_id ties the tile to its route by
-// FK (ON DELETE CASCADE), so the tile can never outlive the route.
-func (s *Service) upsertAppLauncherTile(ctx context.Context, orgID, appID, appName, appDesc, publicURL string) {
-	if _, err := s.db.Pool.Exec(ctx, `
-		INSERT INTO applications (id, client_id, name, description, type, protocol, base_url, redirect_uris, enabled, route_id, org_id)
-		VALUES ($1, $2, $3, $4, 'proxy', 'proxy', $5, '{}', true, $6, $7)
-		ON CONFLICT (client_id) DO UPDATE SET
-			name = EXCLUDED.name, description = EXCLUDED.description,
-			base_url = EXCLUDED.base_url, enabled = true, route_id = EXCLUDED.route_id, updated_at = NOW()`,
-		uuid.New().String(), "proxy-app-"+appID, appName, appDesc, publicURL, appID, orgID); err != nil {
-		s.logger.Warn("publish: failed to upsert launcher tile", zap.Error(err))
+// replacePublishedRoute is the write behind ensureHostRoute. The transaction
+// rolls back on any error, so the previous route on the host, its application
+// and its assignments are still there when it returns an error.
+func (s *Service) replacePublishedRoute(ctx context.Context, orgID, appName, appDesc, fromURL, targetURL, tileURL string, preserveHost bool) (string, error) {
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return "", fmt.Errorf("begin the publish of %s: %w", fromURL, err)
 	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	routeID := uuid.New().String()
+	// from_url carries only a non-unique index, so a delete that silently failed
+	// left the old route in place and the insert below added a second one for
+	// the same host -- two routes matching the same request, and which one the
+	// data plane picks is not defined. Refuse to publish rather than leave that.
+	//orgscope:ignore publish host route upsert; scoped by org_id in the statements
+	if _, err := tx.Exec(ctx, `DELETE FROM proxy_routes WHERE from_url=$1 AND org_id=$2`, fromURL, orgID); err != nil {
+		return "", fmt.Errorf("clear the existing route for %s: %w", fromURL, err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO proxy_routes (id, name, description, from_url, to_url,
+			preserve_host, require_auth, allowed_roles, enabled, priority, route_type,
+			inline_policy, require_device_trust, max_risk_score,
+			allowed_groups, policy_ids, cors_allowed_origins, custom_headers,
+			posture_check_ids, allowed_countries, idle_timeout, absolute_timeout, org_id,
+			requires_application)
+		VALUES ($1, $2, $3, $4, $5, $6, true, '[]', true, 50, 'http',
+			'', false, 100,
+			'[]', '[]', '[]', '{}', '[]', '[]', 900, 43200, $7, true)`,
+		routeID, appName, fmt.Sprintf("Published app %q", appName),
+		fromURL, strings.TrimSuffix(targetURL, "/"), preserveHost, orgID); err != nil {
+		return "", err
+	}
+	// The application that decides the route. Nobody is assigned yet: the
+	// administrator assigns people or groups before anyone can open it.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO applications (id, client_id, name, description, type, protocol, base_url, redirect_uris, enabled, route_id, org_id)
+		VALUES ($1, $2, $3, $4, 'proxy', 'proxy', $5, '{}', true, $6, $7)`,
+		uuid.New().String(), appTileClientID(routeID), appName, appDesc, tileURL, routeID, orgID); err != nil {
+		return "", fmt.Errorf("create the application of %s: %w", fromURL, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", fmt.Errorf("commit the publish of %s: %w", fromURL, err)
+	}
+	return routeID, nil
 }
 
 // registerAccessProxyCallback adds the per-host forward-auth callback to the
@@ -656,7 +669,7 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 	fromURL := "https://" + publicHost
 
 	// ONE host route for the whole app.
-	appRouteID, err := s.ensureHostRoute(ctx, org.ID, appName, fromURL, targetURL, true)
+	appRouteID, err := s.ensureHostRoute(ctx, org.ID, appName, appDesc, fromURL, targetURL, fromURL+landingPath, true)
 	if s.answerRouteHostTaken(c, org.ID, fromURL, err) {
 		return
 	}
@@ -709,8 +722,7 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 		}
 	}
 
-	// Launcher tile + access-proxy callback + app record.
-	s.upsertAppLauncherTile(ctx, org.ID, appID, appName, appDesc, fromURL+landingPath)
+	// Access-proxy callback + app record.
 	s.registerAccessProxyCallback(ctx, publicHost)
 	// This row is what the applications list reads. Without it the routes are
 	// live and serving while the console still shows the app as unpublished --
@@ -825,7 +837,7 @@ func (s *Service) handlePublishApp(c *gin.Context) {
 		return
 	}
 
-	routeID, err := s.ensureHostRoute(ctx, org.ID, appName, fromURL, targetURL, preserveHost)
+	routeID, err := s.ensureHostRoute(ctx, org.ID, appName, appDesc, fromURL, targetURL, publicURL, preserveHost)
 	if s.answerRouteHostTaken(c, org.ID, fromURL, err) {
 		return
 	}
@@ -839,7 +851,6 @@ func (s *Service) handlePublishApp(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "The route was created but its site could not be recorded; publish it again."})
 		return
 	}
-	s.upsertAppLauncherTile(ctx, org.ID, appID, appName, appDesc, publicURL)
 	s.registerAccessProxyCallback(ctx, publicHost)
 
 	// Record the public host / landing path on the app for display + idempotency.
@@ -859,12 +870,16 @@ func (s *Service) handlePublishApp(c *gin.Context) {
 		"public_host": publicHost, "route_id": routeID,
 	})
 
+	message := "App published. Nobody is assigned yet: assign people or groups before anyone can open it."
+	if !s.config.AccessAssignmentEnforce {
+		message = "App published. Assignment is not enforced on this install: every signed-in user of the organization can open it."
+	}
 	c.JSON(http.StatusOK, PublishAppResult{
 		PublicHost: publicHost,
 		PublicURL:  publicURL,
 		RouteID:    routeID,
-		TileID:     "proxy-app-" + appID,
-		Message:    "App published. It now appears in My Apps.",
+		TileID:     appTileClientID(routeID),
+		Message:    message,
 	})
 }
 
@@ -1548,7 +1563,7 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 	}
 
 	// One canonical host route.
-	canonicalID, err := s.ensureHostRoute(ctx, orgID, appName, fromURL, targetURL, true)
+	canonicalID, err := s.ensureHostRoute(ctx, orgID, appName, appDesc, fromURL, targetURL, fromURL+"/", true)
 	if err != nil {
 		return "", 0, err
 	}
@@ -1578,7 +1593,6 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 		}
 	}
 
-	s.upsertAppLauncherTile(ctx, orgID, appID, appName, appDesc, fromURL+"/")
 	s.registerAccessProxyCallback(ctx, publicHost)
 	if err := s.appWrite(ctx, "record consolidated app", `
 		UPDATE published_apps SET public_host=$1, status='published',

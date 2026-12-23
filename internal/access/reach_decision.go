@@ -118,7 +118,20 @@ func (sit situation) key() string {
 // enforcement, so the route's pre-229 copy of them must not be judged again.
 func (s *Service) reachDecision(c *gin.Context, route *ProxyRoute, session *ProxySession, appID, appOrgID, point string, sit situation) (ok, conditionsRuled bool) {
 	if appID == "" {
-		return true, false // no application behind the route: nothing to decide here
+		if !route.RequiresApplication {
+			return true, false // not decided by an application: the route's own roles and groups ruled
+		}
+		// A published route is decided by its application. With none, there is
+		// nothing to admit anyone by, so the route admits nobody under enforcement.
+		if !s.config.AccessAssignmentEnforce {
+			return true, false // observe mode refuses nobody; System Health reports the route
+		}
+		s.logAuditEvent(c, "proxy_access_denied", route.ID, "proxy_route", map[string]interface{}{
+			"enforcement_point": point, "user_id": session.UserID, "route": route.Name,
+			"reason": "no_application", "path": c.Request.URL.Path,
+		})
+		c.JSON(http.StatusForbidden, gin.H{"error": "this application has no access rule; ask an administrator", "code": "no_application"})
+		return false, false
 	}
 	ctx := c.Request.Context()
 	if sit.known && !sit.mfaKnown {
