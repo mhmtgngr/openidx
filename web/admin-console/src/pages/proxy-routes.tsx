@@ -39,6 +39,7 @@ import {
 import { useToast } from '../hooks/use-toast'
 import { ServiceFeaturePanel } from '../components/ServiceFeaturePanel'
 import { RouteFeatureToggles } from '../components/RouteFeatureToggles'
+import { BrowZerNote } from '../components/BrowZerNote'
 import { ConnectionTestButton } from '../components/ConnectionTestButton'
 
 interface ProxyRoute {
@@ -57,6 +58,7 @@ interface ProxyRoute {
   enabled: boolean
   priority: number
   ziti_enabled: boolean
+  browzer_enabled?: boolean
   ziti_service_name: string
   idp_id: string
   route_type: string
@@ -146,7 +148,7 @@ export function ProxyRoutesPage() {
     domain: '',
     path_prefix: '',
     ziti_enabled: true,
-    browzer_enabled: true,
+    browzer_enabled: false, // BrowZer is frozen (ADR 0005): a new BrowZer route is an explicit choice.
     allowed_roles: '',
     allowed_groups: '',
   })
@@ -158,7 +160,7 @@ export function ProxyRoutesPage() {
       domain: '',
       path_prefix: '',
       ziti_enabled: true,
-      browzer_enabled: true,
+      browzer_enabled: false, // BrowZer is frozen (ADR 0005): a new BrowZer route is an explicit choice.
       allowed_roles: '',
       allowed_groups: '',
     })
@@ -572,6 +574,7 @@ export function ProxyRoutesPage() {
                       <div className="ml-auto">
                         <RouteFeatureToggles
                           routeId={route.id}
+                          browzerEnabled={route.browzer_enabled}
                           onUpdate={() => queryClient.invalidateQueries({ queryKey: ['proxy-routes'] })}
                         />
                       </div>
@@ -582,6 +585,7 @@ export function ProxyRoutesPage() {
                     <ServiceFeaturePanel
                       routeId={route.id}
                       routeType={route.route_type || 'http'}
+                      browzerEnabled={route.browzer_enabled}
                       onUpdate={() => queryClient.invalidateQueries({ queryKey: ['proxy-routes'] })}
                     />
                   </div>
@@ -776,6 +780,7 @@ export function ProxyRoutesPage() {
                 {t('pages.proxyRoutes.quick.browzerAccess')}
               </label>
             </div>
+            <BrowZerNote show={quickFormData.browzer_enabled} />
             <div className="flex justify-end gap-3 pt-2">
               <Button type="button" variant="outline" onClick={() => setQuickCreateModal(false)}>{t('common.cancel')}</Button>
               <Button type="submit" disabled={quickCreateMutation.isPending}>

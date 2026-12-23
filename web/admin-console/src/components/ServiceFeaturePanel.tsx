@@ -17,6 +17,7 @@ import {
 } from './ui/dialog'
 import { api } from '../lib/api'
 import { useToast } from '../hooks/use-toast'
+import { BrowZerNote } from './BrowZerNote'
 
 interface ServiceFeature {
   id: string
@@ -40,6 +41,8 @@ interface ServiceStatus {
 interface ServiceFeaturePanelProps {
   routeId: string
   routeType: string
+  /** The route's own BrowZer flag (proxy_routes), which is the source of truth. */
+  browzerEnabled?: boolean
   onUpdate?: () => void
 }
 
@@ -70,7 +73,7 @@ const HealthBadge = ({ status }: { status: string }) => {
   }
 }
 
-export function ServiceFeaturePanel({ routeId, routeType, onUpdate }: ServiceFeaturePanelProps) {
+export function ServiceFeaturePanel({ routeId, routeType, browzerEnabled, onUpdate }: ServiceFeaturePanelProps) {
   const queryClient = useQueryClient()
   const { toast } = useToast()
   const { t } = useTranslation()
@@ -206,12 +209,7 @@ export function ServiceFeaturePanel({ routeId, routeType, onUpdate }: ServiceFea
                 <div className="text-sm text-muted-foreground">
                   {t('pages.proxyRoutes.serviceFeatures.browzerDesc')}
                 </div>
-                {features.browzer?.enabled && (
-                  // ADR 0005: this path is judged at the tunnel, not per request.
-                  <p className="mt-1 text-sm text-amber-700 dark:text-amber-400" role="note">
-                    {t('pages.proxyRoutes.serviceFeatures.browzerNote')}
-                  </p>
-                )}
+                <BrowZerNote show={Boolean(features.browzer?.enabled || browzerEnabled)} />
               </div>
             </div>
             <div className="flex items-center gap-3">

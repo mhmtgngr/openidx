@@ -39,6 +39,7 @@ import {
   TableRow,
 } from '../components/ui/table'
 import { QueryError } from '../components/query-error'
+import { BrowZerNote } from '../components/BrowZerNote'
 import { api } from '../lib/api'
 
 // ─── API types (mirror internal/access/ziti_setup_handlers.go) ──────────────
@@ -438,6 +439,7 @@ function RouteRow({ route }: { route: RouteAdvice }) {
       {open && (
         <TableRow className="bg-muted/30 hover:bg-muted/30">
           <TableCell colSpan={4} className="space-y-3 py-4">
+            <BrowZerNote show={route.browzer_enabled} />
             <div>
               <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('pages.zitiSetup.routes.dataPath')}</div>
               <p className="mt-1 font-mono text-xs">{route.next_hop}</p>
