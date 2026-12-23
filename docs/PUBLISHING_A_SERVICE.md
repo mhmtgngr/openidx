@@ -118,8 +118,9 @@ name), a name ending in `.svc`, `.cluster.local`, `.localhost` or
 there, a route on such a name is proxied only for the other paths, and no edge
 route is generated for it. Publish an application at a dotted name of its own.
 
-The request is judged in the route's organization on every path; an
-`X-Org-Slug` header from the client changes nothing.
+The request is judged in the route's organization on every path, the
+`/access/.auth/` paths included; an `X-Org-Slug` header from the client changes
+nothing. A host whose route cannot be read is answered 503.
 
 - Every path outside `/access/.auth/` goes to the application, including
   `/api/...`, `/health`, `/metrics` and `/access/...`. The access service adds

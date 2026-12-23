@@ -272,7 +272,7 @@ func main() {
 		OnPlatformCrossOrg:     audit.CrossOrgAuditor(db.Pool, log),
 		Logger:                 log,
 	})
-	router.Use(tenantResolver)
+	router.Use(access.HostOrganization(tenantResolver))
 
 	// Per-tenant request-cost budget (task 3.5). Mounted AFTER the tenant
 	// resolver, which is not a matter of taste: the budget is per tenant, and

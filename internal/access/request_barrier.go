@@ -246,8 +246,9 @@ func (s *Service) reservedPathBarrier(c *gin.Context) {
 	ctx := c.Request.Context()
 	var route *ProxyRoute
 	if s.db != nil && s.db.Pool != nil {
-		// A route that cannot be read names no origin.
-		found, err := s.findRouteByHost(ctx, c.Request.Host)
+		// The route HostHandler placed the request in, where it did. A route
+		// that cannot be read names no origin.
+		found, err := s.routeForRequest(c)
 		switch {
 		case err == nil:
 			route = found

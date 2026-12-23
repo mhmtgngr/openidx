@@ -65,6 +65,13 @@ func newProxyFlow(t *testing.T) *proxyFlow {
 // otherwise.
 func newProxyFlowWith(t *testing.T, production bool) *proxyFlow {
 	t.Helper()
+	return newProxyFlowFallback(t, production, true)
+}
+
+// newProxyFlowFallback is newProxyFlowWith with the default-organization
+// fallback as given.
+func newProxyFlowFallback(t *testing.T, production, fallback bool) *proxyFlow {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	f := newAdminGateFixture(t)
 	issuer := newProxyIssuer(t)
@@ -90,7 +97,7 @@ func newProxyFlowWith(t *testing.T, production bool) *proxyFlow {
 	if production {
 		auth = middleware.AuthWithAPIKey(cfg.OAuthJWKSURL, nil)
 	}
-	p.srv = httptest.NewServer(accessMainChain(t, svc, lookup, auth))
+	p.srv = httptest.NewServer(accessMainChainFallback(t, svc, lookup, auth, fallback))
 	t.Cleanup(p.srv.Close)
 	p.client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return p
@@ -279,7 +286,16 @@ func (i *proxyIssuer) as(user, email string, roles ...string) {
 	for _, r := range roles {
 		rs = append(rs, r)
 	}
-	i.sub = map[string]interface{}{"sub": user, "email": email, "name": "Someone", "roles": rs}
+	i.sub = map[string]interface{}{"sub": user, "email": email, "name": "Someone", "roles": rs,
+		middleware.OrgIDClaim: middleware.DefaultOrgID}
+}
+
+// inOrg names the organization of the next tokens, the access token's org_id
+// claim; as() leaves it the default organization.
+func (i *proxyIssuer) inOrg(org string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.sub[middleware.OrgIDClaim] = org
 }
 
 // via marks the next tokens as from a federated sign-in through idp, as

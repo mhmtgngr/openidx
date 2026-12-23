@@ -24,6 +24,13 @@ import (
 // session-cookie routes and the catch-all proxy never pass through.
 func accessMainChain(t *testing.T, svc *Service, lookup middleware.OrgLookup, auth gin.HandlerFunc) http.Handler {
 	t.Helper()
+	return accessMainChainFallback(t, svc, lookup, auth, true)
+}
+
+// accessMainChainFallback is accessMainChain with the default-organization
+// fallback as given (DEFAULT_ORG_FALLBACK).
+func accessMainChainFallback(t *testing.T, svc *Service, lookup middleware.OrgLookup, auth gin.HandlerFunc, fallback bool) http.Handler {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	cfg := svc.config
 	r := gin.New()
@@ -36,7 +43,7 @@ func accessMainChain(t *testing.T, svc *Service, lookup middleware.OrgLookup, au
 		TrustedDomain: cfg.CSRFTrustedDomain,
 	}, zap.NewNop())
 	tenant := middleware.TenantResolver(lookup, middleware.TenantResolverConfig{
-		DefaultOrgFallback: true,
+		DefaultOrgFallback: fallback,
 		DefaultOrgID:       middleware.DefaultOrgID,
 		Logger:             zap.NewNop(),
 	})
@@ -52,7 +59,7 @@ func accessMainChain(t *testing.T, svc *Service, lookup middleware.OrgLookup, au
 		}
 		c.Next()
 	})
-	r.Use(tenant)
+	r.Use(HostOrganization(tenant))
 	// main.go registers these beside RegisterRoutes: the service's own paths
 	// that an application may serve under the same names.
 	for _, path := range []string{"/health", "/metrics", "/access/health"} {

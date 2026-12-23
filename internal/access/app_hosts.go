@@ -67,11 +67,16 @@ func (s *Service) HostHandler(service http.Handler, trustProxies func(*gin.Engin
 	app := s.newApplicationChain(trustProxies, middleware...)
 	service = limitOwnRequestHeaders(service)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, reservedPrefix) {
-			service.ServeHTTP(w, r)
-			return
-		}
 		route, err := s.applicationRoute(r.Context(), r.Host)
+		if err == nil && route != nil && strings.HasPrefix(r.URL.Path, reservedPrefix) {
+			// Signing in and out on an application host is the service
+			// router's, in the organization of the host's route.
+			var ctx context.Context
+			if ctx, err = s.withRouteOrganization(r.Context(), route); err == nil {
+				service.ServeHTTP(w, r.WithContext(context.WithValue(ctx, applicationRouteKey{}, route)))
+				return
+			}
+		}
 		switch {
 		case err != nil:
 			// Whose host this is cannot be read. The service's handlers must not
@@ -87,6 +92,20 @@ func (s *Service) HostHandler(service http.Handler, trustProxies func(*gin.Engin
 			app.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), applicationRouteKey{}, route)))
 		}
 	})
+}
+
+// HostOrganization is the service router's tenant resolver, skipped for a
+// request HostHandler has already placed in its host's route organization: the
+// resolver would take the client's X-Org-Slug or the default organization, and
+// with the fallback off refuse.
+func HostOrganization(resolver gin.HandlerFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if _, ok := c.Request.Context().Value(applicationRouteKey{}).(*ProxyRoute); ok {
+			c.Next()
+			return
+		}
+		resolver(c)
+	}
 }
 
 // newApplicationChain is the application-host chain: the given middleware and
