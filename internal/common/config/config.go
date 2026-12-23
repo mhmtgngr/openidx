@@ -544,6 +544,16 @@ type Config struct {
 	// the overlay path.
 	ABACEnforce string `mapstructure:"abac_enforce"`
 
+	// AccessRequestBarrier is the access proxy's cross-application request
+	// barrier: what it does with a request that carries the proxy's session
+	// cookie and comes from another application's page (Sec-Fetch-Site, or
+	// Origin and Referer; the route's cors_allowed_origins are admitted).
+	//   "observe" (default) - record what enforce would refuse; the older
+	//                         origin check's refusals still apply.
+	//   "enforce" - refuse.
+	// There is no "off", and any other value stops startup.
+	AccessRequestBarrier string `mapstructure:"access_request_barrier"`
+
 	// StepUpGate drives the MFA-freshness gate on the two actions the client
 	// access design names: launching a PAM session, and any write made with
 	// admin authority. Until this existed the product had step-up endpoints
@@ -1270,6 +1280,7 @@ func setDefaults(v *viper.Viper, serviceName string) {
 	v.SetDefault("pam_session_risk_gate", "off")
 	v.SetDefault("pam_require_ztna", "off")
 	v.SetDefault("abac_enforce", "off")
+	v.SetDefault("access_request_barrier", "observe")
 	v.SetDefault("stepup_gate", "off")
 	v.SetDefault("mfa_inline_enrollment", true)
 	v.SetDefault("saml_idp_enabled", false)
@@ -1589,6 +1600,7 @@ func bindEnvVars(v *viper.Viper) {
 		"pam_require_ztna":                    "PAM_REQUIRE_ZTNA",
 		"pam_ssh_require_host_key":            "PAM_SSH_REQUIRE_HOST_KEY",
 		"abac_enforce":                        "ABAC_ENFORCE",
+		"access_request_barrier":              "ACCESS_REQUEST_BARRIER",
 		"stepup_gate":                         "STEPUP_GATE",
 		"mfa_inline_enrollment":               "MFA_INLINE_ENROLLMENT",
 		"saml_idp_enabled":                    "SAML_IDP_ENABLED",
@@ -1836,6 +1848,9 @@ func validate(cfg *Config) error {
 	if err := validateTriStateSettings(cfg); err != nil {
 		return err
 	}
+	if err := validateRequestBarrier(cfg); err != nil {
+		return err
+	}
 	if _, ok := assistConnectModes[normalizedAssistConnect(cfg.AssistConnect)]; !ok {
 		return fmt.Errorf("unrecognised value for ASSIST_CONNECT=%q: must be off, observe or on", cfg.AssistConnect)
 	}
@@ -1918,6 +1933,16 @@ func validateTriStateSettings(cfg *Config) error {
 		return fmt.Errorf("unrecognised value for %s: each must be off, observe or enforce", strings.Join(bad, ", "))
 	}
 	return nil
+}
+
+// validateRequestBarrier accepts observe and enforce, and an empty value,
+// which is the setting left unset and means observe.
+func validateRequestBarrier(cfg *Config) error {
+	switch strings.ToLower(strings.TrimSpace(cfg.AccessRequestBarrier)) {
+	case "", "observe", "enforce":
+		return nil
+	}
+	return fmt.Errorf("unrecognised value for ACCESS_REQUEST_BARRIER=%q: must be observe or enforce", cfg.AccessRequestBarrier)
 }
 
 // ListenAddr is the address the HTTP server binds. An empty BindAddr yields
@@ -2393,6 +2418,9 @@ func (c *Config) ReportModeGates() []string {
 	}
 	if !strings.EqualFold(strings.TrimSpace(c.ABACEnforce), "enforce") {
 		open = append(open, "ABAC_ENFORCE="+valueOrOff(c.ABACEnforce)+" — attribute policies do not refuse anything")
+	}
+	if !strings.EqualFold(strings.TrimSpace(c.AccessRequestBarrier), "enforce") {
+		open = append(open, "ACCESS_REQUEST_BARRIER=observe — another application's request with a person's session is recorded, not refused")
 	}
 	if c.EAMEnabled && !c.EAMRequireStrongFactors {
 		open = append(open, "EAM_REQUIRE_STRONG_FACTORS=false — Entra is told a second factor was possession or inherence when it may have been an emailed or texted code")

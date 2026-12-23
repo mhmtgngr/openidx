@@ -58,6 +58,8 @@ data:
   # install; an upgrade keeps what the running release has, and a release
   # that predates this key stays report-only until the operator sets it.
   ACCESS_ASSIGNMENT_ENFORCE: {{ include "openidx.installDefault" (dict "ctx" . "key" "ACCESS_ASSIGNMENT_ENFORCE" "value" .Values.config.accessAssignmentEnforce "install" "true" "upgrade" "false") | quote }}
+  # The access proxy's cross-application request barrier: observe | enforce.
+  ACCESS_REQUEST_BARRIER: {{ .Values.config.accessRequestBarrier | default "observe" | quote }}
   # Attribute-based policies (#956): off | observe | enforce. A fresh install
   # evaluates and audits in observe; an upgrade keeps its current mode.
   ABAC_ENFORCE: {{ include "openidx.installDefault" (dict "ctx" . "key" "ABAC_ENFORCE" "value" .Values.config.abacEnforce "install" "observe" "upgrade" "off") | quote }}

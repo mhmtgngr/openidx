@@ -152,6 +152,7 @@ with `POST /api/v1/admin/oauth/signing-keys/rotate`.
 | `AUDIT_STREAM_ALLOWED_ORIGINS` | strings | localhost | Origins allowed to open the audit-event WebSocket. Guards against cross-site WebSocket hijacking; production requires an explicit list. |
 | `CSRF_ENABLED` | bool | `true` | Enable CSRF protection on cookie-authenticated writes through the access proxy. Production requires `true`. |
 | `CSRF_TRUSTED_DOMAIN` | string | - | Empty (default): a cookie-authenticated write through the access proxy is accepted only from the host it is addressed to. Set to a host name to also accept that host and every host under it. A parent domain admits every application under it, so name one host. |
+| `ACCESS_REQUEST_BARRIER` | string | `observe` | `observe` or `enforce` for the access proxy's [cross-application request barrier](#cross-application-request-barrier). There is no `off`; any other value stops startup. |
 | `OIDX_TRUSTED_PROXIES` | strings | - | Proxies whose `X-Forwarded-For` is believed. Empty means trust none, so the client IP is the peer address. |
 | `OIDX_OUTBOUND_ALLOWLIST` | strings | - | Internal destinations that URLs an organization's administrator types in may reach anyway: comma-separated CIDRs, IP addresses and host names (`*.corp.example` matches its subdomains). Those URLs -- webhook subscriptions, audit-stream webhooks, outbound SCIM targets, SSF stream delivery endpoints, SAML metadata URLs and upstream OIDC identity providers' discovery documents -- are requested from inside your network, so they reach public addresses only: one that names or resolves to a loopback, private (RFC 1918, `fc00::/7`), link-local (the cloud metadata address `169.254.169.254` included), shared (`100.64.0.0/10`), unspecified, multicast or reserved address, in any spelling, is refused when it is saved (400) and again at every connection, and redirects are not followed. Empty, the default, allows nothing internal. It applies to every organization on the install, so name the receiver, never the network the services run on. An entry that does not parse is logged at startup, and the list then allows nothing. Read by admin-api, audit-service, provisioning-service and oauth-service; Helm value `config.outboundAllowlist`. |
 | `OIDCRP_ALLOW_LOOPBACK` | bool | `false` | Lets an upstream identity provider's issuer (and its discovery, token and JWKS URLs) be a plain-http loopback address. For tests and single-host development only. Without it, federated-sign-in discovery goes through the same outbound guard as `OIDX_OUTBOUND_ALLOWLIST`: internal addresses are refused at every connection, and redirects are followed only to https. Read by identity-service and oauth-service. |
@@ -216,6 +217,27 @@ Every `off`/`observe`/`enforce` setting in this section, and
 the error names the setting. Before this, most gates quietly read a typo such
 as `ABAC_ENFORCE=true` as `off`. An install that carries such a value stops at
 startup after the upgrade until the value is corrected.
+
+#### Cross-application request barrier
+
+Published applications are sibling hosts, so a page of one can make a browser
+send another's session cookie with a fetch, a form post, a frame or a
+WebSocket. The access proxy judges every request that carries its session
+cookie, before it reads the session:
+
+- `Sec-Fetch-Site: same-origin` or `none` passes.
+- `same-site` or `cross-site` passes only for a top-level `GET` navigation, or
+  when `Origin` is exactly one of the route's `cors_allowed_origins`.
+- Without `Sec-Fetch-Site`, a write or a WebSocket upgrade passes only when
+  `Origin` (or `Referer`) is the application's own origin or a listed one.
+
+`ACCESS_REQUEST_BARRIER=observe`, the default, refuses only the writes the
+origin check refused before it (`CSRF_ENABLED`, `CSRF_TRUSTED_DOMAIN`) and
+records the rest of what `enforce` would refuse. `enforce` answers those `403`;
+`CSRF_ENABLED` and `CSRF_TRUSTED_DOMAIN` then admit nothing on an application
+host. See the [rollout runbook](../../runbooks/enforce-rollout.md) for reading
+the records and switching. It does not stop a top-level `GET`, and it is not
+applied to forward-auth routes, where the edge carries the request.
 
 #### Turning the gates on for an existing install
 

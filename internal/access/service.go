@@ -460,6 +460,7 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 	// Auth flow endpoints (no auth required)
 	auth := router.Group("/access/.auth")
 	{
+		auth.Use(svc.reservedPathBarrier)
 		auth.GET("/login", svc.handleLogin)
 		auth.GET("/callback", svc.handleCallback)
 		auth.GET("/logout", svc.refuseLogoutGet)
@@ -2604,6 +2605,12 @@ func (s *Service) handleProxy(c *gin.Context) {
 		return
 	}
 	c.Request = c.Request.WithContext(orgCtx)
+
+	// Another application's request that carries the session cookie stops
+	// here, before the session is read (request_barrier.go).
+	if !s.requestBarrier(c, orgCtx, route) {
+		return
+	}
 
 	// Check authentication
 	var session *ProxySession

@@ -28,8 +28,9 @@ func accessMainChain(t *testing.T, svc *Service, lookup middleware.OrgLookup, au
 	cfg := svc.config
 	r := gin.New()
 	r.Use(gin.Recovery())
-	// CSRF protection is on both chains, as main.go puts it; everything else
-	// here, the tenant resolver included, is the service's alone.
+	// CSRF protection, the tenant resolver and the rest are the service's
+	// alone, as main.go puts them; on an application host the proxy's request
+	// barrier judges writes.
 	csrf := middleware.CSRFProtection(middleware.CSRFConfig{
 		Enabled:       cfg.CSRFEnabled,
 		TrustedDomain: cfg.CSRFTrustedDomain,
@@ -58,7 +59,7 @@ func accessMainChain(t *testing.T, svc *Service, lookup middleware.OrgLookup, au
 		r.GET(path, func(c *gin.Context) { c.String(http.StatusOK, "access-service") })
 	}
 	RegisterRoutes(r, svc, auth)
-	return svc.HostHandler(r, nil, gin.Recovery(), csrf)
+	return svc.HostHandler(r, nil, gin.Recovery())
 }
 
 // defaultOrgOnly is an organization lookup that knows the install's default

@@ -1,3 +1,12 @@
+### Added
+- **A request barrier between applications.** A request that carries the
+  proxy's session cookie and comes from another origin's page is judged before
+  the session is read: only a top-level `GET` navigation, or an origin named in
+  the route's `cors_allowed_origins`, gets through. `ACCESS_REQUEST_BARRIER`
+  chooses `observe` (the default, records what would be refused) or `enforce`
+  (answers `403`). Records are `proxy_request_barrier_would_block` events and
+  `openidx_access_request_barrier_total`.
+
 ### Changed
 - **The proxy's sign-out is a same-origin POST.** `/access/.auth/logout` answers
   a GET with `405` and `Allow: POST`, and a POST from any other origin with
@@ -29,3 +38,10 @@
   login and the callback of one application under different host names, or that
   reports a different `X-Forwarded-Proto` for them or for forward-auth, will be
   answered `400` at the callback or asked to sign in again.
+- The request barrier starts in `observe`. A write from another origin is still
+  refused, as before. New: a `POST` from an origin listed in a route's
+  `cors_allowed_origins` now reaches the application, and so does a write the
+  browser marks `Sec-Fetch-Site: none`; review that list. Before switching to
+  `enforce`, add to it every origin that must call the application, including
+  hosts admitted only by `CSRF_TRUSTED_DOMAIN`
+  (`docs/runbooks/enforce-rollout.md`).

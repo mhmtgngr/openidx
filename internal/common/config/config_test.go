@@ -1528,6 +1528,7 @@ func TestReportModeGatesNamesEveryOpenControl(t *testing.T) {
 	full := &Config{
 		AccessAssignmentEnforce: true,
 		ABACEnforce:             "enforce",
+		AccessRequestBarrier:    "enforce",
 		StepUpGate:              "enforce",
 		BotGate:                 "enforce",
 		EnableOPAAuthz:          true,

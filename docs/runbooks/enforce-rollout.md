@@ -64,6 +64,21 @@ restart. The startup log reports `open_gates: 0, fully_enforcing: true` and the
 console page shows every control green. Keep the audit query from step 2 as a
 dashboard panel: once enforcing, the same actions appear as `access.decision.deny`.
 
+## The request barrier (`ACCESS_REQUEST_BARRIER`)
+
+It is not on the Enforcement page. Every request `enforce` would refuse is
+written to the unified audit log as `proxy_request_barrier_would_block`, with
+the route, `barrier_reason`, method, path, `origin` and `sec_fetch_site`, and
+counted in `openidx_access_request_barrier_total{mode,reason}`. A write that
+`observe` still refuses is recorded as `proxy_access_denied` with reason
+`cross_app_request`.
+
+For each route that appears, decide whether the `origin` is a page that should
+be able to call the application. If it is, add that exact origin
+(`https://host`) to the route's `cors_allowed_origins`; a host admitted only by
+`CSRF_TRUSTED_DOMAIN` needs this too. When a week shows nothing you want to
+keep, set `ACCESS_REQUEST_BARRIER=enforce` on access-service and restart it.
+
 ## Migration 272: published applications
 
 Migration 272 makes a route the publish paths created (one-click, path or

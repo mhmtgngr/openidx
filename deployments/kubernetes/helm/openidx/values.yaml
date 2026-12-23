@@ -170,6 +170,10 @@ config:
   # decision: set it yourself once the access.abac.would_deny audit records
   # name only the people a policy is meant to stop.
   abacEnforce: ""
+  # What the access proxy does with a request that carries a person's session
+  # and comes from another application's page: observe (record) or enforce
+  # (refuse). See docs/runbooks/enforce-rollout.md.
+  accessRequestBarrier: "observe"
   loginFailChallengeAfter: 5
   loginFailWindowSeconds: 900
   # How many device-enrolment tokens one tenant may mint in a rolling hour,

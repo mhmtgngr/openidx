@@ -703,10 +703,12 @@ func main() {
 	// An application's host is served by a chain of its own, which holds only
 	// what is listed here and the route's controls: none of the service's
 	// response headers, its rate limit or its OPTIONS answer (access/app_hosts.go).
-	// No tenant resolver: the route names the organization there.
+	// No tenant resolver: the route names the organization there. No CSRF
+	// middleware either: the proxy's request barrier is the one judge of a
+	// request there, and admits the origins a route names (access/request_barrier.go).
 	handler := accessService.HostHandler(router,
 		func(app *gin.Engine) { middleware.ConfigureTrustedProxies(app, log) },
-		gin.Recovery(), admission, tracingMiddleware, accessLog, csrf, requestMetrics)
+		gin.Recovery(), admission, tracingMiddleware, accessLog, requestMetrics)
 
 	// Hardened listener: ReadHeaderTimeout 5s, 16 KiB header cap and 100 HTTP/2
 	// streams per connection come from server.NewHTTP and cannot be disabled

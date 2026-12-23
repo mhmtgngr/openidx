@@ -1347,6 +1347,7 @@ services:
       - INTERNAL_SERVICE_TOKEN=${INTERNAL_SERVICE_TOKEN:-}
       - ACCESS_SESSION_SECRET=${ACCESS_SESSION_SECRET:?ACCESS_SESSION_SECRET required - run scripts/generate-secrets.sh}
       - ACCESS_PROXY_DOMAIN=localhost
+      - ACCESS_REQUEST_BARRIER=${ACCESS_REQUEST_BARRIER:-observe}
       - ZITI_ENABLED=${ZITI_ENABLED:-true}
       - ZITI_CTRL_URL=https://ziti-controller.localtest.me:1280
       - ZITI_ADMIN_USER=admin

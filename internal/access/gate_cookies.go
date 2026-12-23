@@ -99,11 +99,16 @@ func (s *Service) sameOriginWrite(c *gin.Context) bool {
 	if source == "" {
 		source = c.GetHeader("Referer")
 	}
+	return ownOrigin(source, s.browserHost(c), sessionCookieSecure(c, s.config))
+}
+
+// ownOrigin reports whether an Origin or Referer value names ownHost and its
+// port, over TLS where secure says the application is served over TLS.
+func ownOrigin(source, ownHost string, secure bool) bool {
 	u, err := url.Parse(source)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return false
 	}
-	secure := sessionCookieSecure(c, s.config)
 	if secure && u.Scheme != "https" {
 		return false
 	}
@@ -117,5 +122,5 @@ func (s *Service) sameOriginWrite(c *gin.Context) bool {
 		}
 		return strings.ToLower(hostport)
 	}
-	return withPort(u.Host) == withPort(s.browserHost(c))
+	return withPort(u.Host) == withPort(ownHost)
 }

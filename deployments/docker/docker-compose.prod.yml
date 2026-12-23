@@ -481,6 +481,7 @@ services:
       - AUDIT_URL=http://audit-service:8004
       - ACCESS_SESSION_SECRET=${ACCESS_SESSION_SECRET:?ACCESS_SESSION_SECRET required}
       - ACCESS_PROXY_DOMAIN=openidx.tdv.org
+      - ACCESS_REQUEST_BARRIER=${ACCESS_REQUEST_BARRIER:-observe}
       - ZITI_ENABLED=${ZITI_ENABLED:-true}
       - ZITI_CTRL_URL=https://ziti-controller.openidx.tdv.org:1280
       - ZITI_ADMIN_USER=${ZITI_ADMIN_USER:-admin}

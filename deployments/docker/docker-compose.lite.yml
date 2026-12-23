@@ -577,6 +577,7 @@ services:
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:?ENCRYPTION_KEY required - run scripts/lite-up.sh}
       - ACCESS_SESSION_SECRET=${ACCESS_SESSION_SECRET:?ACCESS_SESSION_SECRET required - run scripts/lite-up.sh}
       - ACCESS_PROXY_DOMAIN=localhost
+      - ACCESS_REQUEST_BARRIER=${ACCESS_REQUEST_BARRIER:-observe}
       - OAUTH_ISSUER=${OPENIDX_PUBLIC_URL:-http://localhost:3000}
       - OAUTH_JWKS_URL=http://oauth-service:8006/.well-known/jwks.json
       - GOVERNANCE_URL=http://governance-service:8002
