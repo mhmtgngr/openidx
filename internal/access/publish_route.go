@@ -46,9 +46,13 @@ type publishedRoute struct {
 // bareRoutePattern matches a from_url that names a host and no path.
 const bareRoutePattern = `^https?://[^/]+/?$`
 
-// publishRefusedError is a publish refused because going on would lose or
-// confuse something an operator set. It is answered 409 with its message.
-type publishRefusedError struct{ msg string }
+// publishRefusedError is a publish that does not go on, with the answer it
+// gets: 409 when status is zero, because going on would lose or confuse
+// something an operator set.
+type publishRefusedError struct {
+	status int
+	msg    string
+}
 
 func (e *publishRefusedError) Error() string { return e.msg }
 
@@ -192,7 +196,7 @@ func ownHostRoute(ctx context.Context, tx pgx.Tx, p hostPublish) (string, error)
 	case firstOnHost || len(ids) == 1:
 		return ids[0], nil
 	}
-	return "", &publishRefusedError{fmt.Sprintf(
+	return "", &publishRefusedError{msg: fmt.Sprintf(
 		"this application has %d routes on other hosts; remove the ones it should no longer use, then publish again", len(ids))}
 }
 
@@ -219,14 +223,18 @@ func writeRouteApplication(ctx context.Context, tx pgx.Tx, p hostPublish, routeI
 	return err
 }
 
-// answerPublishRefused answers 409 when err is a publish refused to keep what
-// an operator set, and reports whether it did.
+// answerPublishRefused answers when err is a publish that does not go on, and
+// reports whether it did.
 func answerPublishRefused(c *gin.Context, err error) bool {
 	var refused *publishRefusedError
 	if !errors.As(err, &refused) {
 		return false
 	}
-	c.JSON(http.StatusConflict, gin.H{"error": refused.msg})
+	status := refused.status
+	if status == 0 {
+		status = http.StatusConflict
+	}
+	c.JSON(status, gin.H{"error": refused.msg})
 	return true
 }
 

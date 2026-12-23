@@ -599,6 +599,17 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 	}
 	fromURL := "https://" + publicHost
 
+	// BrowZer implies Ziti. What the overlay needs is checked before anything
+	// is written.
+	req.EnableZiti = req.EnableZiti || req.EnableBrowzer
+	if req.EnableZiti && s.featureManager == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "the overlay is not available on this install"})
+		return
+	}
+	if _, _, err := publishAddress(targetURL); answerPublishRefused(c, err) {
+		return
+	}
+
 	// ONE host route for the whole app.
 	route, err := s.ensureHostRoute(ctx, hostPublish{orgID: org.ID, appID: appID, appName: appName, appDesc: appDesc,
 		fromURL: fromURL, targetURL: targetURL, tileURL: fromURL + landingPath})
@@ -609,6 +620,42 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 	if err != nil {
 		apperrors.HandleErrorWithLogger(c, apperrors.Internal("failed to create app route", err), s.logger)
 		return
+	}
+
+	// Ziti/BrowZer as a PER-APP toggle (once, clean service name — no path
+	// suffix). A failed step is answered as an error, with nothing half-made: a
+	// route this request created is taken out, one that was there keeps the
+	// overlay it had.
+	if req.EnableZiti {
+		serviceName := "openidx-" + sanitizeName(appName)
+		ownService := s.zitiServiceNameUnused(ctx, org.ID, serviceName)
+		var hadZiti bool
+		if err := s.db.Pool.QueryRow(ctx, `SELECT COALESCE(ziti_enabled,false) FROM proxy_routes WHERE id=$1 AND org_id=$2`,
+			appRouteID, org.ID).Scan(&hadZiti); err != nil {
+			apperrors.HandleErrorWithLogger(c, apperrors.Internal("failed to read the app route", err), s.logger)
+			return
+		}
+		if step, err := s.enableAppOverlay(ctx, appRouteID, appName, targetURL, true, req.EnableBrowzer, userID); err != nil {
+			msg := step + " could not be enabled, so the app was not published."
+			if route.Created {
+				s.discardQuickCreate(c, appRouteID, org.ID, serviceName, ownService, req.EnableBrowzer)
+				s.reconcileApplicationHosts(context.WithoutCancel(ctx))
+			} else {
+				msg = step + " could not be enabled. The app's route was updated and keeps the overlay settings it had; publish again once the overlay answers."
+				if !hadZiti && step != "Ziti" {
+					if err := s.featureManager.DisableFeature(context.WithoutCancel(ctx), appRouteID, FeatureZiti); err != nil {
+						s.logger.Error("publish: could not turn Ziti off again", zap.Error(err))
+						msg = step + " could not be enabled, and Ziti stayed on for the app's route. Turn it off on the route, or publish again."
+					}
+				}
+				// The route is served on publicHost whatever the overlay did.
+				_ = s.appWrite(context.WithoutCancel(ctx), "record app public host",
+					`UPDATE published_apps SET public_host=$1, landing_path=$2, status='published', updated_at=NOW() WHERE id=$3 AND org_id=$4`,
+					publicHost, landingPath, appID, org.ID)
+			}
+			c.JSON(http.StatusBadGateway, gin.H{"error": msg})
+			return
+		}
 	}
 
 	// Link selected discovered paths to the single app route (advisory metadata;
@@ -636,23 +683,6 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 			PathID: pathID, RouteID: appRouteID, Path: pth, Name: appName,
 		})
 		result.TotalPublished++
-	}
-
-	// Ziti/BrowZer as a PER-APP toggle (once, clean service name — no path suffix).
-	if req.EnableZiti && s.featureManager != nil {
-		host, port := parseTargetHostPort(targetURL)
-		cfgJSON, _ := json.Marshal(map[string]interface{}{
-			"ziti_service_name": "openidx-" + sanitizeName(appName),
-			"ziti_host":         host,
-			"ziti_port":         port,
-		})
-		var fc FeatureConfig
-		json.Unmarshal(cfgJSON, &fc)
-		if err := s.featureManager.EnableFeature(ctx, appRouteID, FeatureZiti, &fc, userID); err != nil {
-			s.logger.Warn("Failed to enable Ziti on app route", zap.Error(err))
-		} else if req.EnableBrowzer {
-			s.featureManager.EnableFeature(ctx, appRouteID, FeatureBrowZer, &FeatureConfig{}, userID)
-		}
 	}
 
 	// Access-proxy callback + app record.
@@ -1346,24 +1376,6 @@ func containsMethod(methods []string, target string) bool {
 	return false
 }
 
-func parseTargetHostPort(targetURL string) (string, int) {
-	u, err := url.Parse(targetURL)
-	if err != nil {
-		return "localhost", 80
-	}
-	host := u.Hostname()
-	port := 80
-	if u.Scheme == "https" {
-		port = 443
-	}
-	if p := u.Port(); p != "" {
-		if v, err := strconv.Atoi(p); err == nil {
-			port = v
-		}
-	}
-	return host, port
-}
-
 // handleConsolidateApp collapses an app that was previously exploded into many
 // per-path routes (legacy publish) down to a single host route, tearing down the
 // orphaned per-path Ziti services/policies/configs and stale APISIX routes.
@@ -1408,6 +1420,11 @@ func (s *Service) handleConsolidateApp(c *gin.Context) {
 // browzer-* APISIX routes). Idempotent.
 func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID string) (publishedRoute, int, error) {
 	none := publishedRoute{}
+	// The health doctor calls this too, on a context that may name no
+	// organization; the feature manager needs one.
+	if _, err := orgctx.From(ctx); err != nil {
+		ctx = orgctx.With(ctx, orgctx.Org{ID: orgID})
+	}
 	var appName, appDesc, targetURL, publicHostCol, landingPath string
 	if err := s.db.Pool.QueryRow(ctx,
 		`SELECT name, COALESCE(description,''), target_url, COALESCE(public_host,''), COALESCE(NULLIF(landing_path,''),'/') FROM published_apps WHERE id=$1 AND org_id=$2`,
@@ -1417,6 +1434,9 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 	// Judged before anything is torn down: a refused target must leave the
 	// app's routes as they are.
 	if _, err := judgePublishTarget(ctx, targetURL); err != nil {
+		return none, 0, err
+	}
+	if _, _, err := publishAddress(targetURL); err != nil {
 		return none, 0, err
 	}
 	publicHost, err := s.resolveAppPublicHost(publicHostCol, appName)
@@ -1435,23 +1455,80 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 	canonicalSvc := "openidx-" + sanitizeName(appName)
 	keepOverlay := keep != nil && keep.ziti && keep.zitiService == canonicalSvc
 	var hadZiti, hadBrowzer bool
-	routeIDs := map[string]bool{} // the routes whose overlay is torn down
 	for _, r := range own {
 		hadZiti = hadZiti || r.ziti
 		hadBrowzer = hadBrowzer || r.browzer
-		if r != keep || (r.ziti && !keepOverlay) {
-			routeIDs[r.id] = true
-		}
 	}
 
-	// Tear down Ziti for each old route BEFORE deleting the rows (teardown reads
-	// ziti_services.route_id), then delete the routes + their per-route tiles.
+	// What has to be turned on again is checked before anything changes.
+	needZiti := hadZiti && !keepOverlay
+	needBrowzer := hadBrowzer && !(keepOverlay && keep.browzer)
+	if needBrowzer && (s.config == nil || !s.config.BrowZerEnabled) {
+		return none, 0, &publishRefusedError{status: http.StatusBadRequest,
+			msg: "this application is a BrowZer route and BrowZer is off (ADR 0005); consolidating would have to enable it again. " +
+				"Set BROWZER_ENABLED=true or remove BrowZer from its routes first."}
+	}
+	if (needZiti || needBrowzer) && s.featureManager == nil {
+		return none, 0, &publishRefusedError{status: http.StatusServiceUnavailable, msg: "the overlay is not available on this install"}
+	}
+
+	// The kept route first: a publish that fails leaves every route in place.
+	p := hostPublish{orgID: orgID, appID: appID, appName: appName, appDesc: appDesc,
+		fromURL: fromURL, targetURL: targetURL, tileURL: fromURL + landingPath}
+	if keep != nil {
+		p.keepRouteID = keep.id
+	}
+	route, err := s.ensureHostRoute(ctx, p)
+	if err != nil {
+		return none, 0, err
+	}
+	canonicalID := route.ID
+
+	// Then its overlay, once, under the clean service name, before any other
+	// route is removed. needZiti and needBrowzer imply a kept route.
 	zm := s.ziti()
-	for id := range routeIDs {
+	teardown := func(id string) {
 		if zm != nil {
 			if err := zm.TeardownZitiForRoute(ctx, id); err != nil {
 				s.logger.Warn("consolidate: ziti teardown failed", zap.String("route_id", id), zap.Error(err))
 			}
+		}
+	}
+	if needZiti || needBrowzer {
+		// A route that holds the clean name gives it up first.
+		for _, r := range own {
+			if r != keep && r.zitiService == canonicalSvc {
+				teardown(r.id)
+			}
+		}
+		if needZiti && keep.ziti {
+			teardown(keep.id)
+			if err := s.appWrite(ctx, "clear the kept route's overlay", `
+				UPDATE proxy_routes SET ziti_enabled=false, browzer_enabled=false, ziti_service_name=NULL WHERE id=$1 AND org_id=$2`,
+				keep.id, orgID); err != nil {
+				return none, 0, fmt.Errorf("clear the overlay of the kept route: %w", err)
+			}
+			if err := s.appWrite(ctx, "clear the kept route's features",
+				`DELETE FROM service_features WHERE route_id=$1 AND org_id=$2 AND feature_name IN ('ziti','browzer')`,
+				keep.id, orgID); err != nil {
+				return none, 0, fmt.Errorf("clear the features of the kept route: %w", err)
+			}
+		}
+		if step, err := s.enableAppOverlay(ctx, canonicalID, appName, targetURL, needZiti, needBrowzer, userID); err != nil {
+			msg := step + " could not be enabled on the kept route, so no route was removed; consolidate again once the overlay answers."
+			if rerr := s.restoreOverlay(ctx, orgID, keep, keepOverlay); rerr != nil {
+				s.logger.Error("consolidate: could not restore the kept route", zap.Error(rerr))
+				msg = step + " could not be enabled on the kept route, and its overlay settings could not be restored. No route was removed."
+			}
+			return none, 0, &publishRefusedError{status: http.StatusBadGateway, msg: msg}
+		}
+	}
+
+	// Tear down Ziti for each superseded route BEFORE deleting the rows
+	// (teardown reads ziti_services.route_id).
+	for _, r := range own {
+		if r != keep {
+			teardown(r.id)
 		}
 	}
 	// The reconciler creates controller services WITHOUT a ziti_services row, so
@@ -1479,29 +1556,6 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 			}
 		}
 	}
-	// The kept route first: a publish that fails leaves every route in place.
-	if keep != nil && routeIDs[keep.id] {
-		if err := s.appWrite(ctx, "clear the kept route's overlay", `
-			UPDATE proxy_routes SET ziti_enabled=false, browzer_enabled=false, ziti_service_name=NULL WHERE id=$1 AND org_id=$2`,
-			keep.id, orgID); err != nil {
-			return none, 0, fmt.Errorf("clear the overlay of the kept route: %w", err)
-		}
-		if err := s.appWrite(ctx, "clear the kept route's features",
-			`DELETE FROM service_features WHERE route_id=$1 AND org_id=$2 AND feature_name IN ('ziti','browzer')`,
-			keep.id, orgID); err != nil {
-			return none, 0, fmt.Errorf("clear the features of the kept route: %w", err)
-		}
-	}
-	p := hostPublish{orgID: orgID, appID: appID, appName: appName, appDesc: appDesc,
-		fromURL: fromURL, targetURL: targetURL, tileURL: fromURL + landingPath}
-	if keep != nil {
-		p.keepRouteID = keep.id
-	}
-	route, err := s.ensureHostRoute(ctx, p)
-	if err != nil {
-		return none, 0, err
-	}
-	canonicalID := route.ID
 	res, err := s.db.Pool.Exec(ctx,
 		`UPDATE discovered_paths SET route_id=$1, published=true, updated_at=NOW() WHERE app_id=$2 AND org_id=$3`, canonicalID, appID, orgID)
 	if err != nil {
@@ -1522,23 +1576,6 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 			return none, 0, fmt.Errorf("remove the superseded route %s: %w", r.id, err)
 		}
 		s.deleteAppTile(ctx, r.id)
-	}
-
-	// Re-enable Ziti/BrowZer once on the canonical route (clean service name).
-	if hadZiti && !keepOverlay && s.featureManager != nil {
-		host, port := parseTargetHostPort(targetURL)
-		cfgJSON, _ := json.Marshal(map[string]interface{}{
-			"ziti_service_name": "openidx-" + sanitizeName(appName),
-			"ziti_host":         host,
-			"ziti_port":         port,
-		})
-		var fc FeatureConfig
-		json.Unmarshal(cfgJSON, &fc)
-		if err := s.featureManager.EnableFeature(ctx, canonicalID, FeatureZiti, &fc, userID); err != nil {
-			s.logger.Warn("consolidate: enable ziti failed", zap.Error(err))
-		} else if hadBrowzer {
-			s.featureManager.EnableFeature(ctx, canonicalID, FeatureBrowZer, &FeatureConfig{}, userID)
-		}
 	}
 
 	s.registerAccessProxyCallback(ctx, publicHost)

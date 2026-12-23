@@ -5298,6 +5298,10 @@ paths:
           $ref: '#/components/responses/RouteHostTaken'
         '500':
           $ref: '#/components/responses/ServerError'
+        '502':
+          description: An overlay step failed on the kept route; no route was removed.
+        '503':
+          description: The routes use the overlay and this install has none.
 
   /api/v1/access/apps/{appId}/discover:
     parameters:
@@ -5456,6 +5460,12 @@ paths:
           $ref: '#/components/responses/RouteHostTaken'
         '500':
           $ref: '#/components/responses/ServerError'
+        '502':
+          description: >-
+            An overlay step failed. A route this request created was removed; an
+            existing one keeps the overlay settings it had.
+        '503':
+          description: enable_ziti or enable_browzer on an install without the overlay.
 
   /api/v1/access/apps/{appId}/publish-app:
     parameters:

@@ -151,7 +151,7 @@ func (s *Service) consolidationRoutes(ctx context.Context, orgID, appID, fromURL
 		}
 	}
 	if len(lost) > 0 {
-		return nil, nil, &publishRefusedError{fmt.Sprintf(
+		return nil, nil, &publishRefusedError{msg: fmt.Sprintf(
 			"consolidating would delete %s and lose its assignments or restrictions; move them to route %q or remove them, then consolidate again",
 			strings.Join(lost, ", "), keep.name)}
 	}
