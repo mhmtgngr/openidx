@@ -710,16 +710,19 @@ func main() {
 		func(app *gin.Engine) { middleware.ConfigureTrustedProxies(app, log) },
 		gin.Recovery(), admission, tracingMiddleware, accessLog, requestMetrics)
 
-	// Hardened listener: ReadHeaderTimeout 5s, 16 KiB header cap and 100 HTTP/2
-	// streams per connection come from server.NewHTTP and cannot be disabled
-	// here (global-scale plan task 0.3).
-	httpServer := server.NewHTTP(server.HTTPOptions{
+	// Hardened listener: ReadHeaderTimeout 5s and 100 HTTP/2 streams per
+	// connection come from server.NewHTTP and cannot be disabled here (global-scale
+	// plan task 0.3). The header limit is raised to 64 KiB for application hosts
+	// by access.ApplyListenerLimits; the service's own paths keep 20 KiB.
+	listener := server.HTTPOptions{
 		Addr:         fmt.Sprintf("%s:%d", cfg.BindAddr, port),
 		Handler:      handler,
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 60 * time.Second,
 		IdleTimeout:  120 * time.Second,
-	})
+	}
+	access.ApplyListenerLimits(&listener)
+	httpServer := server.NewHTTP(listener)
 
 	// Build shutdownables list
 	var shutdownables []server.Shutdownable

@@ -65,6 +65,7 @@ type applicationRouteKey struct{}
 // OPTIONS answer reaches the other.
 func (s *Service) HostHandler(service http.Handler, trustProxies func(*gin.Engine), middleware ...gin.HandlerFunc) http.Handler {
 	app := s.newApplicationChain(trustProxies, middleware...)
+	service = limitOwnRequestHeaders(service)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, reservedPrefix) {
 			service.ServeHTTP(w, r)
@@ -96,6 +97,7 @@ func (s *Service) newApplicationChain(trustProxies func(*gin.Engine), middleware
 	if trustProxies != nil {
 		trustProxies(app)
 	}
+	app.Use(appStreamLimits)
 	app.Use(applicationHSTS)
 	app.Use(middleware...)
 	app.Use(refuseForwardAuthQuestion)

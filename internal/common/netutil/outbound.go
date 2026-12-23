@@ -225,6 +225,11 @@ type OutboundGuard struct {
 type sharedTransport struct {
 	once sync.Once
 	t    *http.Transport
+
+	// byHeaderTimeout holds the clones TransportWithResponseHeaderTimeout made,
+	// one per limit, under mu.
+	mu              sync.Mutex
+	byHeaderTimeout map[time.Duration]*http.Transport
 }
 
 // changed is a copy of g to change a setting of, with a transport of its own.
@@ -370,6 +375,27 @@ func (g *OutboundGuard) Addrs(ctx context.Context, host string) ([]netip.Addr, e
 // connection is dialled through DialContext.
 func (g *OutboundGuard) Transport() http.RoundTripper {
 	return g.transport()
+}
+
+// TransportWithResponseHeaderTimeout is Transport with a limit on the wait for
+// a response's first header. It is a clone of the guard's transport, built once
+// per limit and then shared by every caller that asks for that limit; every
+// connection is still dialled through DialContext. The guard's own transport is
+// not changed, so other callers keep theirs.
+func (g *OutboundGuard) TransportWithResponseHeaderTimeout(d time.Duration) http.RoundTripper {
+	s := g.shared
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.byHeaderTimeout[d]; ok {
+		return t
+	}
+	t := g.transport().Clone()
+	t.ResponseHeaderTimeout = d
+	if s.byHeaderTimeout == nil {
+		s.byHeaderTimeout = map[time.Duration]*http.Transport{}
+	}
+	s.byHeaderTimeout[d] = t
+	return t
 }
 
 // DialContext opens a connection for an organization-configured request: it

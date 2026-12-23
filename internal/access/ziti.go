@@ -50,6 +50,14 @@ type ZitiManager struct {
 	mu          sync.RWMutex
 	initialized bool
 
+	// dialService, when set, dials a Ziti service in place of the SDK (tests).
+	dialService func(name string) (net.Conn, error)
+
+	// transports are the overlay transports, one per service, so that a
+	// service's connections are reused. transportsMu guards the map.
+	transportsMu sync.Mutex
+	transports   map[string]*http.Transport
+
 	// Service hosting: listeners that bind services and forward to upstream
 	hostedMu       sync.Mutex
 	hostedServices map[string]*hostedService // keyed by service name
@@ -335,6 +343,7 @@ func (zm *ZitiManager) Close() {
 	zm.hostedServices = make(map[string]*hostedService)
 	zm.hostedMu.Unlock()
 
+	zm.closeTransports()
 	if zm.zitiCtx != nil {
 		zm.zitiCtx.Close()
 	}
@@ -1155,24 +1164,71 @@ func (zm *ZitiManager) enrollIdentity(identityID, outputFile string) error {
 
 // ---- Ziti Transport for Reverse Proxy ----
 
-// ZitiTransport returns an http.RoundTripper that dials through the Ziti overlay
+// ZitiTransport returns the overlay transport for a service. It is pooled per
+// service: requests to one service reuse its connections, and two services
+// never share one. The first byte of a response is waited for up to
+// appResponseHeaderTimeout.
 func (zm *ZitiManager) ZitiTransport(serviceName string) http.RoundTripper {
-	return &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			zm.logger.Debug("Dialing through Ziti overlay",
-				zap.String("service", serviceName),
-				zap.String("original_addr", addr))
-
-			conn, err := zm.zitiCtx.Dial(serviceName)
-			if err != nil {
-				return nil, fmt.Errorf("ziti dial %q failed: %w", serviceName, err)
-			}
-			return conn, nil
+	zm.transportsMu.Lock()
+	defer zm.transportsMu.Unlock()
+	if t, ok := zm.transports[serviceName]; ok {
+		return t
+	}
+	if zm.transports == nil {
+		zm.transports = map[string]*http.Transport{}
+	}
+	t := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return zm.dialOverlay(ctx, serviceName)
 		},
 		MaxIdleConns:          100,
+		MaxIdleConnsPerHost:   32,
 		IdleConnTimeout:       90 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
+		ResponseHeaderTimeout: appResponseHeaderTimeout,
 	}
+	zm.transports[serviceName] = t
+	return t
+}
+
+// dialOverlay opens one connection to a Ziti service. It reads the overlay
+// context under zm.mu, so a Reconnect that swaps it is not raced, and it fails
+// rather than panics while there is no context. The connect timeout is the
+// dial context's deadline, or 10 seconds without one.
+func (zm *ZitiManager) dialOverlay(ctx context.Context, serviceName string) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	zm.logger.Debug("Dialing through Ziti overlay", zap.String("service", serviceName))
+	if zm.dialService != nil {
+		return zm.dialService(serviceName)
+	}
+	zm.mu.RLock()
+	zc := zm.zitiCtx
+	zm.mu.RUnlock()
+	if zc == nil {
+		return nil, fmt.Errorf("ziti dial %q: the overlay context is not up", serviceName)
+	}
+	timeout := 10 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = time.Until(deadline)
+	}
+	conn, err := zc.DialWithOptions(serviceName, &ziti.DialOptions{ConnectTimeout: timeout})
+	if err != nil {
+		return nil, fmt.Errorf("ziti dial %q failed: %w", serviceName, err)
+	}
+	return conn, nil
+}
+
+// closeTransports closes the idle connections of every overlay transport and
+// forgets them, so the next request dials through the current context. It is
+// called when the context is closed or replaced.
+func (zm *ZitiManager) closeTransports() {
+	zm.transportsMu.Lock()
+	defer zm.transportsMu.Unlock()
+	for _, t := range zm.transports {
+		t.CloseIdleConnections()
+	}
+	zm.transports = nil
 }
 
 // ---- Management API CRUD Operations ----

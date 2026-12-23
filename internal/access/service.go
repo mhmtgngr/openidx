@@ -2827,7 +2827,7 @@ func (s *Service) forwardToApplication(c *gin.Context, route *ProxyRoute, sessio
 	// platform's own address is not connected, whenever the route was stored
 	// (publish_target_guard.go). The Ziti transport below replaces it when the
 	// route is carried by the overlay.
-	proxy.Transport = publishOutbound().Transport()
+	proxy.Transport = appTransport()
 
 	// Use Ziti transport if the route has Ziti enabled and ZitiManager is available
 	if route.ZitiEnabled && route.ZitiServiceName != "" && s.ziti() != nil && s.ziti().IsInitialized() {
