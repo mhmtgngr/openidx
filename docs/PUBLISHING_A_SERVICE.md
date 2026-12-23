@@ -152,8 +152,19 @@ The request is judged in the route's organization on every path; an
   framing header is not added when the application sent `X-Frame-Options` or
   its own `frame-ancestors`); it drops a `Set-Cookie` that carries the proxy's
   session cookie name, and removes a `Domain` attribute that is wider than the
-  application's host. Every other header is the application's, as sent. A
-  route turns the two additions off with `frame_ancestors_off` and
+  application's host. Apart from these and the exceptions below, the headers
+  are the application's, as sent. The exceptions:
+  - hop-by-hop headers are not passed on (`Connection` and every header it
+    lists, `Keep-Alive`, `Proxy-Authenticate` and the like; a WebSocket's 101
+    keeps its headers);
+  - `Date` is added when the application sent none;
+  - `Content-Length` and `Transfer-Encoding` follow the proxy's own framing of
+    the answer;
+  - the capitalisation of header names may differ;
+  - when the proxy ends a session, it adds its own `Set-Cookie` that clears its
+    session cookie.
+
+  A route turns the two additions off with `frame_ancestors_off` and
   `nosniff_off` (route API, default false; no console field yet). An
   application that serves a page to be framed by another site sets its own
   `frame-ancestors` policy, which the proxy then leaves alone.
@@ -161,6 +172,13 @@ The request is judged in the route's organization on every path; an
   connected over HTTPS, or when a trusted hop (`OIDX_TRUSTED_PROXIES`,
   `OIDX_EDGE_TRUSTED_CIDRS`) declares it. The edge in front of the service must
   be in one of those lists, or the application sees `http`.
+- Overlay routes hosted by access-service do not yet get
+  `X-Forwarded-Proto` or the header rules above on the hosting hop, a second
+  proxy between the overlay and the application. It removes
+  `X-Forwarded-Proto`, so the application sees no scheme, and it may add a
+  `Content-Type` the application did not send. A client that dials the overlay
+  service directly reaches the application without the `TRACE` and upgrade
+  refusals, the cookie rules or the added headers.
 - On the APISIX edge (`APISIX_EDGE_ENABLED`), the reconciler routes each
   enabled application host to the access service at the address of
   `APISIX_FORWARD_AUTH_URI`, except BrowZer routes and pool-backed routes,
