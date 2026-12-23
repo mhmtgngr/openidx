@@ -62,6 +62,7 @@ evidence.
 | 14 | A release policy for the v2.0 LTS | [#968](https://github.com/mhmtgngr/openidx/issues/968) |
 | 15 | Site configuration moved out of the product tree | [#977](https://github.com/mhmtgngr/openidx/issues/977) |
 | 16 | OPA authorization made deployable: the policy parses, ships in the chart and is tested | [#980](https://github.com/mhmtgngr/openidx/issues/980) |
+| 17 | Proxy path hardening: the built-in proxy becomes the one zero-install path to web applications (Aşama 0 of the web access design, [ADR 0005](docs/adr/0005-web-access-through-the-identity-aware-proxy.md)) | [#1323](https://github.com/mhmtgngr/openidx/issues/1323) |
 
 ### M2 — First organizations (starts once the lite install works; the launch waits for M1) · [#969](https://github.com/mhmtgngr/openidx/issues/969)
 
