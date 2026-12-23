@@ -908,7 +908,11 @@ services:
       - openidx-network
 
   browzer-bootstrapper:
-    image: ghcr.io/openziti/ziti-browzer-bootstrapper:latest
+    # Pinned by digest: the tag `latest` resolved to this index on 2026-12-23.
+    # The upstream was archived on 2026-12-07 (ADR 0005); to move it, resolve a
+    # new digest and say so in the changelog. check-browzer-image-pin.sh refuses
+    # a tag-only or :latest reference.
+    image: ghcr.io/openziti/ziti-browzer-bootstrapper@sha256:f6826da5c2d6b5dc083b0bf80467fb057ebc5248e44fd5dcf440321ff0183f1a
     container_name: openidx-browzer-bootstrapper
     restart: unless-stopped
     entrypoint: ["/bin/bash", "/browzer-entrypoint.sh"]
