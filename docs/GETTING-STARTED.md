@@ -212,17 +212,20 @@ allows it. Put TLS in front for anything but a trial.
 **Ports.** Only the console (`OPENIDX_CONSOLE_PORT`, default 3000) listens
 beyond 127.0.0.1. PostgreSQL (5432), the session Redis (6379) and the
 services (8001–8007) are published on 127.0.0.1 for debugging. The application
-port (`OPENIDX_APPS_PORT`, default 8443) is published on 127.0.0.1 too, and
-nothing listens on it until an apps domain is set.
+port (`OPENIDX_APPS_PORT`, default 8443) is published only when an apps domain
+is set (below).
 
 **Application hosts (optional).** To open a published application at its own
 name, `https://<app>.<apps domain>`, set four values in `.env` (or the
-environment) before the first start, or add them and run `docker compose -f
-deployments/docker/docker-compose.lite.yml up -d admin-console`:
+environment) and run `./scripts/lite-up.sh`, which adds
+`deployments/docker/docker-compose.lite.apps.yml` (the application port) when
+the domain is set. By hand, the same compose command is
+`docker compose -f deployments/docker/docker-compose.lite.yml -f deployments/docker/docker-compose.lite.apps.yml up -d admin-console access-service`.
 
 - `OPENIDX_APPS_DOMAIN`: the domain the applications sit under, for example
   `apps.example.com`. A registered domain of your own, separate from the
-  console's origin.
+  console's origin. The console's nginx and access-service both read it; the
+  publish step builds `<app>.<domain>` from it when no host is given.
 - `OPENIDX_APPS_TLS_CERT` and `OPENIDX_APPS_TLS_KEY`: absolute host paths of
   the certificate chain and its private key. A wildcard certificate for
   `*.<apps domain>` is needed. The product has no ACME client, and a wildcard
@@ -236,14 +239,18 @@ deployments/docker/docker-compose.lite.yml up -d admin-console`:
 
 The console's nginx then answers `*.<apps domain>` on that port with TLS, and
 passes each request to access-service with the original Host. It does not use
-the console's headers, compression or 10 MB body limit; it allows 1 GB request
+the console's headers, compression or 10 MB limit; it allows 1 GB request
 bodies, passes event streams and WebSocket upgrades unbuffered, and holds a
-connection for up to an hour without traffic. A name no application owns gets
-no answer: the connection is closed. The edge drops any `X-Org-Slug` and
-`Forwarded` the client sent, and sets `X-Forwarded-For`, `X-Forwarded-Proto`,
-`X-Forwarded-Host` and `X-Real-IP` itself, so no client-sent organization or
-scheme reaches the access decision. Who may open an application is decided by
-access-service, as on the console's own proxy routes (assignment).
+connection for up to an hour without traffic. A name outside the apps domain
+gets no answer: the connection is closed (444). So does a request whose Host
+header differs from the name in its request line, and an upper-case Host name.
+A name under the domain goes to access-service, which answers 404 for a path no
+application owns; access-service's own `/health`, `/metrics`, `/access/health`
+and `/api/v1/access/` are refused at the edge with 404. The edge drops any
+`X-Org-Slug` and `Forwarded` the client sent, and sets `X-Forwarded-For`,
+`X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Real-IP` itself, so no client-sent
+organization or scheme reaches the access decision. Who may open an application
+is decided by access-service, as on the console's own proxy routes (assignment).
 
 Sign-in returns to `https://<app>.<apps domain>/access/.auth/callback`. The
 access service builds that address from the scheme the edge reports
@@ -252,8 +259,13 @@ The publish step registers the same address with the `access-proxy` client
 (`https`). Both agree when the apps domain is set. The console's own address
 (`OPENIDX_PUBLIC_URL`) is unchanged; it stays the token issuer.
 
-Changing the domain or the certificate later: set the new values and restart
-`admin-console`. Unset them and restart to go back to the console's names only.
+Changing the domain or the certificate later: set the new values, then run
+`./scripts/lite-up.sh` or the `up -d admin-console access-service` command
+above. Compose recreates a container whose environment changed; a plain
+`docker compose restart` does not, so it does not apply a new domain. A
+certificate replaced at the same path is picked up by restarting
+`admin-console`. To go back to the console's names only, unset the domain and
+run the same command: the application port is then no longer published.
 
 **What it is not.** It runs `APP_ENV=development` with no TLS on the console
 and rate limiting off. TLS is on only for application hosts, and only when
