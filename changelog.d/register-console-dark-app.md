@@ -1,10 +1,11 @@
-### Changed
-- **The console dark-app registration script needs a dialable upstream.**
-  `scripts/register-console-dark-app.sh` used to default `CONSOLE_UPSTREAM` to a
-  loopback address, which the reconciler refuses as a route target, so the
-  console route it registered was never served. The script now exits with a
-  message when `CONSOLE_UPSTREAM` is unset or names a loopback address, and
-  otherwise writes the route as before.
+### Removed
+- **The console dark-app registration script is no longer usable.**
+  `scripts/register-console-dark-app.sh` wrote a route that claims the service
+  name `openidx-console`. That name is reserved for the install, so the
+  access-service reconciler did not converge the route. The script now writes
+  nothing and exits with an error that says why.
 
-  Upgrade note: set `CONSOLE_UPSTREAM` to the console's `host:port` on an
-  address the edge router can dial before running the script again.
+  Upgrade note: do not run the script. A route named `openidx-console` left by
+  an earlier run is still not converged; it can be deleted. The dark service
+  `openidx-console` is created by the reconciler when `DARK_MODE_TIER1` or
+  `DARK_MODE_TIER2` is on, and needs no route.

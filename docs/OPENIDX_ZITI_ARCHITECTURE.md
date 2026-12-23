@@ -521,11 +521,11 @@ enrolled and (for Tier 2) device-trusted, or you will lock yourself out.
   valid session/token for a Ziti enrollment JWT.
 - Confirm device-trust: `GET /api/v1/access/my-devices` must show the device as
   trusted (this is what grants `#device-trusted` → Tier-2 dial).
-- Register the console dark app: `CONSOLE_UPSTREAM=<host:port> bash scripts/register-console-dark-app.sh`
-  (idempotent; the reconciler converges `openidx-console` + its BrowZer route).
-  `CONSOLE_UPSTREAM` is required and must be a non-loopback address the edge
-  router can dial: the script refuses an unset or loopback value, and the
-  reconciler refuses a loopback route target.
+- Do not run `scripts/register-console-dark-app.sh`: it is no longer usable and
+  exits with an error. The route it wrote claims the reserved service name
+  `openidx-console`, which the reconciler does not converge. The dark service of
+  that name is created by the reconciler itself when `DARK_MODE_TIER1` or
+  `DARK_MODE_TIER2` is on (hosted on `127.0.0.1:8443`); it gets no BrowZer route.
 
 ### 2. Deploy Phases 1-5 with all flags OFF
 
