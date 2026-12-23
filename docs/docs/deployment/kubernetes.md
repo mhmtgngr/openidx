@@ -93,11 +93,27 @@ DNS-01 issuer). The rule goes to the access service and nowhere else; a name
 outside the domain is not routed by it. The chart also requires
 `accessService.ziti.identitySecret`, the Secret holding the overlay identity, so
 the proxy's identity survives a restart. The rule removes the `X-Org-Slug` and
-`X-Org-ID` headers a client sends, so the organization is decided from the host
-and the token. Its annotations allow 1 GB uploads and 15-minute idle timeouts;
-change them under `ingress.appHosts.annotations`. It needs ingress-nginx with
-snippet annotations enabled, as the origin-verify check already does. The
-default is off, and with it off the chart renders what it did before.
+`X-Org-ID` headers a client sends, so a client's organization header does not
+reach the access service. It answers `/metrics` with 404. The other
+access-service endpoints (the management API, `/downloads`, `/mcp`, the health
+probes) are reachable on an application host until the application-host handler
+limits them. Its annotations allow 1 GB uploads and 15-minute idle timeouts;
+change them under `ingress.appHosts.annotations`. It has an upstream of its own,
+so application requests are balanced across the access-service replicas; that
+is not yet measured on a controller.
+
+Application hosts need the organization's default-org fallback. The access
+service does not yet resolve an application host's organization from its route,
+so the chart refuses `ingress.appHosts.enabled` unless `config.defaultOrgFallback`
+is `true`. Set it only on a single-tenant install. A multi-tenant install (the
+production values file keeps the fallback off) cannot serve application hosts
+yet: the request would answer 400.
+
+The controller needs snippet annotations enabled (`allow-snippet-annotations`),
+as the origin-verify check already does. ingress-nginx 1.12 and later also need
+its `annotations-risk-level` set to `Critical`, because the snippet is rated
+Critical; this is not verified on a live controller. The default is off, and
+with it off the chart renders what it did before.
 
 Or create a `values-production.yaml`:
 

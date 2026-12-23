@@ -3,7 +3,8 @@
   by default) renders an Ingress whose one rule, `*.<domain>`, reaches the access
   service, the proxy that serves applications published through the overlay. A
   name outside the domain is not routed by it. The rule allows 1 GB uploads and
-  15-minute idle timeouts for event streams and WebSockets.
+  15-minute idle timeouts for event streams and WebSockets. It has its own
+  upstream, a Service `<fullname>-access-service-apps` on the access-service pods.
 
 ### Changed
 - **The application-host rule removes the client's organization headers.** The
@@ -11,17 +12,30 @@
   front of it sets that header on this path, so the rule removes `X-Org-Slug` and
   `X-Org-ID` before proxying. A header the client sent does not reach the
   decision.
+- **The application-host rule answers `/metrics` with 404.** The tenant resolver
+  passes that path without an organization, so on an application host it would
+  otherwise be served to anyone.
 
 ### Upgrade notes
 - Nothing changes on an install that leaves `ingress.appHosts` unset: the default
-  render is byte-for-byte what it was.
+  render, and the production and CI renders, are byte-for-byte what they were.
 - To serve applications on an apps domain, set `ingress.appHosts.domain` and
   `ingress.appHosts.tlsSecretName`, and set `accessService.ziti.identitySecret` to
   the Secret holding the overlay identity. The chart refuses to render the rule
   without the identity Secret, because an identity in an emptyDir is lost on a
-  restart. The controller must allow snippet annotations (`allow-snippet-annotations`),
-  as it already must for the origin-verify check.
-- With the remote-support sticky Ingress enabled, the application-host rule shares
-  its upstream and its hash. Application requests carry no session id, so they all
-  reach one access-service pod. That is a known limit of the shared upstream, not
-  yet measured on a controller.
+  restart.
+- The chart also refuses the rule unless `config.defaultOrgFallback` is `true`.
+  The access service cannot yet resolve an application host's organization from
+  its route, so on a multi-tenant install (fallback off) every application request
+  would answer 400. Application hosts are for single-tenant installs until the
+  application-host handler resolves the organization.
+- Only the `/metrics` path is refused on an application host. The other
+  access-service endpoints (the management API, `/downloads`, `/mcp`, the health
+  probes) are reachable there until the application-host handler limits them.
+- With `networkPolicy.enabled` and the remote-support sticky Ingress disabled, the
+  access-service policy now admits ingress-nginx when `ingress.appHosts` is on, so
+  application requests are not dropped.
+- The controller must allow snippet annotations (`allow-snippet-annotations`), as
+  it already must for the origin-verify check. ingress-nginx 1.12 and later also
+  need `annotations-risk-level: Critical`; this is not verified on a live
+  controller.

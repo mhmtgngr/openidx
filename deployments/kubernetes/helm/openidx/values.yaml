@@ -1443,9 +1443,11 @@ ingress:
   #
   # Needs ingress.enabled, accessService.enabled and an ingress-nginx controller
   # (the annotations below and the configuration-snippet are its vocabulary).
-  # The overlay identity must be a Secret (accessService.ziti.identitySecret), not
-  # the emptyDir used for dynamic enrollment, because the proxy reaches the
-  # applications through it.
+  # Needs config.defaultOrgFallback: true, because the access service does not
+  # yet resolve an application host's organization from its route; the render
+  # refuses otherwise. The overlay identity must be a Secret
+  # (accessService.ziti.identitySecret), not the emptyDir used for dynamic
+  # enrollment, because the proxy reaches the applications through it.
   appHosts:
     enabled: false
     # The bare apps domain, e.g. apps.example.com. The rule is *.<domain>; a
