@@ -1,5 +1,10 @@
 # Publishing a service on OpenIDX (clientless, zero-trust)
 
+> **BrowZer is being retired (2026-12, [ADR 0005](adr/0005-web-access-through-the-identity-aware-proxy.md)).**
+> The identity-aware proxy becomes the only zero-install path to web
+> applications. This guide describes the BrowZer path as it works today; do not
+> build a new deployment on it.
+
 How to expose any internal/external web service — e.g. `secops.tdv.org` — through
 the OpenIDX clientless edge (APISIX + OpenZiti + BrowZer), with **no firewall
 changes, no agent, and no requirement that the backend have a valid TLS cert**.

@@ -16,6 +16,11 @@
 > (Turkish), with the decisions it needs in [ADR 0002](./adr/0002-third-party-access-and-temporary-privilege.md)
 > (proposed). This document stays the record of V0 and of what exists today.
 >
+> **BrowZer is being retired (2026-12, [ADR 0005](./adr/0005-web-access-through-the-identity-aware-proxy.md)).**
+> A vendor's zero-install path is the identity-aware proxy in front of a dark
+> broker, not BrowZer. Where §2, §5 and §6 below name BrowZer as the vendor's
+> client, read the proxy; those sections stay as the record of V0.
+>
 > **Temporary access links are retired (2026-10, D2).** The vendor framework
 > (external users, sponsors, engagements, browser remote support) replaced
 > them: no link is issued, `GET /temp-access/:token` answers every token with

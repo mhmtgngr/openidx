@@ -1,12 +1,12 @@
 # 0005 — Web application access: the identity-aware proxy as the only zero-install path, and retiring BrowZer
 
-- **Status:** Proposed
-- **Date:** 2026-12-22
-- **Approved by:** _pending_ — @mhmtgngr decides. Drafted by an AI agent from
+- **Status:** Accepted
+- **Date:** 2026-12-23
+- **Approved by:** @mhmtgngr. The maintainer confirmed decision 1 of
   [docs/plans/2026-12-22-tarayici-erisim-katmani-design.md](../plans/2026-12-22-tarayici-erisim-katmani-design.md)
-  (in Turkish), which holds the evidence and the open decisions. Nothing here
-  is decided until the maintainer confirms it in writing. Numbers 0003 and
-  0004 are taken by open drafts (PR #1171, PR #1199).
+  (in Turkish; it holds the evidence and the other open decisions) and
+  instructed that it be planned and carried out. Numbers 0003 and 0004 belong
+  to open drafts (PR #1171, PR #1199).
 
 ## Context
 
@@ -24,7 +24,7 @@ Code was read at `main` `8957acd`, not run.
 - A service worker cannot see WebSocket traffic, is absent on the first
   navigation and runs where an attacker's script runs. The working agreement
   (section 3.2) requires that what is shown as a control is enforced; this
-  draft reads that as ruling out a control that exists only in the client.
+  ADR reads that as ruling out a control that exists only in the client.
 - The proxy path has defects of its own, reported to the maintainer privately
   under `SECURITY.md`. By code reading it also cannot dial a service that a
   connector hosts.
@@ -49,7 +49,7 @@ Code was read at `main` `8957acd`, not run.
    compatible licences a passkey ceremony inside the application cannot reach
    the user's authenticator.
 
-## Decision (proposed)
+## Decision
 
 Option 3: the identity-aware proxy becomes the only zero-install path to web
 applications, BrowZer is retired once existing routes have moved, and OpenIDX
@@ -72,14 +72,14 @@ does not own an in-browser overlay runtime. This ADR decides nothing else.
 - Existing BrowZer routes need a migration, and the tunnel no longer ends in
   the browser. ADR 0002's plan, issue #975, `docs/VENDOR-ACCESS-ROADMAP.md`,
   `docs/PUBLISHING_A_SERVICE.md` and the README maturity row rely on BrowZer
-  and need revising.
+  and are revised to follow this decision.
 - Where APISIX forward-auth carries the data, the controls that need the data
   path (cutting open connections, response headers, the request fence, the
   journal) do not apply until the route moves onto the built-in proxy.
 - Applications published under one registered domain are same-site: the right
   to publish becomes the right to run script in the same site as every other
   published application.
-- Not decided here: the order of work and its relation to M1 (design
-  document, decision 2), hostnames (6) and the extension pilot (4). The agent
-  lane, session binding and the isolated tier are unplanned directions in the
-  design document; each waits for its own ADR.
+- Not decided here: hostnames (design document, decision 6) and the
+  extension pilot (4). The order of work is decision 2 there. The agent lane,
+  session binding and the isolated tier are unplanned directions in the design
+  document; each waits for its own ADR.

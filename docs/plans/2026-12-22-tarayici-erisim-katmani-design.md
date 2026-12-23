@@ -1,6 +1,6 @@
 # Kapı: web uygulamalarına kurulumsuz, tarayıcıdan, tek güvenli erişim yolu (tasarım)
 
-Tarih: 2026-12-22. Durum: **taslak; sahip onayı bekliyor**. Karar taslağı: [ADR 0005](../adr/0005-web-access-through-the-identity-aware-proxy.md) (Proposed). "Kapı" çalışma adıdır (karar 11). Bu belge karar vermez; seçenekleri, öneriyi ve bedelini sunar. Kod `main` @ `8957acd` üzerinde okundu, çalıştırılmadı; süreler ve boyutlar tahmindir.
+Tarih: 2026-12-22. Durum: **karar 1 ve karar 2 verildi (2026-12-23); diğer dokuz karar sahibi bekliyor**. Karar kaydı: [ADR 0005](../adr/0005-web-access-through-the-identity-aware-proxy.md) (Accepted). "Kapı" çalışma adıdır (karar 11). Bu belge kendisi karar vermez; seçenekleri, öneriyi ve bedelini sunar, verilen kararları "Açık kararlar" tablosunda kaydeder. Kod `main` @ `8957acd` üzerinde okundu, çalıştırılmadı; süreler ve boyutlar tahmindir.
 
 ## Bağlam
 
@@ -19,6 +19,8 @@ Tasarım kabul edilirse ürünün web uygulamaları için tek cümlesi şu olur:
 
 ## Önerinin özeti
 
+Madde 1 ve 3, karar 1 ile kabul edildi (ADR 0005). Madde 6'daki sıra karar 2 ile belirlendi: güvenlik düzeltmeleri önce.
+
 1. **Yeni bir katman değil; var olan vekilin merkeze alınması.** OpenIDX'in kendi kimlik denetimli vekilinin, web uygulamalarına giden **kurulumsuz tek yol** olması önerilir. OpenZiti, bu kapının gizli kaynaklara giden arka hattı olur; cihaz ajanının tüneli "tam gizli" rotalar için ikinci yol olarak kalır. Yeni servis, kapsayıcı ya da istemci eklenmez.
 2. **Tarayıcının standart bir istemci olarak kalması önerilir.** Tarayıcıya bir ağ çalışma zamanı indirmek önerilmiyor: bunu yapan BrowZer'ın depoları arşivlendi, service worker WebSocket'i göremez ve zorlama istemcide kalır. Kullanıcı yine yalnızca tarayıcıyı kullanır: adresi açar, oturum açar, uygulama gelir; hiçbir şey kurmaz. Tarayıcıya ek bir şey yüklenip yüklenmeyeceği karar 3'tedir.
 3. **BrowZer'ın kullanımdan kaldırılması önerilir.** Üst kaynak depoları 2026-12-07'de arşivlendi. OpenIDX bu yolda istek başına karar vermiyor; acil kesme ona yalnızca Ziti üzerinden ulaşıyor: kullanıcının Ziti oturumlarını, hesap kapatılırsa kimliğini de siliyor.
@@ -32,7 +34,7 @@ Tasarım kabul edilirse ürünün web uygulamaları için tek cümlesi şu olur:
 - [ADR 0001](../adr/0001-product-focus-and-trusted-core.md) ve [ROADMAP](../../ROADMAP.md): ürünün giriş alanı (entry wedge) "VPN'siz, onaylı ve kayıtlı ayrıcalıklı ve üçüncü taraf erişimi"dir. M1 "yeni özellik yok" der. Yeni sütunlar (WASM uygulama sanallaştırma dahil) "M1 çıkar ve bir tasarım ortağı ister" koşuluna bağlıdır. Başarı ölçütünün (North Star) ilk hedefi 90 günde üç tasarım ortağıdır; bugün kayıtlı bir tasarım ortağı yok.
 - 2026-12-14 "Kolay dağıtım" tasarımı ([PR #1322](https://github.com/mhmtgngr/openidx/pull/1322); belgesi "sahip onayladı" diyor, PR açık): tarayıcıdan giriş varsayılan; "kaynak gizli" yayın yeni varsayılan; ilk hedef kişisel cihazlar ve dış kurum kullanıcıları; merkez OpenIDX. Dilim sırası 1 → 2 → 3 → 4 → 4b → 5 → 6'dır ve eklenti denemesi (4b) dilim 1 ile birlikte, erken yapılır. O belgenin "internete açık tek şey OpenIDX'in kapısı olur" cümlesi bu tasarımın çalışma adını verir.
 - Bekleyen karar taslakları: [ADR 0002](../adr/0002-third-party-access-and-temporary-privilege.md) (tedarikçi kimliği; 2026-09-28'den beri Proposed), ADR 0003 ([PR #1171](https://github.com/mhmtgngr/openidx/pull/1171); BrowZer'ı istemci yüzeyinin parçası sayar), ADR 0004 ([PR #1199](https://github.com/mhmtgngr/openidx/pull/1199)).
-- **ADR 0002 ile çakışma.** ADR 0002'nin [planı](2026-09-28-ucuncu-taraf-erisimi-ve-gecici-yetkilendirme-cercevesi.md) ve #975'in kapsam maddesi ("Clientless access through BrowZer") tedarikçinin kurulumsuz yolunu BrowZer üzerine kurar; `docs/VENDOR-ACCESS-ROADMAP.md` ve README'nin olgunluk tablosu da öyle. Karar 1'de (a) seçilirse bu yol kalkar; bu dört yer ve `docs/PUBLISHING_A_SERVICE.md` güncellenir. Kabul edilmiş bir ADR değiştirilemediği için 0002 ile 0005'in birlikte ele alınması önerilir.
+- **ADR 0002 ile çakışma.** ADR 0002'nin [planı](2026-09-28-ucuncu-taraf-erisimi-ve-gecici-yetkilendirme-cercevesi.md) ve #975'in kapsam maddesi ("Clientless access through BrowZer") tedarikçinin kurulumsuz yolunu BrowZer üzerine kurar; `docs/VENDOR-ACCESS-ROADMAP.md` ve README'nin olgunluk tablosu da öyle. Karar 1'de (a) seçildi (2026-12-23) ve bu yol kalkıyor: ADR 0002 taslağı, planı, tedarikçi yol haritası, README'nin olgunluk tablosu ve `docs/PUBLISHING_A_SERVICE.md` buna göre güncellendi. #975'in kapsam maddesi GitHub'da ayrıca düzeltilir.
 - Depo kuralları ([AI çalışma anlaşması](../AI-WORKING-AGREEMENT.md) §1 ve §3): ürün kararını sahip verir; gösterilen = zorlanan; her kontrol iki yönlü test edilir (izinli çalışır, izinsiz reddedilir). Bu belgenin çıkarımı: yalnızca istemcide çalışan bir kontrol "zorlanan" diye gösterilemez.
 
 ## Bugün ne var (kod okundu, `main` @ `8957acd`)
@@ -113,7 +115,7 @@ ADR 0005'teki ve karar 1'deki karşılıkları: A = seçenek 1 = karar 1 (b); B 
 
 ## Tasarım
 
-Bu bölümdeki her "olur", karar 1'de (a) seçilirse geçerlidir.
+Karar 1'de (a) seçildi; bu bölüm o karara göre yazılmıştır.
 
 ### Katmanlar
 
@@ -201,7 +203,7 @@ Kurulum yolları: lite bir değerlendirme kurulumudur. Dilim 4'ten sonra yalnız
 
 | Parça | Öneri |
 |---|---|
-| BrowZer | İmaj, etiket yerine özet değeriyle (digest) sabitlenir (karardan bağımsız). Karar 1 (a) ise: yeni kurulumlarda varsayılan kapalı olur, var olan rotalar dilim 6'da Kapı'ya taşınır, sonra kaldırılır. O güne kadar konsol BrowZer rotalarında "bu yolda OpenIDX istek başına karar vermez; acil kesme yalnızca Ziti oturumlarını, hesap kapatılırsa Ziti kimliğini siler" der. |
+| BrowZer | İmaj, etiket yerine özet değeriyle (digest) sabitlenir (karardan bağımsız). Karar 1 (a) gereği: yeni kurulumlarda varsayılan kapalı olur, var olan rotalar dilim 6'da Kapı'ya taşınır, sonra kaldırılır. O güne kadar konsol BrowZer rotalarında "bu yolda OpenIDX istek başına karar vermez; acil kesme yalnızca Ziti oturumlarını, hesap kapatılırsa Ziti kimliğini siler" der. |
 | Kimlik denetimli vekil | Gömülü biçimi Kapı olur. |
 | APISIX | Tam compose'da TLS ve alan adı kenarı olarak kalır ve uygulama alan adlarını access-service'e yönlendirir (dilim 3a); üretim compose'da `nginx-proxy`'nin arkasındadır (dilim 4c). Forward-auth ile yazılan (havuza bağlı) rotalarda veriyi APISIX taşır; bu rotalarda dilim 2b, 3c, 5 ve 8 çalışmaz. Bu rotalar bu belgede taşınmaz; konsol onları "karar access-service'te, veri yolu kenarda; açık bağlantı kesme, yanıt başlığı kuralları, istek engeli ve günlük bu yolda yok" diye gösterir (dilim 7a). |
 | OpenZiti | Kalır; arka hat olur. Tarayıcıların 1280 ve 3023 portlarına erişimi BrowZer ile birlikte kalkar. Bağlayıcılar denetleyiciye (1280) ve bir yönlendirici portuna erişmeyi sürdürür. |
@@ -212,7 +214,7 @@ Kurulum yolları: lite bir değerlendirme kurulumudur. Dilim 4'ten sonra yalnız
 
 ## Hedef dışı (öneri)
 
-Karar 1'de (a) seçilirse aşağıdakilerin kapsam dışında tutulması önerilir.
+Karar 1'de (a) seçildi; buna göre aşağıdakilerin kapsam dışında tutulması önerilir.
 
 - Tarayıcıda bir overlay ağ yığını sahiplenmek. (BrowZer'ı çatallamak karar 1'in (c) seçeneğidir; önerilmez.)
 - WASM uygulama sanallaştırma. ROADMAP'te beklemededir; bu tasarım ona dokunmaz.
@@ -229,7 +231,7 @@ Her dilim kendi uygulama planıyla yürür. Boyutlar tek geliştirici ve yapay z
 
 ### Aşama 0: bugünkü yolun açıkları kapatılır
 
-**Dilim 0: BrowZer dondurulur** (K). İmaj, etiket yerine özet değeriyle (digest) sabitlenir. Karar 1 (a) ise bayrağın varsayılanı yeni kurulumlarda kapalıya döner; BrowZer rotası olan kurulumda dilim 6'daki taşıma bitene kadar açık kalır ve sürüm yükseltme notu bunu söyler. Hızlı oluşturma (`handleQuickCreate`), Ziti ya da BrowZer adımı başarısız olduğunda hatayı yanıt alanına yazıp 201 dönmeyi bırakır ve BrowZer kapalıyken BrowZer rotası isteğini 4xx ile reddeder. Konsol BrowZer rotalarını yukarıdaki cümleyle işaretler.
+**Dilim 0: BrowZer dondurulur** (K). İmaj, etiket yerine özet değeriyle (digest) sabitlenir. Karar 1 (a) gereği bayrağın varsayılanı yeni kurulumlarda kapalıya döner; BrowZer rotası olan kurulumda dilim 6'daki taşıma bitene kadar açık kalır ve sürüm yükseltme notu bunu söyler. Hızlı oluşturma (`handleQuickCreate`), Ziti ya da BrowZer adımı başarısız olduğunda hatayı yanıt alanına yazıp 201 dönmeyi bırakır ve BrowZer kapalıyken BrowZer rotası isteğini 4xx ile reddeder. Konsol BrowZer rotalarını yukarıdaki cümleyle işaretler.
 Kabul: BrowZer kapalı bir kurulumda, access-service'in ağından ulaşılan bir uygulama yayınlanır ve atanmış kişi onu açar / BrowZer kapalıyken BrowZer rotası isteyen hızlı oluşturma çağrısı 4xx alır. Compose dosyalarında `:latest` etiketli BrowZer imajı kalmadığı CI'da denetlenir.
 Not: bağlayıcı arkasındaki uygulamalara dilim 6'ya kadar yalnızca elle etkinleştirilen BrowZer ya da cihaz ajanının tüneliyle ulaşılır.
 
@@ -340,8 +342,8 @@ Kabul: pencere içinde yazma çalışır / pencere dışında ve süre dolunca y
 
 | # | Soru | Seçenekler | Öneri ve bedeli |
 |---|---|---|---|
-| 1 | Web uygulamalarına kurulumsuz tek yol Kapı olsun, BrowZer kullanımdan kaldırılsın mı? (Cihaz ajanının tüneli "tam gizli" rotalar için kalır.) | (a) Evet. (b) BrowZer sabitlenmiş, isteğe bağlı yol olarak kalsın. (c) BrowZer çatallansın. | **(a).** Bedeli: tünel tarayıcıda bitmez; TLS Kapı'da sonlanır ve Kapı düz metni görür. Var olan BrowZer rotaları taşınır; ADR 0002'nin planı, #975, tedarikçi yol haritası, README ve `docs/PUBLISHING_A_SERVICE.md` güncellenir. |
-| 2 | Bu işin M1 ile ilişkisi | (a) Aşama 0, M1'e yeni bir çıkış ölçütü olarak yazılır; Aşama 1, M3'ün başlama koşuluna bağlanır (#970: #956, #957, #964 ve #965 birleşince). (b) Yalnızca güvenlik düzeltmeleri (dilim 1, 2a ve 3a'nın iki maddesi) hemen yapılır; gerisi M1'den sonra. (c) M1 yeniden tanımlanır. (d) M1'e paralel yürür. Dilim 6 için ayrıca: (i) sağlamlaştırma sayılır ve Aşama 0 ile aynı kurala girer; (ii) özellik sayılır ve Aşama 1'de kalır. | **Güvenlik düzeltmeleri (dilim 1, 2a ve 3a'nın iki maddesi) hemen; kalanı için (a); dilim 6 için (ii).** Bedeli: M1 on yedi ölçüte çıkar ve açık on bir ölçütten hiçbiri bu işle kapanmaz; hedef tarihi zaten geçti. Bildirilen yedi kusurdan ikisinin birer yarısı Aşama 0'ın sonuna kalır: açık bağlantıların kesilmesi (2b) ve uygulamalar arası istek engeli (5). Aşama 1, #964 ve #965'in kapanmasını da bekler; bu belgede onlar için dilim yok. Dilim 6, 7 ve 9 ROADMAP'te yoktur; birer issue ve sahibin onayını ister. 12-14'ün "kaynak gizli" varsayılanı Aşama 1'e kalır. |
+| 1 | Web uygulamalarına kurulumsuz tek yol Kapı olsun, BrowZer kullanımdan kaldırılsın mı? (Cihaz ajanının tüneli "tam gizli" rotalar için kalır.) | (a) Evet. (b) BrowZer sabitlenmiş, isteğe bağlı yol olarak kalsın. (c) BrowZer çatallansın. | **Karar verildi (2026-12-23, @mhmtgngr): (a).** ADR 0005 kabul edildi. Bedeli: tünel tarayıcıda bitmez; TLS Kapı'da sonlanır ve Kapı düz metni görür. Var olan BrowZer rotaları taşınır; ADR 0002'nin planı, #975, tedarikçi yol haritası, README ve `docs/PUBLISHING_A_SERVICE.md` güncellenir. |
+| 2 | Bu işin M1 ile ilişkisi | (a) Aşama 0, M1'e yeni bir çıkış ölçütü olarak yazılır; Aşama 1, M3'ün başlama koşuluna bağlanır (#970: #956, #957, #964 ve #965 birleşince). (b) Yalnızca güvenlik düzeltmeleri (dilim 1, 2a ve 3a'nın iki maddesi) hemen yapılır; gerisi M1'den sonra. (c) M1 yeniden tanımlanır. (d) M1'e paralel yürür. Dilim 6 için ayrıca: (i) sağlamlaştırma sayılır ve Aşama 0 ile aynı kurala girer; (ii) özellik sayılır ve Aşama 1'de kalır. | **Karar verildi (2026-12-23, @mhmtgngr): güvenlik düzeltmeleri (dilim 1, 2a ve 3a'nın iki maddesi) hemen; kalanı için (a).** Dilim 6 için öneri (ii) değişmedi ve ayrıca onaylanmadı. Bedeli: M1 on yedi ölçüte çıkar ve açık on bir ölçütten hiçbiri bu işle kapanmaz; hedef tarihi zaten geçti. Bildirilen yedi kusurdan ikisinin birer yarısı Aşama 0'ın sonuna kalır: açık bağlantıların kesilmesi (2b) ve uygulamalar arası istek engeli (5). Aşama 1, #964 ve #965'in kapanmasını da bekler; bu belgede onlar için dilim yok. Dilim 6, 7 ve 9 ROADMAP'te yoktur; birer issue ve sahibin onayını ister. 12-14'ün "kaynak gizli" varsayılanı Aşama 1'e kalır. |
 | 3 | Tarayıcıya ne yüklensin? | (a) Hiçbir şey. (b) OpenIDX kökeninde yardımcı: uygulama listesi, onay bildirimi. (c) Her uygulama kökeninde anahtar tutan service worker. | **Şimdi (a); Aşama 1'den sonra (b).** (c) önerilmez. Bedeli: (a) ve (b)'de hiçbir tarayıcıda oturum bağlama olmaz; çalınan çerez ömrü boyunca çalışır. DBSC planlanmadı (yön); gelse bile yalnızca Windows ve macOS'taki Chrome ile Edge'i kapsar. |
 | 4 | Tarayıcı eklentisi (12-14: "geliştirilecek, önce deneme; deneme erken") | (a) Deneme Aşama 1'in sonuna ertelenir. (b) 12-14'teki sırasıyla yapılır. (c) Vazgeçilir. | **(a).** Bu, onaylanmış bir sırayı değiştirir. Bedeli: uygulama kendi iç adresiyle açılmaz; tarayıcıda tutulan anahtar gelmez. |
 | 5 | Yayınlanan uygulamanın varsayılanı | (a) Her kurulumda yalnızca atananlar; rotanın özelliği. (b) Kurulum bayrakları belirler. | **(a).** Bedeli: var olan kurulumlarda herkese açık kalan rotalar sürüm yükseltmesinde kapanır; bu yüzden önce rapor. |
@@ -352,7 +354,7 @@ Kabul: pencere içinde yazma çalışır / pencere dışında ve süre dolunca y
 | 10 | Aşama 0 sürerken `feat` önekli PR'lar birleştirilmesin mi? | (a) Uygulanır. (b) Uygulanmaz. | **(a).** Bedeli: Aşama 0 boyunca (tahminen 7-13 hafta) başka özellik işi durur. |
 | 11 | "Kapı" adı konsolda ve belgelerde kullanılsın mı? | (a) Evet. (b) Yalnızca çalışma adı kalır; üründe "uygulama yayınlama" denir. | **(b).** Bedeli: yok; ad sonra da verilebilir. |
 
-ADR 0005 yalnızca karar 1'i kaydeder ve o karar yazılı olarak verilene kadar "Proposed" kalır; diğer kararlar onu bekletmez. ROADMAP, karar 2 verilene kadar değişmez.
+ADR 0005 yalnızca karar 1'i kaydeder ve 2026-12-23'te kabul edildi. Karar 2 ROADMAP'e işlenir: Aşama 0, M1'in yeni çıkış ölçütüdür; Aşama 1, M3'ün başlama koşulunu bekler.
 
 ## Kaynaklar
 
