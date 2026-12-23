@@ -522,7 +522,7 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		// router hosts from the first request on, and the Ziti connection is
 		// what it reads them through when a judgement finds them not fresh.
 		if svc.config != nil {
-			setPublishPlatform(svc.config)
+			setPublishPlatform(svc.config, svc.logger)
 			svc.noteZitiForPublish()
 		}
 		setPublishRouterSource(svc.ziti)

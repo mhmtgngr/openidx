@@ -161,7 +161,7 @@ func (s *Service) noteZitiForPublish() {
 // configuration: every host the platform's services dial, the database and
 // cache and the other services it reaches, and the controller. The controller's
 // effective address is registered again where its connection is built.
-func setPublishPlatform(cfg *config.Config, logger ...*zap.Logger) {
+func setPublishPlatform(cfg *config.Config, logger *zap.Logger) {
 	if cfg == nil {
 		return
 	}
@@ -174,8 +174,8 @@ func setPublishPlatform(cfg *config.Config, logger ...*zap.Logger) {
 		os.Getenv("KUBERNETES_SERVICE_HOST"), cfg.ZitiCtrlURL)
 	SetNetworkTargetPlatformHosts(strings.Split(cfg.ZitiCtrlURLs, ",")...)
 	SetNetworkTargetPlatformHosts(cfg.GetRedisSentinelAddresses()...)
-	registerDatabaseHosts("DATABASE_URL", cfg.DatabaseURL, logger...)
-	registerDatabaseHosts("DATABASE_BYPASS_URL", cfg.DatabaseBypassURL, logger...)
+	registerDatabaseHosts("DATABASE_URL", cfg.DatabaseURL, logger)
+	registerDatabaseHosts("DATABASE_BYPASS_URL", cfg.DatabaseBypassURL, logger)
 }
 
 // publishDSNUnread records the settings already reported as not understood.
@@ -185,7 +185,7 @@ var publishDSNUnread sync.Map
 // names, in either of PostgreSQL's forms (a URL, or keyword=value pairs). It is
 // read with the driver's own parser. A string that cannot be read is reported
 // once and never printed: it holds a password.
-func registerDatabaseHosts(setting, dsn string, logger ...*zap.Logger) {
+func registerDatabaseHosts(setting, dsn string, logger *zap.Logger) {
 	if strings.TrimSpace(dsn) == "" {
 		return
 	}
@@ -195,8 +195,11 @@ func registerDatabaseHosts(setting, dsn string, logger ...*zap.Logger) {
 	}
 	parsed, err := pgconn.ParseConfig(dsn)
 	if err != nil {
-		if _, said := publishDSNUnread.LoadOrStore(setting, true); !said && len(logger) > 0 && logger[0] != nil {
-			logger[0].Warn("a database connection string was not understood, so its hosts may not be "+
+		if logger == nil {
+			return
+		}
+		if _, said := publishDSNUnread.LoadOrStore(setting, true); !said {
+			logger.Warn("a database connection string was not understood, so its hosts may not be "+
 				"protected from being published; name them in NETWORK_TARGET_DENY_CIDRS",
 				zap.String("setting", setting))
 		}

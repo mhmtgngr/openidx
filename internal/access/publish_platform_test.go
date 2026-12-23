@@ -3,9 +3,14 @@ package access
 import (
 	"context"
 	"net/netip"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/openidx/openidx/internal/common/config"
 )
@@ -25,7 +30,7 @@ func TestThePlatformsSentinelsAndAKeywordDatabaseStringAreProtected(t *testing.T
 		RedisSentinelAddresses: "s1.corp.example:26379, s2.corp.example:26379",
 		DatabaseURL:            "host=pg.corp.example,pg2.corp.example port=5432 user=oidx dbname=oidx sslmode=disable",
 		DatabaseBypassURL:      "this is not a connection string",
-	})
+	}, zap.NewNop())
 	ctx := context.Background()
 	if err := publishOutbound().CheckURL(ctx, "http://app.corp.example/"); err != nil {
 		t.Fatalf("an application's own address: %v", err)
@@ -102,5 +107,46 @@ func TestPlatformNamesAreLookedUpTogetherAndNobodyQueuesBehindARefresh(t *testin
 	publishPlatformResolver = dns
 	if _, problem := platformAddrs(append([]string{"new.corp.example"}, names...)); problem == "" {
 		t.Error("a name never looked up successfully did not make the list incomplete")
+	}
+}
+
+// A database connection string that cannot be read is said once, by the service
+// as it starts, and never printed. One that can be read is not mentioned.
+func TestAnUnreadableDatabaseStringIsReportedOnceAtStartWithoutItsPassword(t *testing.T) {
+	pinPublishGuard(t, newFakeDNS(nil), &fakeNet{})
+	withPlatformHosts(t)
+	clearSaid := func() {
+		publishDSNUnread.Delete("DATABASE_URL")
+		publishDSNUnread.Delete("DATABASE_BYPASS_URL")
+	}
+	clearSaid()
+	t.Cleanup(clearSaid)
+
+	core, logs := observer.New(zap.WarnLevel)
+	svc := &Service{logger: zap.New(core), config: &config.Config{
+		DatabaseURL:       "host=10.0.0.43 port=5432 user=oidx password=hunter2 dbname=oidx sslmode=disable",
+		DatabaseBypassURL: "host=10.0.0.44 port=notaport password=hunter2",
+	}}
+	said := func() []observer.LoggedEntry {
+		return logs.FilterMessageSnippet("database connection string was not understood").All()
+	}
+	RegisterRoutes(gin.New(), svc)
+	RegisterRoutes(gin.New(), svc)
+	got := said()
+	if len(got) != 1 {
+		t.Fatalf("warnings: %d, want one", len(got))
+	}
+	if f := got[0].ContextMap(); f["setting"] != "DATABASE_BYPASS_URL" {
+		t.Errorf("the warning names %v", f["setting"])
+	}
+	for _, e := range logs.All() {
+		if strings.Contains(e.Message, "hunter2") {
+			t.Errorf("the password is in the log: %s", e.Message)
+		}
+		for _, v := range e.ContextMap() {
+			if s, ok := v.(string); ok && strings.Contains(s, "hunter2") {
+				t.Errorf("the password is in the log: %s", s)
+			}
+		}
 	}
 }
