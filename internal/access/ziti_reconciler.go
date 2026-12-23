@@ -164,12 +164,15 @@ func ParseHopAddr(addr string) (string, int) {
 // coalescing trigger channel, and a periodic safety-net tick — so concurrent
 // mutation races cannot happen (the reconciler is the only mutator of Ziti).
 type ZitiReconciler struct {
-	db       *database.PostgresDB
-	logger   *zap.Logger
-	provider *ZitiProvider // source of the live ZitiManager
-	period   time.Duration
-	hopAddr  string // host:basePort of the shared hop nginx (parsed into hopHost + base)
-	hopHost  string // host portion of hopAddr; cached by reconcileOnce for ensureService
+	// unresolvedSince is, per service, when its target's name first failed to
+	// resolve (detachRefusedHost).
+	unresolvedSince sync.Map
+	db              *database.PostgresDB
+	logger          *zap.Logger
+	provider        *ZitiProvider // source of the live ZitiManager
+	period          time.Duration
+	hopAddr         string // host:basePort of the shared hop nginx (parsed into hopHost + base)
+	hopHost         string // host portion of hopAddr; cached by reconcileOnce for ensureService
 
 	trigger  chan struct{}         // coalescing: buffered size 1
 	runOnce  func(context.Context) // overridable in tests; defaults to reconcileOnce
@@ -462,10 +465,20 @@ func (rec *ZitiReconciler) hostV1Target(ctx context.Context, d DesiredRoute) (st
 // detachRefusedHost takes the route's host.v1 config off an existing service
 // whose target is refused, so that what an earlier pass wrote does not stay
 // dialable. While the guard cannot judge, nothing is changed: what is there was
-// written from a judgement, and the next pass judges again.
+// written from a judgement, and the next pass judges again. A name that cannot
+// be looked up is treated the same for as long as the guard keeps a platform
+// name's last answer (denylistMaxAge); after that the config is detached, since
+// what is there may hold a name that was never checked.
 func (rec *ZitiReconciler) detachRefusedHost(ctx context.Context, zm *ZitiManager, serviceID, serviceName string, cause error) error {
 	if publishUnverifiableRefusal(cause) {
 		return cause
+	}
+	if publishUnjudgedRefusal(cause) {
+		now := guardNow()
+		since, _ := rec.unresolvedSince.LoadOrStore(serviceName, now)
+		if now.Sub(since.(time.Time)) <= denylistMaxAge {
+			return fmt.Errorf("%w; its host config is left as it is for now", cause)
+		}
 	}
 	if err := zm.detachServiceConfig(ctx, serviceID, serviceName+"-host"); err != nil {
 		return fmt.Errorf("%w; and its old host config could not be detached: %v", cause, err)
@@ -490,6 +503,7 @@ func (rec *ZitiReconciler) ensureService(ctx context.Context, zm *ZitiManager, d
 			if herr != nil {
 				return rec.detachRefusedHost(ctx, zm, existing.ID, d.ServiceName, herr)
 			}
+			rec.unresolvedSince.Delete(d.ServiceName)
 			cfgID, cerr := zm.CreateHostV1ConfigFixed(ctx, d.ServiceName+"-host", host, port)
 			if cerr != nil {
 				return cerr

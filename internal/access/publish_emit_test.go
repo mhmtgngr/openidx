@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -26,7 +27,7 @@ func TestARouterHostedRouteIsEmittedAsACheckedAddressOrNotAtAll(t *testing.T) {
 	pinPublishGuard(t, dns, &fakeNet{})
 	withPlatformHosts(t, "postgres://oidx@db.corp.example:5432/oidx")
 
-	run := func(d DesiredRoute) (written []string, detached bool, err error) {
+	run := func(d DesiredRoute, recs ...*ZitiReconciler) (written []string, detached bool, err error) {
 		var mu sync.Mutex
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
@@ -66,6 +67,9 @@ func TestARouterHostedRouteIsEmittedAsACheckedAddressOrNotAtAll(t *testing.T) {
 		zm := &ZitiManager{logger: zap.NewNop(), mgmtToken: "fake", mgmtClient: srv.Client(),
 			cfg: &config.Config{ZitiCtrlURL: srv.URL}, initialized: true}
 		rec := &ZitiReconciler{logger: zap.NewNop(), status: map[string]string{}}
+		if len(recs) > 0 {
+			rec = recs[0]
+		}
 		e := rec.ensureService(context.Background(), zm, d)
 		mu.Lock()
 		defer mu.Unlock()
@@ -89,7 +93,6 @@ func TestARouterHostedRouteIsEmittedAsACheckedAddressOrNotAtAll(t *testing.T) {
 	for name, d := range map[string]DesiredRoute{
 		"loopback":                  route("http://127.0.0.1:8080", ""),
 		"a name of the database":    route("http://db.corp.example:5432", ""),
-		"an unresolvable name":      route("http://gone.corp.example", ""),
 		"a pin that is now refused": route("http://app.corp.example", "app.corp.example 10.0.0.20"),
 	} {
 		written, detached, err := run(d)
@@ -104,5 +107,31 @@ func TestARouterHostedRouteIsEmittedAsACheckedAddressOrNotAtAll(t *testing.T) {
 			t.Errorf("%s: the status tells where the name resolved: %v", name, err)
 		}
 	}
-}
 
+	// A name that cannot be looked up has not been refused: what is there stays,
+	// nothing is written, and only a lasting failure detaches it.
+	prevNow := guardNow
+	t.Cleanup(func() { guardNow = prevNow })
+	start := time.Now()
+	guardNow = func() time.Time { return start }
+	rec := &ZitiReconciler{logger: zap.NewNop(), status: map[string]string{}}
+	gone := route("http://gone.corp.example", "")
+	written, detached, err := run(gone, rec)
+	if err == nil || len(written) != 0 || detached {
+		t.Errorf("a first failed lookup: written %v detached %v err %v, want an error and nothing changed", written, detached, err)
+	}
+	guardNow = func() time.Time { return start.Add(denylistMaxAge + time.Second) }
+	written, detached, err = run(gone, rec)
+	if err == nil || len(written) != 0 || !detached {
+		t.Errorf("a lasting failed lookup: written %v detached %v err %v, want the old config detached", written, detached, err)
+	}
+	// A lookup that succeeds starts the count again.
+	dns.set("gone.corp.example", "10.0.0.7")
+	if _, _, err = run(gone, rec); err != nil {
+		t.Fatalf("after the name came back: %v", err)
+	}
+	dns.fail("gone.corp.example")
+	if _, detached, err = run(gone, rec); err == nil || detached {
+		t.Errorf("the first failure after a success: detached %v err %v, want the config kept", detached, err)
+	}
+}
