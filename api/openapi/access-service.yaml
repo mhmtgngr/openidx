@@ -108,10 +108,11 @@ paths:
         '403':
           description: >-
             The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
-            that carries a proxy session of another application's host, from another origin,
-            is refused unless it is a top-level GET navigation or the origin is named on the
-            route. Under observe (the default) a cross-origin write the origin check refuses is
-            answered the same way; the body names the refusal.
+            that carries the proxy session cookie, this host's own included, and comes from
+            another origin's page is refused unless it is a top-level GET navigation or the
+            origin is named on the route; a browser that sends no Fetch Metadata has its GET
+            let through. Observe (the default) refuses only cross-origin writes, so it never
+            refuses this GET. The body names the refusal.
 
   /access/.auth/callback:
     get:
@@ -146,10 +147,11 @@ paths:
         '403':
           description: >-
             The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
-            that carries a proxy session of another application's host, from another origin,
-            is refused unless it is a top-level GET navigation or the origin is named on the
-            route. Under observe (the default) a cross-origin write the origin check refuses is
-            answered the same way; the body names the refusal.
+            that carries the proxy session cookie, this host's own included, and comes from
+            another origin's page is refused unless it is a top-level GET navigation or the
+            origin is named on the route; a browser that sends no Fetch Metadata has its GET
+            let through. Observe (the default) refuses only cross-origin writes, so it never
+            refuses this GET. The body names the refusal.
 
   /access/.auth/logout:
     get:
@@ -217,10 +219,11 @@ paths:
         '403':
           description: >-
             The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
-            that carries a proxy session of another application's host, from another origin,
-            is refused unless it is a top-level GET navigation or the origin is named on the
-            route. Under observe (the default) a cross-origin write the origin check refuses is
-            answered the same way; the body names the refusal.
+            that carries the proxy session cookie, this host's own included, and comes from
+            another origin's page is refused unless it is a top-level GET navigation or the
+            origin is named on the route; a browser that sends no Fetch Metadata has its GET
+            let through. Observe (the default) refuses only cross-origin writes, so it never
+            refuses this GET. The body names the refusal.
 
   /access/.auth/idps:
     get:
@@ -241,10 +244,11 @@ paths:
         '403':
           description: >-
             The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
-            that carries a proxy session of another application's host, from another origin,
-            is refused unless it is a top-level GET navigation or the origin is named on the
-            route. Under observe (the default) a cross-origin write the origin check refuses is
-            answered the same way; the body names the refusal.
+            that carries the proxy session cookie, this host's own included, and comes from
+            another origin's page is refused unless it is a top-level GET navigation or the
+            origin is named on the route; a browser that sends no Fetch Metadata has its GET
+            let through. Observe (the default) refuses only cross-origin writes, so it never
+            refuses this GET. The body names the refusal.
 
   /access/.auth/justify:
     get:
@@ -279,10 +283,11 @@ paths:
         '403':
           description: >-
             The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
-            that carries a proxy session of another application's host, from another origin,
-            is refused unless it is a top-level GET navigation or the origin is named on the
-            route. Under observe (the default) a cross-origin write the origin check refuses is
-            answered the same way; the body names the refusal.
+            that carries the proxy session cookie, this host's own included, and comes from
+            another origin's page is refused unless it is a top-level GET navigation or the
+            origin is named on the route; a browser that sends no Fetch Metadata has its GET
+            let through. Observe (the default) refuses only cross-origin writes, so it never
+            refuses this GET. The body names the refusal.
         '404':
           $ref: '#/components/responses/NotFound'
     post:
@@ -402,7 +407,7 @@ paths:
         response says what the installation actually enforces, so a caller
         never claims "only these people" where assignment or device trust is
         not enforced.
-        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with an error message and no `code`.
       operationId: publishDarkApp
       x-openidx-handler: internal/access.(*Service).handlePublishDarkApp
       requestBody:
