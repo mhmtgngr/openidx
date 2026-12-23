@@ -235,6 +235,7 @@ paths:
         (303) to redirect_url. A token that is spent, expired or bound to
         another session is 403; a reason out of bounds re-serves the form
         (400). Nothing opens if the reason could not be recorded (503).
+        A request from another origin is 403.
       operationId: submitJustification
       x-openidx-handler: internal/access.(*Service).handleJustifySubmit
       security: []

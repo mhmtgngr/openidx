@@ -169,7 +169,9 @@ func (s *Service) serveJustifyPage(c *gin.Context, route *ProxyRoute, session *P
 	}
 	c.Header("Content-Security-Policy", justifyPageCSP(nonce))
 	c.Header("Cache-Control", "no-store")
-	c.Header("Referrer-Policy", "no-referrer")
+	// same-origin, not no-referrer: the form's POST must carry the page's own
+	// Origin, which a browser sends under this policy only to its own host.
+	c.Header("Referrer-Policy", "same-origin")
 	c.Data(status, "text/html; charset=utf-8", page.Bytes())
 }
 

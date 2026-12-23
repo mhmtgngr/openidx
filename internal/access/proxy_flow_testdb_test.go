@@ -75,6 +75,7 @@ func newProxyFlowWith(t *testing.T, production bool) *proxyFlow {
 		OAuthJWKSURL:      issuer.srv.URL + "/.well-known/jwks.json",
 		AccessProxyDomain: proxyFlowDomain,
 		Port:              proxyFlowPort,
+		CSRFEnabled:       true,
 	}
 	rc := proxyTestRedis(t)
 	svc := NewService(f.db, rc, cfg, zap.NewNop())

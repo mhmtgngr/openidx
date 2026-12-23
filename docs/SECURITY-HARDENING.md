@@ -58,6 +58,7 @@ refuses them.
 | Knob | Required value | Notes |
 |---|---|---|
 | `CSRF_ENABLED` | `true` | Defaults to `true` since v1.4.0; was `false` before. |
+| `CSRF_TRUSTED_DOMAIN` | leave empty | A host name here also admits that host and every host under it to send cookie-authenticated writes through the access proxy. A parent domain admits every application under it. |
 | `CORS_ALLOWED_ORIGINS` | not `*` | Must enumerate the admin-console + first-party SPA origins. |
 | `AUDIT_STREAM_ALLOWED_ORIGINS` | not empty, not `*` | WebSocket origin allow-list for the audit-stream endpoint. |
 

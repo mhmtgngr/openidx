@@ -301,7 +301,7 @@ are the development defaults that are unsafe for prod.
 | `ACCESS_SESSION_SECRET` | `change-me-in-production-32bytes!` | secure random, ≥ 32 bytes, no `change-me` |
 | `ENCRYPTION_KEY` | _(empty)_ | secure random, ≥ 32 bytes, no `change` |
 | `CORS_ALLOWED_ORIGINS` | `*` | explicit origin list (not `*`) |
-| `CSRF_ENABLED` | `false` | `true` |
+| `CSRF_ENABLED` | `true` | `true` |
 | `DATABASE_SSL_MODE` | `disable` | `require`, `verify-ca`, or `verify-full` |
 | `REDIS_TLS_ENABLED` | `false` | `true` (use a `rediss://` URL) |
 | `TLS_ENABLED` | `false` | `true` (inter-service TLS) |

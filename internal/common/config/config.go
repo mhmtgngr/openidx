@@ -881,7 +881,9 @@ type Config struct {
 	RedisSentinelAddresses  string `mapstructure:"redis_sentinel_addresses"`
 	RedisSentinelPassword   string `mapstructure:"redis_sentinel_password"`
 
-	// CSRF protection
+	// CSRF protection. CSRFTrustedDomain adds one domain, and every host under
+	// it, to the request's own host as an origin that may send cookie-
+	// authenticated writes; empty means the request's own host only.
 	CSRFEnabled       bool   `mapstructure:"csrf_enabled"`
 	CSRFTrustedDomain string `mapstructure:"csrf_trusted_domain"`
 
@@ -1488,6 +1490,8 @@ func setDefaults(v *viper.Viper, serviceName string) {
 	// (CSRF_ENABLED=false), but the secure-by-default posture means no
 	// production deployment can forget to flip the bit.
 	v.SetDefault("csrf_enabled", true)
+	// Empty: a cookie-authenticated write is accepted only from the request's
+	// own host (see middleware.CSRFProtection).
 	v.SetDefault("csrf_trusted_domain", "")
 
 	// Debug OTP defaults (NEVER enable in production)

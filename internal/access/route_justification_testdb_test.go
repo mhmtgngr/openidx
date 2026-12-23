@@ -144,6 +144,9 @@ func TestRouteJustificationAsksBeforeTheApplicationOpens(t *testing.T) {
 		if csp := w.header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "form-action 'self'") {
 			t.Errorf("form served under %q", csp)
 		}
+		if rp := w.header.Get("Referrer-Policy"); rp != "same-origin" {
+			t.Errorf("form sent Referrer-Policy %q, want same-origin", rp)
+		}
 		return m[1]
 	}
 
