@@ -14,7 +14,9 @@
   429 with `Retry-After` and is not forwarded. A service account and a route
   without sign-in have the same limit, the latter counted per client address.
 - **The `/access/.auth/` endpoints allow 120 requests per minute per client
-  address.** Over it, 429 with `Retry-After`.
+  address.** Over it, 429 with `Retry-After`. The access service's general
+  per-address limit (`RATE_LIMIT_REQUESTS`, by default 100 per 60 seconds)
+  applies to these paths too, so at the defaults the effective limit is 100.
 - **The application edges take larger bodies and headers.** The lite and
   production nginx application blocks and the Helm application-host Ingress
   accept a 1 GB body, read request headers of up to 64 KiB and wait 60 seconds
@@ -27,8 +29,16 @@
   above it; application hosts accept the larger size.
 - An application's long upload, event stream or silent WebSocket that was cut at
   the access service's former 30 or 60 second limits now completes. The edges in
-  front of the access service take the larger limits above, except the APISIX
-  edge, which keeps its own (`apisix-edge/config.yaml`).
+  front of the access service take the larger limits above.
+- The APISIX edge now reads request headers of up to 64 KiB per line
+  (`large_client_header_buffers 4 64k` in `apisix-edge/config.yaml`). The
+  setting is APISIX-wide, not only for application hosts. Copy it into your
+  APISIX configuration and restart APISIX. It sets no body limit (APISIX's
+  default).
 - The request limits apply only where the access service's rate limiter is on
   (`enable_rate_limit`). They count per session, not per user, so one person
   with several sessions has several allowances.
+- Behind a reverse proxy, set `OIDX_TRUSTED_PROXIES` (Helm:
+  `config.trustedProxies`) to the proxy's address. Until then every client has
+  the proxy's address, and the per-address limits are shared by all of them:
+  one busy client can get everyone a 429.

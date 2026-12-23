@@ -146,16 +146,25 @@ The request is judged in the route's organization on every path; an
   and a request over that gets 431 there. The reverse proxies in front of the
   access service set their own limits: the lite and production nginx blocks
   and the Helm application-host Ingress accept a 1 GB body and request headers
-  of 64 KiB; the APISIX edge keeps its own limits.
+  of 64 KiB. The APISIX edge (`apisix-edge/config.yaml`) reads request headers
+  of 64 KiB per line and sets no body limit.
 - Request limits. An application host allows 3000 requests per minute per
   proxy session, per service account (a service token), and per client address
   on a route that asks for no sign-in. A request over that gets 429 with
   `Retry-After`; it does not reach the application. The `/access/.auth/`
-  endpoints allow 120 requests per minute per client address; a network address
-  shared by many people can reach that limit, and the number is the
-  maintainer's to change. The limits apply only when the access service's rate
-  limiter is on (`enable_rate_limit`). A Redis error allows the request and is
-  logged.
+  endpoints allow 120 requests per minute per client address, and the access
+  service's general per-address limit applies to them as well
+  (`RATE_LIMIT_REQUESTS` per `RATE_LIMIT_WINDOW`, by default 100 per 60
+  seconds, shared with the address's other requests to the access service). The
+  lower of the two decides, so at the defaults it is 100, not 120. A network
+  address shared by many people can reach it. The limits apply only when the
+  access service's rate limiter is on (`enable_rate_limit`). A Redis error
+  does not refuse a request under the application limits.
+- Behind a reverse proxy, set `OIDX_TRUSTED_PROXIES` (Helm:
+  `config.trustedProxies`) to the proxy's address. Without it every client has
+  the proxy's address, and the per-address limits (`/access/.auth/`, the
+  general limit, and the 3000 of routes without sign-in, which all such routes
+  share) are one allowance for everyone.
 - A CORS preflight carries no cookie. `cors_preflight_mode` on the route
   (route API; no console field yet) says what happens to one:
   `refuse` (default); `proxy`, answered by the proxy for an origin on
