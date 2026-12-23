@@ -149,6 +149,7 @@ func (p *markProbe) send(req *http.Request, token string, asCaller bool) probeAn
 func (p *markProbe) proxy(host, token string) probeAnswer {
 	p.t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, p.srv.URL+"/payslips", nil)
+	asBrowser(req)
 	req.Host = host
 	return p.send(req, token, false)
 }

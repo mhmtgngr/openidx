@@ -11,10 +11,18 @@
   Responses no longer carry the access service's security headers or
   `Access-Control-Allow-Origin: *`, `OPTIONS` is no longer answered 204 for the
   application, and the general rate limit does not apply there.
+- A proxied request is judged, and audited, in the route's organization on
+  every path. On `/health`, `/metrics`, `/ready`, `/live` and
+  `/api/v1/identity/branding` it had none, so under row security an attribute
+  deny policy was not applied there; and a client's `X-Org-Slug` could name
+  another organization.
 - **Without a session, only a navigation is redirected to sign in.** Any other
   request gets 401 with `X-OpenIDX-Session-Required: true`.
 - On the APISIX edge, application hosts without an upstream pool or BrowZer are
-  routed to the access service.
+  routed to the access service, at startup and when a route is written or an
+  application is published.
+- An IP address, a single-label name, a cluster or loopback name and the access
+  service's own name with its namespace are never application hosts.
 
 ### Upgrade notes
 - Migration 273 adds `proxy_routes.cors_preflight_mode`, `refuse` for every

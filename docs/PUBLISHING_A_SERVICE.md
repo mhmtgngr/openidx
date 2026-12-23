@@ -110,6 +110,17 @@ A request whose `Host` is the host of an enabled route, and not one of
 OpenIDX's own (`ACCESS_PROXY_DOMAIN`, and the hosts of `PUBLIC_BASE_URL`,
 `OAUTH_ISSUER` and `APISIX_FORWARD_AUTH_URI`), is served by a chain of its own.
 
+A name that services call each other by is never an application host: an IP
+address, a single-label name (`access-service`, `localhost`, an intranet short
+name), a name ending in `.svc`, `.cluster.local`, `.localhost` or
+`.localdomain`, and `access-service.<namespace>` or
+`<release>-access-service.<namespace>`. The access service keeps its own paths
+there, a route on such a name is proxied only for the other paths, and no edge
+route is generated for it. Publish an application at a dotted name of its own.
+
+The request is judged in the route's organization on every path; an
+`X-Org-Slug` header from the client changes nothing.
+
 - Every path outside `/access/.auth/` goes to the application, including
   `/api/...`, `/health`, `/metrics` and `/access/...`. The access service adds
   none of its security headers, no `Access-Control-Allow-Origin: *`, no blanket

@@ -214,8 +214,8 @@ func accessServiceUpstream(decide *url.URL) map[string]interface{} {
 //
 // forwardAuthURI is where the edge reaches the access service; with none there
 // is no address to send the host to and nothing is rendered. A route on one of
-// ownHosts, or whose host is a wildcard, gets none: it would take OpenIDX's
-// own traffic.
+// ownHosts, on a service's internal name (internalName), or whose host is a
+// wildcard, gets none: it would take OpenIDX's own traffic.
 func BuildEdgeRoutesForApplicationHosts(ctx context.Context, db *database.PostgresDB, logger *zap.Logger,
 	forwardAuthURI string, ownHosts map[string]bool) ([]apisixRoute, error) {
 	decide, err := forwardAuthEndpoint(forwardAuthURI)
@@ -231,7 +231,7 @@ func BuildEdgeRoutesForApplicationHosts(ctx context.Context, db *database.Postgr
 	}
 	var out []apisixRoute
 	for _, r := range routes {
-		if r.poolID != "" || r.host == "" || strings.Contains(r.host, "*") || ownHosts[routeHostName(r.host)] {
+		if r.poolID != "" || r.host == "" || strings.Contains(r.host, "*") || ownHosts[routeHostName(r.host)] || internalName(r.host) {
 			continue
 		}
 		name := edgeRouteName(r.id)

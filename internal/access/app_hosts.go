@@ -17,6 +17,7 @@ package access
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/logsafe"
+	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
 // reservedPrefix is the part of an application host's path space that stays
@@ -70,7 +72,7 @@ func (s *Service) HostHandler(service http.Handler, trustProxies func(*gin.Engin
 		}
 		route, err := s.applicationRoute(r.Context(), r.Host)
 		switch {
-		case err != nil && !internalName(r.Host):
+		case err != nil:
 			// Whose host this is cannot be read. The service's handlers must not
 			// answer on what may be an application's host.
 			s.logger.Error("the route for a host could not be read; the request is refused",
@@ -120,10 +122,12 @@ func refuseForwardAuthQuestion(c *gin.Context) {
 }
 
 // applicationRoute is the enabled route whose application host is host, or nil
-// when host is not an application's: no route serves it, or it is one of
-// OpenIDX's own.
+// when host is not an application's: no route serves it, it is one of
+// OpenIDX's own, or it is a name services call each other by (internalName).
+// The last is answered without a lookup, so probes and service calls do not
+// depend on the database here.
 func (s *Service) applicationRoute(ctx context.Context, host string) (*ProxyRoute, error) {
-	if s.db == nil || s.db.Pool == nil || isOpenIDXHost(s.config, host) {
+	if s.db == nil || s.db.Pool == nil || isOpenIDXHost(s.config, host) || internalName(host) {
 		return nil, nil
 	}
 	route, err := s.findRouteByHost(ctx, host)
@@ -131,6 +135,24 @@ func (s *Service) applicationRoute(ctx context.Context, host string) (*ProxyRout
 		return nil, nil
 	}
 	return route, err
+}
+
+// withRouteOrganization puts the route's organization on ctx. The request's
+// host names the route and the route names the tenant, on every path: the
+// tenant resolver attaches none on the probe and branding paths, which are the
+// application's own on its host, and takes a client's X-Org-Slug. Under row
+// security a request in no organization, or in another one, reads none of the
+// tenant's policies and groups.
+func (s *Service) withRouteOrganization(ctx context.Context, route *ProxyRoute) (context.Context, error) {
+	if org, err := orgctx.From(ctx); err == nil && org.ID == route.OrgID && org.Slug != "" {
+		return ctx, nil
+	}
+	org := orgctx.Org{ID: route.OrgID}
+	if err := s.db.Pool.QueryRow(orgctx.WithBypassRLS(ctx),
+		`SELECT slug FROM organizations WHERE id = $1::uuid`, route.OrgID).Scan(&org.Slug); err != nil {
+		return nil, fmt.Errorf("read the organization of route %s: %w", route.ID, err)
+	}
+	return orgctx.With(ctx, org), nil
 }
 
 // routeForRequest is the route for the request's host: the one HostHandler
@@ -186,15 +208,28 @@ func isOpenIDXHost(cfg *config.Config, host string) bool {
 	return openidxHosts(cfg)[routeHostName(host)]
 }
 
-// internalName reports whether host is an address or a single-label name: what
-// health probes and the other services call this one by, and not a published
-// application's host.
+// internalName reports whether host is a name the platform's services and
+// probes call each other by, and so not a published application's: an address,
+// a single-label name (a compose or Kubernetes service name, localhost), a name
+// under a cluster's or the loopback's suffix, or the access service's own name
+// with its namespace. A route on such a name is still proxied by the service's
+// router for paths the service does not serve itself.
 func internalName(host string) bool {
 	h := routeHostName(host)
 	if _, err := netip.ParseAddr(h); err == nil {
 		return true
 	}
-	return !strings.Contains(h, ".")
+	first, rest, dotted := strings.Cut(h, ".")
+	if !dotted {
+		return true
+	}
+	for _, suffix := range []string{".svc", ".cluster.local", ".localhost", ".localdomain"} {
+		if strings.HasSuffix(h, suffix) {
+			return true
+		}
+	}
+	// "<release>-access-service.<namespace>", as a chart names it.
+	return !strings.Contains(rest, ".") && (first == "access-service" || strings.HasSuffix(first, "-access-service"))
 }
 
 // isNavigation reports whether a person's browser is loading a page, so a

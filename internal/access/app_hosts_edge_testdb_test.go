@@ -52,6 +52,7 @@ func TestApplicationHostsAreRoutedToTheAccessServiceAtTheEdge(t *testing.T) {
 		"a BrowZer route":    insert("browzer", host("browzer"), "browzer_enabled = true"),
 		"the console's host": insert("console", host("console"), ""),
 		"a wildcard host":    insert("wild", "*.example.test", ""),
+		"a service name":     insert("svc", "access-service", ""),
 	}
 	cfg := &config.Config{PublicBaseURL: "https://" + host("console"), AccessProxyDomain: "access.example.test"}
 	const decide = "http://access-service:8007/api/v1/access/auth/decide"

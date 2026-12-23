@@ -2543,6 +2543,16 @@ func (s *Service) handleProxy(c *gin.Context) {
 		return
 	}
 
+	// Everything from here on is decided in the route's organization
+	// (app_hosts.go).
+	orgCtx, err := s.withRouteOrganization(c.Request.Context(), route)
+	if err != nil {
+		s.logger.Error("the organization of a route could not be read; the request is refused", zap.Error(err))
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "access could not be verified"})
+		return
+	}
+	c.Request = c.Request.WithContext(orgCtx)
+
 	// Check authentication
 	var session *ProxySession
 	machine := false
