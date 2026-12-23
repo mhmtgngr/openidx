@@ -74,6 +74,41 @@ the bypass); the one that succeeds has none (came via the overlay).
 5. **nginx (SPA upstream)** on `:8443` and the bootstrapper/hop/ziti containers: enable as `podman generate systemd --name <c>` user units (start-existing) so they return on reboot under `loginctl enable-linger`.
 6. **OpenZiti edge router — BrowZer WSS**: the router needs a `wss` edge listener + `alt_server_certs` (the `*.tdv.org` cert) for the clientless BrowZer path, which the quickstart bootstrap does NOT generate. See [`ziti-router/README.md`](ziti-router/README.md) + `ziti-router/setup-router-wss.sh`. Without it the BrowZer runtime errors `1007 — No WSS-Enabled Routers found`.
 
+## Application hosts
+
+An application host is the host of an enabled route that is not BrowZer-enabled
+and has no upstream pool. When `APISIX_EDGE_ENABLED` is on and
+`APISIX_FORWARD_AUTH_URI` names the access service's decide endpoint, the
+reconciler sends each such host to the access service. For each one it renders
+a route named `oidx-route-<route id>` (`BuildEdgeRoutesForApplicationHosts`,
+`internal/access/edge_routes.go`):
+
+- `hosts` is the route's host, `uri` is `/*` (so the sign-in paths are covered
+  by the same route), and websocket is enabled;
+- the identity headers (`namedIdentityHeaders`) are removed from the request
+  before it goes on;
+- the upstream is the access service at the decide endpoint's address, with the
+  browser's `Host` kept.
+
+The access service then serves the host itself: it redirects a page request to
+sign-in, applies the route's rules, and proxies to the application. The edge
+does not run the `forward-auth` plugin for these hosts.
+
+No application-host route is rendered for:
+
+- a route with an upstream pool (served from the pool, see step 4);
+- a BrowZer-enabled route (rendered by the BrowZer reconciler);
+- a disabled route, or a route with no host;
+- a wildcard host (its name contains `*`);
+- one of OpenIDX's own hosts: the access proxy domain, the public base URL, the
+  OAuth issuer, or the host of `APISIX_FORWARD_AUTH_URI`;
+- an internal name: an IP address, a single-label name, a name ending in `.svc`,
+  `.cluster.local`, `.localhost` or `.localdomain`, or
+  `<release>-access-service.<namespace>`.
+
+With `APISIX_FORWARD_AUTH_URI` empty, no application-host route is rendered and
+the access service logs that application hosts are not routed at the edge.
+
 ## Cutover model (APISIX-front + nginx-fallback)
 
 During migration APISIX took `:443` while nginx moved to `:8443`, with a low-priority
