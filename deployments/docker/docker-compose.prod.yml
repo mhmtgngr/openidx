@@ -462,6 +462,8 @@ services:
     restart: always
     environment:
       - APP_ENV=production
+      # The wildcard base of application hosts; empty leaves bare-label publishing off.
+      - ACCESS_APPS_DOMAIN=${ACCESS_APPS_DOMAIN:-}
       # Single-tenant install: attach the seeded default org when no tenant
       # subdomain/JWT signal is present, so org-scoped reads aren't empty under RLS.
       # Set DEFAULT_ORG_FALLBACK=false for a true multi-tenant (subdomain-per-org) deploy.
@@ -565,18 +567,28 @@ services:
     image: nginx:alpine
     container_name: openidx-nginx-proxy
     restart: always
+    depends_on:
+      - admin-console
+      - apisix
+    environment:
+      # Application hosts: unset, the block is not rendered and the edge is unchanged.
+      ACCESS_APPS_DOMAIN: ${ACCESS_APPS_DOMAIN:-}
+      OPENIDX_APPS_TLS_CERT: ${OPENIDX_APPS_TLS_CERT:-/etc/openidx/apps-tls/fullchain.pem}
+      OPENIDX_APPS_TLS_KEY: ${OPENIDX_APPS_TLS_KEY:-/etc/openidx/apps-tls/privkey.pem}
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      # Application hosts: template, renderer, and the operator's wildcard certificate.
+      - ./nginx/apps.conf.template:/etc/openidx/apps.conf.template:ro
+      - ./nginx/apps-entrypoint.prod.sh:/etc/openidx/apps-entrypoint.prod.sh:ro
+      - ${OPENIDX_APPS_TLS_DIR:-./data/apps-tls}:/etc/openidx/apps-tls:ro
       - certbot_webroot:/var/www/certbot:ro
       - certbot_certs:/etc/letsencrypt:ro
     ports:
       - "80:80"
       - "443:443"
-    depends_on:
-      - admin-console
-      - apisix
-    command: nginx -g 'daemon off;'
+    command: /bin/sh /etc/openidx/apps-entrypoint.prod.sh
+    networks: [default, openidx-network]
     logging:
       driver: "json-file"
       options:
