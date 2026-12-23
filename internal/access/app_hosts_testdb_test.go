@@ -45,6 +45,18 @@ func (p *proxyFlow) appRequest(t *testing.T, method, host, path string, header m
 	return resp, string(body)
 }
 
+// proxyFramingValue is the value the proxy itself adds for a header of
+// serviceHeaders, or "" when the proxy adds none (proxy_headers.go).
+func proxyFramingValue(h string) string {
+	switch h {
+	case "Content-Security-Policy":
+		return frameAncestorsCSP
+	case "X-Content-Type-Options":
+		return "nosniff"
+	}
+	return ""
+}
+
 // serviceHeaders are response headers the access service sets on its own
 // surface and an application's host must not carry.
 var serviceHeaders = []string{
@@ -81,7 +93,9 @@ func TestAnApplicationHostServesTheApplicationsOwnPaths(t *testing.T) {
 				t.Errorf("%s reached the application as %s", path, got)
 			}
 			for _, h := range serviceHeaders {
-				if v := resp.Header.Get(h); v != "" {
+				// The proxy adds its own framing and nosniff headers to an answer
+				// that has none (proxy_headers.go); those are not the service's.
+				if v := resp.Header.Get(h); v != "" && v != proxyFramingValue(h) {
 					t.Errorf("%s on the application host carries the service's %s: %q", path, h, v)
 				}
 			}

@@ -14,6 +14,10 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/openidx/openidx/internal/common/middleware"
 )
 
 // errUnaskedSwitch is the error the response hook returns for a 101 answer the
@@ -158,6 +162,17 @@ func wideDomain(attrs []string, appHost string) bool {
 	return false
 }
 
+// The headers the proxy adds to an application's answer when the application
+// sent none (design slice 3c). Each is a fixed value; a route switches the two
+// that protect a page from another site off (frame_ancestors_off, nosniff_off).
+const (
+	hstsHeader        = "Strict-Transport-Security"
+	hstsValue         = "max-age=31536000"
+	cspHeader         = "Content-Security-Policy"
+	frameAncestorsCSP = "frame-ancestors 'self'"
+	nosniffHeader     = "X-Content-Type-Options"
+)
+
 // applicationResponseHook is the ModifyResponse of one application request. It
 // runs before the answer is copied to the browser.
 //
@@ -166,7 +181,13 @@ func wideDomain(attrs []string, appHost string) bool {
 // lines are filtered (filterSetCookie). An application that sent no
 // Content-Type gets none: w.Header() holding the key with no value stops
 // net/http from sniffing one.
-func applicationResponseHook(w http.ResponseWriter, in *http.Request, appHost string) func(*http.Response) error {
+//
+// HSTS is set on every answer when scheme is https, replacing the application's
+// value. The writer's copy, set by applicationHSTS for the proxy's own answers,
+// is removed here so that the answer's copy is the only one sent. For an answer
+// other than a switch, the framing and nosniff headers are added unless the
+// application sent its own or the route switched them off (applyFramingAndSniffing).
+func applicationResponseHook(w http.ResponseWriter, in *http.Request, appHost string, route *ProxyRoute, scheme string) func(*http.Response) error {
 	return func(res *http.Response) error {
 		if res.StatusCode == http.StatusSwitchingProtocols {
 			if !websocketRequested(in) || !answersWebSocket(res.Header) {
@@ -184,6 +205,64 @@ func applicationResponseHook(w http.ResponseWriter, in *http.Request, appHost st
 				res.Header["Set-Cookie"] = kept
 			}
 		}
+		w.Header().Del(hstsHeader)
+		if scheme == "https" {
+			res.Header.Set(hstsHeader, hstsValue)
+		}
+		if res.StatusCode != http.StatusSwitchingProtocols {
+			applyFramingAndSniffing(res.Header, route)
+		}
 		return nil
 	}
+}
+
+// applyFramingAndSniffing adds frame-ancestors 'self' and nosniff to h, the
+// application's response headers, for the parts the application left out.
+//
+// A framing policy counts as the application's when it sent X-Frame-Options (any
+// value) or an enforced Content-Security-Policy with a frame-ancestors
+// directive; Content-Security-Policy-Report-Only does not. Adding the proxy's
+// policy over X-Frame-Options would make browsers ignore the application's, so
+// such an answer is left as it is. The frame policy is added beside any other
+// policy the application sent, since every policy must allow a frame.
+func applyFramingAndSniffing(h http.Header, route *ProxyRoute) {
+	if !route.FrameAncestorsOff && !framingDecidedByOrigin(h) {
+		h.Add(cspHeader, frameAncestorsCSP)
+	}
+	if !route.NosniffOff {
+		if _, ok := h[nosniffHeader]; !ok {
+			h.Set(nosniffHeader, "nosniff")
+		}
+	}
+}
+
+// framingDecidedByOrigin reports whether the application's answer already says
+// where it may be framed.
+func framingDecidedByOrigin(h http.Header) bool {
+	if _, ok := h["X-Frame-Options"]; ok {
+		return true
+	}
+	for _, line := range h.Values(cspHeader) {
+		for _, policy := range strings.Split(line, ",") {
+			for _, directive := range strings.Split(policy, ";") {
+				name, _, _ := strings.Cut(strings.TrimSpace(directive), " ")
+				if strings.EqualFold(name, "frame-ancestors") {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// applicationHSTS sets HSTS on the proxy's own answers on an application host
+// (a refusal, a sign-in redirect, a 502) when the request arrived over HTTPS:
+// on the connection, or from a trusted hop that declared https. The application's
+// answers get their HSTS in applicationResponseHook. It runs first on the chain,
+// so every answer of the chain carries it.
+func applicationHSTS(c *gin.Context) {
+	if clientScheme(c.Request, middleware.TrustedPeer(c.Request.RemoteAddr)) == "https" {
+		c.Header(hstsHeader, hstsValue)
+	}
+	c.Next()
 }

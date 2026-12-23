@@ -216,7 +216,7 @@ func TestAnUnaskedProtocolSwitchIsRefusedByTheResponseHook(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			hook := applicationResponseHook(httptest.NewRecorder(), tc.in, "app.example.test")
+			hook := applicationResponseHook(httptest.NewRecorder(), tc.in, "app.example.test", &ProxyRoute{}, "http")
 			err := hook(tc.res)
 			if tc.refused && err == nil {
 				t.Fatal("the hook admitted a protocol switch that was not asked for")

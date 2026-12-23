@@ -96,6 +96,7 @@ func (s *Service) newApplicationChain(trustProxies func(*gin.Engine), middleware
 	if trustProxies != nil {
 		trustProxies(app)
 	}
+	app.Use(applicationHSTS)
 	app.Use(middleware...)
 	app.Use(refuseForwardAuthQuestion)
 	app.NoRoute(s.handleProxy)

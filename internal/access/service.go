@@ -2785,10 +2785,11 @@ func (s *Service) forwardToApplication(c *gin.Context, route *ProxyRoute, sessio
 		return
 	}
 
+	scheme := clientScheme(c.Request, middleware.TrustedPeer(c.Request.RemoteAddr))
 	proxy := &httputil.ReverseProxy{
-		Rewrite: proxyRewrite(target, route, session, clientIP, clientScheme(c.Request, middleware.TrustedPeer(c.Request.RemoteAddr))),
+		Rewrite: proxyRewrite(target, route, session, clientIP, scheme),
 	}
-	proxy.ModifyResponse = applicationResponseHook(c.Writer, c.Request, sessionHost(c.Request.Host))
+	proxy.ModifyResponse = applicationResponseHook(c.Writer, c.Request, sessionHost(c.Request.Host), route, scheme)
 	// The upstream is an address an organization typed in: every connection is
 	// judged by the publish guard when it is made, so a target that names the
 	// platform's own address is not connected, whenever the route was stored
