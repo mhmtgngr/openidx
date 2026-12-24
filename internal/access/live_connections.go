@@ -739,4 +739,6 @@ func (s *Service) touchSessionByHash(tokenHash string) {
 	_, _ = s.db.Pool.Exec(ctx,
 		//orgscope:ignore proxy data-plane activity heartbeat by the session's globally unique token hash
 		"UPDATE proxy_sessions SET last_active_at=NOW() WHERE session_token=$1", tokenHash)
+	sid, _ := m["sid"].(string)
+	s.markLoginSessionUsed(ctx, sid)
 }

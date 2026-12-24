@@ -39,6 +39,12 @@ An application session on the access proxy lasts 12 hours, or the route's
 ends, its open connections (WebSockets, event streams, downloads) close within 5
 seconds.
 
+The sign-in an application session comes from has an idle timeout of its own
+(`security.idle_timeout`, 30 minutes unless set). Requests through the proxy,
+and what a person sends on a WebSocket or in an upload, count as use of it; what
+an application sends on its own does not. A sign-in left unused for that long
+ends, with the application sessions signed in from it.
+
 | Action | What ends |
 |---|---|
 | **Kill switch** on the user | Every application session and connection of the user, with their other access |

@@ -3824,6 +3824,7 @@ func (s *Service) updateSessionActivity(c *gin.Context, session *ProxySession) {
 	s.db.Pool.Exec(orgctx.WithBypassRLS(ctx),
 		//orgscope:ignore proxy data-plane activity heartbeat; updates the active session by its primary key on every proxied request
 		"UPDATE proxy_sessions SET last_active_at=NOW() WHERE id=$1", session.ID)
+	s.markLoginSessionUsed(ctx, session.loginSessionID)
 
 	// Slide the idle window: refresh the Redis blob's last_active, preserving the
 	// remaining absolute TTL so absolute expiry (the "expires" field) still applies
