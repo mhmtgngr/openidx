@@ -66,7 +66,7 @@ func TestTheIdleSweepCountsUseThroughTheAccessProxy(t *testing.T) {
 		}
 		started := time.Now().Add(-2 * time.Hour)
 		blob, err := json.Marshal(map[string]interface{}{
-			"id": id, "user_id": user, "host": host, "sid": sid, "roles": []string{},
+			"id": id, "user_id": user, "host": host, "sid": sid, "roles": []string{}, "org_id": sessionEndOrg,
 			"expires": time.Now().Add(time.Hour).Unix(), "last_active": time.Now().Add(-time.Minute).Unix(),
 			"iat": started.Unix(), "granted_at_us": started.UnixMicro(),
 		})
