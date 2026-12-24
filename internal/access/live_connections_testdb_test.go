@@ -23,6 +23,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/openidx/openidx/internal/common/config"
+	"github.com/openidx/openidx/internal/common/gatecookie"
 	"github.com/openidx/openidx/internal/revocation"
 )
 
@@ -208,6 +209,9 @@ func nextTag() string {
 	return fmt.Sprintf("t%d-%d", liveTag.n, time.Now().UnixNano())
 }
 
+// liveTestCookie is the session cookie's name on these plain-HTTP test hosts.
+var liveTestCookie = gatecookie.ProxySession(false)
+
 // websocket opens a WebSocket. With chatty set the client sends a data frame
 // four times a second; without it the client only answers the server's pings.
 func (p *liveProxy) websocket(host, token string, chatty bool) *liveConnection {
@@ -216,7 +220,7 @@ func (p *liveProxy) websocket(host, token string, chatty bool) *liveConnection {
 	c := p.newConnection("websocket "+host, tag)
 	d := &websocket.Dialer{NetDialContext: p.dial, HandshakeTimeout: cutDeadline}
 	h := http.Header{}
-	h.Set("Cookie", proxySessionCookie+"="+token)
+	h.Set("Cookie", liveTestCookie+"="+token)
 	ws, resp, err := d.Dial("ws://"+host+"/ws?tag="+tag, h)
 	if err != nil {
 		code := 0
@@ -266,7 +270,7 @@ func (p *liveProxy) request(host, token, pathAndQuery string) (*http.Response, e
 		if strings.HasPrefix(token, "oidx_") {
 			req.Header.Set("Authorization", "Bearer "+token)
 		} else {
-			req.AddCookie(&http.Cookie{Name: proxySessionCookie, Value: token})
+			req.AddCookie(&http.Cookie{Name: liveTestCookie, Value: token})
 		}
 	}
 	return client.Do(req)
@@ -784,7 +788,7 @@ func TestACutDoesNotLogTheRequestsCredentials(t *testing.T) {
 
 	const apiKey = "application-key-not-for-logs"
 	req, _ := http.NewRequest(http.MethodGet, "http://"+host+"/events", nil)
-	req.AddCookie(&http.Cookie{Name: proxySessionCookie, Value: session.token})
+	req.AddCookie(&http.Cookie{Name: liveTestCookie, Value: session.token})
 	req.Header.Set("X-Api-Key", apiKey)
 	client := &http.Client{Transport: &http.Transport{DialContext: p.dial}}
 	resp, err := client.Do(req)

@@ -342,7 +342,7 @@ func (s *Service) serveCuttable(c *gin.Context, route *ProxyRoute, session *Prox
 	default:
 		lc.userID, lc.sessionID, lc.since = session.UserID, session.ID, session.since
 		lc.roles = append([]string(nil), session.Roles...)
-		if cookie, err := c.Cookie(proxySessionCookie); err == nil && cookie != "" {
+		if cookie, err := s.proxyCookie(c); err == nil && cookie != "" {
 			lc.tokenHash = hashToken(cookie)
 		}
 	}
