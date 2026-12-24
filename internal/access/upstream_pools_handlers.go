@@ -428,6 +428,9 @@ func (s *Service) handleCreateUpstreamPool(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
+		if refusedTargetHost(c, "members.host", strings.TrimSpace(m.Host)) {
+			return
+		}
 	}
 
 	org, err := orgctx.From(c.Request.Context())
@@ -757,6 +760,10 @@ func (s *Service) handleAddUpstreamPoolMember(c *gin.Context) {
 	}
 	if !exists {
 		c.JSON(http.StatusNotFound, gin.H{"error": "upstream pool not found"})
+		return
+	}
+
+	if refusedTargetHost(c, "host", strings.TrimSpace(req.Host)) {
 		return
 	}
 

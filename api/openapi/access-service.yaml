@@ -72,7 +72,7 @@ paths:
   /access/.auth/login:
     get:
       tags: [Auth]
-      summary: Login page
+      summary: Start sign-in
       description: >-
         Starts signing in to the proxied application on this host. After
         sign-in the callback sends the browser to `redirect_url` when it is a
@@ -101,12 +101,18 @@ paths:
           schema:
             type: string
       responses:
-        '200':
-          description: Login page rendered
         '302':
           description: Redirect to OpenIDX `/oauth/authorize`, with `idp_hint` when `idp` is given
         '400':
           description: The identity provider is unknown or not enabled
+        '403':
+          description: >-
+            The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
+            that carries the proxy session cookie, this host's own included, and comes from
+            another origin's page is refused unless it is a top-level GET navigation or the
+            origin is named on the route; a browser that sends no Fetch Metadata has its GET
+            let through. Observe (the default) refuses only cross-origin writes, so it never
+            refuses this GET. The body names the refusal.
 
   /access/.auth/callback:
     get:
@@ -115,13 +121,12 @@ paths:
       description: >-
         With `code` and `state`, completes sign-in: it sets the proxy session
         cookie, which is good on this host only, and redirects to the target
-        the login stored, checked again against the login's rule. With
-        `login_session`, serves a sign-in form for that pending OAuth request,
-        but only for the shape the OAuth service mints (44 characters of
-        padded base64url); anything else is a 400. The form is served under its
-        own Content-Security-Policy: a per-response nonce for its script and
-        style, `connect-src` the OAuth issuer, and `form-action`, `base-uri`,
-        `object-src` and `frame-ancestors` set to `'none'`.
+        the login stored, checked again against the login's rule. The callback
+        serves no page on any host: a `login_session` in the link is not read,
+        and without `code` and `state` the answer is a 400. The sign-in completes
+        only in the browser that started it: one without the pre-login cookie that
+        `/access/.auth/login` set is answered 400 and gets no session. Sign-in
+        credentials are asked for only by OpenIDX's own login UI.
       operationId: oauthCallback
       x-openidx-handler: internal/access.(*Service).handleCallback
       security: []
@@ -134,31 +139,48 @@ paths:
           in: query
           schema:
             type: string
-        - name: login_session
-          in: query
-          schema:
-            type: string
-            pattern: '^[A-Za-z0-9_-]{43}=$'
       responses:
-        '200':
-          description: The sign-in form for a pending login_session
-          content:
-            text/html:
-              schema:
-                type: string
         '302':
           description: Redirect after successful authentication
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          description: >-
+            With `code: organization_mismatch`, the person who signed in belongs to another
+            organization than the application's route: no session is set.
+            Also:
+            The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
+            that carries the proxy session cookie, this host's own included, and comes from
+            another origin's page is refused unless it is a top-level GET navigation or the
+            origin is named on the route; a browser that sends no Fetch Metadata has its GET
+            let through. Observe (the default) refuses only cross-origin writes, so it never
+            refuses this GET. The body names the refusal.
 
   /access/.auth/logout:
     get:
+      tags: [Auth]
+      summary: Logout (refused)
+      description: >-
+        Signs nobody out. A link or an image on any page can send a GET, so
+        signing out takes a same-origin POST.
+      operationId: logoutRefused
+      x-openidx-handler: internal/access.(*Service).refuseLogoutGet
+      security: []
+      responses:
+        '405':
+          description: "Use POST. The answer names it in `Allow`."
+    post:
       tags: [Auth]
       summary: Logout
       description: >-
         Ends the proxy session the cookie names, clears the cookie and
         redirects to `redirect_url` when it passes the login's rule, and to
-        `/access/.auth/login` otherwise.
+        `/access/.auth/login` otherwise. Only a same-origin request is
+        accepted: `Sec-Fetch-Site: same-origin`, or, from a browser that sends
+        no Fetch Metadata, an `Origin` (else `Referer`) naming the host and
+        port the request is addressed to. With `signed_out=page`, which the
+        button on the proxy's refusal page sends, the answer is a signed-out
+        page on the same host instead of a redirect.
       operationId: logout
       x-openidx-handler: internal/access.(*Service).handleLogout
       security: []
@@ -167,9 +189,22 @@ paths:
           in: query
           schema:
             type: string
+        - name: signed_out
+          in: query
+          schema:
+            type: string
+            enum: [page]
       responses:
-        '302':
-          description: Redirect to login after logout
+        '200':
+          description: The signed-out page (`signed_out=page`)
+          content:
+            text/html:
+              schema:
+                type: string
+        '303':
+          description: Redirect after logout
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /access/.auth/session:
     get:
@@ -178,7 +213,9 @@ paths:
       description: >-
         Reports the proxy session the cookie names. A session is good on the
         host whose sign-in set its cookie, on any port, and nowhere else: on
-        another host the answer is 401.
+        another host the answer is 401. A session the user's revocation mark
+        reaches is answered 401 and ended; a session or mark that cannot be
+        read is answered 503.
       operationId: getSessionInfo
       x-openidx-handler: internal/access.(*Service).handleSessionInfo
       security: []
@@ -191,6 +228,18 @@ paths:
                 $ref: '#/components/schemas/SessionInfo'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: >-
+            The proxy session store or the user's revocation mark cannot be
+            read.
+        '403':
+          description: >-
+            The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
+            that carries the proxy session cookie, this host's own included, and comes from
+            another origin's page is refused unless it is a top-level GET navigation or the
+            origin is named on the route; a browser that sends no Fetch Metadata has its GET
+            let through. Observe (the default) refuses only cross-origin writes, so it never
+            refuses this GET. The body names the refusal.
 
   /access/.auth/idps:
     get:
@@ -208,6 +257,14 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/IdpSummary'
+        '403':
+          description: >-
+            The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
+            that carries the proxy session cookie, this host's own included, and comes from
+            another origin's page is refused unless it is a top-level GET navigation or the
+            origin is named on the route; a browser that sends no Fetch Metadata has its GET
+            let through. Observe (the default) refuses only cross-origin writes, so it never
+            refuses this GET. The body names the refusal.
 
   /access/.auth/justify:
     get:
@@ -239,6 +296,14 @@ paths:
           description: The cookie names no live session; sign in first
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
+            that carries the proxy session cookie, this host's own included, and comes from
+            another origin's page is refused unless it is a top-level GET navigation or the
+            origin is named on the route; a browser that sends no Fetch Metadata has its GET
+            let through. Observe (the default) refuses only cross-origin writes, so it never
+            refuses this GET. The body names the refusal.
         '404':
           $ref: '#/components/responses/NotFound'
     post:
@@ -251,6 +316,7 @@ paths:
         (303) to redirect_url. A token that is spent, expired or bound to
         another session is 403; a reason out of bounds re-serves the form
         (400). Nothing opens if the reason could not be recorded (503).
+        A request from another origin is 403.
       operationId: submitJustification
       x-openidx-handler: internal/access.(*Service).handleJustifySubmit
       security: []
@@ -357,6 +423,7 @@ paths:
         response says what the installation actually enforces, so a caller
         never claims "only these people" where assignment or device trust is
         not enforced.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with an error message and no `code`.
       operationId: publishDarkApp
       x-openidx-handler: internal/access.(*Service).handlePublishDarkApp
       requestBody:
@@ -573,6 +640,7 @@ paths:
         Admin only. Backends may be supplied inline; the pool and its members are
         written in one transaction, so a refused create leaves nothing behind. A
         new pool serves nothing until a route sets `upstream_pool_id` to it.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: createUpstreamPool
       requestBody:
         required: true
@@ -604,6 +672,8 @@ paths:
                   items:
                     $ref: '#/components/schemas/UpstreamPoolMemberInput'
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '201': { description: Created }
         '400': { description: A value the pool cannot carry; the message names the field }
         '409': { description: The name is taken, or a backend is listed twice }
@@ -698,6 +768,8 @@ paths:
     post:
       tags: [Upstream Pools]
       summary: Add a backend to a pool
+      description: >-
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: addUpstreamPoolMember
       requestBody:
         required: true
@@ -706,6 +778,8 @@ paths:
             schema:
               $ref: '#/components/schemas/UpstreamPoolMemberInput'
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '201': { description: Added }
         '400': { description: A value the backend cannot carry; the message names the field }
         '404': { description: Pool not found in this organization }
@@ -820,6 +894,7 @@ paths:
         `X-Auth-Request-*`), in any case; such a route is refused with 400.
         A host is served by one enabled route in the whole installation: a
         `from_url` whose host another enabled route serves is refused with 409.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: createRoute
       requestBody:
         required: true
@@ -828,6 +903,8 @@ paths:
             schema:
               $ref: '#/components/schemas/ProxyRouteCreate'
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '201':
           description: Route created
           content:
@@ -835,7 +912,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProxyRoute'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/FromURLRefused'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -870,6 +947,10 @@ paths:
         header the proxy writes from the signed-in session is refused with 400.
         A new `from_url`, or enabling the route, is held to the same rule: 409
         when another enabled route serves the host.
+        A published application's route (`requires_application`) always asks
+        for sign-in: `require_auth: false` on one is refused with 400, and
+        reading it answers `require_auth: true`.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: updateRoute
       parameters:
         - $ref: '#/components/parameters/IdPath'
@@ -880,6 +961,8 @@ paths:
             schema:
               $ref: '#/components/schemas/ProxyRouteCreate'
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Route updated
           content:
@@ -887,7 +970,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProxyRoute'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/FromURLRefused'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -916,8 +999,10 @@ paths:
       description: >-
         Admin only. Turns purpose justification on or off for one route and
         sets how long an answer holds for a proxy session (5 to 1440 minutes,
-        default 480). Audited as proxy_route_justification_set. A bearer
-        caller on a route that asks is refused with justification_required.
+        default 480). Audited as proxy_route_justification_set. A route that
+        asks is for people in a browser: an API bearer with no session of the
+        route is refused with credential_not_for_route, and a service token
+        with service_token_route_needs_a_person.
       operationId: setRouteJustification
       x-openidx-handler: internal/access.(*Service).handleSetRouteJustification
       parameters:
@@ -1079,7 +1164,7 @@ paths:
       description: >-
         Admin only. Ends the session at once: the proxy and forward-auth refuse
         its cookie on the next request. A user ends their own proxy session by
-        signing out (`GET /access/.auth/logout`).
+        signing out (a same-origin `POST /access/.auth/logout`).
       operationId: revokeSession
       parameters:
         - $ref: '#/components/parameters/IdPath'
@@ -1154,6 +1239,7 @@ paths:
         attributes are managed by OpenIDX, another organization's or the
         install's service name, or named by a policy the organization does
         not own.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: createZitiService
       requestBody:
         required: true
@@ -1162,6 +1248,8 @@ paths:
             schema:
               $ref: '#/components/schemas/ZitiServiceCreate'
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '201':
           description: Ziti service created
           content:
@@ -1185,6 +1273,9 @@ paths:
     delete:
       tags: [Ziti Services]
       summary: Delete Ziti service
+      description: >-
+        Answers 409, changing nothing, when the BrowZer route it would delete
+        is a published application's or carries assignments or restrictions.
       operationId: deleteZitiService
       parameters:
         - $ref: '#/components/parameters/IdPath'
@@ -1281,10 +1372,15 @@ paths:
       description: >-
         Admin role. 409 when service_name is another organization's or one
         of the install's own services.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: enableZitiOnRoute
       parameters:
         - $ref: '#/components/parameters/IdPath'
       responses:
+        '400':
+          $ref: '#/components/responses/TargetRefused'
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Ziti enabled on route
           content:
@@ -1889,6 +1985,9 @@ paths:
     post:
       tags: [BrowZer]
       summary: Enable BrowZer
+      description: >-
+        Creates the BrowZer objects on the controller. While BrowZer is off on
+        the install (ADR 0005) the request is refused with 400.
       operationId: enableBrowzer
       responses:
         '200':
@@ -1897,6 +1996,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BrowzerStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
 
   /api/v1/access/ziti/browzer/disable:
     post:
@@ -1921,13 +2022,21 @@ paths:
         own BrowZer route, is refused with 409 before the controller is changed.
         Admin role. The service is one of the organization's, or any for
         an install administrator; 404 otherwise, before the controller is
-        touched.
+        touched. While BrowZer is off on the install (ADR 0005) the request is
+        refused with 400 before anything is written. It also answers 409,
+        changing nothing, when a route it would replace is a published
+        application's or carries assignments or restrictions.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: enableBrowzerOnService
       parameters:
         - $ref: '#/components/parameters/IdPath'
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: BrowZer enabled on service
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1936,6 +2045,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/RouteHostTaken'
+        '500':
+          $ref: '#/components/responses/ServerError'
 
   /api/v1/access/ziti/browzer/services/{id}/disable:
     post:
@@ -1944,7 +2055,9 @@ paths:
       description: >-
         Admin role. The service is one of the organization's, or any for
         an install administrator; 404 otherwise, before the controller is
-        touched.
+        touched. It also answers 409, changing nothing, when a route it would
+        delete is a published application's or carries assignments or
+        restrictions.
       operationId: disableBrowzerOnService
       parameters:
         - $ref: '#/components/parameters/IdPath'
@@ -1968,13 +2081,24 @@ paths:
         the upstream request in place of the caller's: `X-Forwarded-User`,
         `X-Forwarded-Email`, `X-Forwarded-Name`, `X-Forwarded-Roles`,
         `X-Forwarded-Route` and `X-Risk-Score`, empty where there is no
-        identity; the caller's `Cookie` without the proxy's
-        `_openidx_proxy_session`, when the caller sent it; and an empty
+        identity; the caller's `Cookie` without OpenIDX's
+        sign-in cookies, when the caller sent any; and an empty
         `Authorization` when the access service authenticated the request with
         it. The edge must copy all of them onto the upstream request. A proxy
         session is accepted for the host in `X-Forwarded-Host` only when it
-        was issued for that host. Refusing sign-in, it redirects to
-        `/access/.auth/login`.
+        was issued for that host. A request that presents `Authorization: Bearer`
+        and has no proxy session for the host is answered `401`
+        (`credential_not_for_route`), unless it is a service token the route
+        admits. A session the user's revocation mark reaches (any revoke-all: a
+        disable, a removed role or group, sign-out everywhere, the kill switch)
+        is answered `401` with `access revoked`, is ended and its cookie is
+        cleared. A cookie that names no live session is cleared. Refusing
+        sign-in, it redirects to `/access/.auth/login`. When the session or
+        the mark cannot be read, the answer is `503` and nothing is forwarded.
+        A route's inline policy is judged on routes that ask for no sign-in
+        too, with no person, and a refusal is `403`. Where the rule reads
+        `request.path`, a path that can be read as another one is `403` with
+        the code `ambiguous_path`.
       operationId: authDecidePost
       requestBody:
         required: true
@@ -1993,6 +2117,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '503':
+          description: >-
+            The proxy session store or the user's revocation mark cannot be
+            read. The request is not forwarded and the session cookie is kept.
     get:
       tags: [Auth Decision]
       summary: Auth decision endpoint (GET)
@@ -2001,13 +2129,24 @@ paths:
         the upstream request in place of the caller's: `X-Forwarded-User`,
         `X-Forwarded-Email`, `X-Forwarded-Name`, `X-Forwarded-Roles`,
         `X-Forwarded-Route` and `X-Risk-Score`, empty where there is no
-        identity; the caller's `Cookie` without the proxy's
-        `_openidx_proxy_session`, when the caller sent it; and an empty
+        identity; the caller's `Cookie` without OpenIDX's
+        sign-in cookies, when the caller sent any; and an empty
         `Authorization` when the access service authenticated the request with
         it. The edge must copy all of them onto the upstream request. A proxy
         session is accepted for the host in `X-Forwarded-Host` only when it
-        was issued for that host. Refusing sign-in, it redirects to
-        `/access/.auth/login`.
+        was issued for that host. A request that presents `Authorization: Bearer`
+        and has no proxy session for the host is answered `401`
+        (`credential_not_for_route`), unless it is a service token the route
+        admits. A session the user's revocation mark reaches (any revoke-all: a
+        disable, a removed role or group, sign-out everywhere, the kill switch)
+        is answered `401` with `access revoked`, is ended and its cookie is
+        cleared. A cookie that names no live session is cleared. Refusing
+        sign-in, it redirects to `/access/.auth/login`. When the session or
+        the mark cannot be read, the answer is `503` and nothing is forwarded.
+        A route's inline policy is judged on routes that ask for no sign-in
+        too, with no person, and a refusal is `403`. Where the rule reads
+        `request.path`, a path that can be read as another one is `403` with
+        the code `ambiguous_path`.
       operationId: authDecideGet
       parameters:
         - name: uri
@@ -2029,6 +2168,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '503':
+          description: >-
+            The proxy session store or the user's revocation mark cannot be
+            read. The request is not forwarded and the session cookie is kept.
 
   # --- Policy Validation ---
   /api/v1/access/routes/validate-policy:
@@ -5059,6 +5202,8 @@ paths:
     post:
       tags: [Published Applications]
       summary: Register app
+      description: >-
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: registerApp
       x-openidx-handler: internal/access.(*Service).handleRegisterApp
       requestBody:
@@ -5069,6 +5214,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -5095,6 +5242,11 @@ paths:
     delete:
       tags: [Published Applications]
       summary: Delete app
+      description: >-
+        Deleting a published application unpublishes it: the routes published
+        for it are removed with their applications, assignments and overlay
+        services. The answer lists them in `removed_routes`. A route no publish
+        made is left.
       operationId: deleteApp
       x-openidx-handler: internal/access.(*Service).handleDeleteApp
       responses:
@@ -5148,8 +5300,12 @@ paths:
       tags: [Published Applications]
       summary: Consolidate app
       description: >-
-        The app's one route is created on its public host, and is refused with
-        409 when an enabled route other than the app's own serves that host.
+        Merges the app's routes into one host route. A route the app already has
+        is kept and updated in place, with its application, assignments and
+        settings. Refused with 409, before anything changes, when an enabled
+        route that is not the app's serves the host, or when deleting a
+        superseded route would lose assignments or restrictions.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: consolidateApp
       x-openidx-handler: internal/access.(*Service).handleConsolidateApp
       requestBody:
@@ -5160,6 +5316,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -5168,7 +5326,7 @@ paths:
                 type: object
                 additionalProperties: true
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/PublicHostRefused'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -5179,6 +5337,10 @@ paths:
           $ref: '#/components/responses/RouteHostTaken'
         '500':
           $ref: '#/components/responses/ServerError'
+        '502':
+          description: An overlay step failed on the kept route; no route was removed.
+        '503':
+          description: The routes use the overlay and this install has none.
 
   /api/v1/access/apps/{appId}/discover:
     parameters:
@@ -5301,8 +5463,11 @@ paths:
       tags: [Published Applications]
       summary: Publish paths
       description: >-
-        The app's route is created on its public host, and is refused with 409
-        when an enabled route other than the app's own serves that host.
+        Creates the app's route on its public host, or updates the one the app
+        has, moving it when the host changes; its application, assignments and
+        settings stay. Refused with 409 when an enabled route other than the
+        app's own serves that host.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: publishPaths
       x-openidx-handler: internal/access.(*Service).handlePublishPaths
       requestBody:
@@ -5313,6 +5478,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -5321,7 +5488,7 @@ paths:
                 type: object
                 additionalProperties: true
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/PublicHostRefused'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -5332,6 +5499,12 @@ paths:
           $ref: '#/components/responses/RouteHostTaken'
         '500':
           $ref: '#/components/responses/ServerError'
+        '502':
+          description: >-
+            An overlay step failed. A route this request created was removed; an
+            existing one keeps the overlay settings it had.
+        '503':
+          description: enable_ziti or enable_browzer on an install without the overlay.
 
   /api/v1/access/apps/{appId}/publish-app:
     parameters:
@@ -5344,8 +5517,15 @@ paths:
       tags: [Published Applications]
       summary: Publish app
       description: >-
-        The app's route is created on its public host, and is refused with 409
-        when an enabled route other than the app's own serves that host.
+        Creates the app's route on its public host, or updates the one the app
+        has, moving it when the host changes; its application, assignments and
+        settings stay, and a field the request leaves out (public_host,
+        landing_path, preserve_host, site) keeps its value. Refused with 409
+        when an enabled route other than the app's own serves that host. The
+        route and its application are written together: a failure answers 500
+        and changes nothing. A new application starts with nobody assigned; the
+        message says which of the two happened.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: publishApp
       x-openidx-handler: internal/access.(*Service).handlePublishApp
       requestBody:
@@ -5363,8 +5543,11 @@ paths:
                   type: string
                   description: >-
                     Slug of the site whose routers host the route when it is
-                    Ziti-enabled. Empty is the default site; unknown is 400.
+                    Ziti-enabled. Empty is the default site for a new route and
+                    leaves an existing route where it is; unknown is 400.
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -5373,7 +5556,7 @@ paths:
                 type: object
                 additionalProperties: true
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/PublicHostRefused'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -8359,6 +8542,7 @@ paths:
         route whose service name is another organization's or one of the
         install's own services is not created, and its name is listed in
         `name_conflicts`.
+        A refused target answers `400` with `code: target_refused` and the list `target_refused` naming each refused entry, and nothing is created. While the guard cannot yet tell the platform's own addresses, the answer is `503` with the same code.
       operationId: bulkRoutes
       x-openidx-handler: internal/access.(*Service).handleBulkRoutes
       requestBody:
@@ -8369,6 +8553,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -8387,7 +8573,7 @@ paths:
                       type: string
                     description: The routes not created because their Ziti service name is taken
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/BulkFromURLRefused'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -8422,7 +8608,13 @@ paths:
       summary: Quick create
       description: >-
         The route is created on `domain`, and is refused with 409 when another
-        enabled route serves that host.
+        enabled route serves that host. With `ziti_enabled` (implied by
+        `browzer_enabled`) the overlay service is enabled in the same call. A
+        `browzer_enabled` request is refused with 400 while the install's
+        BrowZer flag is off (BrowZer is frozen, ADR 0005), and nothing is
+        written. When the Ziti or BrowZer step fails, the answer is 502 and the
+        route is removed again: a failed call leaves no route behind.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: quickCreate
       x-openidx-handler: internal/access.(*Service).handleQuickCreate
       requestBody:
@@ -8433,15 +8625,15 @@ paths:
               type: object
               additionalProperties: true
       responses:
-        '200':
-          description: Success
+        '201':
+          description: Route created, with the overlay features requested
           content:
             application/json:
               schema:
                 type: object
                 additionalProperties: true
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/FromURLRefused'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -8450,6 +8642,20 @@ paths:
           $ref: '#/components/responses/RouteHostTaken'
         '500':
           $ref: '#/components/responses/ServerError'
+        '502':
+          description: >-
+            The Ziti or BrowZer step failed. The route was removed again; the
+            error names the step.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The install has no overlay manager; nothing was written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /api/v1/access/services/status:
     get:
@@ -8544,6 +8750,8 @@ paths:
     post:
       tags: [Services]
       summary: Enable brow zer feature
+      description: >-
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: enableBrowZerFeature
       x-openidx-handler: internal/access.(*Service).handleEnableBrowZerFeature
       requestBody:
@@ -8554,6 +8762,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -8620,6 +8830,7 @@ paths:
         service's ENCRYPTION_KEY and never returned. An enable that leaves the
         password out keeps the stored one if it names the same protocol, host,
         port and user, and connects without one otherwise.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: enableGuacamoleFeature
       x-openidx-handler: internal/access.(*Service).handleEnableGuacamoleFeature
       requestBody:
@@ -8630,6 +8841,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -8692,6 +8905,7 @@ paths:
         Admin role. 400 when ziti_service_name, or the name derived from
         the route, is another organization's or one of the install's own
         services.
+        A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: enableZitiFeature
       x-openidx-handler: internal/access.(*Service).handleEnableZitiFeature
       requestBody:
@@ -8702,6 +8916,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        '503':
+          $ref: '#/components/responses/TargetNotJudged'
         '200':
           description: Success
           content:
@@ -8927,6 +9143,16 @@ paths:
     post:
       tags: [Users]
       summary: User kill switch
+      description: >-
+        Severs the user's live access across IAM, PAM and Ziti. The IAM part
+        includes the user's sessions on published applications at the access
+        proxy (`proxy_sessions_revoked` in the result), which are refused on
+        their next request. The user's open connections on published
+        applications are closed on every replica
+        (`open_connections_closed`). `open_connections_not_reached` lists
+        what could not be closed or confirmed, a replica that did not answer
+        or a pool-backed route whose data path is the edge; it is empty when
+        there is nothing, and each entry is also in `warnings`.
       operationId: userKillSwitch
       x-openidx-handler: internal/access.(*Service).handleUserKillSwitch
       requestBody:
@@ -10066,6 +10292,8 @@ paths:
       description: >-
         A `from_url` whose host another enabled route serves is refused with
         409.
+        So is a service whose name OpenIDX keeps for the install, or another
+        organization already holds.
         Install administrator only: admin or super_admin of the default
         organization. Import adopts a controller service no organization
         manages. An organization's admin gets 403 platform administrator
@@ -11594,6 +11822,57 @@ components:
           schema:
             $ref: '#/components/schemas/RouteHostConflict'
 
+    FromURLRefused:
+      description: >-
+        Bad request. With `code: from_url_refused`, `from_url` names one of OpenIDX's own hosts
+        or an internal name (a single label, an IP address or a cluster name), where a route is
+        never served as an application; nothing is saved. An update that keeps the route's host
+        is not judged.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    BulkFromURLRefused:
+      description: >-
+        Bad request. With `code: from_url_refused`, at least one entry's address is one of
+        OpenIDX's own hosts or an internal name; nothing is created, and the list
+        `from_url_refused` names each refused entry.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    PublicHostRefused:
+      description: >-
+        Bad request. With `code: from_url_refused`, either the public host is not a plain host
+        name with an optional port (it holds a path, a query, a user, a space or another
+        character; nothing is published), or it is one of OpenIDX's own
+        hosts or an internal name (a single label, an IP address or a cluster name), where a
+        route is never served as an application, and the application is not already published on
+        it; nothing is published.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    TargetRefused:
+      description: >-
+        A target address is refused: a loopback, link-local, multicast or reserved address,
+        the platform's own addresses (its database, cache, controller, routers and host), or a
+        name that resolves to one. The body has `code: target_refused`; nothing is saved.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TargetNotJudged:
+      description: >-
+        A target cannot be judged yet, so it is not saved: the platform's own addresses are not
+        known, which with the Ziti overlay on means the controller's router list has expired.
+        The body has `code: target_refused`. Try again once the controller answers.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
   schemas:
     Error:
       type: object
@@ -11908,6 +12187,29 @@ components:
           type: array
           items:
             type: string
+          description: Origins whose CORS preflight cors_preflight_mode lets through, matched exactly
+        cors_preflight_mode:
+          type: string
+          enum: [refuse, proxy, forward]
+          description: >-
+            Who answers a CORS preflight that carries no session on the
+            application's host. refuse (default): nobody, it is refused.
+            proxy: the proxy answers it from cors_allowed_origins and the
+            application is not asked. forward: a preflight from a listed origin
+            is sent to the application without asking for identity.
+        frame_ancestors_off:
+          type: boolean
+          description: >-
+            true: the proxy does not add frame-ancestors 'self' to an
+            application's answer that sent no framing policy (no
+            X-Frame-Options and no CSP frame-ancestors). false (default): it adds
+            it.
+        nosniff_off:
+          type: boolean
+          description: >-
+            true: the proxy does not add X-Content-Type-Options: nosniff to an
+            application's answer that sent no X-Content-Type-Options. false
+            (default): it adds it.
         custom_headers:
           type: object
           additionalProperties:
@@ -11990,6 +12292,29 @@ components:
           type: array
           items:
             type: string
+          description: Origins whose CORS preflight cors_preflight_mode lets through, matched exactly
+        cors_preflight_mode:
+          type: string
+          enum: [refuse, proxy, forward]
+          description: >-
+            Who answers a CORS preflight that carries no session on the
+            application's host. refuse (default): nobody, it is refused.
+            proxy: the proxy answers it from cors_allowed_origins and the
+            application is not asked. forward: a preflight from a listed origin
+            is sent to the application without asking for identity.
+        frame_ancestors_off:
+          type: boolean
+          description: >-
+            true: the proxy does not add frame-ancestors 'self' to an
+            application's answer that sent no framing policy (no
+            X-Frame-Options and no CSP frame-ancestors). false (default): it adds
+            it.
+        nosniff_off:
+          type: boolean
+          description: >-
+            true: the proxy does not add X-Content-Type-Options: nosniff to an
+            application's answer that sent no X-Content-Type-Options. false
+            (default): it adds it.
         custom_headers:
           type: object
           additionalProperties:

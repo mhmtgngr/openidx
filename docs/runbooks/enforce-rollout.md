@@ -60,9 +60,58 @@ The window exists so that nobody is surprised, not so that nothing changes.
 ## 3. Flip
 
 Set each control to `enforce` / `true`, remove `ENFORCEMENT_OBSERVE_UNTIL`, and
-restart. The startup log reports `open_gates: 0, fully_enforcing: true` and the
-console page shows every control green. Keep the audit query from step 2 as a
-dashboard panel: once enforcing, the same actions appear as `access.decision.deny`.
+restart. The console page shows every control green. The startup log also
+counts `ACCESS_REQUEST_BARRIER`, which these steps do not set, so it reports
+`open_gates: 0, fully_enforcing: true` only once the barrier enforces too (see
+[The request barrier](#the-request-barrier-access_request_barrier)). Keep the
+audit query from step 2 as a dashboard panel: once enforcing, the same actions
+appear as `access.decision.deny`.
+
+## The request barrier (`ACCESS_REQUEST_BARRIER`)
+
+It is not on the Enforcement page. Every request that `observe` lets through
+and `enforce` would refuse is written to the unified audit log as
+`proxy_request_barrier_would_block`, with the route, `barrier_reason`, method,
+path, `origin` and `sec_fetch_site`, and counted in
+`openidx_access_request_barrier_total{mode,reason}`. A write that `observe`
+still refuses is recorded as `proxy_access_denied` with reason
+`cross_app_request`.
+
+For each route that appears, decide whether the `origin` is a page that should
+be able to call the application. If it is, add that exact origin
+(`https://host`) to the route's `cors_allowed_origins`; a host admitted only by
+`CSRF_TRUSTED_DOMAIN` needs this too. When a week shows nothing you want to
+keep, set `ACCESS_REQUEST_BARRIER=enforce` on access-service and restart it.
+
+## Migration 272: published applications
+
+Migration 272 makes a route the publish paths created (one-click, path or
+consolidate) depend on its application. It adds `proxy_routes.requires_application`,
+gives each such route an application when it has none (or links the unlinked tile
+an administrator's route edit left), and assigns nobody. The route's own allowed
+groups and roles carry over to that application, so the people the route already
+named keep access. Each link is noted in `migration_notes` (migration 272).
+
+Assignment binds on these routes on every installation, with
+`ACCESS_ASSIGNMENT_ENFORCE` off too. A published app that had no assignment to
+anyone is refused from the upgrade until someone assigns it, and a route whose
+application is disabled stays closed (the migration does not re-enable it).
+The observe window the rest of this runbook describes does not keep them open.
+
+Before upgrading, list every published route with who is assigned to it (read
+only, works on the schema before the migration):
+
+```bash
+psql "$DATABASE_URL" -f scripts/sql/published-app-assignment-report.sql
+```
+
+The file's header says which role to run it as and what each column means. Rows
+nobody will be able to open come first. Assign the people or groups who should
+open each of them (Applications page, or Manage Access on the route) before the
+upgrade. After the upgrade, System Health names the published routes with no
+application or with nobody assigned.
+
+Publishing an app again keeps its route and who is assigned to it.
 
 ## The bypass role (before `APP_ENV=production`)
 

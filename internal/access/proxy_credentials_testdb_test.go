@@ -66,6 +66,7 @@ func (p *proxyFlow) send(t *testing.T, method, host, path string, header http.He
 			req.Header.Add(k, v)
 		}
 	}
+	asBrowser(req)
 	resp, err := p.client.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s (Host %s): %v", method, path, host, err)
@@ -78,8 +79,9 @@ func (p *proxyFlow) send(t *testing.T, method, host, path string, header http.He
 func signedIn(ck *http.Cookie) string { return ck.Name + "=" + ck.Value }
 
 // (a) and (b): the proxy's session cookie never reaches the application, and
-// neither does a bearer the proxy consumed; the application's own cookies and
-// its own Authorization header go through as the browser sent them.
+// neither does a credential the proxy consumed; the application's own cookies
+// and its own Authorization header go through as the browser sent them. An
+// API bearer with no session of the route is refused before the application.
 func TestTheProxyKeepsItsOwnCredentialsFromTheApplication(t *testing.T) {
 	p := newProxyFlow(t)
 	r := p.credentialRoutes(t)
@@ -115,24 +117,16 @@ func TestTheProxyKeepsItsOwnCredentialsFromTheApplication(t *testing.T) {
 		t.Errorf("the application received Cookie %q from a request carrying only the proxy's", got)
 	}
 
-	// A bearer the proxy authenticated the request with is removed; the
-	// application's cookies stay.
+	// A bearer with no session of the route is no credential here: it is
+	// refused, and the application does not see the request.
 	bearer := "Bearer " + p.issuer.bearer(t, p.f.operatorA, p.f.orgA, "staff")
+	before := r.appUp.count()
 	resp, body = p.send(t, http.MethodGet, r.app, "/payslips", http.Header{
 		"Authorization": {bearer}, "Cookie": {"theme=dark"},
 	}, "")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("a bearer request: %d %q", resp.StatusCode, body)
-	}
-	seen = r.appUp.last(t)
-	if got := seen.Header.Values("Authorization"); len(got) != 0 {
-		t.Errorf("the application received the bearer the proxy consumed: %q", got)
-	}
-	if got := seen.Header.Get("X-Forwarded-User"); got != p.f.operatorA {
-		t.Errorf("X-Forwarded-User = %q, want the bearer's subject", got)
-	}
-	if got := seen.Header.Get("Cookie"); got != "theme=dark" {
-		t.Errorf("the application's cookie arrived as %q", got)
+	assertCredentialNotForRoute(t, "a bearer request with no session", resp, body)
+	if n := r.appUp.count() - before; n != 0 {
+		t.Errorf("a refused bearer request reached the application %d times", n)
 	}
 
 	// A bearer the proxy did not consume -- the cookie session authenticated
@@ -332,10 +326,7 @@ func TestForwardAuthAnswersInPlaceOfTheCallersCredentials(t *testing.T) {
 		h := header.Clone()
 		h.Set("X-Forwarded-Host", host)
 		h.Set("X-Forwarded-Uri", "/payslips")
-		resp, body := p.send(t, http.MethodGet, proxyFlowDomain, "/api/v1/access/auth/decide", h, "")
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("decide for %s: %d %s", host, resp.StatusCode, body)
-		}
+		resp, _ := p.send(t, http.MethodGet, proxyFlowDomain, "/api/v1/access/auth/decide", h, "")
 		return resp
 	}
 	answered := func(resp *http.Response, name string) (string, bool) {
@@ -369,11 +360,20 @@ func TestForwardAuthAnswersInPlaceOfTheCallersCredentials(t *testing.T) {
 	if v, _ := answered(resp, "X-Forwarded-User"); v != p.f.userA {
 		t.Errorf("X-Forwarded-User answered %q, want the session's user", v)
 	}
-	// No proxy cookie: the caller's Cookie is not answered, so it passes as
-	// it was.
+	// A bearer with no proxy cookie on a route that asks for sign-in is no
+	// session of the route: it is refused, and no identity is answered.
 	resp = decide(r.app, http.Header{"Authorization": {bearer}, "Cookie": {"theme=dark"}})
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("a bearer with no proxy cookie: %d, want 401", resp.StatusCode)
+	}
+	if v, ok := answered(resp, "X-Forwarded-User"); ok && v != "" {
+		t.Errorf("a refused bearer was answered as user %q", v)
+	}
+	// The caller's Cookie is not answered on an open route without the
+	// proxy's cookie: there is none to take out, so it passes as it was.
+	resp = decide(r.open, http.Header{"Cookie": {"theme=dark"}})
 	if v, ok := answered(resp, "Cookie"); ok {
-		t.Errorf("Cookie answered %q for a request without the proxy's cookie", v)
+		t.Errorf("open route: Cookie answered %q for a request without the proxy's cookie", v)
 	}
 }
 
@@ -410,17 +410,23 @@ func TestForwardAuthHoldsASessionToItsHost(t *testing.T) {
 		}
 	}
 
-	// Without X-Forwarded-Host the endpoint decides for the host it was
-	// asked on. It used to read the Host header out of the header map, where
-	// the server never puts it, and match the empty host against every route.
-	resp, _ = p.send(t, http.MethodGet, r.app, "/api/v1/access/auth/decide", http.Header{"Cookie": {signedIn(session)}}, "")
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Forwarded-User") != p.f.userA {
-		t.Errorf("forward-auth with no X-Forwarded-Host on the session's own host: %d user %q",
-			resp.StatusCode, resp.Header.Get("X-Forwarded-User"))
+	// An application's host has no decide endpoint: the path is the
+	// application's there, so a request on it is proxied like any other.
+	before := r.appUp.count()
+	resp, body := p.send(t, http.MethodGet, r.app, "/api/v1/access/auth/decide", http.Header{"Cookie": {signedIn(session)}}, "")
+	if resp.StatusCode != http.StatusOK || body != "upstream-ok" || resp.Header.Get("X-Forwarded-User") != "" ||
+		r.appUp.count() != before+1 {
+		t.Errorf("the decide path on an application host: %d %q, want the application's answer", resp.StatusCode, body)
 	}
-	resp, _ = p.send(t, http.MethodGet, r.sibling, "/api/v1/access/auth/decide", http.Header{"Cookie": {signedIn(session)}}, "")
-	if resp.StatusCode != http.StatusFound {
-		t.Errorf("forward-auth with no X-Forwarded-Host on another host: %d, want a redirect to sign in", resp.StatusCode)
+	// An edge that asks forward-auth there, keeping the application's Host,
+	// must not read the application's 200 as an admission: it is refused.
+	for _, h := range []string{"X-Forwarded-Uri", "X-Forwarded-Method", "X-Original-Uri", "X-Original-Url"} {
+		before = r.appUp.count()
+		resp, _ = p.send(t, http.MethodGet, r.app, "/api/v1/access/auth/decide",
+			http.Header{"Cookie": {signedIn(session)}, h: {"/admin"}}, "")
+		if resp.StatusCode != http.StatusForbidden || r.appUp.count() != before {
+			t.Errorf("a forward-auth question on an application host (%s): %d, want 403 and nothing forwarded", h, resp.StatusCode)
+		}
 	}
 }
 

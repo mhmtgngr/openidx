@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/openidx/openidx/internal/common/gatecookie"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
@@ -51,7 +52,7 @@ func ssoAuthorize(t *testing.T, svc *Service, cookie string, extra url.Values) *
 	}
 	req := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+q.Encode(), nil)
 	if cookie != "" {
-		req.AddCookie(&http.Cookie{Name: ssoCookieName, Value: cookie})
+		req.AddCookie(&http.Cookie{Name: gatecookie.SSO(true), Value: cookie})
 	}
 	c.Request = req.WithContext(orgctx.With(context.Background(), orgctx.Org{ID: ssoTestOrg}))
 	svc.handleAuthorize(c)
@@ -75,7 +76,7 @@ func locationOf(t *testing.T, w *httptest.ResponseRecorder) *url.URL {
 // openidx_sso (Max-Age<=0 / empty value).
 func clearedSSOCookie(w *httptest.ResponseRecorder) bool {
 	for _, ck := range w.Result().Cookies() {
-		if ck.Name == ssoCookieName && ck.Value == "" && ck.MaxAge < 0 {
+		if ck.Name == gatecookie.SSO(true) && ck.Value == "" && ck.MaxAge < 0 {
 			return true
 		}
 	}
@@ -85,7 +86,7 @@ func clearedSSOCookie(w *httptest.ResponseRecorder) bool {
 // setSSOCookie returns the openidx_sso cookie a response sets (non-empty), or nil.
 func setSSOCookie(w *httptest.ResponseRecorder) *http.Cookie {
 	for _, ck := range w.Result().Cookies() {
-		if ck.Name == ssoCookieName && ck.Value != "" {
+		if ck.Name == gatecookie.SSO(true) && ck.Value != "" {
 			return ck
 		}
 	}
@@ -254,7 +255,7 @@ func TestLogoutEndsBrowserSessionMappingAndClearsCookie(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	req := httptest.NewRequest(http.MethodGet, "/oauth/logout", nil)
-	req.AddCookie(&http.Cookie{Name: ssoCookieName, Value: token})
+	req.AddCookie(&http.Cookie{Name: gatecookie.SSO(true), Value: token})
 	c.Request = req.WithContext(orgctx.With(ctx, orgctx.Org{ID: ssoTestOrg}))
 	svc.handleLogout(c)
 

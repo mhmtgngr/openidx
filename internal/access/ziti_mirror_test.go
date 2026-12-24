@@ -110,6 +110,16 @@ func (f *fakeController) handler() http.HandlerFunc {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"id": id}})
 
+		case strings.Contains(r.URL.Path, "/service-policies/") && r.Method == http.MethodDelete:
+			id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+			for i := range f.policies {
+				if f.policies[i].ID == id {
+					f.policies = append(f.policies[:i], f.policies[i+1:]...)
+					break
+				}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{}})
+
 		default:
 			json.NewEncoder(w).Encode(map[string]any{"data": []any{}})
 		}
@@ -263,7 +273,7 @@ var mirrorSchema = []string{
 		route_id UUID, enabled BOOLEAN DEFAULT true,
 		org_id UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000010',
 		updated_at TIMESTAMPTZ DEFAULT NOW())`,
-	`CREATE TABLE proxy_routes (
+	`CREATE TABLE proxy_routes (target_pin TEXT NOT NULL DEFAULT '', 
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 		org_id UUID, to_url TEXT, enabled BOOLEAN DEFAULT true,
 		ziti_enabled BOOLEAN DEFAULT false, ziti_service_name VARCHAR(255))`,

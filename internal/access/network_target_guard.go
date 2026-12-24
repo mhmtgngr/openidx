@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -274,6 +275,8 @@ var (
 // SetNetworkTargetPlatformHosts records platform endpoints (the controller
 // URL, the routers' addresses) a target may not name. URLs and host:port are
 // accepted; the host is what is kept.
+// Each host is recorded once: the registration runs on every start of the
+// routes and on every connection the controller's settings are read for.
 func SetNetworkTargetPlatformHosts(hosts ...string) {
 	platformHostsMu.Lock()
 	defer platformHostsMu.Unlock()
@@ -287,7 +290,16 @@ func SetNetworkTargetPlatformHosts(hosts ...string) {
 		} else if host, _, err := net.SplitHostPort(h); err == nil {
 			h = host
 		}
-		platformHosts = append(platformHosts, strings.TrimSuffix(strings.ToLower(strings.Trim(h, "[]")), "."))
+		h = strings.TrimSuffix(strings.ToLower(strings.Trim(h, "[]")), ".")
+		if _, err := netip.ParseAddr(h); err != nil && strings.ContainsAny(h, " /@?=&%'\"\\\t") {
+			// Not a host: a value this registration cannot read (a connection
+			// string with a password in it, say) is not kept, let alone resolved.
+			continue
+		}
+		if slices.Contains(platformHosts, h) {
+			continue
+		}
+		platformHosts = append(platformHosts, h)
 	}
 }
 
@@ -307,9 +319,15 @@ func envList(name string) ([]string, bool) {
 	return out, true
 }
 
-// targetGuard builds the guard from the environment and the host. It is a
-// variable so tests can pin it.
-var targetGuard = func() *networkTargetGuard {
+// targetGuard builds the guard for network resources, from the environment and
+// the host. It is a variable so tests can pin it.
+var targetGuard = func() *networkTargetGuard { return buildTargetGuard(true) }
+
+// buildTargetGuard builds the denylist. requireRouters says whether the router
+// hosts must be fresh for the guard to be complete: network resources are
+// hosted by the routers and always require it; a publish target does only
+// when the Ziti overlay is in use (publish_target_guard.go).
+func buildTargetGuard(requireRouters bool) *networkTargetGuard {
 	g := &networkTargetGuard{minPrefixV4: 16, platformNames: map[string]bool{"localhost": true}}
 	if v := strings.TrimSpace(os.Getenv("NETWORK_TARGET_MIN_PREFIX")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 32 {
@@ -356,7 +374,7 @@ var targetGuard = func() *networkTargetGuard {
 		g.deny = append(g.deny, ifaceDeny...)
 	}
 	routerHostsMu.Lock()
-	if ok, why := routerHostsState.fresh(); !ok && g.incomplete == "" {
+	if ok, why := routerHostsState.fresh(); !ok && g.incomplete == "" && requireRouters {
 		g.incomplete = "router hosts: " + why
 	}
 	for _, h := range routerHosts {
@@ -495,6 +513,10 @@ func embeddedV4(a netip.Addr) (netip.Addr, bool) {
 
 // checkAddr refuses an address the platform owns or that is never a target.
 func (g *networkTargetGuard) checkAddr(what string, a netip.Addr) error {
+	// A zoned address is inside no prefix, so it is refused before the prefixes.
+	if a.Zone() != "" {
+		return fmt.Errorf("%s %s carries a zone id", what, a)
+	}
 	if v4, ok := embeddedV4(a); ok {
 		if err := g.checkAddr(what, v4); err != nil {
 			return fmt.Errorf("%s %s embeds %s: %w", what, a, v4, err)

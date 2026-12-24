@@ -294,7 +294,8 @@ paths:
 
             **Single sign-on** — the client's `redirect_uri` with `code` and
             `state`, issued without a login page when the browser presents an
-            `openidx_sso` cookie that resolves to a live, unrevoked, unexpired
+            `openidx_sso` cookie (`__Host-openidx_sso` over an https issuer, the only
+            name read there) that resolves to a live, unrevoked, unexpired
             session of this tenant and the client's assignment and consent
             gates pass. The cookie is set by the login flow's code issuance
             (same-origin only, see docs/OAUTH-OIDC.md).
@@ -1491,6 +1492,16 @@ paths:
             The client's `redirect_uri` with `code` and `state` (single
             sign-on), the login UI with `login_session`, or the client's
             `redirect_uri` with `error` and `error_description`.
+        '400':
+          description: >-
+            The client is unknown, or the `redirect_uri` is not one of the
+            client's registered addresses. The error is answered here and is
+            never sent to the address.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
         '200':
           description: Success
           content:
@@ -1778,7 +1789,7 @@ paths:
       description: >-
         Ends the user's sessions identified by `id_token_hint` or a bearer
         token, and — regardless of either — the browser session named by the
-        `openidx_sso` cookie: that session is revoked, its mapping deleted and
+        `openidx_sso` cookie (`__Host-openidx_sso` over an https issuer): that session is revoked, its mapping deleted and
         the cookie cleared, so the next /oauth/authorize cannot ride it. Every
         relying party a revoked session reached (the client it was created
         for, and every client holding a refresh token bound to it) that

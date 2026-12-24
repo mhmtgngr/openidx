@@ -42,6 +42,9 @@ type proxyFlow struct {
 	// ownHost is ACCESS_PROXY_DOMAIN:port, where the external identity
 	// provider's callback lands.
 	ownHost string
+	// preLogin is the pre-login cookie the browser holds after starting the
+	// sign-in of a state, as "name=value".
+	preLogin map[string]string
 }
 
 const (
@@ -62,6 +65,13 @@ func newProxyFlow(t *testing.T) *proxyFlow {
 // otherwise.
 func newProxyFlowWith(t *testing.T, production bool) *proxyFlow {
 	t.Helper()
+	return newProxyFlowFallback(t, production, true)
+}
+
+// newProxyFlowFallback is newProxyFlowWith with the default-organization
+// fallback as given.
+func newProxyFlowFallback(t *testing.T, production, fallback bool) *proxyFlow {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	f := newAdminGateFixture(t)
 	issuer := newProxyIssuer(t)
@@ -75,6 +85,7 @@ func newProxyFlowWith(t *testing.T, production bool) *proxyFlow {
 		OAuthJWKSURL:      issuer.srv.URL + "/.well-known/jwks.json",
 		AccessProxyDomain: proxyFlowDomain,
 		Port:              proxyFlowPort,
+		CSRFEnabled:       true,
 	}
 	rc := proxyTestRedis(t)
 	svc := NewService(f.db, rc, cfg, zap.NewNop())
@@ -86,7 +97,7 @@ func newProxyFlowWith(t *testing.T, production bool) *proxyFlow {
 	if production {
 		auth = middleware.AuthWithAPIKey(cfg.OAuthJWKSURL, nil)
 	}
-	p.srv = httptest.NewServer(accessMainChain(t, svc, lookup, auth))
+	p.srv = httptest.NewServer(accessMainChainFallback(t, svc, lookup, auth, fallback))
 	t.Cleanup(p.srv.Close)
 	p.client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return p
@@ -120,6 +131,15 @@ type flowResponse struct {
 	cookies  []*http.Cookie
 }
 
+// asBrowser gives req the Accept a browser loading a page sends, unless the
+// test set its own: a request without a session is sent to sign in only when it
+// is a navigation.
+func asBrowser(req *http.Request) {
+	if req.Method == http.MethodGet && req.Header.Get("Accept") == "" {
+		req.Header.Set("Accept", "text/html")
+	}
+}
+
 // get sends a GET for path to the access service as a browser addressing
 // host, carrying the given cookie header value when it is not empty.
 func (p *proxyFlow) get(t *testing.T, host, path, cookie string, header http.Header) flowResponse {
@@ -137,6 +157,7 @@ func (p *proxyFlow) get(t *testing.T, host, path, cookie string, header http.Hea
 	if cookie != "" {
 		req.Header.Set("Cookie", cookie)
 	}
+	asBrowser(req)
 	resp, err := p.client.Do(req)
 	if err != nil {
 		t.Fatalf("GET %s (Host %s): %v", path, host, err)
@@ -158,14 +179,27 @@ func (p *proxyFlow) startSignIn(t *testing.T, host string, query url.Values) str
 	if err != nil || u.Query().Get("state") == "" {
 		t.Fatalf("login on %s went to %q, want an authorize URL carrying a state", host, r.location)
 	}
+	p.keepPreLogin(u.Query().Get("state"), r.cookies)
 	return u.Query().Get("state")
+}
+
+// keepPreLogin keeps the pre-login cookie a login response set for state.
+func (p *proxyFlow) keepPreLogin(state string, cookies []*http.Cookie) {
+	for _, ck := range cookies {
+		if strings.HasSuffix(ck.Name, plainLoginName) {
+			if p.preLogin == nil {
+				p.preLogin = map[string]string{}
+			}
+			p.preLogin[state] = signedIn(ck)
+		}
+	}
 }
 
 // finishSignIn is the identity provider sending the browser back to the
 // callback on host with a code for state.
 func (p *proxyFlow) finishSignIn(t *testing.T, host, state string) flowResponse {
 	t.Helper()
-	r := p.get(t, host, "/access/.auth/callback?code=code-"+state+"&state="+url.QueryEscape(state), "", nil)
+	r := p.get(t, host, "/access/.auth/callback?code=code-"+state+"&state="+url.QueryEscape(state), p.preLogin[state], nil)
 	if r.status != http.StatusFound {
 		t.Fatalf("callback on %s: %d %s", host, r.status, r.body)
 	}
@@ -182,7 +216,7 @@ func (p *proxyFlow) signIn(t *testing.T, host, redirectURL string) (cookie *http
 	}
 	r := p.finishSignIn(t, host, p.startSignIn(t, host, q))
 	for _, ck := range r.cookies {
-		if ck.Name == "_openidx_proxy_session" && ck.Value != "" {
+		if strings.HasSuffix(ck.Name, plainSessionName) && ck.Value != "" {
 			cookie = ck
 		}
 	}
@@ -213,6 +247,8 @@ type proxyIssuer struct {
 	srv *httptest.Server
 	mu  sync.Mutex
 	sub map[string]interface{}
+	// exchanged holds the redirect_uri of each /oauth/token request.
+	exchanged []string
 }
 
 func newProxyIssuer(t *testing.T) *proxyIssuer {
@@ -230,6 +266,9 @@ func newProxyIssuer(t *testing.T) *proxyIssuer {
 		case "/.well-known/jwks.json":
 			_ = json.NewEncoder(w).Encode(jwks)
 		case "/oauth/token":
+			i.mu.Lock()
+			i.exchanged = append(i.exchanged, r.FormValue("redirect_uri"))
+			i.mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": i.unsigned(), "id_token": i.unsigned(), "token_type": "Bearer"})
 		case "/token":
 			// An external provider's token endpoint. The proxy must never
@@ -244,6 +283,16 @@ func newProxyIssuer(t *testing.T) *proxyIssuer {
 	return i
 }
 
+// lastExchanged is the redirect_uri of the newest /oauth/token request.
+func (i *proxyIssuer) lastExchanged() string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if len(i.exchanged) == 0 {
+		return ""
+	}
+	return i.exchanged[len(i.exchanged)-1]
+}
+
 // as makes user the subject of the next tokens the issuer hands out.
 func (i *proxyIssuer) as(user, email string, roles ...string) {
 	i.mu.Lock()
@@ -252,7 +301,16 @@ func (i *proxyIssuer) as(user, email string, roles ...string) {
 	for _, r := range roles {
 		rs = append(rs, r)
 	}
-	i.sub = map[string]interface{}{"sub": user, "email": email, "name": "Someone", "roles": rs}
+	i.sub = map[string]interface{}{"sub": user, "email": email, "name": "Someone", "roles": rs,
+		middleware.OrgIDClaim: middleware.DefaultOrgID}
+}
+
+// inOrg names the organization of the next tokens, the access token's org_id
+// claim; as() leaves it the default organization.
+func (i *proxyIssuer) inOrg(org string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.sub[middleware.OrgIDClaim] = org
 }
 
 // via marks the next tokens as from a federated sign-in through idp, as
@@ -351,4 +409,95 @@ func (u *recordingUpstream) count() int {
 // routeHost is a fresh host name for a route in this run.
 func (p *proxyFlow) routeHost(name string) string {
 	return strings.ToLower(name) + "-" + p.f.suffix + ".example.test"
+}
+
+// The allowed side of the no-form rule. Signing in on an application's host is
+// a chain of redirects and one proxy cookie, and the session the cookie names
+// works on that host. Nothing in the chain is a page that takes a credential.
+func TestSigningInOnAnApplicationHostOnlyRedirectsAndSetsTheProxyCookie(t *testing.T) {
+	p := newProxyFlow(t)
+	host, _ := p.redirectCases(t)
+	p.issuer.as(p.f.userA, "user-a@example.test")
+	h := p.srv.Config.Handler
+
+	send := func(path string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = host
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		asBrowser(req)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	// net/http answers every redirect with a short text/html stub, so the
+	// Content-Type says nothing here; what must not appear is a form or a
+	// password field.
+	noPage := func(step string, w *httptest.ResponseRecorder) {
+		t.Helper()
+		if b := w.Body.String(); strings.Contains(b, "<form") || strings.Contains(b, "<input") ||
+			strings.Contains(strings.ToLower(b), "password") {
+			t.Errorf("%s carries a form or a password field: %q", step, b)
+		}
+	}
+
+	// Signed out, a protected path goes to sign-in on the same host.
+	first := send("/payslips", nil)
+	if first.Code != http.StatusFound || first.Header().Get("Location") != "/access/.auth/login?redirect_url=%2Fpayslips" {
+		t.Fatalf("signed out: %d to %q, want 302 to the sign-in on this host", first.Code, first.Header().Get("Location"))
+	}
+	if n := len(first.Result().Cookies()); n != 0 {
+		t.Errorf("signed out: %d cookies set, want none", n)
+	}
+	noPage("signed out", first)
+
+	// Sign-in goes to OpenIDX's authorize endpoint, with the callback on this host.
+	second := send(first.Header().Get("Location"), nil)
+	if second.Code != http.StatusFound {
+		t.Fatalf("sign-in: %d, want 302", second.Code)
+	}
+	authorize, err := url.Parse(second.Header().Get("Location"))
+	if err != nil || !strings.HasPrefix(second.Header().Get("Location"), p.issuer.srv.URL+"/oauth/authorize?") {
+		t.Fatalf("sign-in went to %q, want OpenIDX's authorize endpoint", second.Header().Get("Location"))
+	}
+	if cb := authorize.Query().Get("redirect_uri"); !strings.HasSuffix(cb, "://"+host+"/access/.auth/callback") {
+		t.Errorf("redirect_uri = %q, want the callback on %s", cb, host)
+	}
+	state := authorize.Query().Get("state")
+	if state == "" {
+		t.Fatal("the authorize URL carries no state")
+	}
+	login := second.Result().Cookies()
+	if len(login) != 1 || login[0].Name != hostLoginName {
+		t.Fatalf("sign-in set %v, want exactly %s", login, hostLoginName)
+	}
+	noPage("sign-in", second)
+
+	// The callback exchanges the code, sets the proxy cookie and goes back.
+	third := send("/access/.auth/callback?code=code-"+state+"&state="+url.QueryEscape(state), login[0])
+	if third.Code != http.StatusFound || third.Header().Get("Location") != "/payslips" {
+		t.Fatalf("callback: %d to %q, want 302 to /payslips", third.Code, third.Header().Get("Location"))
+	}
+	var session *http.Cookie
+	for _, ck := range third.Result().Cookies() {
+		if ck.Name == hostSessionName {
+			session = ck
+		}
+	}
+	if n := len(third.Result().Cookies()); n != 1 || session == nil {
+		t.Fatalf("callback set %d cookies, want exactly %s", n, hostSessionName)
+	}
+	if !session.HttpOnly || session.SameSite != http.SameSiteLaxMode || session.Domain != "" {
+		t.Errorf("proxy cookie HttpOnly=%v SameSite=%v Domain=%q, want HttpOnly, Lax and host-only",
+			session.HttpOnly, session.SameSite, session.Domain)
+	}
+	noPage("callback", third)
+
+	// With the cookie, the session on this host names the signed-in user.
+	if w := send("/access/.auth/session", session); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), `"email":"user-a@example.test"`) {
+		t.Errorf("session with the cookie: %d %q, want 200 naming the user", w.Code, w.Body.String())
+	}
 }

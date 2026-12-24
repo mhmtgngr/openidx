@@ -14,6 +14,7 @@ import { Badge } from '../components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { useToast } from '../hooks/use-toast'
 import { QueryError } from '../components/query-error'
+import { BrowZerNote } from '../components/BrowZerNote'
 import { isPlatformAdminRequired } from '../lib/platform-admin'
 
 interface BrowZerTarget {
@@ -227,6 +228,7 @@ export function BrowZerManagementPage() {
                 <p className="text-xs text-muted-foreground mt-1">{t('pages.browzerManagement.overview.targetsSub')}</p>
                 {status?.targets && status.targets.length > 0 && (
                   <div className="mt-3 space-y-1">
+                    <BrowZerNote show />
                     {status.targets.map((t, i) => (
                       <div key={i} className="flex items-center gap-2 text-xs">
                         <Globe className="h-3 w-3 text-muted-foreground" />

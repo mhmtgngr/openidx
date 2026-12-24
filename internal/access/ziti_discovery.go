@@ -3,6 +3,7 @@ package access
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -15,6 +16,10 @@ import (
 
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
+
+// errImportNameClaimed refuses the import of a service whose name is not the
+// organization's to take (zitiServiceNameClaimed).
+var errImportNameClaimed = errors.New("a ziti service with this name already exists")
 
 // DiscoveredService represents a Ziti service that can be imported
 type DiscoveredService struct {
@@ -83,6 +88,10 @@ func (s *Service) handleImportZitiService(c *gin.Context) {
 
 	result, err := s.importZitiService(c.Request.Context(), &req)
 	if org, oerr := orgctx.From(c.Request.Context()); oerr == nil && s.answerRouteHostTaken(c, org.ID, req.FromURL, err) {
+		return
+	}
+	if errors.Is(err, errImportNameClaimed) {
+		s.refuseZitiServiceName(c, nil)
 		return
 	}
 	if err != nil {
@@ -245,6 +254,16 @@ func (s *Service) importZitiService(ctx context.Context, req *ImportServiceReque
 		return nil, fmt.Errorf("service already imported as route %s", existingRouteID)
 	}
 
+	// The route and the service row written below claim the name for this
+	// organization, so it must not be the install's or another one's.
+	claimed, err := zitiServiceNameClaimed(ctx, s.db, org.ID, service.Name)
+	if err != nil {
+		return nil, fmt.Errorf("check the ziti service name: %w", err)
+	}
+	if claimed {
+		return nil, errImportNameClaimed
+	}
+
 	// Determine route name
 	routeName := req.RouteName
 	if routeName == "" {
@@ -281,10 +300,12 @@ func (s *Service) importZitiService(ctx context.Context, req *ImportServiceReque
 		return nil, fmt.Errorf("failed to create proxy route: %w", err)
 	}
 
-	// Link in ziti_services table
+	// Link in ziti_services table. host and port are NOT NULL; an imported
+	// service has no address of its own here, so it takes the mirror's
+	// placeholder (ziti_mirror.go upsertMirrorService).
 	_, err = s.db.Pool.Exec(ctx, `
-		INSERT INTO ziti_services (id, ziti_id, name, route_id, enabled, org_id)
-		VALUES ($1, $2, $3, $4, true, $5)
+		INSERT INTO ziti_services (id, ziti_id, name, host, port, route_id, enabled, org_id)
+		VALUES ($1, $2, $3, 'unknown', 0, $4, true, $5)
 	`, uuid.New().String(), req.ZitiID, service.Name, routeID, org.ID)
 	if err != nil {
 		// Rollback the route. A failed rollback leaves a proxy_route with
@@ -299,6 +320,7 @@ func (s *Service) importZitiService(ctx context.Context, req *ImportServiceReque
 		}
 		return nil, fmt.Errorf("failed to link Ziti service: %w", err)
 	}
+	s.reconcileApplicationHosts(ctx)
 
 	// Create feature record
 	if s.featureManager != nil {

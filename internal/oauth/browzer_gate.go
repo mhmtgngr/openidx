@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"strings"
 
@@ -33,27 +34,31 @@ func browzerRedirectHost(redirectURI string) string {
 }
 
 // browzerRouteApp is the enabled application behind the clientless route
-// whose host the redirect names, or "" when the route has none.
-func (s *Service) browzerRouteApp(ctx context.Context, orgID, redirectURI string) string {
+// whose host the redirect names, or "" when the route has none. published is
+// whether a publish path made the route (requires_application): assignment
+// binds there whatever ACCESS_ASSIGNMENT_ENFORCE says. An error means neither
+// could be read.
+func (s *Service) browzerRouteApp(ctx context.Context, orgID, redirectURI string) (appID string, published bool, err error) {
 	host := browzerRedirectHost(redirectURI)
 	if host == "" || s.db == nil || s.db.Pool == nil {
-		return ""
+		return "", false, nil
 	}
-	var appID string
-	err := s.db.Pool.QueryRow(ctx, `
-		SELECT a.id::text FROM proxy_routes r
-		  JOIN applications a ON a.route_id = r.id AND a.enabled = true
+	err = s.db.Pool.QueryRow(ctx, `
+		SELECT COALESCE(a.id::text, ''), bool_or(COALESCE(r.requires_application, false)) OVER ()
+		  FROM proxy_routes r
+		  LEFT JOIN applications a ON a.route_id = r.id AND a.enabled = true
 		 WHERE LOWER(r.host) = $1 AND r.org_id = $2 AND r.enabled = true
 		   AND COALESCE(r.browzer_enabled, false) = true
-		 ORDER BY a.id LIMIT 1`, host, orgID).Scan(&appID)
-	if err != nil {
-		if err != pgx.ErrNoRows {
-			s.logger.Warn("browzer gate: route application lookup failed",
-				zap.String("host", host), zap.Error(err))
-		}
-		return ""
+		 ORDER BY a.id NULLS LAST LIMIT 1`, host, orgID).Scan(&appID, &published)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
 	}
-	return appID
+	if err != nil {
+		s.logger.Error("browzer gate: route application lookup failed",
+			zap.String("host", host), zap.Error(err))
+		return "", false, err
+	}
+	return appID, published, nil
 }
 
 // isBrowZerClient reports whether clientID is the shared clientless client.

@@ -39,6 +39,7 @@ import {
   TableRow,
 } from '../components/ui/table'
 import { QueryError } from '../components/query-error'
+import { BrowZerNote } from '../components/BrowZerNote'
 import { api } from '../lib/api'
 
 // ─── API types (mirror internal/access/ziti_setup_handlers.go) ──────────────
@@ -413,6 +414,7 @@ function RouteRow({ route }: { route: RouteAdvice }) {
               </Badge>
             )}
           </div>
+          <BrowZerNote show={route.browzer_enabled} className="mt-1 max-w-[22rem] text-xs text-amber-700 dark:text-amber-400" />
         </TableCell>
         <TableCell>
           <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${modeBadgeClass(route.effective_mode)}`}>

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -13,8 +13,9 @@ vi.mock('../lib/api', () => ({
   },
 }))
 
+const toastMock = vi.hoisted(() => vi.fn())
 vi.mock('../hooks/use-toast', () => ({
-  useToast: () => ({ toast: vi.fn() }),
+  useToast: () => ({ toast: toastMock }),
 }))
 
 import { AppPublishPage } from './app-publish'
@@ -152,5 +153,125 @@ describe('AppPublishPage', () => {
     expect(
       await screen.findByText(/no apps registered yet/i),
     ).toBeInTheDocument()
+  })
+
+  it('carries the BrowZer note in the publish dialog only while BrowZer is ticked (ADR 0005)', async () => {
+    const user = userEvent.setup()
+    const path = {
+      id: 'p-1', app_id: 'app-1', path: '/reports', http_methods: ['GET'], classification: 'protected',
+      classification_source: 'auto', discovery_strategy: 'openapi', suggested_policy: '', require_auth: true,
+      allowed_roles: [], require_device_trust: false, published: false, route_id: null, metadata: {},
+      created_at: '2026-06-09T10:00:00Z', updated_at: '2026-06-09T10:00:00Z',
+    }
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url.includes('/paths')) return Promise.resolve({ paths: [path], total: 1 }) as ReturnType<typeof api.get>
+      return routeGet(url) as ReturnType<typeof api.get>
+    })
+    render(<AppPublishPage />, { wrapper: createWrapper() })
+    await screen.findByText('HR Portal')
+    // HR Portal is the only app with discovered paths, so its button is the enabled one.
+    const open = screen.getAllByRole('button', { name: /^paths/i }).find((b) => !b.hasAttribute('disabled'))!
+    await user.click(open)
+    const row = (await screen.findByText('/reports')).closest('tr')!
+    await user.click(within(row).getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: /publish selected/i }))
+
+    const dialog = await screen.findByRole('dialog')
+    const note = 'On this path OpenIDX does not decide per request; the kill switch removes only the Ziti sessions, and the Ziti identity when the account is closed.'
+    expect(within(dialog).queryByText(note)).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole('checkbox', { name: /browzer/i }))
+    expect(within(dialog).getByText(note)).toBeInTheDocument()
+  })
+
+  describe('refused registrations show the server sentence', () => {
+    async function submitRegistration(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(screen.getByRole('button', { name: /register app/i }))
+      const name = await screen.findByPlaceholderText(/my internal app/i)
+      await user.type(name, 'wiki')
+      await user.type(screen.getByPlaceholderText('http://internal-app:8080'), 'http://console.example.test')
+      await user.click(screen.getByRole('button', { name: /^register$/i }))
+    }
+
+    it('a target_refused answer shows its error text as the server wrote it', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      const sentence = 'target_url: the host is an address OpenIDX itself serves'
+      vi.mocked(api.post).mockRejectedValueOnce({
+        response: { status: 400, data: { error: sentence, code: 'target_refused', field: 'target_url', host: 'console.example.test' } },
+      })
+      render(<AppPublishPage />, { wrapper: createWrapper() })
+      await screen.findByText('App Publish')
+      await submitRegistration(user)
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: sentence, variant: 'destructive' })))
+    })
+
+    it('a 409 answer shows its message', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      const sentence = 'an application with this target is already published'
+      vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 409, data: { error: sentence } } })
+      render(<AppPublishPage />, { wrapper: createWrapper() })
+      await screen.findByText('App Publish')
+      await submitRegistration(user)
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: sentence })))
+    })
+
+    it('a 409 from publishing the whole app shows its message', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      const sentence = 'this application is already published'
+      vi.mocked(api.post).mockRejectedValueOnce({
+        message: 'Request failed with status code 409',
+        response: { status: 409, data: { error: sentence, code: 'already_published' } },
+      })
+      render(<AppPublishPage />, { wrapper: createWrapper() })
+      await screen.findByText('HR Portal')
+      await user.click(screen.getAllByRole('button', { name: /publish app/i })[0])
+      const dialog = await screen.findByRole('dialog')
+      await user.click(within(dialog).getByRole('button', { name: /^publish/i }))
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: sentence, variant: 'destructive' })))
+      expect(api.post).toHaveBeenCalledWith('/api/v1/access/apps/app-1/publish-app', expect.anything())
+    })
+
+    it('a 409 from publishing selected paths shows its message', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      const sentence = 'a route for this path already exists'
+      const path = {
+        id: 'p-1', app_id: 'app-1', path: '/reports', http_methods: ['GET'], classification: 'protected',
+        classification_source: 'auto', discovery_strategy: 'openapi', suggested_policy: '', require_auth: true,
+        allowed_roles: [], require_device_trust: false, published: false, route_id: null, metadata: {},
+        created_at: '2026-06-09T10:00:00Z', updated_at: '2026-06-09T10:00:00Z',
+      }
+      vi.mocked(api.get).mockImplementation((url: string) => {
+        if (url.includes('/paths')) return Promise.resolve({ paths: [path], total: 1 }) as ReturnType<typeof api.get>
+        return routeGet(url) as ReturnType<typeof api.get>
+      })
+      vi.mocked(api.post).mockRejectedValueOnce({
+        message: 'Request failed with status code 409',
+        response: { status: 409, data: { error: sentence } },
+      })
+      render(<AppPublishPage />, { wrapper: createWrapper() })
+      await screen.findByText('HR Portal')
+      const open = screen.getAllByRole('button', { name: /^paths/i }).find((b) => !b.hasAttribute('disabled'))!
+      await user.click(open)
+      const row = (await screen.findByText('/reports')).closest('tr')!
+      await user.click(within(row).getByRole('checkbox'))
+      await user.click(screen.getByRole('button', { name: /publish selected/i }))
+      const dialog = await screen.findByRole('dialog')
+      await user.click(within(dialog).getByRole('button', { name: /^publish/i }))
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: sentence, variant: 'destructive' })))
+      expect(api.post).toHaveBeenCalledWith('/api/v1/access/apps/app-1/publish', expect.anything())
+    })
+
+    it('an answer with no readable body keeps the error message of the request', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      vi.mocked(api.post).mockRejectedValueOnce({ message: 'Request failed with status code 502', response: { status: 502, data: '<html>bad gateway</html>' } })
+      render(<AppPublishPage />, { wrapper: createWrapper() })
+      await screen.findByText('App Publish')
+      await submitRegistration(user)
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: 'Request failed with status code 502' })))
+    })
   })
 })

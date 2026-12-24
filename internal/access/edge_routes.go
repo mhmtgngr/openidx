@@ -35,9 +35,14 @@ type edgeRoute struct {
 	toURL    string
 	poolID   string // empty when the route uses to_url
 	priority int
-	// requireAuth is the route's require_auth: its requests reach the pool
-	// only through forward-auth.
+	// targetPin is proxy_routes.target_pin (publish_target_pin.go).
+	targetPin string
+	// requireAuth is whether the route asks for sign-in (routeAsksSignIn): its
+	// requests reach the pool only through forward-auth.
 	requireAuth bool
+	// hasRule is whether the route has an inline policy, which binds with no
+	// one signed in too (proxy_rule_anonymous.go).
+	hasRule bool
 }
 
 // upstreamFromToURL renders the pre-pool behaviour: a single node taken from
@@ -67,7 +72,7 @@ func upstreamFromToURL(raw string) (map[string]interface{}, error) {
 	return map[string]interface{}{
 		"type":   "roundrobin",
 		"scheme": scheme,
-		"nodes":  map[string]interface{}{fmt.Sprintf("%s:%d", u.Hostname(), p): 1},
+		"nodes":  map[string]interface{}{net.JoinHostPort(u.Hostname(), strconv.Itoa(p)): 1},
 	}, nil
 }
 
@@ -86,9 +91,11 @@ func upstreamFromToURL(raw string) (map[string]interface{}, error) {
 // forward-auth plugin every protected edge route carries, asking the access
 // service's decide endpoint (forwardAuthURI) about each request, plus a route
 // for /access/.auth/* on its host to the access service, where decide sends a
-// browser to sign in. With no forward-auth endpoint configured such a route is
-// not rendered at all: its host is then left to whatever else serves it.
-// Every route, public or not, has every identity header removed from the
+// browser to sign in. A route with an inline policy and no sign-in carries the
+// plugin too, so that decide judges the rule, and no sign-in route: decide
+// never sends its callers to sign in. With no forward-auth endpoint configured
+// a route that needs either is not rendered at all: its host is then left to
+// whatever else serves it. Every route, public or not, has every identity header removed from the
 // caller's request before anything else runs; forward-auth then writes the
 // ones decide answers.
 func buildEdgeRoute(r edgeRoute, pools map[string]*UpstreamPool, forwardAuthURI string, logger *zap.Logger) ([]apisixRoute, error) {
@@ -97,10 +104,10 @@ func buildEdgeRoute(r edgeRoute, pools map[string]*UpstreamPool, forwardAuthURI 
 		return nil, fmt.Errorf("route %q has no host", r.name)
 	}
 	var auth *url.URL
-	if r.requireAuth {
+	if r.requireAuth || r.hasRule {
 		u, err := forwardAuthEndpoint(forwardAuthURI)
 		if err != nil {
-			return nil, fmt.Errorf("route %q requires sign-in and %w", r.name, err)
+			return nil, fmt.Errorf("route %q requires sign-in or has an inline policy and %w", r.name, err)
 		}
 		auth = u
 	}
@@ -138,9 +145,10 @@ func buildEdgeRoute(r edgeRoute, pools map[string]*UpstreamPool, forwardAuthURI 
 		plugins["forward-auth"] = map[string]interface{}{
 			"uri":            auth.String(),
 			"request_method": "GET",
-			// Accept tells a browser navigation from an API call, for the
-			// routes that send a person to a page first (route_justification.go).
-			"request_headers": []string{"Authorization", "Cookie", "Accept"},
+			// Sec-Fetch-Mode and -Dest, else Accept, tell a browser navigation
+			// from an API call (isNavigation), for the routes that send a
+			// person to a page first (route_justification.go).
+			"request_headers": []string{"Authorization", "Cookie", "Accept", "Sec-Fetch-Mode", "Sec-Fetch-Dest"},
 			// Each header listed here is taken from decide's answer and
 			// replaces the caller's copy (see writeForwardAuthHeaders).
 			"upstream_headers": []string{
@@ -165,38 +173,91 @@ func buildEdgeRoute(r edgeRoute, pools map[string]*UpstreamPool, forwardAuthURI 
 		return nil, err
 	}
 	out := []apisixRoute{{name: name, body: b}}
-	if auth == nil {
+	if !r.requireAuth {
 		return out, nil
 	}
 
 	// The sign-in flow on the application's host reaches the access
 	// service without forward-auth, which would otherwise answer every one
 	// of its requests with a redirect back to itself.
-	port := auth.Port()
-	if port == "" {
-		port = "80"
-		if strings.EqualFold(auth.Scheme, "https") {
-			port = "443"
-		}
-	}
 	flow := map[string]interface{}{
 		"name":     name + "-auth",
 		"hosts":    []string{host},
 		"uri":      "/access/.auth/*",
 		"priority": r.priority + 1,
 		"plugins":  map[string]interface{}{"proxy-rewrite": stripIdentity},
-		"upstream": map[string]interface{}{
-			"type":      "roundrobin",
-			"scheme":    strings.ToLower(auth.Scheme),
-			"pass_host": "pass",
-			"nodes":     map[string]interface{}{net.JoinHostPort(auth.Hostname(), port): 1},
-		},
+		"upstream": accessServiceUpstream(auth),
 	}
 	fb, err := json.Marshal(flow)
 	if err != nil {
 		return nil, err
 	}
 	return append(out, apisixRoute{name: name + "-auth", body: fb}), nil
+}
+
+// accessServiceUpstream is the access service as an edge upstream, at the
+// address of its decide endpoint, with the browser's Host kept.
+func accessServiceUpstream(decide *url.URL) map[string]interface{} {
+	port := decide.Port()
+	if port == "" {
+		port = "80"
+		if strings.EqualFold(decide.Scheme, "https") {
+			port = "443"
+		}
+	}
+	return map[string]interface{}{
+		"type":      "roundrobin",
+		"scheme":    strings.ToLower(decide.Scheme),
+		"pass_host": "pass",
+		"nodes":     map[string]interface{}{net.JoinHostPort(decide.Hostname(), port): 1},
+	}
+}
+
+// BuildEdgeRoutesForApplicationHosts renders, for every enabled route served
+// by the access service (neither BrowZer's nor a pool's), a route sending its
+// host to the access service: the sign-in, the rules and the upstream call are
+// all there, so the edge asks forward-auth nothing.
+//
+// forwardAuthURI is where the edge reaches the access service; with none there
+// is no address to send the host to and nothing is rendered. A route on one of
+// ownHosts, on a service's internal name (internalName), or whose host is a
+// wildcard, gets none: it would take OpenIDX's own traffic.
+func BuildEdgeRoutesForApplicationHosts(ctx context.Context, db *database.PostgresDB, logger *zap.Logger,
+	forwardAuthURI string, ownHosts map[string]bool) ([]apisixRoute, error) {
+	decide, err := forwardAuthEndpoint(forwardAuthURI)
+	if err != nil {
+		if logger != nil {
+			logger.Warn("application hosts are not routed at the edge", zap.Error(err))
+		}
+		return nil, nil
+	}
+	routes, err := queryEdgeRoutes(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	var out []apisixRoute
+	for _, r := range routes {
+		if r.poolID != "" || r.host == "" || strings.Contains(r.host, "*") || ownHosts[routeHostName(r.host)] || internalName(r.host) {
+			continue
+		}
+		name := edgeRouteName(r.id)
+		b, err := json.Marshal(map[string]interface{}{
+			"name":             name,
+			"hosts":            []string{r.host},
+			"uri":              "/*",
+			"priority":         r.priority,
+			"enable_websocket": true,
+			"plugins": map[string]interface{}{"proxy-rewrite": map[string]interface{}{
+				"headers": map[string]interface{}{"remove": namedIdentityHeaders()},
+			}},
+			"upstream": accessServiceUpstream(decide),
+		})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, apisixRoute{name: name, body: b})
+	}
+	return out, nil
 }
 
 // forwardAuthEndpoint is the access service's decide endpoint as the edge
@@ -233,7 +294,8 @@ func queryEdgeRoutes(ctx context.Context, db *database.PostgresDB) ([]edgeRoute,
 	rows, err := db.Pool.Query(ctx,
 		//orgscope:ignore install-wide reconciler pass: renders desired edge state for every org into the shared data plane, mirroring queryBrowZerRoutes
 		`SELECT id::text, name, host, to_url, COALESCE(upstream_pool_id::text, ''), COALESCE(priority, 0),
-		        COALESCE(require_auth, true)
+		        COALESCE(require_auth, true), target_pin, COALESCE(inline_policy, '') <> '',
+		        COALESCE(requires_application, false)
 		 FROM proxy_routes
 		 WHERE enabled = true
 		   AND COALESCE(browzer_enabled, false) = false
@@ -249,9 +311,11 @@ func queryEdgeRoutes(ctx context.Context, db *database.PostgresDB) ([]edgeRoute,
 	var out []edgeRoute
 	for rows.Next() {
 		var r edgeRoute
-		if err := rows.Scan(&r.id, &r.name, &r.host, &r.toURL, &r.poolID, &r.priority, &r.requireAuth); err != nil {
+		var route ProxyRoute
+		if err := rows.Scan(&r.id, &r.name, &r.host, &r.toURL, &r.poolID, &r.priority, &route.RequireAuth, &r.targetPin, &r.hasRule, &route.RequiresApplication); err != nil {
 			return nil, fmt.Errorf("scan edge route: %w", err)
 		}
+		r.requireAuth = routeAsksSignIn(&route)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -265,8 +329,8 @@ func queryEdgeRoutes(ctx context.Context, db *database.PostgresDB) ([]edgeRoute,
 // pool once an operator has created one and linked it, an install that has
 // never used pools renders nothing here and sees no change at all.
 //
-// forwardAuthURI is the decide endpoint a route that requires sign-in is
-// rendered with; a route that requires sign-in is not rendered without one.
+// forwardAuthURI is the decide endpoint a route that requires sign-in or has an
+// inline policy is rendered with; neither is rendered without one.
 func BuildEdgeRoutesForPools(ctx context.Context, db *database.PostgresDB, logger *zap.Logger, forwardAuthURI string) ([]apisixRoute, error) {
 	pools, err := loadUpstreamPools(ctx, db)
 	if err != nil {
@@ -281,11 +345,31 @@ func BuildEdgeRoutesForPools(ctx context.Context, db *database.PostgresDB, logge
 		return nil, err
 	}
 
+	// The edge connects to what it is given, so it is given judged addresses.
+	// While the guard cannot judge, the whole set is left as it is.
+	if err := judgePoolMembers(ctx, pools, logger); err != nil {
+		return nil, err
+	}
+
 	var out []apisixRoute
 	for _, r := range routes {
 		if r.poolID == "" {
 			continue
 		}
+		// The route's own target serves when its pool cannot.
+		target, err := emitTargetURL(ctx, r.toURL, r.targetPin)
+		switch {
+		case publishUnverifiableRefusal(err):
+			return nil, fmt.Errorf("judge the target of route %q: %w", r.name, err)
+		case err != nil:
+			// Left unusable: the route is rendered only if its pool serves.
+			target = refusedEdgeTarget(r.toURL)
+			if logger != nil {
+				logger.Warn("a route's own target is refused at the edge",
+					zap.String("route", r.name), zap.Error(err))
+			}
+		}
+		r.toURL = target
 		objs, err := buildEdgeRoute(r, pools, forwardAuthURI, logger)
 		if err != nil {
 			if logger != nil {
@@ -297,4 +381,41 @@ func BuildEdgeRoutesForPools(ctx context.Context, db *database.PostgresDB, logge
 		out = append(out, objs...)
 	}
 	return out, nil
+}
+
+// refusedEdgeTarget keeps a refused target's scheme, which its pool is rendered
+// with, and drops the host, so that it cannot be rendered as a node.
+func refusedEdgeTarget(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Scheme != "" {
+		return u.Scheme + ":"
+	}
+	return ""
+}
+
+// judgePoolMembers replaces each pool member's host with a judged address and
+// drops the members that are refused.
+func judgePoolMembers(ctx context.Context, pools map[string]*UpstreamPool, logger *zap.Logger) error {
+	for _, pool := range pools {
+		kept := pool.Members[:0:0]
+		for _, m := range pool.Members {
+			addr, err := emitAddress(ctx, m.Host, "")
+			switch {
+			case publishUnverifiableRefusal(err):
+				return fmt.Errorf("judge a member of pool %q: %w", pool.Name, err)
+			case err != nil:
+				if logger != nil {
+					logger.Warn("a pool member is refused at the edge",
+						zap.String("pool", pool.Name), zap.Error(err))
+				}
+				continue
+			}
+			if strings.Contains(addr, ":") {
+				addr = "[" + addr + "]" // a node is written host:port
+			}
+			m.Host = addr
+			kept = append(kept, m)
+		}
+		pool.Members = kept
+	}
+	return nil
 }

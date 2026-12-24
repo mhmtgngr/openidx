@@ -1,0 +1,129 @@
+{{- /*
+Application hosts (ingress.appHosts): *.<domain> reaches the access service.
+
+Each application published through the overlay is served at its own name under
+the apps domain. This Ingress has exactly one rule, the wildcard, and no default
+backend: a host name outside the domain matches nothing here and the controller
+answers it with its own 404. It is not a catch-all, and the API Ingress's rules
+(which name hosts or are empty) do not change.
+
+Client organization headers. The access service resolves the organization from
+the X-Org-Slug header first (internal/common/middleware/tenant_resolver.go), and
+a request that reaches it through this Ingress has no gateway in front of it to
+set that header. So the controller removes X-Org-Slug and X-Org-ID from the
+request before it is proxied: a value the client sent never reaches the decision.
+more_clear_input_headers is the headers-more module the ingress-nginx image
+ships, and it needs allow-snippet-annotations=true like the origin-verify check.
+
+Multi-tenant installs. The access service takes an application host's
+organization from the host's route, sign-in paths included. Signing in still does
+not work with config.defaultOrgFallback off: the access service's token exchange
+names no organization to the OAuth service, and the access-proxy OAuth client
+belongs to one organization. A fallback-off install has not been driven through
+/oauth/authorize, so the render refuses that combination (see below).
+
+What the access service answers. It decides by the Host (HostHandler,
+internal/access/app_hosts.go). On a name an enabled route serves, every path
+outside /access/.auth/ is the application's: the request goes to the proxy, so
+the management API, /downloads, /mcp and the health probes of the access service
+are not answered there. On a name under the domain that no enabled route serves,
+the access service answers 404 on every path (it is given the domain as
+ACCESS_APPS_DOMAIN), so none of its own endpoints, /metrics included, is
+reachable there. This rule refuses no path of its own: every path of a
+published name is the application's.
+
+Overlay identity. The proxy reaches the applications through the OpenZiti
+identity mounted at /ziti. With the dynamic-enrollment emptyDir that identity is
+lost on every restart, so this rule refuses to render without
+accessService.ziti.identitySecret: the identity is a Secret the operator holds.
+
+Own upstream. This Ingress sends to <fullname>-access-service-apps, a Service on
+the same pods as the access-service Service. The remote-support Ingress hashes
+its session paths on $remote_support_session, and ingress-nginx keeps one hash
+per upstream, so sharing that upstream would either pick one of the two
+configurations or send every application request (which has no session id) to
+one pod. A separate upstream needs no hash, so the controller balances these
+requests across the replicas. Not verified on a live controller.
+*/ -}}
+{{- $ah := default dict .Values.ingress.appHosts }}
+{{- if and .Values.ingress.enabled .Values.accessService.enabled $ah.enabled }}
+{{- $domain := required "ingress.appHosts.domain is required when ingress.appHosts.enabled is set: the bare apps domain, for example apps.example.com" $ah.domain }}
+{{- if or (contains "*" $domain) (contains "/" $domain) (hasPrefix "." $domain) (hasSuffix "." $domain) }}
+{{- fail (printf "ingress.appHosts.domain must be the bare apps domain, for example apps.example.com (got %q): the rule adds the *. itself" $domain) }}
+{{- end }}
+{{- $tls := required "ingress.appHosts.tlsSecretName is required when ingress.appHosts.enabled is set: the Secret holding the certificate for *.<domain>" $ah.tlsSecretName }}
+{{- if .Values.accessService.ziti.enabled }}
+{{- $_ := required "accessService.ziti.identitySecret is required when ingress.appHosts.enabled is set: the overlay identity must be a Secret, not the emptyDir of dynamic enrollment" .Values.accessService.ziti.identitySecret }}
+{{- end }}
+{{- if not (default false .Values.config.defaultOrgFallback) }}
+{{- fail "ingress.appHosts.enabled needs config.defaultOrgFallback=true: the access service takes an application host's organization from its route, but signing in does not yet work on the OAuth side with the fallback off (a multi-tenant install): the token exchange names no organization and the access-proxy client belongs to one. Enable it only on a single-tenant install." }}
+{{- end }}
+{{- $wild := printf "*.%s" $domain }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "openidx.fullname" . }}-app-hosts
+  labels:
+    {{- include "openidx.labels" . | nindent 4 }}
+    app.kubernetes.io/component: access-service
+  annotations:
+    {{- with $ah.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    # Request headers of up to 32 KiB pass on application names (the controller's
+    # default is 4 KiB per line). A server snippet, so only this host's server
+    # block changes; a controller that refuses snippets takes the same two
+    # directives from its ConfigMap, which then applies to every host.
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 4k;
+      large_client_header_buffers 4 64k;
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      {{- if .Values.edge.originVerify.header }}
+      # Origin cloaking, as on the API Ingress (templates/ingress.yaml).
+      if ($http_{{ .Values.edge.originVerify.header | lower | replace "-" "_" }} != "{{ required "edge.originVerify.value is required when edge.originVerify.header is set" .Values.edge.originVerify.value }}") {
+        return 403;
+      }
+      {{- end }}
+      # The organization is the access service's to decide, never a header the
+      # client sent.
+      more_clear_input_headers "X-Org-Slug" "X-Org-ID";
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  tls:
+    - hosts:
+        - {{ $wild | quote }}
+      secretName: {{ $tls | quote }}
+  rules:
+    - host: {{ $wild | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "openidx.fullname" . }}-access-service-apps
+                port:
+                  name: http
+---
+# The upstream of the application-host Ingress (see the comment above). Same pods
+# and port as the access-service Service; only the upstream is separate.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "openidx.fullname" . }}-access-service-apps
+  labels:
+    {{- include "openidx.labels" . | nindent 4 }}
+    app.kubernetes.io/component: access-service
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.accessService.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "openidx.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: access-service
+{{- end }}

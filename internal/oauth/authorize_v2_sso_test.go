@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/openidx/openidx/internal/common/gatecookie"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
@@ -44,7 +45,7 @@ func v2Authorize(t *testing.T, svc *Service, cookie string, extra url.Values) *h
 	}
 	req := httptest.NewRequest(http.MethodGet, "/oauth/authorize/v2?"+q.Encode(), nil)
 	if cookie != "" {
-		req.AddCookie(&http.Cookie{Name: ssoCookieName, Value: cookie})
+		req.AddCookie(&http.Cookie{Name: gatecookie.SSO(true), Value: cookie})
 	}
 	c.Request = req.WithContext(orgctx.With(context.Background(), orgctx.Org{ID: ssoTestOrg}))
 	h.HandleAuthorizeRequest(c)

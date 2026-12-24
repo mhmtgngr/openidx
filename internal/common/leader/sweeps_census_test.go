@@ -191,6 +191,7 @@ var tickerCensus = map[string]sweep{
 	"internal/metrics/prometheus.go":       {how: coordPerProcess, reason: "each replica reports its own metrics; gating would leave every non-leader pod reporting nothing"},
 	"internal/metrics/db.go":               {how: coordPerProcess, reason: "samples THIS process's pool gauges; the numbers are per-pod by definition"},
 	"internal/audit/stream.go":             {how: coordPerProcess, reason: "websocket keepalive for one client connection, not a sweep"},
+	"internal/access/live_cut_signal.go":   {how: coordPerProcess, reason: "this replica's own heartbeat in the list of replicas that hold open connections, beside its subscription to the cut signal; every replica must announce itself, and a leader could only announce one"},
 	"internal/access/ws_connect.go":        {how: coordPerProcess, reason: "one browser terminal watching its own ledger row, not a sweep: only the replica holding the connection can close it, and the watcher returns with the connection"},
 	"internal/mcpserver/server.go":         {how: coordPerProcess, reason: "one MCP client's open subscriptions/listen re-reading its own resources, not a sweep: only the replica holding the stream can write to it, and the ticker stops with the listen"},
 	"internal/oauth/signer.go": {how: coordPerProcess, reason: "refreshes this process's signing-key cache, and gating it would be the defect: eleven of twelve " +

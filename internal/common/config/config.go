@@ -267,6 +267,13 @@ type Config struct {
 	// Empty disables the slug default (a public_host must be given explicitly).
 	AccessAppsDomain string `mapstructure:"access_apps_domain"`
 
+	// PublishPlatformHosts names the services of this install that the access
+	// service does not dial itself and that must not be the target of a
+	// published application or route: a comma-separated list of host names,
+	// addresses or URLs. Empty, the default, declares none. The compose files
+	// and the Helm chart set it to their own services.
+	PublishPlatformHosts string `mapstructure:"publish_platform_hosts"`
+
 	// Multi-tenancy: the wildcard domain tenants live under
 	// (e.g. "example.com" for acme.example.com). When set, the gateway
 	// derives the X-Org-Slug header from the request's subdomain.
@@ -544,6 +551,16 @@ type Config struct {
 	// the overlay path.
 	ABACEnforce string `mapstructure:"abac_enforce"`
 
+	// AccessRequestBarrier is the access proxy's cross-application request
+	// barrier: what it does with a request that carries the proxy's session
+	// cookie and comes from another application's page (Sec-Fetch-Site, or
+	// Origin and Referer; the route's cors_allowed_origins are admitted).
+	//   "observe" (default) - record what enforce would refuse; the older
+	//                         origin check's refusals still apply.
+	//   "enforce" - refuse.
+	// There is no "off", and any other value stops startup.
+	AccessRequestBarrier string `mapstructure:"access_request_barrier"`
+
 	// StepUpGate drives the MFA-freshness gate on the two actions the client
 	// access design names: launching a PAM session, and any write made with
 	// admin authority. Until this existed the product had step-up endpoints
@@ -654,8 +671,9 @@ type Config struct {
 	// AccessAssignmentEnforce turns application assignment from a catalogue into
 	// a grant. When false (the default) every enforcement point computes the
 	// decision and records a would-be denial without acting on it, so the report
-	// can be reviewed before anyone loses reach. See
-	// docs/access-and-login-convergence-design.md.
+	// can be reviewed before anyone loses reach. A published application's route
+	// (requires_application) is not covered by the flag: assignment binds there
+	// on every install. See docs/access-and-login-convergence-design.md.
 	AccessAssignmentEnforce bool `mapstructure:"access_assignment_enforce"`
 
 	// EnforcementObserveUntil (ENFORCEMENT_OBSERVE_UNTIL, YYYY-MM-DD) is the one
@@ -825,8 +843,9 @@ type Config struct {
 	// APISIXForwardAuthURI is the access service's forward-auth decide
 	// endpoint as APISIX reaches it, e.g.
 	// http://access-service:8007/api/v1/access/auth/decide. A pool-backed
-	// edge route that requires sign-in carries a forward-auth plugin that
-	// asks it; with it empty such a route is not rendered at all.
+	// edge route that requires sign-in or has an inline policy carries a
+	// forward-auth plugin that asks it; with it empty such a route is not
+	// rendered at all.
 	APISIXForwardAuthURI string `mapstructure:"apisix_forward_auth_uri"`
 
 	// RequireDeviceTrustForClientless gates clientless (BrowZer) OIDC logins on
@@ -881,7 +900,9 @@ type Config struct {
 	RedisSentinelAddresses  string `mapstructure:"redis_sentinel_addresses"`
 	RedisSentinelPassword   string `mapstructure:"redis_sentinel_password"`
 
-	// CSRF protection
+	// CSRF protection. CSRFTrustedDomain adds one domain, and every host under
+	// it, to the request's own host as an origin that may send cookie-
+	// authenticated writes; empty means the request's own host only.
 	CSRFEnabled       bool   `mapstructure:"csrf_enabled"`
 	CSRFTrustedDomain string `mapstructure:"csrf_trusted_domain"`
 
@@ -1268,6 +1289,7 @@ func setDefaults(v *viper.Viper, serviceName string) {
 	v.SetDefault("pam_session_risk_gate", "off")
 	v.SetDefault("pam_require_ztna", "off")
 	v.SetDefault("abac_enforce", "off")
+	v.SetDefault("access_request_barrier", "observe")
 	v.SetDefault("stepup_gate", "off")
 	v.SetDefault("mfa_inline_enrollment", true)
 	v.SetDefault("saml_idp_enabled", false)
@@ -1350,6 +1372,7 @@ func setDefaults(v *viper.Viper, serviceName string) {
 	v.SetDefault("audit_url", "http://localhost:8004")
 	v.SetDefault("access_session_secret", "change-me-in-production-32bytes!")
 	v.SetDefault("access_proxy_domain", "localhost")
+	v.SetDefault("publish_platform_hosts", "")
 
 	// Multi-tenancy: empty disables subdomain-based tenant resolution.
 	v.SetDefault("tenant_base_domain", "")
@@ -1488,6 +1511,8 @@ func setDefaults(v *viper.Viper, serviceName string) {
 	// (CSRF_ENABLED=false), but the secure-by-default posture means no
 	// production deployment can forget to flip the bit.
 	v.SetDefault("csrf_enabled", true)
+	// Empty: a cookie-authenticated write is accepted only from the request's
+	// own host (see middleware.CSRFProtection).
 	v.SetDefault("csrf_trusted_domain", "")
 
 	// Debug OTP defaults (NEVER enable in production)
@@ -1585,6 +1610,7 @@ func bindEnvVars(v *viper.Viper) {
 		"pam_require_ztna":                    "PAM_REQUIRE_ZTNA",
 		"pam_ssh_require_host_key":            "PAM_SSH_REQUIRE_HOST_KEY",
 		"abac_enforce":                        "ABAC_ENFORCE",
+		"access_request_barrier":              "ACCESS_REQUEST_BARRIER",
 		"stepup_gate":                         "STEPUP_GATE",
 		"mfa_inline_enrollment":               "MFA_INLINE_ENROLLMENT",
 		"saml_idp_enabled":                    "SAML_IDP_ENABLED",
@@ -1815,6 +1841,7 @@ func bindEnvVars(v *viper.Viper) {
 		"audit_chain_secret":                "AUDIT_CHAIN_SECRET",
 		"audit_chain_interval":              "AUDIT_CHAIN_INTERVAL",
 		"audit_edge_addr":                   "AUDIT_EDGE_ADDR",
+		"publish_platform_hosts":            "PUBLISH_PLATFORM_HOSTS",
 	}
 
 	for key, env := range envMappings {
@@ -1830,6 +1857,9 @@ func validate(cfg *Config) error {
 		return fmt.Errorf("port must be between 1 and 65535")
 	}
 	if err := validateTriStateSettings(cfg); err != nil {
+		return err
+	}
+	if err := validateRequestBarrier(cfg); err != nil {
 		return err
 	}
 	if _, ok := assistConnectModes[normalizedAssistConnect(cfg.AssistConnect)]; !ok {
@@ -1914,6 +1944,16 @@ func validateTriStateSettings(cfg *Config) error {
 		return fmt.Errorf("unrecognised value for %s: each must be off, observe or enforce", strings.Join(bad, ", "))
 	}
 	return nil
+}
+
+// validateRequestBarrier accepts observe and enforce, and an empty value,
+// which is the setting left unset and means observe.
+func validateRequestBarrier(cfg *Config) error {
+	switch strings.ToLower(strings.TrimSpace(cfg.AccessRequestBarrier)) {
+	case "", "observe", "enforce":
+		return nil
+	}
+	return fmt.Errorf("unrecognised value for ACCESS_REQUEST_BARRIER=%q: must be observe or enforce", cfg.AccessRequestBarrier)
 }
 
 // ListenAddr is the address the HTTP server binds. An empty BindAddr yields
@@ -2385,10 +2425,13 @@ func loopbackVendorHost(domain string) string {
 func (c *Config) ReportModeGates() []string {
 	var open []string
 	if !c.AccessAssignmentEnforce {
-		open = append(open, "ACCESS_ASSIGNMENT_ENFORCE=false — application assignment is a catalogue, not a grant")
+		open = append(open, "ACCESS_ASSIGNMENT_ENFORCE=false — application assignment is a catalogue, not a grant (a published application admits only the people assigned to it whatever this says)")
 	}
 	if !strings.EqualFold(strings.TrimSpace(c.ABACEnforce), "enforce") {
 		open = append(open, "ABAC_ENFORCE="+valueOrOff(c.ABACEnforce)+" — attribute policies do not refuse anything")
+	}
+	if !strings.EqualFold(strings.TrimSpace(c.AccessRequestBarrier), "enforce") {
+		open = append(open, "ACCESS_REQUEST_BARRIER=observe — another application's request with a person's session is recorded, not refused")
 	}
 	if c.EAMEnabled && !c.EAMRequireStrongFactors {
 		open = append(open, "EAM_REQUIRE_STRONG_FACTORS=false — Entra is told a second factor was possession or inherence when it may have been an emailed or texted code")

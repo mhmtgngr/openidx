@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	edge_apis "github.com/openziti/sdk-golang/edge-apis"
 	"github.com/openziti/sdk-golang/ziti"
 	"github.com/openziti/sdk-golang/ziti/edge"
@@ -47,6 +49,14 @@ type ZitiManager struct {
 	mgmtClient  *http.Client
 	mu          sync.RWMutex
 	initialized bool
+
+	// dialService, when set, dials a Ziti service in place of the SDK (tests).
+	dialService func(name string) (net.Conn, error)
+
+	// transports are the overlay transports, one per service, so that a
+	// service's connections are reused. transportsMu guards the map.
+	transportsMu sync.Mutex
+	transports   map[string]*http.Transport
 
 	// Service hosting: listeners that bind services and forward to upstream
 	hostedMu       sync.Mutex
@@ -92,6 +102,8 @@ type hostedService struct {
 	cancel     context.CancelFunc
 	targetHost string
 	targetPort int
+	// platform marks a service the platform serves for itself (HostPlatformService).
+	platform bool
 }
 
 // ZitiServiceInfo represents a Ziti service from the management API
@@ -331,6 +343,7 @@ func (zm *ZitiManager) Close() {
 	zm.hostedServices = make(map[string]*hostedService)
 	zm.hostedMu.Unlock()
 
+	zm.closeTransports()
 	if zm.zitiCtx != nil {
 		zm.zitiCtx.Close()
 	}
@@ -343,6 +356,17 @@ func (zm *ZitiManager) Close() {
 // freshly-restarted controller no longer makes hosting fail outright — it keeps
 // retrying until a live terminator is registered.
 func (zm *ZitiManager) HostService(serviceName, targetHost string, targetPort int) error {
+	return zm.hostService(serviceName, targetHost, targetPort, false)
+}
+
+// HostPlatformService hosts a service the platform serves for itself, whose
+// target is one of its own addresses: the BrowZer router. Its connections are
+// not judged by the publish guard, which refuses exactly those addresses.
+func (zm *ZitiManager) HostPlatformService(serviceName, targetHost string, targetPort int) error {
+	return zm.hostService(serviceName, targetHost, targetPort, true)
+}
+
+func (zm *ZitiManager) hostService(serviceName, targetHost string, targetPort int, platform bool) error {
 	if !zm.initialized {
 		return fmt.Errorf("ziti SDK not initialized, cannot host service")
 	}
@@ -354,7 +378,7 @@ func (zm *ZitiManager) HostService(serviceName, targetHost string, targetPort in
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	hs := &hostedService{cancel: cancel, targetHost: targetHost, targetPort: targetPort}
+	hs := &hostedService{cancel: cancel, targetHost: targetHost, targetPort: targetPort, platform: platform}
 	zm.hostedServices[serviceName] = hs
 	zm.hostedMu.Unlock()
 
@@ -422,7 +446,7 @@ func (zm *ZitiManager) serveHostedService(ctx context.Context, hs *hostedService
 		for {
 			conn, err := listener.AcceptEdge()
 			if err == nil {
-				go zm.forwardHTTPConnection(conn, targetAddr, serviceName)
+				go zm.forwardHTTPConnection(conn, targetAddr, serviceName, hs.platform)
 				continue
 			}
 			select {
@@ -547,7 +571,7 @@ func (zm *ZitiManager) reconcileHosting() {
 		}
 		zm.hostedMu.Unlock()
 
-		if err := zm.HostService(name, hs.targetHost, hs.targetPort); err != nil {
+		if err := zm.hostService(name, hs.targetHost, hs.targetPort, hs.platform); err != nil {
 			zm.logger.Error("Failed to re-host service after reconnect",
 				zap.String("service", name), zap.Error(err))
 		}
@@ -573,7 +597,7 @@ func (zm *ZitiManager) callerIdentity(ctx context.Context, callerID string) (ema
 	return email, name, roles, err
 }
 
-func (zm *ZitiManager) forwardHTTPConnection(zitiConn edge.Conn, targetAddr, serviceName string) {
+func (zm *ZitiManager) forwardHTTPConnection(zitiConn edge.Conn, targetAddr, serviceName string, platform bool) {
 	callerID := zitiConn.SourceIdentifier()
 
 	// BrowZer JS SDK doesn't set SourceIdentifier — resolve via management API
@@ -605,6 +629,11 @@ func (zm *ZitiManager) forwardHTTPConnection(zitiConn edge.Conn, targetAddr, ser
 	target, _ := url.Parse("http://" + targetAddr)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: zitiProxyRewrite(target, callerID, email, strings.TrimSpace(name), roles),
+	}
+	if !platform {
+		// The target is an address an organization typed in: the publish guard
+		// judges each connection (publish_target_guard.go).
+		proxy.Transport = publishOutbound().Transport()
 	}
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		zm.logger.Error("Ziti HTTP proxy error",
@@ -1135,24 +1164,71 @@ func (zm *ZitiManager) enrollIdentity(identityID, outputFile string) error {
 
 // ---- Ziti Transport for Reverse Proxy ----
 
-// ZitiTransport returns an http.RoundTripper that dials through the Ziti overlay
+// ZitiTransport returns the overlay transport for a service. It is pooled per
+// service: requests to one service reuse its connections, and two services
+// never share one. The first byte of a response is waited for up to
+// appResponseHeaderTimeout.
 func (zm *ZitiManager) ZitiTransport(serviceName string) http.RoundTripper {
-	return &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			zm.logger.Debug("Dialing through Ziti overlay",
-				zap.String("service", serviceName),
-				zap.String("original_addr", addr))
-
-			conn, err := zm.zitiCtx.Dial(serviceName)
-			if err != nil {
-				return nil, fmt.Errorf("ziti dial %q failed: %w", serviceName, err)
-			}
-			return conn, nil
+	zm.transportsMu.Lock()
+	defer zm.transportsMu.Unlock()
+	if t, ok := zm.transports[serviceName]; ok {
+		return t
+	}
+	if zm.transports == nil {
+		zm.transports = map[string]*http.Transport{}
+	}
+	t := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return zm.dialOverlay(ctx, serviceName)
 		},
 		MaxIdleConns:          100,
+		MaxIdleConnsPerHost:   32,
 		IdleConnTimeout:       90 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
+		ResponseHeaderTimeout: appResponseHeaderTimeout,
 	}
+	zm.transports[serviceName] = t
+	return t
+}
+
+// dialOverlay opens one connection to a Ziti service. It reads the overlay
+// context under zm.mu, so a Reconnect that swaps it is not raced, and it fails
+// rather than panics while there is no context. The connect timeout is the
+// dial context's deadline, or 10 seconds without one.
+func (zm *ZitiManager) dialOverlay(ctx context.Context, serviceName string) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	zm.logger.Debug("Dialing through Ziti overlay", zap.String("service", serviceName))
+	if zm.dialService != nil {
+		return zm.dialService(serviceName)
+	}
+	zm.mu.RLock()
+	zc := zm.zitiCtx
+	zm.mu.RUnlock()
+	if zc == nil {
+		return nil, fmt.Errorf("ziti dial %q: the overlay context is not up", serviceName)
+	}
+	timeout := 10 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = time.Until(deadline)
+	}
+	conn, err := zc.DialWithOptions(serviceName, &ziti.DialOptions{ConnectTimeout: timeout})
+	if err != nil {
+		return nil, fmt.Errorf("ziti dial %q failed: %w", serviceName, err)
+	}
+	return conn, nil
+}
+
+// closeTransports closes the idle connections of every overlay transport and
+// forgets them, so the next request dials through the current context. It is
+// called when the context is closed or replaced.
+func (zm *ZitiManager) closeTransports() {
+	zm.transportsMu.Lock()
+	defer zm.transportsMu.Unlock()
+	for _, t := range zm.transports {
+		t.CloseIdleConnections()
+	}
+	zm.transports = nil
 }
 
 // ---- Management API CRUD Operations ----
@@ -1869,8 +1945,28 @@ func (zm *ZitiManager) configTypeFallback(typeName string) string {
 
 // ---- Route Ziti Setup/Teardown ----
 
-// SetupZitiForRoute creates all Ziti resources needed for a proxy route
+// SetupZitiForRoute creates all Ziti resources needed for a proxy route. The
+// host is judged, and the host.v1 config is written with the judged address,
+// the route's pinned one when it has it (publish_target_pin.go).
 func (zm *ZitiManager) SetupZitiForRoute(ctx context.Context, routeID, serviceName, host string, port int) error {
+	pin := ""
+	if routeID != "" && zm.db != nil && zm.db.Pool != nil {
+		// An unread pin only means the name is resolved and judged now.
+		_ = zm.db.Pool.QueryRow(ctx,
+			//orgscope:ignore startup/infra Ziti provisioning; route keyed by globally-unique id
+			"SELECT target_pin FROM proxy_routes WHERE id=$1", routeID).Scan(&pin)
+	}
+	configAddr, err := emitAddress(ctx, host, pin)
+	if err != nil {
+		return fmt.Errorf("target refused: %w", err)
+	}
+	return zm.setupZitiForRoute(ctx, routeID, serviceName, host, configAddr, port)
+}
+
+// setupZitiForRoute is SetupZitiForRoute after the judgement: configAddr is what
+// the host.v1 config is written with. Only the platform's own BrowZer router
+// calls it directly, since its address is the platform's by design.
+func (zm *ZitiManager) setupZitiForRoute(ctx context.Context, routeID, serviceName, host, configAddr string, port int) error {
 	// 1. Create the Ziti service with host.v1 config so the tunneler knows where to forward.
 	// NOTE: this initial marshal is overwritten by svcPayload below before use; the dead
 	// literal is kept for now and should be removed in a focused cleanup.
@@ -1887,12 +1983,12 @@ func (zm *ZitiManager) SetupZitiForRoute(ctx context.Context, routeID, serviceNa
 		"configTypeId": zm.resolveConfigTypeID("host.v1"),
 		"data": map[string]interface{}{
 			"protocol":         "tcp",
-			"address":          host,
+			"address":          configAddr,
 			"port":             port,
 			"forwardProtocol":  true,
 			"allowedProtocols": []string{"tcp"},
 			"forwardAddress":   true,
-			"allowedAddresses": []string{host},
+			"allowedAddresses": []string{configAddr},
 			"forwardPort":      true,
 			"allowedPortRanges": []map[string]int{
 				{"low": port, "high": port},
@@ -2167,73 +2263,80 @@ func (zm *ZitiManager) TeardownZitiServiceByName(ctx context.Context, serviceNam
 	return nil
 }
 
-func (zm *ZitiManager) TeardownZitiForRoute(ctx context.Context, routeID string) error {
-	// Records the teardown removed from the controller but not from the
-	// database; reported once at the end so the rest of the teardown still runs.
+// teardownZitiService removes one Ziti service from the controller and from the
+// rows that record it: hosting, its policies, its host.v1 config and its
+// service-edge-router policy. It returns the names of the rows it could not
+// delete after the controller had; the caller reports them.
+func (zm *ZitiManager) teardownZitiService(ctx context.Context, zitiServiceID, serviceName string) []string {
 	var undeleted []string
+	// Stop hosting the service first
+	zm.StopHostingService(serviceName)
+	// Delete service policies first
+	rows, _ := zm.db.Pool.Query(ctx,
+		//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; policies keyed by globally-unique ziti service name
+		"SELECT ziti_id FROM ziti_service_policies WHERE name LIKE $1",
+		fmt.Sprintf("%%-%s", serviceName))
+	if rows != nil {
+		for rows.Next() {
+			var policyZitiID string
+			rows.Scan(&policyZitiID)
+			zm.DeleteServicePolicy(ctx, policyZitiID)
+		}
+		rows.Close()
+	}
+	// The controller side of the teardown has already happened by the time
+	// these two run, so a discarded error is the same divergence the Ziti
+	// handlers carried before: the network changed and the record did not.
+	// What is left behind is a ziti_services / ziti_service_policies row
+	// naming a service the controller no longer has -- which the console
+	// lists as live and the reconciler treats as existing.
+	//
+	// Neither returns early: the rest of the teardown is worth finishing.
+	// They are collected and reported after it.
+	if _, err := zm.db.Pool.Exec(ctx,
+		//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; policies keyed by globally-unique ziti service name
+		"DELETE FROM ziti_service_policies WHERE name LIKE $1",
+		fmt.Sprintf("%%-%s", serviceName)); err != nil {
+		zm.logger.Error("deleted a service's policies on the controller but not the rows recording them",
+			zap.String("service", logsafe.Clean(serviceName)), zap.Error(err))
+		undeleted = append(undeleted, "ziti_service_policies")
+	}
 
+	// Delete the service
+	zm.DeleteService(ctx, zitiServiceID)
+	if _, err := zm.db.Pool.Exec(ctx,
+		//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; service keyed by globally-unique ziti service name / route id
+		"DELETE FROM ziti_services WHERE ziti_id=$1", zitiServiceID); err != nil {
+		zm.logger.Error("deleted a service on the controller but not the row recording it",
+			zap.String("service", logsafe.Clean(serviceName)), zap.Error(err))
+		undeleted = append(undeleted, "ziti_services")
+	}
+
+	// Remove the name-keyed host.v1 config and service-edge-router policy.
+	// These are NOT tracked in ziti_service_policies, so the loop above
+	// misses them — without this they orphan on the controller (the
+	// openidx-<svc>-host config + openidx-serp-<svc> policy left behind by a
+	// route delete or rename).
+	if err := zm.deleteEdgeEntityByName(ctx, "configs", serviceName+"-host"); err != nil {
+		zm.logger.Warn("teardown: delete host.v1 config", logsafe.String("svc", serviceName), zap.Error(err))
+	}
+	if err := zm.deleteEdgeEntityByName(ctx, "service-edge-router-policies", "openidx-serp-"+serviceName); err != nil {
+		zm.logger.Warn("teardown: delete service-edge-router policy", logsafe.String("svc", serviceName), zap.Error(err))
+	}
+	return undeleted
+}
+
+func (zm *ZitiManager) TeardownZitiForRoute(ctx context.Context, routeID string) error {
 	// Find service for this route
 	var zitiServiceID, serviceName string
+	var undeleted []string
 	err := zm.db.Pool.QueryRow(ctx,
 		//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; service keyed by globally-unique ziti service name / route id
 		"SELECT ziti_id, name FROM ziti_services WHERE route_id=$1", routeID).Scan(&zitiServiceID, &serviceName)
 	if err != nil {
 		zm.logger.Debug("No ziti service found for route", zap.String("route_id", routeID))
 	} else {
-		// Stop hosting the service first
-		zm.StopHostingService(serviceName)
-		// Delete service policies first
-		rows, _ := zm.db.Pool.Query(ctx,
-			//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; policies keyed by globally-unique ziti service name
-			"SELECT ziti_id FROM ziti_service_policies WHERE name LIKE $1",
-			fmt.Sprintf("%%-%s", serviceName))
-		if rows != nil {
-			for rows.Next() {
-				var policyZitiID string
-				rows.Scan(&policyZitiID)
-				zm.DeleteServicePolicy(ctx, policyZitiID)
-			}
-			rows.Close()
-		}
-		// The controller side of the teardown has already happened by the time
-		// these two run, so a discarded error is the same divergence the Ziti
-		// handlers carried before: the network changed and the record did not.
-		// What is left behind is a ziti_services / ziti_service_policies row
-		// naming a service the controller no longer has -- which the console
-		// lists as live and the reconciler treats as existing.
-		//
-		// Neither returns early: the rest of the teardown is worth finishing.
-		// They are collected and reported after it.
-		if _, err := zm.db.Pool.Exec(ctx,
-			//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; policies keyed by globally-unique ziti service name
-			"DELETE FROM ziti_service_policies WHERE name LIKE $1",
-			fmt.Sprintf("%%-%s", serviceName)); err != nil {
-			zm.logger.Error("deleted a service's policies on the controller but not the rows recording them",
-				zap.String("service", logsafe.Clean(serviceName)), zap.Error(err))
-			undeleted = append(undeleted, "ziti_service_policies")
-		}
-
-		// Delete the service
-		zm.DeleteService(ctx, zitiServiceID)
-		if _, err := zm.db.Pool.Exec(ctx,
-			//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; service keyed by globally-unique ziti service name / route id
-			"DELETE FROM ziti_services WHERE route_id=$1", routeID); err != nil {
-			zm.logger.Error("deleted a service on the controller but not the row recording it",
-				zap.String("service", logsafe.Clean(serviceName)), zap.Error(err))
-			undeleted = append(undeleted, "ziti_services")
-		}
-
-		// Remove the name-keyed host.v1 config and service-edge-router policy.
-		// These are NOT tracked in ziti_service_policies, so the loop above
-		// misses them — without this they orphan on the controller (the
-		// openidx-<svc>-host config + openidx-serp-<svc> policy left behind by a
-		// route delete or rename).
-		if err := zm.deleteEdgeEntityByName(ctx, "configs", serviceName+"-host"); err != nil {
-			zm.logger.Warn("teardown: delete host.v1 config", zap.String("svc", serviceName), zap.Error(err))
-		}
-		if err := zm.deleteEdgeEntityByName(ctx, "service-edge-router-policies", "openidx-serp-"+serviceName); err != nil {
-			zm.logger.Warn("teardown: delete service-edge-router policy", zap.String("svc", serviceName), zap.Error(err))
-		}
+		undeleted = zm.teardownZitiService(ctx, zitiServiceID, serviceName)
 	}
 
 	// Update the route
@@ -2252,6 +2355,38 @@ func (zm *ZitiManager) TeardownZitiForRoute(ctx context.Context, routeID string)
 	}
 
 	zm.logger.Info("Ziti teardown complete for route", zap.String("route_id", routeID))
+	return nil
+}
+
+// DiscardZitiServiceNamed removes an organization's Ziti service by its name,
+// for a route whose quick create failed after the service was made. The
+// imperative provisioning path records the service with no route id, so
+// TeardownZitiForRoute cannot find it. The row, when there is one, is torn down
+// with its policies and hosting; then the name-keyed teardown removes whatever
+// the controller still holds under the name (the row is optional: its insert is
+// only a warning when it fails). The caller must have checked that the name was
+// not claimed before its own step ran, because this deletes whatever service
+// carries it.
+func (zm *ZitiManager) DiscardZitiServiceNamed(ctx context.Context, orgID, serviceName string) error {
+	var undeleted []string
+	var zitiServiceID string
+	err := zm.db.Pool.QueryRow(ctx,
+		//orgscope:ignore quick-create rollback; the service row is keyed by the organization and its globally-unique ziti service name
+		"SELECT ziti_id FROM ziti_services WHERE name=$1 AND org_id=$2", serviceName, orgID).Scan(&zitiServiceID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return fmt.Errorf("find ziti service %q: %w", serviceName, err)
+	default:
+		undeleted = zm.teardownZitiService(ctx, zitiServiceID, serviceName)
+	}
+	if err := zm.TeardownZitiServiceByName(ctx, serviceName); err != nil {
+		return err
+	}
+	if len(undeleted) > 0 {
+		return fmt.Errorf("the ziti service %q was torn down on the controller but %s still name it",
+			serviceName, strings.Join(undeleted, " and "))
+	}
 	return nil
 }
 
@@ -3252,4 +3387,57 @@ func (zm *ZitiManager) serviceIDByName(ctx context.Context, name string) (string
 		}
 	}
 	return "", nil
+}
+
+// detachServiceConfig removes the config named configName from a service's
+// config list. A service without it is left alone.
+func (zm *ZitiManager) detachServiceConfig(ctx context.Context, serviceID, configName string) error {
+	data, status, err := zm.mgmtRequest("GET", "/edge/management/v1/configs?filter="+zitiFilterEquals("name", configName), nil)
+	if err != nil || status != http.StatusOK {
+		return fmt.Errorf("look up config %s: status %d: %v", configName, status, err)
+	}
+	var found struct {
+		Data []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &found); err != nil {
+		return fmt.Errorf("parse config lookup: %w", err)
+	}
+	ids := map[string]bool{}
+	for _, c := range found.Data {
+		if c.Name == configName {
+			ids[c.ID] = true
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	data, status, err = zm.mgmtRequest("GET", "/edge/management/v1/services/"+serviceID, nil)
+	if err != nil || status != http.StatusOK {
+		return fmt.Errorf("get service %s: status %d: %v", serviceID, status, err)
+	}
+	var svc struct {
+		Data struct {
+			Configs []string `json:"configs"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &svc); err != nil {
+		return fmt.Errorf("parse service config list: %w", err)
+	}
+	keep := []string{}
+	for _, c := range svc.Data.Configs {
+		if !ids[c] {
+			keep = append(keep, c)
+		}
+	}
+	if len(keep) == len(svc.Data.Configs) {
+		return nil
+	}
+	patch, _ := json.Marshal(map[string]interface{}{"configs": keep})
+	if _, ps, perr := zm.mgmtRequest("PATCH", "/edge/management/v1/services/"+serviceID, patch); perr != nil || (ps != http.StatusOK && ps != http.StatusAccepted) {
+		return fmt.Errorf("detach config %s from service %s: status %d: %v", configName, serviceID, ps, perr)
+	}
+	return nil
 }

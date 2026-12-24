@@ -55,6 +55,19 @@ POST /api/v1/access/apps
 }
 ```
 
+The target and the specification URL are checked when they are saved: a loopback,
+link-local or reserved address, or one of the platform's own addresses, is refused
+with `400 target_refused`, and so is a name the access service cannot resolve. A
+private address is accepted. An IPv6 address with a zone id is refused.
+
+The platform's own addresses are those of the services the access service is
+configured to dial, this host, the routers and controller, and the hosts named in
+`PUBLISH_PLATFORM_HOSTS`. That last list covers the rest of the install's
+services: the compose files and the Helm chart set it. The demonstration
+applications (`demo-app`, `simple-web`) are left off it, so they can be
+published. See the publish row in
+[THREAT-MODEL.md](THREAT-MODEL.md).
+
 ### 2. Run Discovery
 
 Discovery scans the target application using four strategies (in order):
@@ -158,7 +171,7 @@ Options:
 | `GET` | `/api/v1/access/apps` | List registered apps |
 | `POST` | `/api/v1/access/apps` | Register a new app |
 | `GET` | `/api/v1/access/apps/:id` | Get app details |
-| `DELETE` | `/api/v1/access/apps/:id` | Delete an app and its paths |
+| `DELETE` | `/api/v1/access/apps/:id` | Delete an app and its paths, and unpublish it |
 | `POST` | `/api/v1/access/apps/:id/discover` | Start async discovery |
 | `GET` | `/api/v1/access/apps/:id/paths` | List discovered paths |
 | `PUT` | `/api/v1/access/apps/:id/paths/:pathId` | Update path classification |
@@ -198,6 +211,9 @@ Options:
   "allowed_roles": []
 }
 ```
+
+This is what discovery records for a path it classifies as public. Publishing does
+not serve the path without sign-in: a published application always asks for it.
 
 ## Custom-Domain TLS Edge (reverse-proxy deployment)
 
@@ -249,12 +265,16 @@ server {
 
 ### Gotchas (each of these was a real bug)
 
-1. **`X-Forwarded-Proto https` is mandatory.** The access service builds its
-   OAuth callback (`/access/.auth/callback`) from this header — it falls back to
-   the request scheme only when the header is absent. Omit it behind TLS
-   termination and the emitted `redirect_uri` is `http://`, which won't match
-   the registered/public HTTPS URL and the browser callback lands on a non-TLS
-   port. (Code: `callbackScheme()` in `internal/access/service.go`.)
+1. **Keep `X-Forwarded-Proto https`, and trust the edge.** On a host an enabled
+   route serves, the OAuth callback (`/access/.auth/callback`) takes its scheme
+   from the route's `from_url` and reads no header. On OpenIDX's own host (path
+   routes) it is `https` when the connection is TLS or the header says `https`,
+   else `http`, which will not match a registered HTTPS address. (Code:
+   `callbackScheme()` in `internal/access/callback_scheme.go`.)
+   The application itself receives the scheme the edge declared only when the
+   edge's address is trusted: list it in `OIDX_TRUSTED_PROXIES` or
+   `OIDX_EDGE_TRUSTED_CIDRS`. Otherwise the application sees `http`. (Code:
+   `clientScheme()` in `internal/access/proxy_headers.go`.)
 
 2. **Set `preserve_host = true` on the proxy route** when the upstream emits
    absolute redirects (trailing-slash normalization, login bounces, etc.).
@@ -267,20 +287,61 @@ server {
 3. **Redirect the bare root** (`location = / { return 302 /ui/; }`) when the app
    serves its UI under a sub-path — the upstream root often 404s. The redirect
    target stays behind the auth gate, so nothing is exposed unauthenticated.
+4. **The proxy refuses `TRACE` and `CONNECT` (405), and any protocol upgrade
+   other than `Upgrade: websocket` (403), before the application is reached.**
+   Every other method is carried.
 
 ### Registering the public callback / redirect URI
 
-The published host must be allowed as an OAuth redirect target. Add
-`https://<host>/access/.auth/callback` (and `https://<host>/login` if the SPA
-login is used) to the redirect URIs of the `access-proxy` and `admin-console`
-OAuth clients, or the gate's `/oauth/authorize` will 400.
+Sign-in on a published host returns to `https://<host>/access/.auth/callback`,
+and `/oauth/authorize` accepts it only if the `access-proxy` OAuth client holds
+it **and** the host is served: one of OpenIDX's own hosts, or the host of an
+enabled proxy route of the signing-in person's organization. An address works
+only while an enabled route serves its host; after the route is disabled,
+deleted or moved, the entry may stay on the client but no code is issued to it
+and none is exchanged. An `http` address needs a route whose `from_url` is
+`http`. (Code: `internal/oauth/access_proxy_return.go`.) Registration is
+automatic for:
+
+- the publish actions (App Publish), and
+- a route saved through the route API (create, update, quick create, bulk) that
+  is enabled and has `require_auth` on. The address is the host as the proxy
+  matches it, with the port only where `from_url` names one other than the
+  scheme's own.
+
+A published application always asks for sign-in: its route does so whatever its
+`require_auth` says, `PUT /api/v1/access/routes/{id}` with `require_auth: false`
+on it answers 400, and publishing it again writes `require_auth` on. To serve
+something without sign-in, unpublish the application, or make a separate route by
+hand for it. System Health names a published route still stored with sign-in off.
+
+Nothing is added for a route that is disabled or asks for no sign-in, or for a
+path route on one of OpenIDX's own hosts. If the address cannot be written, the
+route is still saved and the answer carries `warning` (`warnings` for bulk); a
+publish action says so in its `message`. Only a plain host name (letters,
+digits, hyphens, dots, an optional port) is written.
+
+Deleting a route, or moving it to another host, leaves the old address on the
+client. It no longer receives sign-ins unless an enabled route serves the host
+again.
+
+By hand:
+
+- a route written by anything else (the database, discovery imports) needs
+  `https://<host>/access/.auth/callback` added to `access-proxy`, or saving it
+  once through the route API;
+- nothing adds addresses to the `admin-console` client. It matters only if the
+  host serves the OpenIDX console itself, which signs in with that client and
+  returns to `https://<host>/login`.
 
 ## One-Click Publishing (launcher tiles + wildcard subdomains)
 
 For a "click a tile, the app opens" experience, an app can be published as a
 **one-click app**: it gets its own subdomain under a shared wildcard domain, a
 single wildcard TLS cert covers every app, and a launcher tile is auto-created
-so it shows up in **My Apps** for end users — no per-app proxy config.
+for it — no per-app proxy config. The tile is for the people an administrator
+assigns to the app: nobody is assigned when the app is published, so nobody can
+open it until one is (see the assign step below).
 
 ### How it works
 
@@ -289,9 +350,17 @@ App Publish page) does four things in one step:
 
 1. Creates a single **host-level proxy route** (`from_url = https://<host>`,
    `to_url = <target_url>`, `require_auth=true`, `preserve_host=true`).
-2. Upserts a row in `applications` (the launcher reads it) with
-   `base_url = https://<host><landing_path>`, so the app appears as a tile in
-   **My Apps** and opens in a new tab on click.
+2. Creates, in the same transaction as the route, a row in `applications`
+   linked to it, with `base_url = https://<host><landing_path>`. The launcher
+   reads it. Nobody is assigned: an administrator assigns people or groups to
+   the application (Applications page, or Manage Access on the route) before
+   they can open it. A route with no assignee admits nobody, on every install:
+   `ACCESS_ASSIGNMENT_ENFORCE` does not apply to a published application. The
+   route's `allowed_roles` and `allowed_groups` do not narrow it either; its
+   assignments and access conditions decide. With the flag off the route's own
+   device-trust, country and risk conditions bind as well as the
+   application's; with it on, an application that declares access conditions
+   stands in for them.
 3. Appends `https://<host>/access/.auth/callback` to the `access-proxy` OAuth
    client's redirect URIs — so SSO round-trips without a manual OAuth edit.
 4. Records `public_host` + `landing_path` on `published_apps`.
@@ -300,15 +369,56 @@ Request body (all optional):
 
 ```json
 {
-  "public_host": "netgraph",          // bare label → <label>.<ACCESS_APPS_DOMAIN>; or a full host
+  "public_host": "netgraph.apps.example.com", // the full host name, used as given
   "landing_path": "/ui/",             // where the tile opens (default "/")
   "preserve_host": true               // default true
 }
 ```
 
-If `public_host` is a bare label, the server appends `ACCESS_APPS_DOMAIN`
-(e.g. `apps.tdv.org` → `netgraph.apps.tdv.org`). Re-publishing the same app is
-idempotent (route keyed by `from_url`, tile keyed by `client_id=proxy-app-<id>`).
+Without `public_host`, the server builds one from the application's name and
+`ACCESS_APPS_DOMAIN` (e.g. `apps.example.com` → `netgraph.apps.example.com`).
+The name gives one label: its letters and digits in lower case, common accented
+Latin letters spelled plainly, and every run of anything else as one hyphen
+(`Müşteri Portalı` → `musteri-portali`). A name with no such letter or digit
+builds no host, and the publish asks for one. A
+value you give is not completed: a bare label such as `netgraph` is refused.
+Every publish path takes a host name with an optional port and nothing else: a
+value with a path, a query, a user name or a space is refused with 400
+`from_url_refused`, and nothing is stored.
+
+### Publishing again
+
+An application has one host route, remembered on the route. Publishing it again
+(`publish-app`, `publish` or `consolidate`) updates that route and its
+application in place. The route id, the application id, the assignments and the
+route's own settings (roles, groups, policies, posture checks, device trust,
+countries, risk score, timeouts, CORS, custom headers, enabled) stay. The
+publish writes the name, the description, the target, the `Host` header choice
+and the launcher link; a field the request leaves out keeps its value. On a new
+host the same route moves there, and the old host is no longer served by it.
+
+`consolidate` merges an app's per-path routes into one. It keeps the route that
+serves the host and deletes the others, and answers 409, changing nothing, when
+a route it would delete has an assignment or a restriction (a justification
+requirement included) the kept one does not have. The kept route asks for
+sign-in, as every published route does.
+
+Deleting a published app unpublishes it. The routes published for it are removed,
+each with its application, its assignments and its Ziti overlay service, so its
+host stops opening it and can be published again. The answer lists the removed
+routes. A route that no publish made, on the same or another host, is left.
+
+Editing a published route under Proxy Routes keeps its application's enabled
+state: a disabled application stays disabled. If the application was deleted,
+saving the route creates it again, linked to the route, with nobody assigned.
+
+Enabling BrowZer on a Ziti service (`POST /api/v1/access/ziti/browzer/services/:id/enable`)
+with a path or a domain replaces the service's BrowZer route. It answers 409,
+changing nothing, when a route it would delete is a published application's or
+carries assignments or restrictions; change that route through publishing.
+Disabling BrowZer on the service, and deleting the Ziti service
+(`DELETE /api/v1/access/ziti/services/:id`), delete the same routes and are
+refused the same way.
 
 A host is served by one enabled route in the whole installation. Publishing
 onto a host that another enabled route serves -- another organization's, or a

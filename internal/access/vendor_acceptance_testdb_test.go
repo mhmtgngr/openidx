@@ -207,7 +207,7 @@ func TestAVendorReachesOnlyWhatTheirSponsorApprovedAndOnlyInTheWindow(t *testing
 		}
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+q.Encode(), nil)
-		req.AddCookie(&http.Cookie{Name: "openidx_sso", Value: ssoCookie})
+		req.AddCookie(&http.Cookie{Name: "__Host-openidx_sso", Value: ssoCookie})
 		idp.ServeHTTP(w, req)
 		answer := w.Body.String()
 		if w.Code == http.StatusFound {
@@ -243,7 +243,7 @@ func TestAVendorReachesOnlyWhatTheirSponsorApprovedAndOnlyInTheWindow(t *testing
 		}
 		req, _ := http.NewRequest(http.MethodGet, proxy.URL+"/tickets", nil)
 		req.Host = a.host
-		req.AddCookie(&http.Cookie{Name: proxySessionCookie, Value: cookie})
+		req.AddCookie(&http.Cookie{Name: plainSessionName, Value: cookie})
 		before := upstreamHits.Load()
 		resp, err := client.Do(req)
 		if err != nil {

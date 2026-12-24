@@ -1104,21 +1104,6 @@ func accessTokenBlacklistKey(token string) string {
 	return revocation.AccessTokenBlacklistKey(token)
 }
 
-// userTokensRevokedAtKey returns the Redis key recording the most recent
-// "revoke everything for this user" timestamp. Any access token that dates
-// from at or before the value at this key is considered revoked
-// (revocation.Cutoff.Revokes).
-//
-// The format lives in internal/revocation because this service is not the only
-// writer: governance sets the same marker when an access review revokes
-// somebody's access. It used to set a DIFFERENT key -- the format came from
-// internal/auth's TokenService, which no binary reaches -- so that revocation
-// was written where nothing read it and the reviewed user's session kept
-// working.
-func userTokensRevokedAtKey(userID string) string {
-	return revocation.UserTokensRevokedAtKey(userID)
-}
-
 // MarkAccessTokenRevoked adds an access token to the revocation blacklist.
 // `expiresAt` is used as the Redis TTL — once the token would have expired on
 // its own, the blacklist entry can be garbage-collected. If Redis is
@@ -1149,8 +1134,7 @@ func (s *Service) MarkUserTokensRevoked(ctx context.Context, userID string) erro
 	}
 	// 7 days is comfortably longer than the configured access-token lifetime
 	// (3600s by default) and bounds memory at one short string per user.
-	return s.redis.RevocationDB().Set(ctx, userTokensRevokedAtKey(userID),
-		revocation.MarkerValue(time.Now()), revocation.MarkerTTL).Err()
+	return revocation.RevokeUserTokens(ctx, s.redis.RevocationDB(), userID)
 }
 
 // IsAccessTokenRevoked returns true when either (a) the token's own
@@ -2057,6 +2041,10 @@ func (s *Service) handleAuthorize(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "invalid_request", "error_description": "redirect_uri not registered for client"})
 		return
 	}
+	// Every answer below, an error included, is sent to the address.
+	if !s.accessProxyAddressAnswers(c, clientID, oauthParams["redirect_uri"]) {
+		return
+	}
 
 	// A request object (OIDC Core §6), by value or by reference, is refused
 	// first: its contents may be the real scope, PKCE challenge or nonce, so
@@ -2799,10 +2787,12 @@ func (s *Service) assignmentGateAllows(c *gin.Context, clientID, userID string, 
 			// require_assignment. Refuse instead, and say why — in report mode
 			// (the default) the previous behaviour is kept, because there the
 			// gate is not deciding anything yet and failing closed would turn
-			// a database blip into an outage for a control that is off.
+			// a database blip into an outage for a control that is off. The
+			// clientless client is the exception: a published route binds
+			// whatever the flag says, and it is not reached from here.
 			s.logger.Error("assignment gate: application lookup failed",
 				zap.String("client_id", clientID), zap.Error(err))
-			if s.config != nil && s.config.AccessAssignmentEnforce {
+			if s.isBrowZerClient(clientID) || (s.config != nil && s.config.AccessAssignmentEnforce) {
 				c.JSON(503, gin.H{
 					"error":             "temporarily_unavailable",
 					"error_description": "access assignment could not be verified",
@@ -2813,8 +2803,13 @@ func (s *Service) assignmentGateAllows(c *gin.Context, clientID, userID string, 
 		// No application row behind this client: there is nothing for the
 		// ASSIGNMENT gate to check. ABAC still applies — a policy can be
 		// written for resource_type "application" with no resource_id, meaning
-		// "every application".
-		return s.abacGateAllows(c, userID, clientID, "")
+		// "every application". The clientless client goes on even so: the
+		// application is the one behind the redirect's host, and nothing seeds
+		// a row for the client itself.
+		if !s.isBrowZerClient(clientID) {
+			return s.abacGateAllows(c, userID, clientID, "")
+		}
+		appID, requiresAssignment = "", false
 	}
 	// ABAC runs regardless of require_assignment: an attribute policy is a
 	// statement about who may reach a resource, not an opt-in per application.
@@ -2824,6 +2819,7 @@ func (s *Service) assignmentGateAllows(c *gin.Context, clientID, userID string, 
 	// The clientless client serves every BrowZer route: the application this
 	// sign-in is for is the one behind the redirect's host, and assignment is
 	// required for it whatever the shared client says (browzer_gate.go).
+	published := false // the route behind the redirect was made by a publish path
 	if s.isBrowZerClient(clientID) {
 		// First clientless visit: ask the access service to create or
 		// refresh this user's Ziti identity now rather than on the next
@@ -2836,8 +2832,21 @@ func (s *Service) assignmentGateAllows(c *gin.Context, clientID, userID string, 
 		if redirect == "" {
 			redirect = c.Query("redirect_uri")
 		}
-		if routeApp := s.browzerRouteApp(ctx, org.ID, redirect); routeApp != "" {
-			appID, requiresAssignment = routeApp, true
+		routeApp, marked, rerr := s.browzerRouteApp(ctx, org.ID, redirect)
+		switch {
+		case rerr != nil:
+			// Whether assignment binds is unknown, so no code is issued.
+			c.JSON(503, gin.H{
+				"error":             "temporarily_unavailable",
+				"error_description": "access assignment could not be verified",
+			})
+			return false
+		case routeApp != "":
+			appID, requiresAssignment, published = routeApp, true, marked
+		case marked:
+			// A published route with no application admits nobody.
+			c.JSON(403, gin.H{"error": "access_denied", "error_description": "You are not assigned to this application."})
+			return false
 		}
 	}
 	if !s.abacGateAllows(c, userID, clientID, appID) {
@@ -2859,7 +2868,7 @@ func (s *Service) assignmentGateAllows(c *gin.Context, clientID, userID string, 
 		return true
 	}
 
-	enforce := s.config != nil && s.config.AccessAssignmentEnforce
+	enforce := published || (s.config != nil && s.config.AccessAssignmentEnforce)
 	d, derr := accessdecision.Evaluate(ctx, s.db, enforce, accessdecision.Subject{UserID: userID, OrgID: org.ID}, appID)
 	if derr != nil {
 		s.logger.Error("assignment gate: decision failed",
@@ -2903,7 +2912,7 @@ func (s *Service) assignmentGateAllows(c *gin.Context, clientID, userID string, 
 }
 
 func (s *Service) issueAuthorizationCode(c *gin.Context, oauthParams map[string]string, userID string) {
-	if !s.assignmentGateAllows(c, oauthParams["client_id"], userID, oauthParams["redirect_uri"]) {
+	if !s.assignmentGateAllows(c, oauthParams["client_id"], userID, oauthParams["redirect_uri"]) || !s.accessProxyReturnAllows(c, oauthParams["client_id"], userID, oauthParams["redirect_uri"]) {
 		return
 	}
 	// acr_values, and an application's require_step_up (acr.go): a session
@@ -3493,7 +3502,7 @@ func (s *Service) handleAuthorizeConsent(c *gin.Context) {
 		return
 	}
 
-	if !s.assignmentGateAllows(c, req.ClientID, userID, req.RedirectURI) {
+	if !s.assignmentGateAllows(c, req.ClientID, userID, req.RedirectURI) || !s.accessProxyReturnAllows(c, req.ClientID, userID, req.RedirectURI) {
 		return
 	}
 
@@ -3604,27 +3613,27 @@ func (s *Service) handleAuthorizeConsentV2(c *gin.Context) {
 	// This handler learns client_id only from the stored auth session, and
 	// IssueAuthorizationCode below consumes (deletes) that session as part of
 	// minting. So the gate needs its own, separate, non-destructive read of the
-	// same session up front. A session that is genuinely missing or expired
-	// here fails the mint call below too (same key), so falling through to its
-	// existing error path for that case is unchanged from before this gate
-	// existed. But a TRANSIENT pre-fetch failure (a Redis timeout or
-	// connection blip that does not recur on the very next call) must not
-	// silently skip the gate while the mint goes on to succeed — that would be
-	// a fail-open on exactly the request an operator turned enforcement on to
-	// catch. So: under enforcement, an unresolved client id refuses rather
-	// than proceeds; with enforcement off the gate can never deny anything
-	// regardless of client id, so skipping is harmless and today's behavior is
-	// preserved exactly — this keeps the flag-off path byte-for-byte
-	// unchanged, which is this plan's binding constraint.
+	// same session up front. When that read fails no code is issued, with
+	// ACCESS_ASSIGNMENT_ENFORCE on or off: the client may be the clientless
+	// one, whose published routes bind without the flag, and a transient
+	// failure that did not recur on the mint's own read would otherwise issue
+	// a code nothing had judged.
 	preReq, perr := s.authorizeHandler.GetStoredAuthorizationRequest(c.Request.Context(), req.AuthSession)
-	if perr == nil {
-		if !s.assignmentGateAllows(c, preReq.ClientID, userID, preReq.RedirectURI) {
+	if perr != nil {
+		s.logger.Warn("assignment gate: the stored authorization request could not be read; refusing",
+			zap.String("auth_session", logsafe.Clean(req.AuthSession)), zap.Error(perr))
+		if s.config != nil && s.config.AccessAssignmentEnforce {
+			c.JSON(403, gin.H{"error": "access_denied", "error_description": "You are not assigned to this application."})
 			return
 		}
-	} else if s.config != nil && s.config.AccessAssignmentEnforce {
-		s.logger.Warn("assignment gate: pre-fetch failed while enforcement is on; refusing rather than risk an unchecked mint",
-			zap.String("auth_session", req.AuthSession), zap.Error(perr))
-		c.JSON(403, gin.H{"error": "access_denied", "error_description": "You are not assigned to this application."})
+		c.JSON(503, gin.H{"error": "temporarily_unavailable", "error_description": "access assignment could not be verified"})
+		return
+	}
+	if !s.assignmentGateAllows(c, preReq.ClientID, userID, preReq.RedirectURI) {
+		return
+	}
+
+	if !s.accessProxyConsentAllows(c, preReq, userID) {
 		return
 	}
 
@@ -3638,25 +3647,9 @@ func (s *Service) handleAuthorizeConsentV2(c *gin.Context) {
 
 	// The redirect is built from the request read BEFORE the mint.
 	// IssueAuthorizationCode consumes the stored request (it deletes the
-	// auth_request key as part of minting), so the re-read that used to sit
-	// here found nothing and answered 500 on every successful mint: this
-	// endpoint's success path had never completed. The pre-fetch above is the
-	// same key, read moments earlier; only when that read itself failed (the
-	// transient case the gate comment describes) is the re-read attempted,
-	// which then fails exactly as it always has.
-	authReq := preReq
-	if authReq == nil {
-		var rerr error
-		authReq, rerr = s.authorizeHandler.GetStoredAuthorizationRequest(c.Request.Context(), req.AuthSession)
-		if rerr != nil {
-			s.logger.Error("Failed to retrieve authorization request", zap.Error(rerr))
-			c.JSON(500, gin.H{"error": "server_error"})
-			return
-		}
-	}
-
+	// auth_request key as part of minting), so it cannot be read again here.
 	// Build redirect URI with authorization code
-	redirectURI, err := BuildRedirectURI(authReq.RedirectURI, code, authReq.State, "", "")
+	redirectURI, err := BuildRedirectURI(preReq.RedirectURI, code, preReq.State, "", "")
 	if err != nil {
 		s.logger.Error("Failed to build redirect URI", zap.Error(err))
 		c.JSON(500, gin.H{"error": "server_error"})
@@ -3745,6 +3738,10 @@ func (s *Service) handleAuthorizationCodeGrant(c *gin.Context) {
 	// Verify redirect URI
 	if authCode.RedirectURI != redirectURI {
 		c.JSON(400, gin.H{"error": "invalid_grant"})
+		return
+	}
+
+	if !s.accessProxyExchangeAllows(c, authCode) {
 		return
 	}
 

@@ -329,7 +329,8 @@ spec:
       ports:
         - protocol: TCP
           port: 8007
-    {{- if and .Values.ingress.enabled (dig "remoteSupport" "stickyIngress" "enabled" false .Values.accessService) }}
+    {{- /* This rule is also rendered for the application-host Ingress (templates/app-hosts-ingress.yaml), not only the remote-support one. */}}
+    {{- if and .Values.ingress.enabled (or (dig "remoteSupport" "stickyIngress" "enabled" false .Values.accessService) (dig "appHosts" "enabled" false .Values.ingress)) }}
     # Ingress controller (nginx), for the session-hashed remote-support
     # Ingress (templates/remote-support-ingress.yaml).
     - from:

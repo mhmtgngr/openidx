@@ -33,20 +33,37 @@ type AccessContext struct {
 	PostureScore   float64
 	PostureResults []PostureCheckResult
 	Timestamp      time.Time
+	// OriginalMethod and OriginalURI are the method and request-target that the
+	// route's inline policy reads as request.method and request.path: the
+	// request being decided, the proxy's own on the built-in proxy and the
+	// edge's forwarded ones under forward-auth. Empty only where there is no
+	// request, which is continuous verification.
 	OriginalMethod string
 	OriginalURI    string
+	// SentTarget is the target exactly as the client wrote it, in origin form,
+	// where OriginalURI is a re-encoding of it: the built-in proxy. It is only
+	// ever checked for ambiguity (path_ambiguity.go), never matched by a rule.
+	SentTarget string
+	// forRequest is set by buildAccessContext. A context for a live request
+	// refuses a rule that reads an input the request did not state, instead of
+	// judging it on an empty value.
+	forRequest bool
 }
 
 // AccessDecision is the result of context-aware evaluation
 type AccessDecision struct {
 	Allowed        bool   `json:"allowed"`
 	Reason         string `json:"reason,omitempty"`
+	Code           string `json:"code,omitempty"`
 	StepUpRequired bool   `json:"step_up_required,omitempty"`
 	RiskScore      int    `json:"risk_score"`
 }
 
-// buildAccessContext gathers all contextual information about the current request
-func (s *Service) buildAccessContext(c *gin.Context, route *ProxyRoute, session *ProxySession) (*AccessContext, error) {
+// buildAccessContext gathers all contextual information about the current
+// request. method and target are the ones the request states for the route's
+// rule (see AccessContext.OriginalMethod). They are parameters with no default,
+// so every decision path states them explicitly rather than leaving them out.
+func (s *Service) buildAccessContext(c *gin.Context, route *ProxyRoute, session *ProxySession, method, target string) (*AccessContext, error) {
 	ctx := c.Request.Context()
 	ac := &AccessContext{
 		Session:   session,
@@ -54,6 +71,11 @@ func (s *Service) buildAccessContext(c *gin.Context, route *ProxyRoute, session 
 		ClientIP:  c.ClientIP(),
 		UserAgent: c.Request.UserAgent(),
 		Timestamp: time.Now(),
+		// Upper-cased because Go's server accepts any token as a method: a
+		// lower-case "delete" would otherwise pass request.method != "DELETE".
+		OriginalMethod: strings.ToUpper(method),
+		OriginalURI:    target,
+		forRequest:     true,
 	}
 
 	// IP geolocation
@@ -252,20 +274,7 @@ func (s *Service) judgeRouteContext(ac *AccessContext, riskScore int, routeCondi
 
 	// 7. Inline policy DSL evaluation
 	if ac.Route.InlinePolicy != "" {
-		policyCtx := &PolicyContext{
-			UserEmail:     ac.Session.Email,
-			UserRoles:     ac.Session.Roles,
-			RequestIP:     ac.ClientIP,
-			DeviceTrusted: ac.DeviceTrusted,
-			PostureScore:  ac.PostureScore,
-			TimeHour:      ac.Timestamp.Hour(),
-			GeoCountry:    ac.GeoCountry,
-			RiskScore:     riskScore,
-			RequestMethod: ac.OriginalMethod,
-			RequestPath:   ac.OriginalURI,
-		}
-
-		allowed, err := EvaluatePolicyString(ac.Route.InlinePolicy, policyCtx)
+		node, err := ParsePolicy(ac.Route.InlinePolicy)
 		if err != nil {
 			s.logger.Error("Inline policy evaluation error", zap.Error(err))
 			// Fail closed
@@ -275,11 +284,60 @@ func (s *Service) judgeRouteContext(ac *AccessContext, riskScore int, routeCondi
 				RiskScore: riskScore,
 			}
 		}
-		if !allowed {
+		readsMethod, readsPath := policyRequestInputs(node)
+		unstated := (readsMethod && ac.OriginalMethod == "") || (readsPath && ac.OriginalURI == "")
+		switch {
+		case unstated && ac.forRequest:
+			// A live request must say what its rule reads. An empty value would
+			// satisfy an exclusion and fail an allow-list, and neither is a decision.
 			return &AccessDecision{
 				Allowed:   false,
-				Reason:    "access denied: inline policy denied",
+				Reason:    "access denied: this route's rule reads the request's method or path, and they were not stated",
 				RiskScore: riskScore,
+			}
+		case unstated:
+			// Continuous verification has no request, so a rule about one is not
+			// judged here. Every request judges it; the route's own conditions above
+			// are still judged.
+		case readsPath && ac.OriginalURI != "" && (ambiguousPath(ac.OriginalURI) || ac.SentTarget != "" && ambiguousPath(ac.SentTarget)):
+			// The rule would be judged on one path and the application would serve
+			// another (path_ambiguity.go).
+			return &AccessDecision{
+				Allowed:   false,
+				Code:      codeAmbiguousPath,
+				Reason:    "access denied: this route has a rule on the path, and the request's path is ambiguous",
+				RiskScore: riskScore,
+			}
+		default:
+			policyCtx := &PolicyContext{
+				UserEmail:     ac.Session.Email,
+				UserRoles:     ac.Session.Roles,
+				RequestIP:     ac.ClientIP,
+				DeviceTrusted: ac.DeviceTrusted,
+				PostureScore:  ac.PostureScore,
+				TimeHour:      ac.Timestamp.Hour(),
+				GeoCountry:    ac.GeoCountry,
+				RiskScore:     riskScore,
+				RequestMethod: ac.OriginalMethod,
+				RequestPath:   ac.OriginalURI,
+			}
+
+			allowed, err := EvaluatePolicy(node, policyCtx)
+			if err != nil {
+				s.logger.Error("Inline policy evaluation error", zap.Error(err))
+				// Fail closed
+				return &AccessDecision{
+					Allowed:   false,
+					Reason:    "access denied: policy evaluation error",
+					RiskScore: riskScore,
+				}
+			}
+			if !allowed {
+				return &AccessDecision{
+					Allowed:   false,
+					Reason:    "access denied: inline policy denied",
+					RiskScore: riskScore,
+				}
 			}
 		}
 	}
@@ -306,7 +364,11 @@ func (s *Service) refuseOnContext(c *gin.Context, route *ProxyRoute, session *Pr
 	if d.StepUpRequired {
 		c.Header("X-Step-Up-Required", "true")
 	}
-	c.JSON(http.StatusForbidden, gin.H{"error": d.Reason})
+	body := gin.H{"error": d.Reason}
+	if d.Code != "" {
+		body["code"] = d.Code
+	}
+	s.refuse(c, http.StatusForbidden, refusedAccess, body)
 }
 
 // lookupIPGeo returns the country code and city for an IP address, using cache
@@ -505,7 +567,15 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 	// If route doesn't require auth, allow. The identity headers are
 	// answered empty, so the edge replaces the caller's copies rather than
 	// passing them on.
-	if !route.RequireAuth {
+	if !routeAsksSignIn(route) {
+		// The route's rule still binds (proxy_rule_anonymous.go), on what the
+		// edge states about the request.
+		if route.InlinePolicy != "" {
+			if d := s.judgeRuleWithoutSession(c, route, c.GetHeader("X-Forwarded-Method"), originalURI, ""); !d.Allowed {
+				s.refuseOnContext(c, route, &ProxySession{}, d, originalURI, originalMethod)
+				return
+			}
+		}
 		writeForwardAuthHeaders(c, nil, route.Name, "", forwardAuthConsumedAuthorization(c, nil))
 		c.Status(http.StatusOK)
 		return
@@ -530,9 +600,12 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 	}
 
 	// Authenticate
-	session := sessionOnRoute(s.getSessionFromRequest(c, originalHost), route)
-	// Enforce the route's idle timeout on the cookie session (bearer tokens carry
-	// their own expiry). Mirrors handleProxy.
+	cookieSess, handled := s.cookieSession(c, originalHost)
+	if handled {
+		return
+	}
+	session := sessionOnRoute(cookieSess, route)
+	// Enforce the route's idle timeout on the cookie session. Mirrors handleProxy.
 	if session != nil && isIdleExpired(route, session, time.Now()) {
 		s.revokeIdleProxySession(c, session)
 		s.logAuditEvent(c, "proxy_session_idle_expired", route.ID, "proxy_route", map[string]interface{}{
@@ -541,9 +614,9 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 		})
 		session = nil
 	}
-	if session == nil {
-		// A bearer is held to the route's organization as the cookie is.
-		session = sessionOnRoute(s.getSessionFromBearer(c), route)
+	// A bearer with no session of the route is refused, not sent to sign in.
+	if session == nil && s.refuseBearerWithoutRouteSession(c, route, originalURI) {
+		return
 	}
 	if session == nil {
 		// Redirect to login with path-only redirect_url.
@@ -567,14 +640,17 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 		return
 	}
 
-	// Under enforcement an application-backed route is decided by its
+	// Where assignment binds, an application-backed route is decided by its
 	// application's principals and conditions; the route's roles and groups
 	// rule otherwise, exactly as handleProxy does. This path used to check
 	// roles and groups and never assignment, so a route the console showed as
 	// assigned to three people was open to every signed-in user behind the
 	// edge.
-	appID, appOrgID := s.appForRoute(c.Request.Context(), route.ID)
-	if !(appID != "" && s.config.AccessAssignmentEnforce) {
+	appID, appOrgID, known := s.routeApplication(c, route)
+	if !known {
+		return
+	}
+	if !(appID != "" && s.assignmentBinds(route)) {
 		// Role check
 		if len(route.AllowedRoles) > 0 && !hasAnyRole(session.Roles, route.AllowedRoles) {
 			s.logAuditEvent(c, "proxy_access_denied", route.ID, "proxy_route", map[string]interface{}{
@@ -602,16 +678,15 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 	}
 	// The request's situation first — the device, the country, the risk it
 	// carries — so the shared decision judges the resource's conditions for
-	// real instead of listing them unjudged.
-	accessCtx, err := s.buildAccessContext(c, route, session)
+	// real instead of listing them unjudged. The method and target are the
+	// edge's own statement: no fallback to this sub-request's method, so a
+	// rule that reads them is refused when the edge says nothing.
+	accessCtx, err := s.buildAccessContext(c, route, session, c.GetHeader("X-Forwarded-Method"), originalURI)
 	if err != nil {
 		s.logger.Error("Failed to build access context", zap.Error(err))
 		c.JSON(http.StatusForbidden, gin.H{"error": "context evaluation failed"})
 		return
 	}
-	// Set request method/path in context for DSL evaluation
-	accessCtx.OriginalMethod = originalMethod
-	accessCtx.OriginalURI = originalURI
 	risk, early := s.scoreAccessContext(accessCtx)
 	if early != nil {
 		s.refuseOnContext(c, route, session, early, originalURI, originalMethod)
@@ -653,7 +728,7 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 	// Last, once everything else admitted the person: a route that asks why
 	// sends a browser navigation to the question before the edge forwards.
 	// The edge passes the caller's Accept (edge_routes.go).
-	navigation := (originalMethod == "" || originalMethod == http.MethodGet) && strings.Contains(c.GetHeader("Accept"), "text/html")
+	navigation := (originalMethod == "" || originalMethod == http.MethodGet) && isNavigation(c.Request)
 	if !s.justificationGate(c, route, session, originalURI, navigation) {
 		return
 	}
@@ -702,9 +777,10 @@ func (s *Service) handleValidatePolicy(c *gin.Context) {
 
 // forwardAuthConsumedAuthorization reports whether the access service
 // authenticated this forward-auth request with its Authorization header:
-// through its own bearer session, or through the bearer middleware in front of
-// the endpoint, which binds a subject only from a credential it verified.
-// Either way the header is an OpenIDX credential, and not the application's.
+// through a service token the route admits, or through the bearer middleware
+// in front of the endpoint, which binds a subject only from a credential it
+// verified. Either way the header is an OpenIDX credential, and not the
+// application's.
 func forwardAuthConsumedAuthorization(c *gin.Context, session *ProxySession) bool {
 	if c.GetHeader("Authorization") == "" {
 		return false

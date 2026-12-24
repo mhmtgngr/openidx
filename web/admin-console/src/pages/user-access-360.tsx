@@ -156,6 +156,8 @@ interface KillSwitchResult {
   ziti_api_sessions_terminated: number
   ziti_identity_deleted: boolean
   ziti_controller_online: boolean
+  open_connections_closed: number
+  open_connections_not_reached: string[]
   warnings?: string[]
 }
 
@@ -199,6 +201,9 @@ export function UserAccess360Page() {
   const [killOpen, setKillOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [disableUser, setDisableUser] = useState(false)
+  // What the last press could not close. It stays on the page: a toast is gone
+  // before anyone can act on it.
+  const [notReached, setNotReached] = useState<{ user: string; entries: string[] }>()
 
   const { data: map, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['user-access-map', id],
@@ -245,6 +250,7 @@ export function UserAccess360Page() {
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['user-access-map', id] })
       queryClient.invalidateQueries({ queryKey: ['users'] })
+      setNotReached({ user: id ?? '', entries: res.open_connections_not_reached ?? [] })
       const parts = [
         t('pages.userAccess360.kill.partSessions', { n: res.iam_sessions_revoked }),
         t('pages.userAccess360.kill.partCheckouts', { n: res.pam_checkouts_revoked }),
@@ -330,6 +336,17 @@ export function UserAccess360Page() {
           </Button>
         </div>
       </div>
+
+      {notReached && notReached.user === id && notReached.entries.length > 0 && (
+        <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <p className="flex items-center gap-2 font-medium">
+            <AlertTriangle className="h-4 w-4" />{t('pages.userAccess360.kill.notReachedTitle')}
+          </p>
+          <ul className="mt-2 list-disc space-y-1 pl-6">
+            {notReached.entries.map(entry => <li key={entry}>{entry}</li>)}
+          </ul>
+        </div>
+      )}
 
       {/* Live access summary */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">

@@ -1,48 +1,33 @@
 package access
 
 import (
+	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/database"
-	"github.com/openidx/openidx/internal/common/middleware"
 	"github.com/openidx/openidx/internal/migrations"
 )
 
-// machineBearer signs a client_credentials-shaped access token: an application
-// allowed to call the API, in org, with no subject.
-func machineBearer(t *testing.T, org string) string {
-	t.Helper()
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
-		"sub": "", "client_id": "batch-job", "aud": "batch-job",
-		middleware.APIAccessClaim: true, middleware.OrgIDClaim: org,
-		"exp": time.Now().Add(time.Hour).Unix(),
-	})
-	tok.Header["kid"] = bearerKid
-	tok.Header["typ"] = middleware.AccessTokenType
-	signed, err := tok.SignedString(bearerKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return signed
-}
-
-// A route that asks only for a signed-in caller, in organization B, behind
-// the APISIX forward-auth hook and the built-in proxy. A bearer is a session
-// only for a person of the route's organization: org A's token for its admin
-// and a machine token naming no subject are both sent to sign in, and org B's
-// token for a person passes. Both used to pass: a bearer session named no
-// organization, and a subjectless token made a session of nobody.
-func TestABearerIsHeldToItsRoutesOrganization(t *testing.T) {
+// A route that asks for a signed-in caller, in organization B, behind the
+// APISIX forward-auth hook and the built-in proxy. A bearer is no session on an
+// application's hostname, whichever organization it was minted in and whoever
+// it names: org B's own person, org A's admin and a machine token naming no
+// subject are all refused, at both enforcement points, before anything is
+// forwarded.
+func TestABearerOfAnyOrganizationIsRefusedOnAnApplicationRoute(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db, cleanup := setupTestDB(t)
 	if db == nil {
@@ -58,8 +43,14 @@ func TestABearerIsHeldToItsRoutesOrganization(t *testing.T) {
 		t.Fatalf("seed org: %v", err)
 	}
 	host := "payroll-bearer.example.test"
+	var hits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = io.WriteString(w, "upstream-ok")
+	}))
+	t.Cleanup(upstream.Close)
 	if _, err := db.Pool.Exec(ctx, `INSERT INTO proxy_routes (org_id, name, from_url, to_url, require_auth, enabled)
-		VALUES ($1::uuid, 'payroll-bearer', $2, 'http://127.0.0.1:9', true, true)`, bearerOrgB, "https://"+host); err != nil {
+		VALUES ($1::uuid, 'payroll-bearer', $2, $3, true, true)`, bearerOrgB, "https://"+host, upstream.URL); err != nil {
 		t.Fatalf("seed route: %v", err)
 	}
 	mini := miniredis.RunT(t)
@@ -81,47 +72,71 @@ func TestABearerIsHeldToItsRoutesOrganization(t *testing.T) {
 		return w.Code
 	}
 
-	if code := decide(bearerFor(t, bearerOrgA)); code != http.StatusFound {
-		t.Errorf("org A's admin token on org B's route answered %d, want 302 to sign in", code)
+	if code := decide(bearerFor(t, bearerOrgA)); code != http.StatusUnauthorized {
+		t.Errorf("org A's admin token on org B's route answered %d, want 401", code)
 	}
-	if code := decide(machineBearer(t, bearerOrgB)); code != http.StatusFound {
-		t.Errorf("a machine token naming no subject answered %d, want 302 to sign in", code)
+	if code := decide(machineBearer(t, bearerOrgB)); code != http.StatusUnauthorized {
+		t.Errorf("a machine token naming no subject answered %d, want 401", code)
 	}
-	if code := decide(bearerFor(t, bearerOrgB)); code != http.StatusOK {
-		t.Errorf("org B's own token answered %d, want 200", code)
+	if code := decide(bearerFor(t, bearerOrgB)); code != http.StatusUnauthorized {
+		t.Errorf("org B's own token answered %d, want 401", code)
 	}
 
-	// The built-in reverse proxy, the other enforcement point: org A's token
-	// is sent to sign in before anything is forwarded.
+	// The built-in reverse proxy, the other enforcement point. The request is a
+	// browser navigation, so without the refusal it would be sent to sign in
+	// (302 with a Location). Org B's own token, which the route's organization
+	// minted, is refused with the refusal's own code, not forwarded and not sent
+	// to sign in.
 	p := gin.New()
 	p.NoRoute(s.handleProxy)
-	req := httptest.NewRequest(http.MethodGet, "/salaries", nil)
-	req.Host = host
-	req.Header.Set("Authorization", "Bearer "+bearerFor(t, bearerOrgA))
-	w := httptest.NewRecorder()
-	p.ServeHTTP(w, req)
-	if w.Code != http.StatusFound {
-		t.Errorf("the built-in proxy answered org A's token on org B's route with %d, want 302", w.Code)
+	proxyGET := func(cookie, bearer string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/salaries", nil)
+		req.Host = host
+		req.Header.Set("Accept", "text/html,application/xhtml+xml")
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: plainSessionName, Value: cookie})
+		}
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, req)
+		return w
 	}
-}
+	for name, bearer := range map[string]string{
+		"org B's own token":        bearerFor(t, bearerOrgB),
+		"org A's token":            bearerFor(t, bearerOrgA),
+		"a machine token of org B": machineBearer(t, bearerOrgB),
+	} {
+		w := proxyGET("", bearer)
+		if w.Code != http.StatusUnauthorized || w.Header().Get("Location") != "" || !strings.Contains(w.Body.String(), "credential_not_for_route") {
+			t.Errorf("the built-in proxy answered %s on org B's route with %d (Location %q, body %q), want the refusal's 401 credential_not_for_route",
+				name, w.Code, w.Header().Get("Location"), w.Body.String())
+		}
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("the application was reached %d times by a bearer, want none", hits.Load())
+	}
 
-// The bearer session itself names its organization and its person.
-func TestABearerSessionNamesItsOrganization(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	s := &Service{logger: zap.NewNop(), oauthJWKSURL: bearerJWKS(t)}
-	session := func(bearer string) *ProxySession {
-		c, _ := gin.CreateTestContext(httptest.NewRecorder())
-		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
-		c.Request.Header.Set("Authorization", "Bearer "+bearer)
-		return s.getSessionFromBearer(c)
+	// The same person's session cookie on the same route is forwarded: the
+	// refusal is for the bearer, not for the person.
+	const cookie = "bearer-org-session"
+	blob, err := json.Marshal(map[string]interface{}{
+		"id": "sess-bearer-org", "user_id": bearerSubject, "email": "payroll@example.test", "roles": []string{},
+		"host": sessionHost(host), "org_id": bearerOrgB,
+		"expires": time.Now().Add(time.Hour).Unix(), "last_active": time.Now().Unix(),
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := session(bearerFor(t, bearerOrgA)); got == nil || got.orgID != bearerOrgA || got.UserID != bearerSubject {
-		t.Errorf("org A's token made %+v", got)
+	if err := s.redis.Client.Set(context.Background(), "proxy_session:"+hashToken(cookie), blob, time.Hour).Err(); err != nil {
+		t.Fatal(err)
 	}
-	if got := session(machineBearer(t, bearerOrgA)); got != nil {
-		t.Errorf("a token with no subject made a session for %q", got.UserID)
+	if w := proxyGET(cookie, ""); w.Code != http.StatusOK || w.Body.String() != "upstream-ok" {
+		t.Errorf("the person's session cookie on the same route answered %d %q, want 200 forwarded", w.Code, w.Body.String())
 	}
-	if sessionOnRoute(session(bearerFor(t, bearerOrgA)), &ProxyRoute{OrgID: bearerOrgB}) != nil {
-		t.Error("org A's bearer session is accepted on org B's route")
+	if hits.Load() != 1 {
+		t.Errorf("the application was reached %d times, want 1 (the session's request only)", hits.Load())
 	}
 }

@@ -154,6 +154,7 @@ spec:
                 port:
                   name: http
           # OAuth/OIDC Service
+          {{- if $.Values.oauthService.enabled }}
           - path: /oauth
             pathType: Prefix
             backend:
@@ -161,6 +162,7 @@ spec:
                 name: {{ include "openidx.fullname" $ }}-oauth-service
                 port:
                   name: http
+          {{- end }}
           {{- if $.Values.verifyService.enabled }}
           # The key set, and ONLY the key set, goes to the verification tier.
           #
@@ -182,6 +184,7 @@ spec:
                 port:
                   name: http
           {{- end }}
+          {{- if $.Values.oauthService.enabled }}
           - path: /.well-known
             pathType: Prefix
             backend:
@@ -189,6 +192,7 @@ spec:
                 name: {{ include "openidx.fullname" $ }}-oauth-service
                 port:
                   name: http
+          {{- end }}
     {{- end }}
 {{- end }}
 ---

@@ -27,6 +27,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -64,10 +65,14 @@ type KillSwitchResult struct {
 	// refuse the access token the user is already holding.
 	AccessTokensRevoked bool  `json:"iam_access_tokens_revoked"`
 	APIKeysRevoked      int64 `json:"iam_api_keys_revoked"`
-	CheckoutsRevoked    int64 `json:"pam_checkouts_revoked"`
-	VaultGrantsExpired  int64 `json:"pam_vault_grants_expired"`
-	JITGrantsRevoked    int64 `json:"pam_jit_grants_revoked"`
-	GuacSessionsKilled  int   `json:"pam_privileged_sessions_terminated"`
+	// ProxySessionsRevoked counts the user's sessions on published applications
+	// that the press ended. A session whose blob the press could not delete is
+	// still refused: the user's revocation mark is read on every cookie request.
+	ProxySessionsRevoked int64 `json:"proxy_sessions_revoked"`
+	CheckoutsRevoked     int64 `json:"pam_checkouts_revoked"`
+	VaultGrantsExpired   int64 `json:"pam_vault_grants_expired"`
+	JITGrantsRevoked     int64 `json:"pam_jit_grants_revoked"`
+	GuacSessionsKilled   int   `json:"pam_privileged_sessions_terminated"`
 	// The PAM entry surface. Until these were added the emergency control
 	// left a user holding every PAM connection grant they had, every launch
 	// approval already given to them, every exclusive lease, every live entry
@@ -92,10 +97,17 @@ type KillSwitchResult struct {
 	ZitiIdentityDeleted bool  `json:"ziti_identity_deleted"`
 	// DevicesSuspended is how many of the user's active agents a disabling
 	// kill switch suspended.
-	DevicesSuspended     int       `json:"devices_suspended"`
-	ZitiControllerOnline bool      `json:"ziti_controller_online"`
-	Warnings             []string  `json:"warnings,omitempty"`
-	ExecutedAt           time.Time `json:"executed_at"`
+	DevicesSuspended     int  `json:"devices_suspended"`
+	ZitiControllerOnline bool `json:"ziti_controller_online"`
+	// OpenConnectionsClosed counts the connections of the user on published
+	// applications that the replicas answering closed for this press.
+	OpenConnectionsClosed int `json:"open_connections_closed"`
+	// OpenConnectionsNotReached says what the press could not close or could
+	// not confirm: a replica that did not answer, or a route whose data path is
+	// at the edge. Empty when there is nothing; each entry is also a warning.
+	OpenConnectionsNotReached []string  `json:"open_connections_not_reached"`
+	Warnings                  []string  `json:"warnings,omitempty"`
+	ExecutedAt                time.Time `json:"executed_at"`
 }
 
 // handleUserKillSwitch severs one user's live access across IAM, PAM and Ziti.
@@ -142,6 +154,7 @@ func (s *Service) handleUserKillSwitch(c *gin.Context) {
 			"reason":                         req.Reason,
 			"user_disabled":                  result.UserDisabled,
 			"iam_sessions_revoked":           result.SessionsRevoked,
+			"proxy_sessions_revoked":         result.ProxySessionsRevoked,
 			"iam_refresh_tokens_revoked":     result.RefreshTokensRevoked,
 			"iam_access_tokens_revoked":      result.AccessTokensRevoked,
 			"iam_api_keys_revoked":           result.APIKeysRevoked,
@@ -158,14 +171,16 @@ func (s *Service) handleUserKillSwitch(c *gin.Context) {
 			"ziti_edge_sessions_terminated":  result.ZitiEdgeSessions,
 			"ziti_api_sessions_terminated":   result.ZitiAPISessions,
 			"ziti_identity_deleted":          result.ZitiIdentityDeleted,
+			"open_connections_closed":        result.OpenConnectionsClosed,
 		}
 		if err := s.auditService.RecordEvent(ctx, "openidx", "user.kill_switch", "", userID, c.ClientIP(), details); err != nil {
 			s.logger.Warn("kill-switch: unified audit write failed", zap.Error(err))
 		}
 	}
 	s.logAuditEvent(c, "user_kill_switch", userID, "user", map[string]interface{}{
-		"reason":       req.Reason,
-		"disable_user": req.DisableUser,
+		"reason":                  req.Reason,
+		"disable_user":            req.DisableUser,
+		"open_connections_closed": result.OpenConnectionsClosed,
 	})
 
 	c.JSON(http.StatusOK, result)
@@ -178,7 +193,11 @@ func (s *Service) executeKillSwitch(ctx context.Context, orgID, userID, username
 		UserID:     userID,
 		Username:   username,
 		ExecutedAt: time.Now().UTC(),
+
+		OpenConnectionsNotReached: []string{},
 	}
+	pressed := time.Now()
+	var proxyRouteIDs []string
 	safeUserID := logsafe.Clean(userID)
 	warn := func(step string, err error) {
 		s.logger.Warn("kill-switch: step failed",
@@ -270,6 +289,66 @@ func (s *Service) executeKillSwitch(ctx context.Context, orgID, userID, username
 	} else {
 		res.SessionsRevoked = tag.RowsAffected()
 	}
+
+	// Application sessions on published routes. The proxy refuses a session whose
+	// user has a revocation mark at or after the session's date, on every cookie
+	// request, so the mark written above already cuts them. Ending the rows and
+	// blobs here makes the session list and the sessions agree with that at once.
+	// Found by user, not by organization: a session carries the organization of
+	// the route it was signed in on, and the caller's right over the user was
+	// checked by handleUserKillSwitch.
+	if proxyRows, err := s.db.Pool.Query(orgctx.WithBypassRLS(ctx),
+		//orgscope:ignore kill switch on one user; ends that user's application sessions in every organization, and the caller's right over the user was checked in handleUserKillSwitch
+		`UPDATE proxy_sessions SET revoked = true
+		  WHERE user_id = $1 AND (revoked IS NULL OR revoked = false) AND expires_at > NOW()
+		  RETURNING session_token, COALESCE(route_id::text, '')`, userID); err != nil {
+		warn("revoke_proxy_sessions", err)
+	} else {
+		var tokenHashes []string
+		for proxyRows.Next() {
+			var h, routeID string
+			if err := proxyRows.Scan(&h, &routeID); err == nil {
+				tokenHashes = append(tokenHashes, h)
+				if routeID != "" {
+					proxyRouteIDs = append(proxyRouteIDs, routeID)
+				}
+			}
+		}
+		rowsErr := proxyRows.Err()
+		proxyRows.Close()
+		if rowsErr != nil {
+			warn("revoke_proxy_sessions", rowsErr)
+		}
+		res.ProxySessionsRevoked = int64(len(tokenHashes))
+		undeleted := 0
+		var delErr error
+		for _, h := range tokenHashes {
+			if s.redis == nil {
+				undeleted++
+				continue
+			}
+			if err := s.redis.Client.Del(ctx, "proxy_session:"+h).Err(); err != nil {
+				undeleted++
+				delErr = err
+			}
+		}
+		if undeleted > 0 {
+			msg := fmt.Sprintf("%d application session(s) are marked revoked but could not be removed from the session store", undeleted)
+			if res.AccessTokensRevoked {
+				msg += "; the revocation mark still refuses them"
+			} else {
+				msg += ", and no revocation mark stands for the user, so they stay usable until they expire"
+			}
+			if delErr != nil {
+				msg += fmt.Sprintf(" (last error: %v)", delErr)
+			}
+			warn("revoke_proxy_sessions", errors.New(msg))
+		}
+	}
+
+	// The mark and the session writes stand: close what is open here, and have
+	// the other replicas do the same. Their answers are read at the end.
+	liveCut := s.signalLiveCut(ctx, userID, pressed)
 
 	// API keys are standing credentials, not live sessions — they are revoked
 	// only when the account itself is being disabled.
@@ -414,12 +493,15 @@ func (s *Service) executeKillSwitch(ctx context.Context, orgID, userID, username
 			"ziti: controller not connected — network sessions not severed (deprovision sweep will reconcile once connected)")
 	}
 
+	s.reportLiveCut(ctx, liveCut, res, proxyRouteIDs, warn)
+
 	s.logger.Info("kill-switch executed",
 		zap.String("user_id", safeUserID),
 		zap.String("actor_id", logsafe.Clean(actorID)),
 		zap.String("reason", logsafe.Clean(reason)),
 		zap.Bool("disable_user", disableUser),
 		zap.Int64("sessions_revoked", res.SessionsRevoked),
+		zap.Int64("proxy_sessions_revoked", res.ProxySessionsRevoked),
 		zap.Int64("checkouts_revoked", res.CheckoutsRevoked),
 		zap.Int("guac_sessions_killed", res.GuacSessionsKilled),
 		zap.Int64("pam_entry_grants_expired", res.PamEntryGrantsExpired),

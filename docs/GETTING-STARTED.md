@@ -211,10 +211,83 @@ allows it. Put TLS in front for anything but a trial.
 
 **Ports.** Only the console (`OPENIDX_CONSOLE_PORT`, default 3000) listens
 beyond 127.0.0.1. PostgreSQL (5432), the session Redis (6379) and the
-services (8001–8007) are published on 127.0.0.1 for debugging.
+services (8001–8007) are published on 127.0.0.1 for debugging. The application
+port (`OPENIDX_APPS_PORT`, default 443) is published only when an apps domain
+is set (below).
 
-**What it is not.** It runs `APP_ENV=development` with no TLS and rate
-limiting off. `ADMIN_API_REQUIRE_AUTH` and `ACCESS_API_REQUIRE_AUTH` are on,
+**Application hosts (optional).** To open a published application at its own
+name, `https://<app>.<apps domain>`, set four values in `.env` (or the
+environment) and run `./scripts/lite-up.sh`, which adds
+`deployments/docker/docker-compose.lite.apps.yml` (the application port) when
+the domain is set. By hand, the same compose command is
+`docker compose -f deployments/docker/docker-compose.lite.yml -f deployments/docker/docker-compose.lite.apps.yml up -d admin-console access-service`.
+
+- `OPENIDX_APPS_DOMAIN`: the domain the applications sit under, for example
+  `apps.example.com`. A registered domain of your own, separate from the
+  console's origin. The console's nginx and access-service both read it; the
+  publish step builds `<app>.<domain>` from it when no host is given.
+- `OPENIDX_APPS_TLS_CERT` and `OPENIDX_APPS_TLS_KEY`: absolute host paths of
+  the certificate chain and its private key. A wildcard certificate for
+  `*.<apps domain>` is needed. The product has no ACME client, and a wildcard
+  certificate needs a DNS-01 challenge or a certificate you already hold. The
+  key must be readable by UID 1001, the user the console's nginx runs as.
+- `OPENIDX_APPS_BIND` and `OPENIDX_APPS_PORT` (optional): the address and port
+  to publish. The default is `127.0.0.1:443`. Sign-in needs the browser's
+  address to be `https://<app>.<apps domain>` with no port, so 443 is the only
+  browser port that works. Set another port (for example where 443 is taken, or
+  Docker cannot bind a privileged port) only with a load balancer in front that
+  listens on 443 and forwards to it; `scripts/lite-up.sh` warns when the port is
+  not 443.
+
+The console's nginx then answers `*.<apps domain>` on that port with TLS, and
+passes each request to access-service with the original Host. It does not use
+the console's headers, compression or 10 MB limit; it allows 1 GB request
+bodies, passes event streams and WebSocket upgrades unbuffered, and holds a
+connection for up to an hour without traffic. A name outside the apps domain
+gets no answer: the connection is closed (444). So does a request whose Host
+header differs from the name in its request line, and an upper-case Host name.
+A name under the domain goes to access-service. For a name an application
+holds, every path outside `/access/.auth/` is the application's, `/health`,
+`/metrics` and `/api/...` included. A name no application holds is answered 404
+on every path, unless it is one of OpenIDX's own host names. The edge drops any
+`X-Org-Slug` and `Forwarded` the client sent, and sets `X-Forwarded-For`,
+`X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Real-IP` itself, so no client-sent
+organization or scheme reaches the access decision. Who may open an application
+is decided by access-service, as on the console's own proxy routes (assignment).
+
+Sign-in returns to `https://<app>.<apps domain>/access/.auth/callback`. The
+access service takes the scheme of that address from the application's route and
+the host from the Host it received, so sign-in needs no proxy setting.
+
+Recommended: set `OIDX_TRUSTED_PROXIES` in `.env` to the console container's
+address on the compose network. Until then the services do not believe the
+forwarded headers of the console's nginx: the application is told
+`X-Forwarded-Proto: http`, and every client has the console's address, so the
+per-address limits are one allowance shared by everyone. Read the address:
+
+```bash
+docker inspect -f '{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{$net.IPAddress}}{{"\n"}}{{end}}' \
+  "$(docker compose -f deployments/docker/docker-compose.lite.yml ps -q admin-console)"
+```
+
+Then apply it with `./scripts/lite-up.sh` or the `up -d` command above (a plain
+`docker compose restart` does not apply a changed `.env`). Check the address
+again after the console container is recreated.
+The publish step registers the same address with the `access-proxy` client
+(`https`). Both agree when the apps domain is set. The console's own address
+(`OPENIDX_PUBLIC_URL`) is unchanged; it stays the token issuer.
+
+Changing the domain or the certificate later: set the new values, then run
+`./scripts/lite-up.sh` or the `up -d admin-console access-service` command
+above. Compose recreates a container whose environment changed; a plain
+`docker compose restart` does not, so it does not apply a new domain. A
+certificate replaced at the same path is picked up by restarting
+`admin-console`. To go back to the console's names only, unset the domain and
+run the same command: the application port is then no longer published.
+
+**What it is not.** It runs `APP_ENV=development` with no TLS on the console
+and rate limiting off. TLS is on only for application hosts, and only when
+their domain and certificate are set. `ADMIN_API_REQUIRE_AUTH` and `ACCESS_API_REQUIRE_AUTH` are on,
 so the admin and access APIs refuse anonymous callers even so. For
 production use the Helm chart (`docs/DEPLOYMENT.md`).
 

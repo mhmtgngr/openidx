@@ -8,6 +8,12 @@
 > taşınmıştır. Proje sahibi yazılı onay verene kadar hiçbiri alınmış sayılmaz
 > ([AI çalışma anlaşması §1](../AI-WORKING-AGREEMENT.md)).
 >
+> **ADR 0005 (2026-12-23):** Dış kullanıcının kurulumsuz yolu BrowZer değil,
+> OpenIDX'in kimlik denetimli vekilidir
+> ([ADR 0005](../adr/0005-web-access-through-the-identity-aware-proxy.md)).
+> Bu belgede BrowZer'ı dış kullanıcının yolu olarak gösteren yerler buna göre
+> güncellendi; BrowZer kullanımdan kaldırılıyor.
+>
 > **Yol haritasındaki yeri:** Uygulama işleri M3 "Wedge depth" kapsamındadır
 > ([#970](https://github.com/mhmtgngr/openidx/issues/970),
 > [#975](https://github.com/mhmtgngr/openidx/issues/975),
@@ -59,7 +65,7 @@ bağlantılar, SSH sertifikaları).
 |---|---|---|
 | PAM kayıtları (SSH/RDP/VNC), süreli ACL, onay bayrağı, kayıt bayrağı, kasadan kimlik bilgisi enjeksiyonu | Var (Beta) | `internal/access/pam_entries.go`, `internal/access/pam_launch.go` |
 | Aracının hedefe overlay üzerinden ulaşması (`PAM_REQUIRE_ZTNA`) | Var, varsayılan `off` | `internal/access/pam_ztna.go` |
-| Tarayıcıdan istemcisiz overlay erişimi (BrowZer) | Var; operatör akışı eksik | `internal/access/ziti_browzer.go`, `internal/access/browzer_targets.go` |
+| Tarayıcıdan istemcisiz overlay erişimi (BrowZer) | Var; operatör akışı eksik. ADR 0005 ile kullanımdan kaldırılıyor | `internal/access/ziti_browzer.go`, `internal/access/browzer_targets.go` |
 | Taze MFA kapısı (`STEPUP_GATE`) | Var, varsayılan `off` | `internal/stepup/stepup.go`, `internal/access/stepup_gate.go` |
 | Erişim talebi, onay politikası, otomatik onay, SoD, süreli (JIT) yetki, süre sonu süpürmesi | Var (Beta) | `internal/governance/workflows.go`, `internal/jitgrant/jitgrant.go`, `internal/governance/jit_expiry.go` |
 | Kill switch (token, oturum, kasa alımı, JIT, Guacamole oturumu, Ziti) | Var; PAM yetkisi, geçici bağlantı, SSH sertifikası kapsam dışı | `internal/access/kill_switch.go` |
@@ -112,7 +118,7 @@ listeler. "Hedef kontrol" sütunu bu belgenin önerdiği şeydir.
 | # | Tehdit | Bugünkü kontrol | Açık | Hedef kontrol |
 |---|---|---|---|---|
 | T1 | Anonim ya da atfedilemeyen erişim: bir URL ya da paylaşılan hesap üzerinden kim ne yaptı bilinmez | Geçici bağlantı V0 ile PAM çekirdeğinden geçiyor, kullanım kaydı tutuluyor | Bağlantının kullanıcısı yok (`pam_entry_sessions.user_id` NULL), MFA yok, denetim olayları yalnızca log satırı | Dış kullanıcı gerçek kimlik olur (§5.1); geçici bağlantı sınırlandırılır ve sonra emekliye ayrılır (§5.8, karar D2) |
-| T2 | Yönetilmeyen cihaz: tedarikçinin dizüstüne ajan kurulamaz, duruş bilinmez | BrowZer ile tarayıcı overlay'e katılır; aracı overlay adresinde yayımlanır | Operatör akışı yok; `POSTURE_DEVICE_TRUST_GATE` dış cihaz için anlamsız | Dış kullanıcı için istemci = BrowZer; cihaz güveni yerine oturum sertleştirme ve kayıt (§5.4, §5.6) |
+| T2 | Yönetilmeyen cihaz: tedarikçinin dizüstüne ajan kurulamaz, duruş bilinmez | BrowZer ile tarayıcı overlay'e katılır; aracı overlay adresinde yayımlanır | Operatör akışı yok; `POSTURE_DEVICE_TRUST_GATE` dış cihaz için anlamsız | Dış kullanıcı için istemci = tarayıcı, yol = kimlik denetimli vekil (ADR 0005); cihaz güveni yerine oturum sertleştirme ve kayıt (§5.4, §5.6) |
 | T3 | Süresi dolmayan erişim: iş bitti, hesap kaldı | JIT süre sonu süpürmesi; `pam_entry_grants.expires_at`; `user_roles.expires_at` | Hesabın kendisinin süresi yok; PAM yetkisi kill switch ve deprovision kapsamında değil | Dış kimlikte zorunlu `account_expires_at`; her yetki ≤ kimlik süresi; süpürme ve kill switch PAM yetkilerini de kapsar (§5.2 I1, I8; §6.8) |
 | T4 | Sponsor ayrılır, dış kullanıcı sahipsiz kalır | — | Sponsor kavramı yok | Sponsor zorunlu; sponsorun ayrılışı dış kullanıcıyı askıya alır (§5.3, karar D5) |
 | T5 | Tedarikçi tarafında personel değişir; hesap devredilir | — | Tedarikçi kuruluş kaydı yok; e-posta tekilliği dışında kısıt yok | Kişi başı hesap, tedarikçi kuruluşa bağlı; kuruluş kapatılınca tüm hesaplar kapanır (§5.1, §5.3) |
@@ -128,7 +134,7 @@ listeler. "Hedef kontrol" sütunu bu belgenin önerdiği şeydir.
 
 **Değişmeyen varsayımlar.** Aracı (guacd, wasm-ssh) yalnızca access-service'in
 ulaşabildiği bir segmentte çalışır (THREAT-MODEL R3); tedarikçiye açılan tek
-adres BrowZer/aracı adresidir; hedef sunucularda dış kullanıcıya verilen hesap
+adres kimlik denetimli vekildir, aracı onun arkasındadır (ADR 0005); hedef sunucularda dış kullanıcıya verilen hesap
 en az yetkili yerel hesaptır (komut politikası bir korkuluktur, sandbox değil;
 [#976](https://github.com/mhmtgngr/openidx/issues/976)).
 
@@ -179,7 +185,7 @@ için bugünkü kapı ve bu çerçevenin eklediği kısıt:
 | Rota tabanlı Guacamole bağlan (`internal/access/guacamole.go`) | Onay ve moderatör kapısı; **ACL, taze MFA ve ZTNA yok** | Faz 0'da PAM kaydı yoluna katlanır ya da aynı kapılar eklenir |
 | SSH CA (`internal/access/ssh_ca.go`) | Taze MFA; **hedef/principal ACL'si yok** | Sertifika yalnızca yetkili kayıt ve principal için imzalanır |
 | Bulut JIT (`internal/access/cloud_jit.go`) | Taze MFA; **onay yok** | `cloud_role` bir talep türü olur; onay politikası uygulanır |
-| Ziti dial (`internal/access/ziti_reconciler.go`) | Atamadan üretilen dial politikası | Dış kullanıcı için yalnızca yetkiden üretilen `jit-<request>` niteliği; BrowZer yolu |
+| Ziti dial (`internal/access/ziti_reconciler.go`) | Atamadan üretilen dial politikası | Dış kullanıcı overlay'e kendisi bağlanmaz; bağlanan vekilin kimliğidir ve dış kullanıcının yetkisi vekildeki kararda değerlendirilir (ADR 0005) |
 | Erişim proxy'si (`internal/access/service.go`) | Atama + bağlam değerlendirici | Aynı; dış kullanıcı için bağlam kuralı (ülke, saat) isteğe bağlı |
 
 ---
@@ -266,8 +272,8 @@ Dış kullanıcının cihazı yönetilmez; bu yüzden istemci **tarayıcıdır**
 ```
 Tedarikçi tarayıcısı ──HTTPS──► OpenIDX (giriş + MFA + adım yükseltme)
         │
-        │  BrowZer: tarayıcı, OpenIDX'in verdiği JWT ile Ziti denetleyicisine
-        │  kimlik doğrular ve yalnızca kendisine açılmış servisi dial eder
+        │  Kimlik denetimli vekil (ADR 0005): her istekte oturum, görevlendirme
+        │  ve onay değerlendirilir; aracıya overlay üzerinden vekil bağlanır
         ▼
    PAM aracısı (Guacamole / wasm-ssh), yalnızca overlay adresinde yayımlı
         │  kasadan kimlik bilgisi enjeksiyonu · kayıt · sponsor izleme
@@ -279,7 +285,7 @@ Tedarikçi tarayıcısı ──HTTPS──► OpenIDX (giriş + MFA + adım yük
 |---|---|---|
 | SSH | PAM kaydı, `wasm-ssh` renderer, `reach_mode=ziti` | Terminal tarayıcıda; komut politikası ([#976](https://github.com/mhmtgngr/openidx/issues/976)) bu yola takılır |
 | RDP / VNC | PAM kaydı, Guacamole, `reach_mode=ziti`, `record_session=true` | Pano/dosya/sürücü/yazıcı kapalı (I7) |
-| İç web uygulaması | Proxy rotası ya da BrowZer ile erişilen Ziti servisi | `website` türü PAM kaydı **kullanılmaz**; overlay'den geçmez ve kaydedilmez |
+| İç web uygulaması | Kimlik denetimli vekilde yayınlanan rota; kaynak overlay'in arkasında gizli olabilir (ADR 0005) | `website` türü PAM kaydı **kullanılmaz**; overlay'den geçmez ve kaydedilmez |
 | Veritabanı | PAM kaydı üzerinden SSH/RDP atlama sunucusu ya da `internal/access/dbproxy` | Doğrudan istemci bağlantısı dış kullanıcıya açılmaz |
 
 Dağıtımın sorumluluğu değişmez: aracının genel adresi olmadığı, istemcisiz bir
@@ -647,8 +653,8 @@ geliştirici + ajan içindir ve onaylandığında GitHub issue'larına taşını
 
 ### Faz 3 — İşletilebilirlik (M3, #975 V2)
 
-- BrowZer operatör akışı: "bu PAM kaydını bu tedarikçi kuruluşa bu pencerede
-  aç" tek adımı (servis + dial politikası + `#browzer-enabled` niteliği).
+- Operatör akışı: "bu PAM kaydını bu tedarikçi kuruluşa bu pencerede aç" tek
+  adımı. Tedarikçi aracıya kimlik denetimli vekil üzerinden ulaşır (ADR 0005).
 - `external_access` inceleme türü ve üç aylık kampanya şablonu; `privileged_access`
   incelemesinin PAM yetkilerini kapsaması.
 - Kapanış raporu uç noktası ve sayfası.
@@ -748,7 +754,7 @@ içine taşınır; burada yalnızca başlıklar.
 | | A.8.15 loglama, A.8.16 izleme | Birleşik denetim olayları, oturum kaydı, sponsor izleme |
 | | A.8.20–A.8.22 ağ güvenliği ve ayrımı | Overlay zorunluluğu, aracı, gelen port yok |
 | SOC 2 | CC6.1, CC6.2, CC6.3 | Kimlik ve MFA; davet/askıya alma/kapatma; en az ayrıcalık ve SoD |
-| | CC6.6, CC6.7 | Dış sınırdan erişim yalnızca BrowZer/aracı; kimlik bilgisi kullanıcıya geçmez |
+| | CC6.6, CC6.7 | Dış sınırdan erişim yalnızca kimlik denetimli vekil ve arkasındaki aracı; kimlik bilgisi kullanıcıya geçmez |
 | | CC7.2 | Break-glass ve risk kapısı uyarıları |
 | KVKK teknik ve idari tedbirler | Erişim yetki matrisi, erişim logları, yetkilerin düzenli kontrolü, sözleşmede güvenlik hükümleri | Yetki = talep + onay kaydı; kapanış raporu; inceleme kampanyası; tedarikçi kuruluş sözleşme alanları |
 | BDDK bilgi sistemleri yönetmeliği | Dış hizmet alımında erişim kontrolü ve iz kaydı; ayrıcalıklı erişimin izlenmesi | Aynı kontroller; oturum kaydı ve yasal tutma |
@@ -787,7 +793,7 @@ olur; reddedilen ya da değiştirilen madde ADR'de kaydedilir.
 | Risk | Etki | Azaltım |
 |---|---|---|
 | Dış kullanıcı için zorlanan bayraklar, var olan kayıtlarda `reach_mode=direct` ise tedarikçi bağlanamaz | İlk pilotta "neden bağlanmıyor" | Konsol Connect'i kapatır ve nedenini söyler (`require_ztna` deseni); kayıt sihirbazı dış kullanıcıya açılan kaydı `ziti` yapar |
-| BrowZer OpenZiti'nin bileşeni; burada test edilmiyor | Tedarikçi yolu CI'da uçtan uca kanıtlanamaz | Faz 3'te kind üzerinde BrowZer'lı bir duman testi; olmazsa maturity "Beta" kalır ve belge bunu söyler |
+| Vekil, bağlayıcının barındırdığı servise bugün bağlanamıyor ([2026-12-22 tasarımı](2026-12-22-tarayici-erisim-katmani-design.md), dilim 6) | Tedarikçi yolu o dilimden önce uçtan uca kanıtlanamaz | O dilimin kabul testleri; o güne kadar maturity "Beta" kalır ve belge bunu söyler |
 | Onay motoru birleşmesi var olan PAM talep akışını değiştirir | Mevcut kurulumda kırılma | Eski uç noktalar bir sürüm boyunca yeni motora yönlendirir; CHANGELOG'da yükseltme notu |
 | Sponsor kavramı İK verisiyle (`manager_id`) karışabilir | Yanlış onaylayan | Sponsor ayrı sütun; İK senkronu dış kullanıcıya dokunmaz (`source` kontrolü) |
 | E-posta tekilliği: aynı tedarikçi çalışanı iki kuruma hizmet veriyorsa | İkinci davet çakışır | v200 ilkesi: kurum başına ayrı kullanıcı; global tekillik kiracı başına tekilliğe dönüştürülür mü, ayrı karar |
@@ -806,7 +812,7 @@ bırakılır.
 
 | Yapılmayacak | Neden | Yerine |
 |---|---|---|
-| Tedarikçiye VPN hesabı | Ağ verir, hedef değil; kayıtsız; ayrılışta unutulur | PAM kaydı + overlay + BrowZer |
+| Tedarikçiye VPN hesabı | Ağ verir, hedef değil; kayıtsız; ayrılışta unutulur | PAM kaydı + overlay + kimlik denetimli vekil |
 | Paylaşılan "destek" hesabı | Atfedilemez; MFA paylaşılır; kişi ayrılınca hesap kalır | Kişi başı dış kimlik |
 | Parolanın tedarikçiye söylenmesi | Kasa varken sızdırılmış kimlik bilgisi | Sunucu tarafı enjeksiyon |
 | Dış kullanıcıya `operator`/`admin` | Rol tavanı ihlali; kill switch ve inceleme dışı kalır | Süreli, hedefe özel yetki |

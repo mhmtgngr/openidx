@@ -58,6 +58,8 @@ refuses them.
 | Knob | Required value | Notes |
 |---|---|---|
 | `CSRF_ENABLED` | `true` | Defaults to `true` since v1.4.0; was `false` before. |
+| `CSRF_TRUSTED_DOMAIN` | leave empty | A host name here also admits that host and every host under it to send cookie-authenticated writes through the access proxy. A parent domain admits every application under it. |
+| `ACCESS_REQUEST_BARRIER` | `enforce` after a period in `observe` | Refuses, on the access proxy, another application's fetch, form post, frame and WebSocket that carry a person's session. Ships as `observe`, which only records them. See [the rollout runbook](https://github.com/mhmtgngr/openidx/blob/main/docs/runbooks/enforce-rollout.md#the-request-barrier-access_request_barrier). |
 | `CORS_ALLOWED_ORIGINS` | not `*` | Must enumerate the admin-console + first-party SPA origins. |
 | `AUDIT_STREAM_ALLOWED_ORIGINS` | not empty, not `*` | WebSocket origin allow-list for the audit-stream endpoint. |
 

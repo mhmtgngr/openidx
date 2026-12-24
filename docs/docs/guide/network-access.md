@@ -32,6 +32,35 @@ were granted*.
    sessions are deleted on the controller: live circuits die, not just
    future ones.
 
+## Cutting someone's access to published applications
+
+An application session on the access proxy lasts 12 hours, or the route's
+`absolute_timeout` when that is shorter, unless something ends it first. When it
+ends, its open connections (WebSockets, event streams, downloads) close within 5
+seconds.
+
+The sign-in an application session comes from has an idle timeout of its own
+(`security.idle_timeout`, 30 minutes unless set). Requests through the proxy,
+and what a person sends on a WebSocket or in an upload, count as use of it; what
+an application sends on its own does not. A sign-in left unused for that long
+ends, with the application sessions signed in from it.
+
+| Action | What ends |
+|---|---|
+| **Kill switch** on the user | Every application session and connection of the user, with their other access |
+| Disabling or deleting the user, or removing one of their roles or groups | Every application session and connection of the user |
+| **Revoke all sessions** of a user (Sessions page) | Every application session and connection of the user, and the access tokens they hold |
+| Revoking or terminating one session (Sessions page, user profile) | The application sessions signed in from that session, and their connections. Sessions from the user's other sign-ins stay |
+| Revoking a device | The application sessions signed in from a sign-in whose refresh token belongs to that device. A browser sign-in on the same machine is not one: revoke the user's sessions as well |
+| Revoking an application session (`DELETE /api/v1/access/sessions/{id}`) | That application session |
+| The user signs out of the application | That application session. The OpenIDX sign-in stays open |
+| The user signs out of OpenIDX, or the sign-in is ended by a session timeout or the concurrent-session limit | The application sessions signed in from the sign-ins that ended |
+
+The proxy reads the revocation state on every signed-in request: while that
+store cannot be read, such requests are answered `503` and open connections
+close. Connections on a pool-backed route, whose data path is the APISIX edge,
+are not closed by the proxy.
+
 ## Publishing a service (admin)
 
 Console → **App Publish**: register the internal app, tick "expose over the
@@ -120,10 +149,12 @@ Limits, stated plainly:
 - **A reason, not an approval.** Nobody checks the reason before the
   application opens; it is a record to review later. Approval before access
   is a separate piece of work.
-- **People in a browser.** An API call, or a token presented as
-  `Authorization: Bearer`, on a route that asks is refused with
-  `justification_required`: there is no browser session to remember the
-  answer on.
+- **People in a browser.** An API call made with the route's session and no
+  reason on record is refused with `justification_required`: there is no
+  browser session to remember the answer on. An OpenIDX access token presented
+  as `Authorization: Bearer` is not a session on an application's hostname at
+  all: a request that carries one and no session of the route is refused with
+  `401` and `credential_not_for_route`.
 
 ## Service tokens: a machine reaching a web application
 
@@ -134,7 +165,8 @@ can expire or be revoked). The route must name the account:
 `POST /api/v1/access/routes/{id}/service-accounts` with its
 `service_account_id` (audited as `proxy_route_service_account_admitted`;
 remove with `DELETE .../service-accounts/{sa}`). The caller then sends
-`Authorization: Bearer oidx_...`.
+`Authorization: Bearer oidx_...`. An OpenIDX access token is not accepted
+there, only a service account's key.
 
 What the application sees: `X-Forwarded-User: service-account:<id>` and
 `X-Forwarded-Roles: service_account`, written by the proxy. The key itself is

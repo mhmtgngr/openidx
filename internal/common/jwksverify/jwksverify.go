@@ -293,9 +293,10 @@ func FirstSigningKey(jwksURL string) (*rsa.PublicKey, error) {
 // application allowed to call OpenIDX's own APIs (HasAPIAccess). Comparing the
 // organization with the one a request is for is the caller's job, because only
 // the caller has the request. It is for services that authenticate a bearer
-// OUTSIDE the Auth() middleware (e.g. the access reverse proxy resolving a
-// forwarded bearer). Any verification failure returns an error; callers MUST
-// treat a non-nil error as "unauthenticated" and build no session from it.
+// OUTSIDE the Auth() middleware (e.g. the access service's enrolment handler,
+// which reads a bearer on its own route). Any verification failure returns an
+// error; callers MUST treat a non-nil error as "unauthenticated" and build no
+// session from it.
 func VerifyBearerToken(jwksURL, tokenString string) (map[string]interface{}, error) {
 	claims, err := verifyAccessToken(jwksURL, tokenString)
 	if err != nil {

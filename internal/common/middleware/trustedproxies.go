@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -82,6 +83,7 @@ func ConfigureTrustedProxies(router *gin.Engine, logger *zap.Logger) {
 			if logger != nil {
 				logger.Warn("OIDX_TRUSTED_PROXIES=* : trusting ALL proxies; c.ClientIP() is spoofable via X-Forwarded-For")
 			}
+			trustedPeers.Store(&peerSet{all: true})
 			if err := router.SetTrustedProxies(nil); err != nil && logger != nil {
 				logger.Error("failed to clear trusted proxies", zap.Error(err))
 			}
@@ -106,15 +108,57 @@ func ConfigureTrustedProxies(router *gin.Engine, logger *zap.Logger) {
 			logger.Error("failed to set trusted proxies; falling back to loopback only", zap.Error(err))
 		}
 		proxies = defaultTrustedProxies()
+		trustedPeers.Store(newPeerSet(proxies))
 		_ = router.SetTrustedProxies(proxies)
 		router.Use(ReportDiscardedForwardedFor(proxies, logger))
 		return
 	}
+	trustedPeers.Store(newPeerSet(proxies))
 	if logger != nil {
 		logger.Info("trusted proxies configured (client IP resolved from X-Forwarded-For only for these hops)",
 			zap.Strings("trusted_proxies", proxies))
 	}
 	router.Use(ReportDiscardedForwardedFor(proxies, logger))
+}
+
+// peerSet is the trusted list ConfigureTrustedProxies last applied, or every
+// peer when the operator set "*".
+type peerSet struct {
+	all  bool
+	nets []*net.IPNet
+}
+
+func newPeerSet(trusted []string) *peerSet {
+	return &peerSet{nets: parseTrustedNets(trusted)}
+}
+
+// trustedPeers is read by TrustedPeer. It starts as the loopback default, which
+// is what ConfigureTrustedProxies applies when OIDX_TRUSTED_PROXIES is unset.
+var trustedPeers atomic.Pointer[peerSet]
+
+func init() {
+	trustedPeers.Store(newPeerSet(defaultTrustedProxies()))
+}
+
+// TrustedPeer reports whether a request from remoteAddr (host:port, as
+// http.Request.RemoteAddr holds it) comes from a hop the service trusts: the
+// list ConfigureTrustedProxies applied, the same one gin uses to resolve the
+// client's address. A forwarded header the service may believe, such as the
+// scheme the edge declared, is believed only from such a hop.
+func TrustedPeer(remoteAddr string) bool {
+	set := trustedPeers.Load()
+	if set == nil {
+		return false
+	}
+	if set.all {
+		return true
+	}
+	host := remoteAddr
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && containsIP(set.nets, ip)
 }
 
 // splitCIDRList parses a comma-separated list of CIDRs/IPs, dropping blanks. A

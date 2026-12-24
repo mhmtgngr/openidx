@@ -75,8 +75,9 @@ recommendation and wait for the maintainer.
   entry wedge has the product shape the roadmap describes.
 - **Harder:** the PAM entry request flow changes shape, so existing installs
   need a compatibility release; a dozen new negative tests and evidence rows
-  are the definition of done; BrowZer remains OpenZiti's component and is not
-  proven end-to-end in CI until Phase 3 adds a smoke test.
+  are the definition of done; an outside user's zero-install path is the
+  identity-aware proxy (ADR 0005), which cannot yet reach a connector-hosted
+  service, so the path is proven end-to-end only when that work lands.
 - **We will not:** give outside users a VPN or a network segment, a shared
   account, a password, or a console role above `user`; keep an anonymous link
   as the durable path once V1 ships; or show any switch or field the code

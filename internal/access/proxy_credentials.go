@@ -8,11 +8,9 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-)
 
-// proxySessionCookie carries a proxy session. It is the proxy's credential and
-// nobody else's: the applications behind the proxy are never sent it.
-const proxySessionCookie = "_openidx_proxy_session"
+	"github.com/openidx/openidx/internal/common/gatecookie"
+)
 
 // proxyIdentityHeaders tell an upstream who the caller is. The proxy writes
 // them from the verified session and from nothing else: a caller's own copies
@@ -58,16 +56,22 @@ func namedIdentityHeaders() []string {
 	return append(append([]string{}, proxyIdentityHeaders...), oauth2ProxyIdentityHeaders...)
 }
 
-// isProxyIdentityHeader reports whether name, in any case, is one of the
-// headers only the proxy may write.
+// foldedHeaderName is name as a CGI-style stack (PHP, WSGI, Rack) reads it:
+// to those, X_Forwarded_User and X-Forwarded-User are one variable.
+func foldedHeaderName(name string) string {
+	return http.CanonicalHeaderKey(strings.ReplaceAll(strings.TrimSpace(name), "_", "-"))
+}
+
+// isProxyIdentityHeader reports whether name, in any case and with hyphens or
+// underscores, is one of the headers only the proxy may write.
 func isProxyIdentityHeader(name string) bool {
-	canon := http.CanonicalHeaderKey(strings.TrimSpace(name))
+	folded := foldedHeaderName(name)
 	for _, h := range proxyIdentityHeaders {
-		if canon == h {
+		if folded == http.CanonicalHeaderKey(h) {
 			return true
 		}
 	}
-	return strings.HasPrefix(canon, proxyIdentityHeaderPrefix)
+	return strings.HasPrefix(folded, proxyIdentityHeaderPrefix)
 }
 
 // identityCustomHeader returns the first of a route's custom_headers that only
@@ -87,35 +91,80 @@ func identityCustomHeader(headers map[string]string) string {
 	return names[0]
 }
 
-// deleteProxyOwnedHeaders removes from an outbound request every header the
-// proxy asserts about the caller: the identity headers and X-Real-IP.
-func deleteProxyOwnedHeaders(h http.Header) {
-	for _, name := range proxyOwnedHeaders {
-		h.Del(name)
+// provenanceHeaders say where a request came from and what was asked for.
+// Applications believe them from a proxy, so a client's copy goes too. The
+// proxy writes some of them itself and invents no value for the others.
+var provenanceHeaders = []string{
+	"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP",
+	"X-Forwarded-Port", "X-Forwarded-Prefix", "X-Forwarded-Ssl", "X-Forwarded-Scheme",
+	"X-Original-URL", "X-Rewrite-URL", "X-Original-Host",
+}
+
+// clientAssertedHeaders are further names applications trust from a proxy in
+// front of them, for identity or a client certificate. Toward the application
+// the proxy is the only hop that speaks for the client, so a client's copy of
+// one, and of any X-Forwarded-* header (forwardedHeaderPrefix), goes too. The
+// proxy writes none of them; a route's custom_headers may (they are written
+// after the removal, and are not identity headers to isProxyIdentityHeader).
+var clientAssertedHeaders = []string{
+	"Remote-User", "Remote-Groups", "Remote-Name", "Remote-Email",
+	"X-Remote-User", "X-WEBAUTH-USER", "X-Authenticated-User", "X-Authenticated-Groups",
+	"X-Client-Cert", "X-Client-DN",
+	"X-SSL-Client-Cert", "X-SSL-Client-DN", "X-SSL-Client-Verify",
+	"SSL-Client-Cert", "SSL-Client-Verify", "SSL-Client-Subject-DN", "SSL-Client-Issuer-DN",
+}
+
+const forwardedHeaderPrefix = "X-Forwarded-"
+
+func isClientAssertedHeader(name string) bool {
+	folded := foldedHeaderName(name)
+	for _, h := range clientAssertedHeaders {
+		if folded == http.CanonicalHeaderKey(h) {
+			return true
+		}
 	}
+	return strings.HasPrefix(folded, forwardedHeaderPrefix)
+}
+
+// deleteProxyOwnedHeaders removes from an outbound request every header the
+// proxy alone may assert about the caller and the request: the identity headers,
+// the provenance ones and the client-asserted ones, in either spelling.
+func deleteProxyOwnedHeaders(h http.Header) {
 	for name := range h {
-		if isProxyIdentityHeader(name) {
+		if isProxyIdentityHeader(name) || isProvenanceHeader(name) || isClientAssertedHeader(name) {
 			delete(h, name)
 		}
 	}
 }
 
-// stripProxySessionCookie removes the proxy's session cookie from h's Cookie
-// header and leaves every other cookie as the browser sent it. It reports
-// whether there was one to remove.
+func isProvenanceHeader(name string) bool {
+	folded := foldedHeaderName(name)
+	for _, p := range provenanceHeaders {
+		if folded == http.CanonicalHeaderKey(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// stripProxySessionCookie removes OpenIDX's sign-in cookies (gatecookie.IsGate:
+// the proxy session, the pre-login and the SSO cookie, under either name) from
+// h's Cookie header and leaves every other cookie as the browser sent it. They
+// are the proxy's credentials: the applications behind it are never sent them.
+// It reports whether there was one to remove.
 func stripProxySessionCookie(h http.Header) bool {
 	lines := h.Values("Cookie")
 	kept := make([]string, 0, len(lines))
 	removed := false
 	for _, line := range lines {
-		if !strings.Contains(line, proxySessionCookie) {
+		if !strings.Contains(strings.ToLower(line), "openidx") {
 			kept = append(kept, line)
 			continue
 		}
 		var parts []string
 		for _, part := range strings.Split(line, ";") {
 			p := strings.TrimSpace(part)
-			if name, _, _ := strings.Cut(p, "="); strings.TrimSpace(name) == proxySessionCookie {
+			if name, _, _ := strings.Cut(p, "="); gatecookie.IsGate(name) {
 				removed = true
 				continue
 			}

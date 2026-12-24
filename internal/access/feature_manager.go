@@ -875,7 +875,13 @@ func (fm *FeatureManager) provisionFeature(ctx context.Context, routeID, orgID s
 			connParams["password"] = config.GuacamolePassword
 		}
 
-		connID, err := fm.guacamoleClient.CreateConnection(routeName, protocol, host, port, connParams)
+		// The gateway connects to what it is given, so it is given a judged
+		// address.
+		dialHost, err := emitAddress(ctx, host, "")
+		if err != nil {
+			return nil, fmt.Errorf("target refused: %w", err)
+		}
+		connID, err := fm.guacamoleClient.CreateConnection(routeName, protocol, dialHost, port, connParams)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create Guacamole connection: %w", err)
 		}

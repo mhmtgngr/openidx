@@ -36,6 +36,9 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
 
 COMPOSE_FILE="deployments/docker/docker-compose.lite.yml"
+# Application hosts (slice 4a): added to the compose command only when the apps
+# domain is set, because it publishes the application port.
+APPS_OVERRIDE="deployments/docker/docker-compose.lite.apps.yml"
 ENV_FILE="$REPO_ROOT/.env"
 COMPOSE_ENV="$REPO_ROOT/deployments/docker/.env"
 PROJECT="openidx-lite"
@@ -108,7 +111,8 @@ case "$arch" in
   *) echo "warning: this host is $arch. The published images carry amd64 binaries, so they run here only under emulation." >&2 ;;
 esac
 
-compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
+COMPOSE_ARGS=(-f "$COMPOSE_FILE")
+compose() { docker compose "${COMPOSE_ARGS[@]}" "$@"; }
 
 # --- secrets -----------------------------------------------------------------
 if [ ! -e "$ENV_FILE" ]; then
@@ -140,6 +144,17 @@ fi
 env_get() { # env_get KEY -> the value in .env, empty when absent
   sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1
 }
+
+# The application port is published only with the apps domain. The shell
+# variable wins over .env, as it does for compose's own interpolation.
+if [ -n "${OPENIDX_APPS_DOMAIN:-$(env_get OPENIDX_APPS_DOMAIN)}" ]; then
+  COMPOSE_ARGS+=(-f "$APPS_OVERRIDE")
+  apps_port="${OPENIDX_APPS_PORT:-$(env_get OPENIDX_APPS_PORT)}"
+  if [ -n "$apps_port" ] && [ "$apps_port" != "443" ]; then
+    echo "warning: OPENIDX_APPS_PORT is $apps_port. Sign-in on an application host works only on browser port 443:" >&2
+    echo "warning: put something in front that forwards 443 to $apps_port, or remove OPENIDX_APPS_PORT." >&2
+  fi
+fi
 
 # env_set KEY VALUE: replace or append one line. Written to a temporary file
 # and moved into place, so an interrupted run never leaves half a .env; the
@@ -400,6 +415,6 @@ esac
 cat <<EOF
   Components: ${profiles:-none}. Add one with --with elasticsearch|guacamole|ziti|observability
   (each needs more memory; docs/GETTING-STARTED.md#lite-install).
-  Status: docker compose -f $COMPOSE_FILE ps
-  Stop:   docker compose -f $COMPOSE_FILE down      (add -v to delete the data too)
+  Status: docker compose ${COMPOSE_ARGS[*]} ps
+  Stop:   docker compose ${COMPOSE_ARGS[*]} down      (add -v to delete the data too)
 EOF

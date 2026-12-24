@@ -17,6 +17,7 @@ import {
 } from './ui/dialog'
 import { api } from '../lib/api'
 import { useToast } from '../hooks/use-toast'
+import { BrowZerNote } from './BrowZerNote'
 
 interface ServiceFeature {
   id: string
@@ -40,6 +41,8 @@ interface ServiceStatus {
 interface ServiceFeaturePanelProps {
   routeId: string
   routeType: string
+  /** The route's own BrowZer flag (proxy_routes), which is the source of truth. */
+  browzerEnabled?: boolean
   onUpdate?: () => void
 }
 
@@ -70,7 +73,7 @@ const HealthBadge = ({ status }: { status: string }) => {
   }
 }
 
-export function ServiceFeaturePanel({ routeId, routeType, onUpdate }: ServiceFeaturePanelProps) {
+export function ServiceFeaturePanel({ routeId, routeType, browzerEnabled, onUpdate }: ServiceFeaturePanelProps) {
   const queryClient = useQueryClient()
   const { toast } = useToast()
   const { t } = useTranslation()
@@ -198,7 +201,7 @@ export function ServiceFeaturePanel({ routeId, routeType, onUpdate }: ServiceFea
           </div>
 
           {/* BrowZer Feature (only if Ziti is enabled) */}
-          <div className={`flex items-center justify-between p-4 border rounded-lg ${!features.ziti?.enabled ? 'opacity-50' : ''}`}>
+          <div data-feature="browzer" className={`flex items-center justify-between p-4 border rounded-lg ${!features.ziti?.enabled ? 'opacity-50' : ''}`}>
             <div className="flex items-center gap-3">
               <FeatureIcon feature="browzer" />
               <div>
@@ -206,6 +209,7 @@ export function ServiceFeaturePanel({ routeId, routeType, onUpdate }: ServiceFea
                 <div className="text-sm text-muted-foreground">
                   {t('pages.proxyRoutes.serviceFeatures.browzerDesc')}
                 </div>
+                <BrowZerNote show={Boolean(features.browzer?.enabled || browzerEnabled)} />
               </div>
             </div>
             <div className="flex items-center gap-3">

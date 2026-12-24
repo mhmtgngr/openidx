@@ -110,7 +110,7 @@ func TestServiceTokensReachOnlyTheRoutesThatAdmitThem(t *testing.T) {
 	mini := miniredis.RunT(t)
 	rc := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
 	t.Cleanup(func() { _ = rc.Close() })
-	svc := &Service{db: db, redis: &database.RedisClient{Client: rc}, logger: zap.NewNop(),
+	svc := &Service{db: db, redis: &database.RedisClient{Client: rc}, logger: zap.NewNop(), oauthJWKSURL: bearerJWKS(t),
 		config: &config.Config{AccessAssignmentEnforce: true}, auditService: NewUnifiedAuditService(db, zap.NewNop())}
 	r := gin.New()
 	r.NoRoute(svc.handleProxy)
@@ -157,6 +157,10 @@ func TestServiceTokensReachOnlyTheRoutesThatAdmitThem(t *testing.T) {
 		"another org's route":    {foreignHost, good, http.StatusUnauthorized},
 		"route needs a person":   {reasonsHost, good, http.StatusForbidden},
 		"unknown key":            {billingHost, "oidx_" + strings.Repeat("ab", 32), http.StatusUnauthorized},
+		// A valid OpenIDX access token of the route's own organization is no
+		// service token: the route admits a machine by its key, not by a token
+		// of the platform.
+		"an API access token on a route admitting machines": {billingHost, bearerFor(t, org), http.StatusUnauthorized},
 	} {
 		if code, body := call(tc.host, tc.key); code != tc.want {
 			t.Errorf("%s: %d %s, want %d", name, code, body, tc.want)
@@ -195,6 +199,9 @@ func TestServiceTokensReachOnlyTheRoutesThatAdmitThem(t *testing.T) {
 	}
 	if w := decide(billingHost, revoked); w.Code != http.StatusUnauthorized {
 		t.Errorf("forward-auth revoked: %d", w.Code)
+	}
+	if w := decide(billingHost, bearerFor(t, org)); w.Code != http.StatusUnauthorized {
+		t.Errorf("forward-auth with an API access token: %d, want 401", w.Code)
 	}
 
 	// The admin API, as the console calls it under org A.

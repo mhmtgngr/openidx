@@ -95,7 +95,7 @@ func TestTheWhatIfExplainMatchesTheProxy(t *testing.T) {
 	// The enforcement point: the real proxy, a cookie session, an unknown device.
 	token := "cookie-" + suffix
 	blob, _ := json.Marshal(map[string]interface{}{
-		"id": "sess-" + suffix, "user_id": userID, "email": "ops@example.test", "roles": []string{}, "host": host,
+		"id": "sess-" + suffix, "user_id": userID, "email": "ops@example.test", "roles": []string{}, "host": host, "org_id": org,
 		"expires": time.Now().Add(time.Hour).Unix(), "last_active": time.Now().Unix(),
 	})
 	if err := rc.Set(ctx, "proxy_session:"+hashToken(token), blob, time.Hour).Err(); err != nil {

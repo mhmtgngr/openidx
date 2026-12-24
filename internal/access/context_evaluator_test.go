@@ -1,6 +1,7 @@
 package access
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -473,5 +474,140 @@ func TestIsMajorUAChange(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.major, isMajorUAChange(tt.original, tt.current))
 		})
+	}
+}
+
+// liveRequestContext is the situation of a live request that states the given
+// method and target, as buildAccessContext builds it.
+func liveRequestContext(route *ProxyRoute, method, target string) *AccessContext {
+	return &AccessContext{
+		Session:        baseSession(),
+		Route:          route,
+		ClientIP:       "1.2.3.4",
+		UserAgent:      baseSession().UserAgent,
+		DeviceTrusted:  true,
+		Timestamp:      time.Now(),
+		OriginalMethod: method,
+		OriginalURI:    target,
+		forRequest:     true,
+	}
+}
+
+// A rule about the request's method or path is judged on the request it is
+// given: the exclusion passes what it does not name and refuses what it does,
+// and the allow-list admits what it names and refuses the rest.
+func TestARuleOnMethodOrPathIsJudgedOnTheRequestItIsGiven(t *testing.T) {
+	svc := newTestService()
+	// Each pair is {method, request-target}.
+	cases := []struct {
+		name   string
+		rule   string
+		allow  [][2]string
+		refuse [][2]string
+	}{
+		{"exclusion on the method", `request.method != "DELETE"`,
+			[][2]string{{"GET", "/reports"}}, [][2]string{{"DELETE", "/reports"}}},
+		{"exclusion on the path", `NOT request.path matches "^/admin"`,
+			[][2]string{{"GET", "/reports"}}, [][2]string{{"GET", "/admin/users"}}},
+		{"allow-list on the method", `request.method in ["GET","HEAD"]`,
+			[][2]string{{"GET", "/"}, {"HEAD", "/"}}, [][2]string{{"POST", "/"}}},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			route := baseRoute()
+			route.InlinePolicy = tt.rule
+			for _, r := range tt.allow {
+				if d := svc.judgeRouteContext(liveRequestContext(route, r[0], r[1]), 0, true); !d.Allowed {
+					t.Errorf("%s %s must pass %q: %s", r[0], r[1], tt.rule, d.Reason)
+				}
+			}
+			for _, r := range tt.refuse {
+				d := svc.judgeRouteContext(liveRequestContext(route, r[0], r[1]), 0, true)
+				if d.Allowed {
+					t.Errorf("%s %s must be refused by %q", r[0], r[1], tt.rule)
+				} else if !strings.Contains(d.Reason, "inline policy") {
+					t.Errorf("%s %s refused for another reason: %s", r[0], r[1], d.Reason)
+				}
+			}
+		})
+	}
+}
+
+// A live request that does not state the method or the target a rule reads is
+// refused. An empty value must not satisfy an exclusion, which is how the
+// built-in proxy used to pass every request. A rule that reads only what the
+// request did state is judged as usual.
+func TestALiveRequestThatDoesNotStateWhatTheRuleReadsIsRefused(t *testing.T) {
+	svc := newTestService()
+	cases := []struct {
+		name           string
+		rule           string
+		method, target string
+		allowed        bool
+	}{
+		{"reads neither input", `user.email == "test@example.com"`, "", "", true},
+		{"reads the method, none given", `request.method != "DELETE"`, "", "/reports", false},
+		{"reads the target, none given", `NOT request.path matches "^/admin"`, "GET", "", false},
+		{"reads both, target not given", `request.method == "GET" AND request.path matches "^/api/"`, "GET", "", false},
+		{"reads the method, method given, no target", `request.method == "GET"`, "GET", "", true},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			route := baseRoute()
+			route.InlinePolicy = tt.rule
+			d := svc.judgeRouteContext(liveRequestContext(route, tt.method, tt.target), 0, true)
+			if d.Allowed != tt.allowed {
+				t.Fatalf("allowed=%v, want %v: %s", d.Allowed, tt.allowed, d.Reason)
+			}
+			if !tt.allowed && !strings.Contains(d.Reason, "not stated") {
+				t.Errorf("refused for another reason: %s", d.Reason)
+			}
+		})
+	}
+}
+
+// Continuous verification has no request. A rule about one is skipped there,
+// since every request judges it, so the sweep cannot revoke a session on it.
+// The route's own conditions and a rule that reads no request are judged there
+// as before.
+func TestAContinuousVerifySkipsOnlyARuleAboutARequest(t *testing.T) {
+	svc := newTestService()
+	sweep := func(route *ProxyRoute, country string) *AccessDecision {
+		return svc.evaluateAccessContext(&AccessContext{
+			Session:       baseSession(),
+			Route:         route,
+			ClientIP:      "1.2.3.4",
+			UserAgent:     baseSession().UserAgent,
+			DeviceTrusted: true,
+			GeoCountry:    country,
+			Timestamp:     time.Now(),
+		})
+	}
+	for _, rule := range []string{
+		`request.method != "DELETE"`,
+		`NOT request.path matches "^/admin"`,
+		`request.method in ["GET","HEAD"]`,
+	} {
+		route := baseRoute()
+		route.InlinePolicy = rule
+		if d := sweep(route, ""); !d.Allowed {
+			t.Errorf("the sweep must skip %q, refused: %s", rule, d.Reason)
+		}
+	}
+
+	route := baseRoute()
+	route.InlinePolicy = `user.email == "other@example.com"`
+	if d := sweep(route, ""); d.Allowed {
+		t.Error("a rule that reads no request must still be judged by the sweep")
+	}
+
+	route = baseRoute()
+	route.InlinePolicy = `request.method != "DELETE"`
+	route.AllowedCountries = []string{"TR"}
+	if d := sweep(route, "FR"); d.Allowed {
+		t.Error("the route's country condition must still be judged by the sweep")
+	}
+	if d := sweep(route, "TR"); !d.Allowed {
+		t.Errorf("a country on the route's list passes beside a skipped rule: %s", d.Reason)
 	}
 }

@@ -283,7 +283,9 @@ Before, both parameters were ignored and the request went ahead without the
 
 ### Single Sign-On across applications
 A login completion (password, MFA, passwordless, social, or after consent) sets
-a browser cookie, `openidx_sso` (HttpOnly, SameSite=Lax, Secure, 24h). Secure
+a browser cookie, `openidx_sso` (HttpOnly, SameSite=Lax, Secure, 24h). Where the
+issuer is an `https` URL the cookie is named `__Host-openidx_sso` and only that
+name is read, so a page on a sibling host cannot plant it. Secure
 is unconditional: the cookie is a credential, and the issuer is served over
 https wherever it is deployed (the compose stack terminates TLS at
 `oauth.localtest.me:8446`); a plain-http developer instance gets no SSO. It holds a random token that the session Redis maps to the identity
@@ -737,10 +739,9 @@ issuer then adds `"openidx_api": true` to that application's access tokens.
 
 - **Required** by every OpenIDX API that takes a bearer — the admin,
   identity, governance, provisioning and access APIs, the MCP gateway, device
-  enrolment, the audit stream and bearer access through the access proxy —
-  and by this service's account endpoints: `/oauth/logout-all`,
-  `/oauth/session-info`, social account linking and the SAML IdP's bearer
-  sign-in. A token without the claim is answered `401`
+  enrolment and the audit stream — and by this service's account endpoints:
+  `/oauth/logout-all`, `/oauth/session-info`, social account linking and the
+  SAML IdP's bearer sign-in. A token without the claim is answered `401`
   (`this application may not call the OpenIDX API`).
 - **Not required** by the endpoints a relying party calls: `/oauth/userinfo`,
   introspection, revocation and logout accept any valid access token. API keys

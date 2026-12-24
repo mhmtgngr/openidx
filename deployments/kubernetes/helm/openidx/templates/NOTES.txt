@@ -71,7 +71,7 @@ Services deployed:
 {{- if .Values.adminApi.enabled }}
   - Admin API           (port {{ .Values.adminApi.service.port }})
 {{- end }}
-{{- if .Values.oauthService.enabled | default true }}
+{{- if .Values.oauthService.enabled }}
   - OAuth/OIDC Service  (port {{ .Values.oauthService.service.port | default 8006 }})
 {{- end }}
 {{- if .Values.adminConsole.enabled }}

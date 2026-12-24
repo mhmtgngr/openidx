@@ -82,7 +82,7 @@ func guacClientAgainst(t *testing.T, stub *guacStub, db *database.PostgresDB) *G
 
 const guacMirrorSchema = `
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
-CREATE TABLE IF NOT EXISTS proxy_routes (
+CREATE TABLE IF NOT EXISTS proxy_routes (target_pin TEXT NOT NULL DEFAULT '', 
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name VARCHAR(255), route_type VARCHAR(32),
     remote_host VARCHAR(255), remote_port INTEGER,

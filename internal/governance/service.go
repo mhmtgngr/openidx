@@ -736,8 +736,7 @@ func (s *Service) killUserSessions(ctx context.Context, userID, why string) {
 	if s.redis == nil || s.redis.Client == nil {
 		return
 	}
-	if err := s.redis.RevocationDB().Set(ctx, revocation.UserTokensRevokedAtKey(userID),
-		revocation.MarkerValue(time.Now()), revocation.MarkerTTL).Err(); err != nil {
+	if err := revocation.RevokeUserTokens(ctx, s.redis.RevocationDB(), userID); err != nil {
 		s.logger.Warn("failed to invalidate sessions after severing access",
 			zap.String("user_id", logsafe.Clean(userID)),
 			zap.String("reason", why),

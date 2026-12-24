@@ -208,6 +208,12 @@ type OutboundGuard struct {
 	allow    Allowlist
 	resolver Resolver
 	dial     func(ctx context.Context, network, address string) (net.Conn, error)
+	// classify judges one address: the kind of address it refuses, or "" to
+	// allow it. internalReason unless WithClassifier replaces it.
+	classify func(netip.Addr) string
+	// classifyHost judges a host by what it is called, before it is looked up:
+	// the kind of host it refuses, or "". Nil refuses none.
+	classifyHost func(string) string
 	// proxy is the HTTP(S)_PROXY decision. A proxied request is checked
 	// before it is handed over, since the proxy resolves and connects;
 	// proxyAddrs are the proxies' own addresses, which DialContext lets
@@ -222,6 +228,11 @@ type OutboundGuard struct {
 type sharedTransport struct {
 	once sync.Once
 	t    *http.Transport
+
+	// byHeaderTimeout holds the clones TransportWithResponseHeaderTimeout made,
+	// one per limit, under mu.
+	mu              sync.Mutex
+	byHeaderTimeout map[time.Duration]*http.Transport
 }
 
 // changed is a copy of g to change a setting of, with a transport of its own.
@@ -240,6 +251,7 @@ func NewOutboundGuard(allow Allowlist) *OutboundGuard {
 		allow:    allow,
 		resolver: net.DefaultResolver,
 		dial:     d.DialContext,
+		classify: internalReason,
 	}).WithProxy(http.ProxyFromEnvironment)
 }
 
@@ -248,6 +260,48 @@ func (g *OutboundGuard) WithResolver(r Resolver) *OutboundGuard {
 	c := g.changed()
 	c.resolver = r
 	return c
+}
+
+// WithClassifier returns a copy of g that judges addresses with f instead of
+// the default rule, which refuses every private address. f returns the kind
+// of address it refuses ("a loopback address") or "" to allow it; the
+// allowlist still wins over a refusal. A nil f restores the default.
+func (g *OutboundGuard) WithClassifier(f func(netip.Addr) string) *OutboundGuard {
+	c := g.changed()
+	if f == nil {
+		f = internalReason
+	}
+	c.classify = f
+	return c
+}
+
+// WithHostClassifier returns a copy of g that also refuses a host by its name:
+// f is handed the host as written, without its trailing dot, and returns the
+// kind of host it refuses or "". A refusal by f comes before the lookup and
+// before the allowlist.
+func (g *OutboundGuard) WithHostClassifier(f func(string) string) *OutboundGuard {
+	c := g.changed()
+	c.classifyHost = f
+	return c
+}
+
+// reasonZone is the refusal of an address that carries a zone id.
+const reasonZone = "an address with a zone id"
+
+// refuseHost refuses a host before it is classified or allowlisted. A zone id
+// ("fd00::1%eth0") makes an address equal to no address and inside no prefix,
+// and nothing on the other side of this guard needs one.
+func (g *OutboundGuard) refuseHost(host string) error {
+	host = strings.TrimSuffix(host, ".")
+	if strings.Contains(host, "%") {
+		return &DestinationError{Host: host, Reason: "is " + reasonZone}
+	}
+	if g.classifyHost != nil {
+		if r := g.classifyHost(host); r != "" {
+			return &DestinationError{Host: host, Reason: "is " + r}
+		}
+	}
+	return nil
 }
 
 // WithDialer returns a copy of g that opens connections with dial, which is
@@ -305,6 +359,9 @@ func (g *OutboundGuard) CheckURL(ctx context.Context, raw string) error {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return &DestinationError{Host: u.Hostname(), Reason: "is not reached over http or https"}
 	}
+	if err := g.refuseHost(u.Hostname()); err != nil {
+		return err
+	}
 	// A name the operator allowlisted is taken on their word, resolvable yet
 	// or not; the connection resolves it when there is one to make.
 	if g.allow.allowsHost(u.Hostname()) {
@@ -320,8 +377,11 @@ func (g *OutboundGuard) CheckURL(ctx context.Context, raw string) error {
 // name hedges, and no receiver needs it.
 func (g *OutboundGuard) addrsFor(ctx context.Context, host, network string) ([]netip.Addr, error) {
 	host = strings.TrimSuffix(host, ".")
+	if err := g.refuseHost(host); err != nil {
+		return nil, err
+	}
 	if ip, err := netip.ParseAddr(host); err == nil {
-		if r := internalReason(ip); r != "" && !g.allow.allowsAddr(ip) {
+		if r := g.classify(ip); r != "" && !g.allow.allowsAddr(ip) {
 			return nil, &DestinationError{Host: host, Reason: "is " + r}
 		}
 		return []netip.Addr{ip.Unmap()}, nil
@@ -330,15 +390,55 @@ func (g *OutboundGuard) addrsFor(ctx context.Context, host, network string) ([]n
 	if err != nil || len(addrs) == 0 {
 		return nil, &DestinationError{Host: host, Reason: "could not be resolved"}
 	}
+	for _, ip := range addrs {
+		if ip.Zone() != "" {
+			return nil, &DestinationError{Host: host, Reason: "resolves to " + reasonZone}
+		}
+	}
 	if g.allow.allowsHost(host) {
 		return addrs, nil
 	}
 	for _, ip := range addrs {
-		if r := internalReason(ip); r != "" && !g.allow.allowsAddr(ip) {
+		if r := g.classify(ip); r != "" && !g.allow.allowsAddr(ip) {
 			return nil, &DestinationError{Host: host, Reason: "resolves to " + r}
 		}
 	}
 	return addrs, nil
+}
+
+// Addrs resolves host and returns the addresses the guard allows for it, the
+// ones DialContext would dial. A caller that makes its own connection and must
+// name the checked address (a literal written to another component) uses this.
+func (g *OutboundGuard) Addrs(ctx context.Context, host string) ([]netip.Addr, error) {
+	return g.addrsFor(ctx, host, "ip")
+}
+
+// Transport returns the guard's transport, for an httputil.ReverseProxy or any
+// client that must hold its connections to the same decision: every
+// connection is dialled through DialContext.
+func (g *OutboundGuard) Transport() http.RoundTripper {
+	return g.transport()
+}
+
+// TransportWithResponseHeaderTimeout is Transport with a limit on the wait for
+// a response's first header. It is a clone of the guard's transport, built once
+// per limit and then shared by every caller that asks for that limit; every
+// connection is still dialled through DialContext. The guard's own transport is
+// not changed, so other callers keep theirs.
+func (g *OutboundGuard) TransportWithResponseHeaderTimeout(d time.Duration) http.RoundTripper {
+	s := g.shared
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.byHeaderTimeout[d]; ok {
+		return t
+	}
+	t := g.transport().Clone()
+	t.ResponseHeaderTimeout = d
+	if s.byHeaderTimeout == nil {
+		s.byHeaderTimeout = map[time.Duration]*http.Transport{}
+	}
+	s.byHeaderTimeout[d] = t
+	return t
 }
 
 // DialContext opens a connection for an organization-configured request: it

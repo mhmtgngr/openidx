@@ -1924,5 +1924,40 @@ func allMigrations() []*Migration {
 			UpSQL:       mcpConfirmUp,
 			DownSQL:     mcpConfirmDown,
 		},
+		{
+			Version:     272,
+			Name:        "published_route_application",
+			Description: "A route the publish paths made is decided by its application: proxy_routes gains requires_application. Each such route with no enabled application gets one (or its unlinked launcher tile is linked), with nobody assigned; the route's own groups and roles carry over, and each link is noted in migration_notes.",
+			UpSQL:       publishedRouteApplicationUp,
+			DownSQL:     publishedRouteApplicationDown,
+		},
+		{
+			Version:     273,
+			Name:        "route_target_pin",
+			Description: "proxy_routes gains target_pin, the address a route's target was judged at when it was saved; router, BrowZer hop and edge configuration is written with that address.",
+			UpSQL:       routeTargetPinUp,
+			DownSQL:     routeTargetPinDown,
+		},
+		{
+			Version:     274,
+			Name:        "proxy_route_cors_preflight_mode",
+			Description: "How a proxy route treats a CORS preflight that carries no session",
+			UpSQL:       corsPreflightModeUp,
+			DownSQL:     corsPreflightModeDown,
+		},
+		{
+			Version:     275,
+			Name:        "proxy_route_header_switches",
+			Description: "A proxy route can switch off the framing and sniffing headers the proxy adds to an application's answer: frame_ancestors_off and nosniff_off.",
+			UpSQL:       proxyHeaderSwitchesUp,
+			DownSQL:     proxyHeaderSwitchesDown,
+		},
+		{
+			Version:     276,
+			Name:        "published_app_route",
+			Description: "proxy_routes gains published_app_id, the published application a route was made for, so that publishing it again updates that route and keeps its assignments and restrictions. Routes already published are linked where exactly one application can claim them.",
+			UpSQL:       publishedAppRouteUp,
+			DownSQL:     publishedAppRouteDown,
+		},
 	}
 }

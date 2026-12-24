@@ -1,0 +1,113 @@
+# Application hosts for the lite install (slice 4a of the proxy path hardening).
+#
+# deployments/docker/nginx/apps-entrypoint.sh renders this file into conf.d
+# when OPENIDX_APPS_DOMAIN is set, replacing the two placeholders below. Unset,
+# nothing is rendered and the console's nginx serves the console's names only.
+#
+# This is its own server block on its own port. It does not inherit the console
+# block's headers, compression or body limit (admin-console.lite.conf), and it
+# passes every request to access-service with the original Host. The
+# certificate is the operator's: a wildcard needs DNS-01 or a certificate the
+# operator already holds; the product issues no certificates itself.
+
+map $http_upgrade $apps_connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# The Host header's bare name: no port, no trailing dot. nginx chooses a server
+# block by the request line's host when it is absolute-form, and $host is that
+# name, but this edge forwards the Host header. The block below closes the
+# connection unless the two agree, so a client cannot name one host in the
+# request line and another in Host. Case is not folded: an upper-case Host is
+# refused, which is the safer answer.
+map $http_host $apps_host_name {
+    ~*^(?<h>[^:]+?)\.?(:[0-9]+)?$ $h;
+    default                       "";
+}
+
+# A name no application owns, and a request without a host name, lands here
+# and gets no answer: nginx closes the connection (444).
+server {
+    listen 8443 ssl default_server;
+    server_name _;
+
+    ssl_certificate     @APPS_CERT_DIR@/fullchain.pem;
+    ssl_certificate_key @APPS_CERT_DIR@/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # The header limit of an application name (the console's is 4 KiB): 32 KiB
+    # of request headers pass. Set here as well, so a refused name is read the
+    # same way.
+    client_header_buffer_size 4k;
+    large_client_header_buffers 4 64k;
+
+    return 444;
+}
+
+server {
+    listen 8443 ssl;
+    server_name *.@APPS_DOMAIN@;
+
+    ssl_certificate     @APPS_CERT_DIR@/fullchain.pem;
+    ssl_certificate_key @APPS_CERT_DIR@/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+
+    # A request whose Host header is not the name nginx matched (an absolute
+    # request line, or a Host that differs) gets no answer.
+    if ($apps_host_name != $host) {
+        return 444;
+    }
+
+    # Docker's embedded DNS. The upstream is a variable, so the name is looked
+    # up per request and a restarted access-service is followed.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+
+    # The design's upload acceptance: a 1 GB body passes. A body read is bounded
+    # by 60 seconds of silence, not by a total.
+    client_max_body_size 1g;
+    client_body_timeout 60s;
+
+    # Request headers of up to 32 KiB pass (the console's limit is 4 KiB), and
+    # the upstream's response headers fit the larger buffer.
+    client_header_buffer_size 4k;
+    large_client_header_buffers 4 64k;
+    proxy_buffer_size 16k;
+    proxy_buffers 8 16k;
+
+    # No path is refused here: every path of an application's name is the
+    # application's. access-service answers 404 for a name under the domain that
+    # no application holds.
+    location / {
+        set $upstream http://access-service:8007;
+        proxy_pass $upstream; # nosemgrep: generic.nginx.security.missing-internal.missing-internal
+
+        proxy_http_version 1.1;
+        # The original Host, port included, as the browser sent it.
+        proxy_set_header Host $http_host;
+        # The edge's own view of the request. proxy_set_header replaces the
+        # client's copy of each of these; the empty forms delete a header the
+        # edge does not send itself, so a client cannot choose the organization
+        # or the scheme the access service reads.
+        proxy_set_header X-Org-Slug "";
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $http_host;
+        # WebSocket upgrade, and a plain connection for everything else.
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $apps_connection_upgrade;
+
+        # Event streams and WebSocket frames pass as they are written.
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 3600s;
+        proxy_read_timeout 3600s;
+        # Between two writes to the client: at least as long as the read timeout,
+        # so a quiet stream is not cut on the client's side first.
+        send_timeout 3600s;
+    }
+}

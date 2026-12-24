@@ -25,6 +25,7 @@ var markerFragments = []string{
 	`UserTokensRevokedAtKey(`,
 	`userTokensRevokedAtKey(`,
 	`RevokeUserTokens(`,
+	`IsUserCutOff(`,
 	`accessTokenBlacklistKey(`,
 }
 

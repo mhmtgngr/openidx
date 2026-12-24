@@ -114,4 +114,25 @@ describe('ZitiSetupPage', () => {
     expect(await screen.findByText('Your applications on the network')).toBeInTheDocument()
     expect((await screen.findAllByText('Internal Wiki')).length).toBeGreaterThan(0)
   })
+
+  it('carries the BrowZer note on a BrowZer route row without expanding it (ADR 0005)', async () => {
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url.includes('/ziti/setup/status')) {
+        return Promise.resolve({
+          ...status,
+          routes: [{ ...status.routes[0], browzer_enabled: true }],
+        }) as ReturnType<typeof api.get>
+      }
+      return routeGet(url) as ReturnType<typeof api.get>
+    })
+    render(<ZitiSetupPage />, { wrapper: createWrapper() })
+    expect(await screen.findByText('On this path OpenIDX does not decide per request; the kill switch removes only the Ziti sessions, and the Ziti identity when the account is closed.')).toBeInTheDocument()
+  })
+
+  it('shows no BrowZer note for a route without BrowZer', async () => {
+    render(<ZitiSetupPage />, { wrapper: createWrapper() })
+    await screen.findByText('Your applications on the network')
+    await screen.findAllByText('Internal Wiki')
+    expect(screen.queryByText('On this path OpenIDX does not decide per request; the kill switch removes only the Ziti sessions, and the Ziti identity when the account is closed.')).not.toBeInTheDocument()
+  })
 })

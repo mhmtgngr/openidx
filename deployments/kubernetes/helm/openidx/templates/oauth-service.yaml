@@ -1,4 +1,4 @@
-{{- if .Values.oauthService.enabled | default true }}
+{{- if .Values.oauthService.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

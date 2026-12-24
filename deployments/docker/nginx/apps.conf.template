@@ -1,0 +1,112 @@
+# ============================================================================
+# Application hosts: *.${ACCESS_APPS_DOMAIN}
+# Rendered by apps-entrypoint.prod.sh into /etc/nginx/openidx-apps/apps.conf, and
+# only when ACCESS_APPS_DOMAIN is set. Only the three values below are
+# substituted; every other $variable is nginx's own.
+#
+# The request goes straight to access-service, as the /access/ block of the
+# console's site does, so access-service sees the real Host and decides on it.
+# APISIX is not in this path. The edge sets the forwarding headers itself and
+# deletes the ones a client sent under the same names.
+# ============================================================================
+
+map $http_upgrade $app_connection_upgrade {
+    default upgrade;
+    ''      '';
+}
+
+# Plain HTTP: an application host goes to its own HTTPS address and nothing else.
+server {
+    listen 80;
+    server_name *.${ACCESS_APPS_DOMAIN};
+    return 301 https://$host$request_uri;
+}
+
+# Plain HTTP for a name that matches no server: closed, as on 443. The console's
+# port-80 server matches its own host name by name, so it is not affected; only
+# a name that matches nothing reaches this block.
+server {
+    listen 80 default_server;
+    server_name _;
+    return 444;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name *.${ACCESS_APPS_DOMAIN};
+
+    # The operator's certificate for the wildcard (see the production README).
+    ssl_certificate ${OPENIDX_APPS_TLS_CERT};
+    ssl_certificate_key ${OPENIDX_APPS_TLS_KEY};
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # The application's own response headers reach the client. add_header here
+    # replaces the http-level set in nginx.conf (the console's policy: SAMEORIGIN
+    # framing, a Referrer-Policy, a CSP), which would otherwise be added to every
+    # application response. Only the transport header is set by the edge.
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
+    access_log /var/log/nginx/apps-access.log main;
+    error_log /var/log/nginx/apps-error.log;
+
+    # Own limits, not the console's 10 MB: a 1 GB upload completes. The timeouts
+    # cover a 10 minute event stream, a 6 minute silent WebSocket and a first
+    # byte that takes 40 seconds.
+    client_max_body_size 1g;
+    client_body_timeout 60s;
+    send_timeout 900s;
+
+    # Request headers of up to 32 KiB pass (the console's limit is 4 KiB), and
+    # the upstream's response headers fit the larger buffer.
+    client_header_buffer_size 4k;
+    large_client_header_buffers 4 64k;
+    proxy_buffer_size 16k;
+    proxy_buffers 8 16k;
+
+    # One page's concurrent requests are counted against this block's own
+    # ceiling; the console's 100 per address (nginx.conf) is not this block's.
+    limit_conn perip 500;
+
+    # Streams are not held back: no response or request buffering, and no gzip,
+    # which would collect an event stream before sending it.
+    gzip off;
+
+    # No path is refused here: every path of an application's name is the
+    # application's. access-service answers 404 for a name under the domain that
+    # no application holds.
+    location / {
+        proxy_pass http://access_service;
+        proxy_http_version 1.1;
+
+        proxy_buffering off;
+        proxy_request_buffering off;
+
+        # The real host the client asked for. access-service decides on it.
+        proxy_set_header Host $host;
+
+        # Set by the edge, from the connection it accepted.
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Forwarded-Uri $request_uri;
+        proxy_set_header X-Forwarded-Method $request_method;
+
+        # Deleted: an empty value means nginx sends no such header. A client
+        # cannot name an organization or a forwarding chain of its own here.
+        proxy_set_header X-Org-Slug "";
+        proxy_set_header X-Org-ID "";
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-Prefix "";
+
+        # WebSocket: the upgrade is passed on; an ordinary request keeps the
+        # upstream keepalive, because its Connection header is empty.
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $app_connection_upgrade;
+
+        proxy_connect_timeout 60s;
+        proxy_send_timeout 900s;
+        proxy_read_timeout 900s;
+    }
+}

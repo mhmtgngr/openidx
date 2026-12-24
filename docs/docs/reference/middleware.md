@@ -49,7 +49,7 @@ type CSRFConfig struct { Enabled bool; TrustedDomain string; SessionCookieNames 
 func CSRFProtection(cfg CSRFConfig, logger *zap.Logger) gin.HandlerFunc
 ```
 
-Validates `Origin`/`Referer` headers on state-changing requests that include cookie-based sessions. Bearer-token-only requests are not affected.
+Validates the origin of state-changing requests that include cookie-based sessions. A request is accepted when the browser reports `Sec-Fetch-Site: same-origin`, or when the host name of its `Origin` (or of its `Referer`, when there is no `Origin`) is the request's own host, or is `TrustedDomain` or a host under it. Port and scheme are not compared. Bearer-token-only requests are not affected.
 
 ## Request Validation
 

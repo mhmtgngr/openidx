@@ -80,13 +80,11 @@ import (
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
+	"github.com/openidx/openidx/internal/common/gatecookie"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
 const (
-	// ssoCookieName is the browser cookie /oauth/authorize reads. It is a
-	// random token, never the session id.
-	ssoCookieName = "openidx_sso"
 	// ssoCookieTTL matches the identity session lifetime the login flows
 	// create (24h). The DB row's expires_at is authoritative; this only stops
 	// a browser from presenting a cookie that can no longer resolve.
@@ -164,6 +162,15 @@ func parseMaxAge(raw string) (maxAge time.Duration, ok bool, err error) {
 		return 0, false, errors.New("max_age must be a non-negative integer")
 	}
 	return time.Duration(secs) * time.Second, true, nil
+}
+
+// ssoCookieName is the browser cookie /oauth/authorize reads; its value is a
+// random token, never the session id. It carries the __Host- prefix when the
+// issuer is served over TLS, and then only that name is read. The name follows
+// the configured issuer and not the request's headers, so it is written and
+// read the same way whatever a hop in between reports.
+func (s *Service) ssoCookieName() string {
+	return gatecookie.SSO(strings.HasPrefix(strings.ToLower(s.issuer), "https://"))
 }
 
 // browserSession is what an openidx_sso cookie resolves to: a live identity
@@ -264,7 +271,7 @@ func (s *Service) setBrowserSessionCookie(c *gin.Context, sessionID string) {
 		return
 	}
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     ssoCookieName,
+		Name:     s.ssoCookieName(),
 		Value:    token,
 		Path:     "/",
 		MaxAge:   int(ssoCookieTTL / time.Second),
@@ -277,7 +284,7 @@ func (s *Service) setBrowserSessionCookie(c *gin.Context, sessionID string) {
 // clearBrowserSessionCookie tells the browser to drop openidx_sso.
 func (s *Service) clearBrowserSessionCookie(c *gin.Context) {
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     ssoCookieName,
+		Name:     s.ssoCookieName(),
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
@@ -291,7 +298,7 @@ func (s *Service) clearBrowserSessionCookie(c *gin.Context) {
 // revoked (DB + revocation marker), the Redis mapping is deleted and the cookie
 // cleared. It returns the id of the session it ended, or "".
 func (s *Service) endBrowserSession(c *gin.Context) string {
-	token, err := c.Cookie(ssoCookieName)
+	token, err := c.Cookie(s.ssoCookieName())
 	if err != nil || token == "" {
 		return ""
 	}
@@ -348,7 +355,7 @@ func (s *Service) authorizeFromBrowserSession(c *gin.Context, oauthParams map[st
 		return false
 	}
 
-	token, cerr := c.Cookie(ssoCookieName)
+	token, cerr := c.Cookie(s.ssoCookieName())
 	if cerr != nil || token == "" {
 		if prompt.None {
 			s.redirectAuthorizeError(c, redirectURI, state, ErrorLoginRequired, "no authenticated session")
@@ -383,7 +390,7 @@ func (s *Service) authorizeFromBrowserSession(c *gin.Context, oauthParams map[st
 
 	oauthParams["session_id"] = sess.ID
 
-	if !s.assignmentGateAllows(c, oauthParams["client_id"], sess.UserID, oauthParams["redirect_uri"]) {
+	if !s.assignmentGateAllows(c, oauthParams["client_id"], sess.UserID, oauthParams["redirect_uri"]) || !s.accessProxyReturnAllows(c, oauthParams["client_id"], sess.UserID, redirectURI) {
 		return true
 	}
 
@@ -525,7 +532,7 @@ func (s *Service) handleLoginResume(c *gin.Context) {
 		loginRequired("this client signs in itself")
 		return
 	}
-	token, cerr := c.Cookie(ssoCookieName)
+	token, cerr := c.Cookie(s.ssoCookieName())
 	if cerr != nil || token == "" {
 		loginRequired("no authenticated browser session")
 		return
@@ -558,7 +565,7 @@ func (s *Service) handleLoginResume(c *gin.Context) {
 	if prompt.Consent {
 		// The client asked for the consent screen to be shown again. The
 		// assignment gate still comes first, as at every other entry.
-		if !s.assignmentGateAllows(c, oauthParams["client_id"], sess.UserID, oauthParams["redirect_uri"]) {
+		if !s.assignmentGateAllows(c, oauthParams["client_id"], sess.UserID, oauthParams["redirect_uri"]) || !s.accessProxyReturnAllows(c, oauthParams["client_id"], sess.UserID, oauthParams["redirect_uri"]) {
 			return
 		}
 		s.beginConsent(c, oauthParams, sess.UserID)

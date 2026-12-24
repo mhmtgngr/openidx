@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"go.uber.org/zap"
@@ -27,6 +28,7 @@ func TestKillSwitch_SeversAllPillars(t *testing.T) {
 	}
 
 	const secretID = "44444444-0000-0000-0000-000000000002"
+	const bystanderUser = "44444444-0000-0000-0000-000000000003"
 	seeds := []string{
 		`INSERT INTO users (id, org_id, username, email, enabled) VALUES ('` + testUser + `','` + testOrg + `','bob','bob@x.io',true)`,
 		`INSERT INTO sessions (id, user_id, org_id, revoked, expires_at) VALUES (gen_random_uuid(),'` + testUser + `','` + testOrg + `',false,NOW()+'1h')`,
@@ -46,6 +48,8 @@ func TestKillSwitch_SeversAllPillars(t *testing.T) {
 		   SELECT requester_id, resource_id::uuid, org_id, expires_at FROM access_requests WHERE requester_id = '` + testUser + `'`,
 		`INSERT INTO guacamole_sessions (id, org_id, connection_id, user_id, guac_session_uuid, status) VALUES (gen_random_uuid(),'` + testOrg + `',gen_random_uuid(),'` + testUser + `','guac-1','active')`,
 		`INSERT INTO ziti_identities (id, org_id, ziti_id, name, user_id, enrolled) VALUES (gen_random_uuid(),'` + testOrg + `','zid-bob','bob','` + testUser + `',true)`,
+		`INSERT INTO proxy_sessions (id, org_id, user_id, session_token, expires_at) VALUES (gen_random_uuid(),'` + testOrg + `','` + testUser + `','proxy-target-session',NOW()+'1h')`,
+		`INSERT INTO proxy_sessions (id, org_id, user_id, session_token, expires_at) VALUES (gen_random_uuid(),'` + testOrg + `','` + bystanderUser + `','proxy-bystander-session',NOW()+'1h')`,
 	}
 	for _, s := range seeds {
 		if _, err := db.Pool.Exec(ctx, s); err != nil {
@@ -61,6 +65,20 @@ func TestKillSwitch_SeversAllPillars(t *testing.T) {
 	}
 	if res.APIKeysRevoked != 0 {
 		t.Errorf("API keys must survive a non-disable kill switch, got %d revoked", res.APIKeysRevoked)
+	}
+	// Harness without Redis: the rows are ended, the blob cannot be deleted, and
+	// the press says so.
+	if res.ProxySessionsRevoked != 1 {
+		t.Errorf("proxy sessions revoked: %d, want the target's one", res.ProxySessionsRevoked)
+	}
+	warnedProxy := false
+	for _, w := range res.Warnings {
+		if strings.HasPrefix(w, "revoke_proxy_sessions:") {
+			warnedProxy = true
+		}
+	}
+	if !warnedProxy {
+		t.Errorf("no warning that the session store could not be reached for the application sessions: %v", res.Warnings)
 	}
 	if res.CheckoutsRevoked != 1 || res.VaultGrantsExpired != 1 || res.JITGrantsRevoked != 1 {
 		t.Errorf("PAM severance wrong: %+v", res)
@@ -92,6 +110,15 @@ func TestKillSwitch_SeversAllPillars(t *testing.T) {
 		testUser).Scan(&n); err != nil || n != 0 {
 		t.Errorf("live sessions remain: %d (err %v)", n, err)
 	}
+	var proxyRevoked, bystanderRevoked bool
+	if err := db.Pool.QueryRow(ctx,
+		`SELECT revoked FROM proxy_sessions WHERE session_token='proxy-target-session'`).Scan(&proxyRevoked); err != nil || !proxyRevoked {
+		t.Errorf("the target's application session is not revoked: %v (err %v)", proxyRevoked, err)
+	}
+	if err := db.Pool.QueryRow(ctx,
+		`SELECT revoked FROM proxy_sessions WHERE session_token='proxy-bystander-session'`).Scan(&bystanderRevoked); err != nil || bystanderRevoked {
+		t.Errorf("a bystander's application session was revoked: %v (err %v)", bystanderRevoked, err)
+	}
 	if err := db.Pool.QueryRow(ctx,
 		`SELECT COUNT(*) FROM vault_checkouts WHERE principal_id=$1 AND status='active'`,
 		testUser).Scan(&n); err != nil || n != 0 {
@@ -111,7 +138,7 @@ func TestKillSwitch_SeversAllPillars(t *testing.T) {
 
 	// Second run is a no-op (idempotent), and account stays enabled.
 	res2 := s.executeKillSwitch(ctx, testOrg, testUser, "bob", testActor, "again", false)
-	if res2.SessionsRevoked != 0 || res2.CheckoutsRevoked != 0 || res2.JITGrantsRevoked != 0 {
+	if res2.SessionsRevoked != 0 || res2.CheckoutsRevoked != 0 || res2.JITGrantsRevoked != 0 || res2.ProxySessionsRevoked != 0 {
 		t.Errorf("kill switch not idempotent: %+v", res2)
 	}
 	var enabled bool

@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"github.com/google/uuid"
+	"go.uber.org/zap"
 )
 
 // fnCheck adapts plain functions to the Check interface so each rule is a small literal.
@@ -361,22 +364,34 @@ func (s *Service) apisixRouteNames(ctx context.Context) ([]string, error) {
 // (Subject = route id) and proxy-app tiles whose route is gone (Subject = client_id).
 func (s *Service) detectRouteTileDrift(ctx context.Context) ([]Finding, error) {
 	var out []Finding
+	// A route a publish path made (requires_application) with no application
+	// is reported too: nobody can open it until it has one.
 	//orgscope:ignore Relations & Integrity Doctor: route↔tile drift scan across the whole install (all orgs by design)
 	rows, err := s.db.Pool.Query(ctx, `
-		SELECT r.id, r.name FROM proxy_routes r
-		WHERE (r.ziti_enabled OR r.browzer_enabled)
-		  AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.client_id = 'proxy-app-'||r.id::text)`)
+		SELECT r.id, r.name, r.requires_application FROM proxy_routes r
+		WHERE ((r.ziti_enabled OR r.browzer_enabled)
+		       AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.client_id = 'proxy-app-'||r.id::text))
+		   OR (r.requires_application AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.route_id = r.id))`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var id, name string
-		if rows.Scan(&id, &name) == nil {
+		var published bool
+		if rows.Scan(&id, &name, &published) == nil {
+			if published {
+				out = append(out, Finding{CheckID: "route-tile", Domain: "apps", Severity: "warn", Status: "drift",
+					Safe: true, Subject: id, Detail: "route " + name + " has no application, so nobody can open it",
+					Action: "link application"})
+				continue
+			}
 			out = append(out, Finding{CheckID: "route-tile", Domain: "apps", Severity: "warn", Status: "drift",
 				Safe: true, Subject: id, Detail: "route " + name + " has no launcher tile", Action: "create tile"})
 		}
 	}
 	rows.Close()
+	out = append(out, s.publishedRoutesNobodyIsAssignedTo(ctx)...)
+	out = append(out, s.publishedRoutesWithSignInOff(ctx)...)
 	//orgscope:ignore Relations & Integrity Doctor: published-app orphan scan across the whole install (all orgs by design)
 	orphan, err := s.db.Pool.Query(ctx, `
 		SELECT a.client_id FROM applications a
@@ -399,20 +414,39 @@ func (s *Service) detectRouteTileDrift(ctx context.Context) ([]Finding, error) {
 	return out, nil
 }
 
-// healRouteTile repairs one route-tile finding: Subject is a route id (recreate
-// the tile) or a "proxy-app-<id>" client id of an orphan tile (delete it).
+// healRouteTile repairs one route-tile finding: Subject is a route id (give the
+// route its application and launcher tile) or a "proxy-app-<id>" client id of
+// an orphan tile (delete it). A route that already has an application, enabled
+// or not, is left as the publish or the administrator wrote it: the link is the
+// only thing this adds, and a write that fails is returned.
 func (s *Service) healRouteTile(ctx context.Context, subject string) error {
 	if strings.HasPrefix(subject, "proxy-app-") {
 		s.deleteAppTile(ctx, strings.TrimPrefix(subject, "proxy-app-"))
 		return nil
 	}
-	var name, fromURL, org string
+	var name, description, fromURL, org string
 	if err := s.db.Pool.QueryRow(ctx,
-		`SELECT name, from_url, org_id::text FROM proxy_routes WHERE id=$1`, subject).Scan(&name, &fromURL, &org); err != nil {
+		`SELECT name, COALESCE(description,''), from_url, org_id::text FROM proxy_routes WHERE id=$1`,
+		subject).Scan(&name, &description, &fromURL, &org); err != nil {
 		return err
 	}
-	s.upsertAppLauncherTile(ctx, org, subject, name, "", fromURL+"/")
-	return nil
+	var linked bool
+	if err := s.db.Pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM applications WHERE route_id = $1 AND org_id = $2)`, subject, org).Scan(&linked); err != nil {
+		return err
+	}
+	if linked {
+		return nil
+	}
+	// A tile an administrator's route edit wrote under this route's client id
+	// is linked to the route here, with its assignments kept.
+	_, err := s.db.Pool.Exec(ctx, `
+		INSERT INTO applications (id, client_id, name, description, type, protocol, base_url, redirect_uris, enabled, route_id, org_id)
+		VALUES ($1, $2, $3, $4, 'proxy', 'proxy', $5, '{}', true, $6, $7)
+		ON CONFLICT (client_id) DO UPDATE SET route_id = EXCLUDED.route_id, updated_at = NOW()
+			WHERE applications.route_id IS NULL AND applications.org_id = EXCLUDED.org_id`,
+		uuid.New().String(), appTileClientID(subject), name, description, strings.TrimSuffix(fromURL, "/")+"/", subject, org)
+	return err
 }
 
 // detectEdgeConfigDrift flags browzer routes missing their APISIX edge route or
@@ -486,4 +520,37 @@ func bytesContainsHost(jsonArr []byte, host string) bool {
 		}
 	}
 	return false
+}
+
+// publishedRoutesNobodyIsAssignedTo names the published routes whose
+// application admits no one: no person, no group and no carried-over role (a
+// disabled application included). Not something to repair: an administrator
+// chooses who is assigned.
+func (s *Service) publishedRoutesNobodyIsAssignedTo(ctx context.Context) []Finding {
+	//orgscope:ignore Relations & Integrity Doctor: published-route assignment scan across the whole install (all orgs by design)
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT r.id, r.name FROM proxy_routes r
+		 WHERE r.enabled AND r.requires_application
+		   AND EXISTS (SELECT 1 FROM applications a WHERE a.route_id = r.id)
+		   AND NOT EXISTS (
+		       SELECT 1 FROM applications a WHERE a.route_id = r.id AND a.enabled AND (
+		           EXISTS (SELECT 1 FROM user_application_assignments u
+		                    WHERE u.application_id = a.id AND u.org_id = a.org_id AND (u.expires_at IS NULL OR u.expires_at > NOW()))
+		        OR EXISTS (SELECT 1 FROM group_application_assignments g WHERE g.application_id = a.id AND g.org_id = a.org_id)
+		        OR EXISTS (SELECT 1 FROM resource_conditions c WHERE c.application_id = a.id AND cardinality(c.legacy_roles) > 0)))`)
+	if err != nil {
+		s.logger.Warn("doctor: could not read which published routes have nobody assigned", zap.Error(err))
+		return nil
+	}
+	defer rows.Close()
+	var out []Finding
+	for rows.Next() {
+		var id, name string
+		if rows.Scan(&id, &name) == nil {
+			out = append(out, Finding{CheckID: "route-tile", Domain: "apps", Severity: "warn", Status: "drift",
+				Subject: id, Detail: "route " + name + ": nobody is assigned to its application, so nobody can open it",
+				Action: "assign people or groups"})
+		}
+	}
+	return out
 }

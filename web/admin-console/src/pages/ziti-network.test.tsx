@@ -167,4 +167,28 @@ describe('ZitiNetworkPage', () => {
     // Controller stat card flips to Offline
     expect(screen.getByText('Offline')).toBeInTheDocument()
   })
+
+  it('carries the BrowZer note on a BrowZer service in Remote Access (ADR 0005)', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockImplementation(((url: string) => {
+      if (url.includes('/ziti/browzer/status')) return Promise.resolve({ enabled: true })
+      if (url.endsWith('/ziti/services')) {
+        return Promise.resolve({
+          services: [
+            { id: 's-1', ziti_id: 'z-1', name: 'wiki', protocol: 'tcp', host: 'wiki.internal', port: 80, browzer_path: '/wiki' },
+            { id: 's-2', ziti_id: 'z-2', name: 'dash', protocol: 'tcp', host: 'dash.internal', port: 80 },
+          ],
+        })
+      }
+      if (url.includes('/ziti/status') || url.includes('/ziti/fabric/')) return routeGet(url)
+      return Promise.resolve([])
+    }) as typeof api.get)
+    render(<ZitiNetworkPage />, { wrapper: createWrapper() })
+    await screen.findByText('Ziti Network')
+    await user.click(screen.getByRole('tab', { name: /remote access/i }))
+
+    const notes = await screen.findAllByText('On this path OpenIDX does not decide per request; the kill switch removes only the Ziti sessions, and the Ziti identity when the account is closed.')
+    expect(notes).toHaveLength(1)
+    expect(notes[0].closest('tr')).toHaveTextContent('wiki')
+  })
 })

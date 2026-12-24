@@ -154,6 +154,10 @@ func (s *Service) handleBulkRoutes(c *gin.Context) {
 		return
 	}
 
+	if s.answerBulkAddressRefused(c, list) {
+		return
+	}
+
 	// A host is served by one enabled route in the whole installation, and
 	// every route here is created enabled: a list naming a host another route
 	// already serves, or naming one host twice, is refused as a whole before
@@ -172,8 +176,40 @@ func (s *Service) handleBulkRoutes(c *gin.Context) {
 		return
 	}
 
+	// Every target is judged before anything is created, like the hosts above:
+	// a list with one refused target is refused as a whole.
+	pins := map[string]string{}
+	var refused []string
+	status := http.StatusBadRequest
+	for _, r := range list {
+		toURL := strings.TrimSpace(r.ToURL)
+		if strings.TrimSpace(r.Name) == "" || toURL == "" {
+			continue
+		}
+		if _, done := pins[toURL]; done {
+			continue
+		}
+		pin, err := judgePublishTarget(c.Request.Context(), toURL)
+		if err != nil {
+			if publishUnverifiableRefusal(err) {
+				status = http.StatusServiceUnavailable
+			}
+			refused = append(refused, strings.TrimSpace(r.Name)+": "+err.Error())
+			continue
+		}
+		pins[toURL] = pin
+	}
+	if len(refused) > 0 {
+		c.JSON(status, gin.H{
+			"error":          "to_url: some targets are refused; nothing was created: " + strings.Join(refused, "; "),
+			"code":           "target_refused",
+			"target_refused": refused,
+		})
+		return
+	}
+
 	created := 0
-	var nameConflicts []string
+	var nameConflicts, warnings []string
 	for _, r := range list {
 		name := strings.TrimSpace(r.Name)
 		toURL := strings.TrimSpace(r.ToURL)
@@ -198,14 +234,17 @@ func (s *Service) handleBulkRoutes(c *gin.Context) {
 		}
 		if _, err := s.db.Pool.Exec(c.Request.Context(),
 			`INSERT INTO proxy_routes (id, name, from_url, to_url, require_auth, enabled, priority,
-			   route_type, ziti_enabled, ziti_service_name, hosting_mode, org_id)
-			 VALUES ($1, $2, $3, $4, true, true, 10, $5, $6, $7, 'identity', $8)`,
+			   route_type, ziti_enabled, ziti_service_name, hosting_mode, org_id, target_pin)
+			 VALUES ($1, $2, $3, $4, true, true, 10, $5, $6, $7, 'identity', $8, $9)`,
 			uuid.New().String(), name, strings.TrimSpace(r.FromURL), toURL,
-			routeTypeForURL(toURL), r.Ziti, svcName, org.ID); err != nil {
+			routeTypeForURL(toURL), r.Ziti, svcName, org.ID, pins[toURL]); err != nil {
 			s.logger.Warn("bulk route insert failed", zap.String("name", name), zap.Error(err))
 			continue
 		}
 		created++
+		if warning := s.registerRouteCallback(c.Request.Context(), strings.TrimSpace(r.FromURL), true, true); warning != "" {
+			warnings = append(warnings, name+": "+warning)
+		}
 	}
 	if created > 0 {
 		s.enqueueReconcile()
@@ -215,6 +254,10 @@ func (s *Service) handleBulkRoutes(c *gin.Context) {
 		// The routes left out because their Ziti service name is taken.
 		resp["name_conflicts"] = nameConflicts
 	}
+	if len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
+	s.reconcileApplicationHosts(c.Request.Context())
 	c.JSON(http.StatusOK, resp)
 }
 

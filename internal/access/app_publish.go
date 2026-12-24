@@ -127,6 +127,7 @@ type PublishResult struct {
 	TotalFailed    int                  `json:"total_failed"`
 	Published      []PublishedPathRoute `json:"published"`
 	Errors         []string             `json:"errors,omitempty"`
+	Message        string               `json:"message,omitempty"`
 }
 
 type PublishedPathRoute struct {
@@ -225,6 +226,9 @@ func (s *Service) handleRegisterApp(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid target_url"})
 		return
 	}
+	if refusedTargetURL(c, "target_url", req.TargetURL) || refusedTargetURL(c, "spec_url", req.SpecURL) {
+		return
+	}
 
 	id := uuid.New().String()
 	ctx := c.Request.Context()
@@ -297,25 +301,6 @@ func (s *Service) handleGetApp(c *gin.Context) {
 	a.DiscoveryError = discErr
 
 	c.JSON(http.StatusOK, a)
-}
-
-func (s *Service) handleDeleteApp(c *gin.Context) {
-	appID := c.Param("appId")
-	ctx := c.Request.Context()
-	org, err := orgctx.From(ctx)
-	if err != nil {
-		c.JSON(http.StatusForbidden, gin.H{"error": "organization context required"})
-		return
-	}
-
-	tag, err := s.db.Pool.Exec(ctx, `DELETE FROM published_apps WHERE id=$1 AND org_id=$2`, appID, org.ID)
-	if err != nil || tag.RowsAffected() == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "app not found"})
-		return
-	}
-
-	s.logAuditEvent(c, "app_deleted", appID, "published_app", nil)
-	c.JSON(http.StatusOK, gin.H{"message": "app deleted"})
 }
 
 func (s *Service) handleStartDiscovery(c *gin.Context) {
@@ -510,94 +495,49 @@ func (s *Service) handleUpdatePathClassification(c *gin.Context) {
 }
 
 // resolveAppPublicHost picks the public host for an app: an explicit value
-// (scheme stripped) wins, else the slug of the app name + ACCESS_APPS_DOMAIN.
+// (scheme stripped) wins, else the label the app's name gives
+// (publicHostLabel) + ACCESS_APPS_DOMAIN.
 func (s *Service) resolveAppPublicHost(explicit, appName string) (string, error) {
 	h := strings.TrimSpace(explicit)
 	if h == "" {
 		if s.config == nil || s.config.AccessAppsDomain == "" {
 			return "", fmt.Errorf("no public host provided and ACCESS_APPS_DOMAIN is not configured")
 		}
-		h = sanitizeName(appName) + "." + strings.TrimPrefix(s.config.AccessAppsDomain, ".")
+		label := publicHostLabel(appName)
+		if label == "" {
+			return "", fmt.Errorf("public host: the application's name %q holds no letter or digit a host name can carry; give a public host", appName)
+		}
+		h = label + "." + strings.TrimPrefix(s.config.AccessAppsDomain, ".")
 	}
 	h = strings.TrimPrefix(strings.TrimPrefix(h, "https://"), "http://")
 	return strings.Trim(h, "/"), nil
 }
 
-// ensureHostRoute upserts the single host-level proxy route for an app
-// (delete-then-insert keyed by from_url, so re-publishing the same host is
-// idempotent). from_url is always a bare host (no path) — Ziti/BrowZer and the
-// data-plane route match are per-host. Returns the route id.
-//
-// A host is served by one enabled route in the whole installation (migration
-// v211). The route this replaces is the one the delete below removes: this
-// organization's route with the same from_url. Any other enabled route on the
-// host, another organization's or another of this organization's, refuses the
-// publish with a *routeHostTakenError, before anything is deleted.
-func (s *Service) ensureHostRoute(ctx context.Context, orgID, appName, fromURL, targetURL string, preserveHost bool) (string, error) {
-	holder, err := s.enabledRouteOnHost(ctx, fromURL)
-	if err != nil {
-		return "", fmt.Errorf("check who serves %s: %w", fromURL, err)
-	}
-	if holder != nil && (holder.OrgID != orgID || holder.FromURL != fromURL) {
-		return "", &routeHostTakenError{Holder: holder}
-	}
-	// from_url carries only a non-unique index, so a delete that silently failed
-	// left the old route in place and the insert below added a second one for
-	// the same host -- two routes matching the same request, and which one the
-	// data plane picks is not defined. Refuse to publish rather than leave that.
-	//orgscope:ignore publish host route upsert; scoped by org_id in the statements
-	if _, err := s.db.Pool.Exec(ctx, `DELETE FROM proxy_routes WHERE from_url=$1 AND org_id=$2`, fromURL, orgID); err != nil {
-		return "", fmt.Errorf("clear the existing route for %s: %w", fromURL, err)
-	}
-	routeID := uuid.New().String()
-	_, err = s.db.Pool.Exec(ctx, `
-		INSERT INTO proxy_routes (id, name, description, from_url, to_url,
-			preserve_host, require_auth, allowed_roles, enabled, priority, route_type,
-			inline_policy, require_device_trust, max_risk_score,
-			allowed_groups, policy_ids, cors_allowed_origins, custom_headers,
-			posture_check_ids, allowed_countries, idle_timeout, absolute_timeout, org_id)
-		VALUES ($1, $2, $3, $4, $5, $6, true, '[]', true, 50, 'http',
-			'', false, 100,
-			'[]', '[]', '[]', '{}', '[]', '[]', 900, 43200, $7)`,
-		routeID, appName, fmt.Sprintf("Published app %q", appName),
-		fromURL, strings.TrimSuffix(targetURL, "/"), preserveHost, orgID)
-	if isRouteHostTaken(err) {
-		return "", s.routeHostTaken(ctx, fromURL)
-	}
-	if err != nil {
-		return "", err
-	}
-	return routeID, nil
-}
-
-// upsertAppLauncherTile keeps the My Apps launcher tile in sync for a published
-// app. appID is the proxy route id (client_id "proxy-app-<appID>" is
-// deterministic, so this is idempotent). route_id ties the tile to its route by
-// FK (ON DELETE CASCADE), so the tile can never outlive the route.
-func (s *Service) upsertAppLauncherTile(ctx context.Context, orgID, appID, appName, appDesc, publicURL string) {
-	if _, err := s.db.Pool.Exec(ctx, `
-		INSERT INTO applications (id, client_id, name, description, type, protocol, base_url, redirect_uris, enabled, route_id, org_id)
-		VALUES ($1, $2, $3, $4, 'proxy', 'proxy', $5, '{}', true, $6, $7)
-		ON CONFLICT (client_id) DO UPDATE SET
-			name = EXCLUDED.name, description = EXCLUDED.description,
-			base_url = EXCLUDED.base_url, enabled = true, route_id = EXCLUDED.route_id, updated_at = NOW()`,
-		uuid.New().String(), "proxy-app-"+appID, appName, appDesc, publicURL, appID, orgID); err != nil {
-		s.logger.Warn("publish: failed to upsert launcher tile", zap.Error(err))
-	}
-}
-
 // registerAccessProxyCallback adds the per-host forward-auth callback to the
 // shared access-proxy OAuth client (for the authenticated access-proxy path).
-func (s *Service) registerAccessProxyCallback(ctx context.Context, publicHost string) {
-	callback := fmt.Sprintf(`["https://%s/access/.auth/callback"]`, publicHost)
+// It returns what to add to the publish answer when that was not done.
+func (s *Service) registerAccessProxyCallback(ctx context.Context, publicHost string) string {
+	if err := s.addAccessProxyCallback(ctx, publicHost); err != nil {
+		s.logger.Warn("publish: failed to register access-proxy callback", zap.Error(err))
+		return callbackNotRegistered
+	}
+	return ""
+}
+
+// addAccessProxyCallback puts publicHost's sign-in return address on the
+// client, once.
+func (s *Service) addAccessProxyCallback(ctx context.Context, publicHost string) error {
+	callback, err := callbackAddressList(publicHost)
+	if err != nil {
+		return err
+	}
 	// Bypass RLS: the access-proxy client is install-wide (no single org owns it),
 	// so an org-scoped admin request must still reach it.
 	//orgscope:ignore access-proxy is a single install-wide OAuth client shared across all tenants
-	if _, err := s.db.Pool.Exec(orgctx.WithBypassRLS(ctx), `
+	_, err = s.db.Pool.Exec(orgctx.WithBypassRLS(ctx), `
 		UPDATE oauth_clients SET redirect_uris = redirect_uris || $1::jsonb
-		WHERE client_id='access-proxy' AND NOT (redirect_uris @> $1::jsonb)`, callback); err != nil {
-		s.logger.Warn("publish: failed to register access-proxy callback", zap.Error(err))
-	}
+		WHERE client_id='access-proxy' AND NOT (redirect_uris @> $1::jsonb)`, callback)
+	return err
 }
 
 // handlePublishPaths publishes an app as a SINGLE host-level route. Path
@@ -613,6 +553,9 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 	var req PublishPathsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if req.EnableBrowzer && s.refuseBrowZerWhileOff(c) {
 		return
 	}
 
@@ -649,20 +592,75 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": herr.Error()})
 		return
 	}
+	if err := s.refusePublishHost(ctx, publicHost, publicHostCol); err != nil {
+		if !answerPublishRefused(c, err) {
+			apperrors.HandleErrorWithLogger(c, apperrors.Internal("failed to check the public host", err), s.logger)
+		}
+		return
+	}
 	landingPath := landingPathCol
 	if landingPath == "" {
 		landingPath = "/"
 	}
 	fromURL := "https://" + publicHost
 
+	// BrowZer implies Ziti. What the overlay needs is checked before anything
+	// is written.
+	req.EnableZiti = req.EnableZiti || req.EnableBrowzer
+	if req.EnableZiti && s.featureManager == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "the overlay is not available on this install"})
+		return
+	}
+	if _, _, err := publishAddress(targetURL); answerPublishRefused(c, err) {
+		return
+	}
+
 	// ONE host route for the whole app.
-	appRouteID, err := s.ensureHostRoute(ctx, org.ID, appName, fromURL, targetURL, true)
-	if s.answerRouteHostTaken(c, org.ID, fromURL, err) {
+	route, err := s.ensureHostRoute(ctx, hostPublish{orgID: org.ID, appID: appID, appName: appName, appDesc: appDesc,
+		fromURL: fromURL, targetURL: targetURL, tileURL: fromURL + landingPath})
+	appRouteID := route.ID
+	if answerTargetRefused(c, "target_url", err) || answerPublishRefused(c, err) || s.answerRouteHostTaken(c, org.ID, fromURL, err) {
 		return
 	}
 	if err != nil {
 		apperrors.HandleErrorWithLogger(c, apperrors.Internal("failed to create app route", err), s.logger)
 		return
+	}
+
+	// Ziti/BrowZer as a PER-APP toggle (once, clean service name — no path
+	// suffix). A failed step is answered as an error, with nothing half-made: a
+	// route this request created is taken out, one that was there keeps the
+	// overlay it had.
+	if req.EnableZiti {
+		serviceName := "openidx-" + sanitizeName(appName)
+		ownService := s.zitiServiceNameUnused(ctx, org.ID, serviceName)
+		var hadZiti bool
+		if err := s.db.Pool.QueryRow(ctx, `SELECT COALESCE(ziti_enabled,false) FROM proxy_routes WHERE id=$1 AND org_id=$2`,
+			appRouteID, org.ID).Scan(&hadZiti); err != nil {
+			apperrors.HandleErrorWithLogger(c, apperrors.Internal("failed to read the app route", err), s.logger)
+			return
+		}
+		if step, err := s.enableAppOverlay(ctx, appRouteID, appName, targetURL, true, req.EnableBrowzer, userID); err != nil {
+			msg := step + " could not be enabled, so the app was not published."
+			if route.Created {
+				s.discardQuickCreate(c, appRouteID, org.ID, serviceName, ownService, req.EnableBrowzer)
+				s.reconcileApplicationHosts(context.WithoutCancel(ctx))
+			} else {
+				msg = step + " could not be enabled. The app's route was updated and keeps the overlay settings it had; publish again once the overlay answers."
+				if !hadZiti && step != "Ziti" {
+					if err := s.featureManager.DisableFeature(context.WithoutCancel(ctx), appRouteID, FeatureZiti); err != nil {
+						s.logger.Error("publish: could not turn Ziti off again", zap.Error(err))
+						msg = step + " could not be enabled, and Ziti stayed on for the app's route. Turn it off on the route, or publish again."
+					}
+				}
+				// The route is served on publicHost whatever the overlay did.
+				_ = s.appWrite(context.WithoutCancel(ctx), "record app public host",
+					`UPDATE published_apps SET public_host=$1, landing_path=$2, status='published', updated_at=NOW() WHERE id=$3 AND org_id=$4`,
+					publicHost, landingPath, appID, org.ID)
+			}
+			c.JSON(http.StatusBadGateway, gin.H{"error": msg})
+			return
+		}
 	}
 
 	// Link selected discovered paths to the single app route (advisory metadata;
@@ -692,26 +690,8 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 		result.TotalPublished++
 	}
 
-	// Ziti/BrowZer as a PER-APP toggle (once, clean service name — no path suffix).
-	if req.EnableZiti && s.featureManager != nil {
-		host, port := parseTargetHostPort(targetURL)
-		cfgJSON, _ := json.Marshal(map[string]interface{}{
-			"ziti_service_name": "openidx-" + sanitizeName(appName),
-			"ziti_host":         host,
-			"ziti_port":         port,
-		})
-		var fc FeatureConfig
-		json.Unmarshal(cfgJSON, &fc)
-		if err := s.featureManager.EnableFeature(ctx, appRouteID, FeatureZiti, &fc, userID); err != nil {
-			s.logger.Warn("Failed to enable Ziti on app route", zap.Error(err))
-		} else if req.EnableBrowzer {
-			s.featureManager.EnableFeature(ctx, appRouteID, FeatureBrowZer, &FeatureConfig{}, userID)
-		}
-	}
-
-	// Launcher tile + access-proxy callback + app record.
-	s.upsertAppLauncherTile(ctx, org.ID, appID, appName, appDesc, fromURL+landingPath)
-	s.registerAccessProxyCallback(ctx, publicHost)
+	// Access-proxy callback + app record.
+	route.CallbackWarning = s.registerAccessProxyCallback(ctx, publicHost)
 	// This row is what the applications list reads. Without it the routes are
 	// live and serving while the console still shows the app as unpublished --
 	// a route nobody can see, which is worse than a failure the operator can
@@ -735,6 +715,7 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 
 	s.healthEngine.HealRoute(ctx, appRouteID)
 
+	result.Message = s.publishMessage(ctx, org.ID, route)
 	c.JSON(http.StatusOK, result)
 }
 
@@ -782,29 +763,39 @@ func (s *Service) handlePublishApp(c *gin.Context) {
 		return
 	}
 
-	var appName, appDesc, targetURL string
+	var appName, appDesc, targetURL, storedHost, storedLanding string
 	err = s.db.Pool.QueryRow(ctx,
-		`SELECT name, COALESCE(description,''), target_url FROM published_apps WHERE id=$1 AND org_id=$2`, appID, org.ID).
-		Scan(&appName, &appDesc, &targetURL)
+		`SELECT name, COALESCE(description,''), target_url, COALESCE(public_host,''), COALESCE(landing_path,'')
+		 FROM published_apps WHERE id=$1 AND org_id=$2`, appID, org.ID).
+		Scan(&appName, &appDesc, &targetURL, &storedHost, &storedLanding)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "app not found"})
 		return
 	}
 
-	// Resolve the public host: explicit request value, else slug + base domain.
-	publicHost, herr := s.resolveAppPublicHost(req.PublicHost, appName)
+	// Resolve the public host: explicit request value, else the one the app is
+	// published on, else slug + base domain.
+	explicit := req.PublicHost
+	if strings.TrimSpace(explicit) == "" {
+		explicit = storedHost
+	}
+	publicHost, herr := s.resolveAppPublicHost(explicit, appName)
 	if herr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": herr.Error()})
 		return
 	}
-
-	preserveHost := true
-	if req.PreserveHost != nil {
-		preserveHost = *req.PreserveHost
+	if err := s.refusePublishHost(ctx, publicHost, storedHost); err != nil {
+		if !answerPublishRefused(c, err) {
+			apperrors.HandleErrorWithLogger(c, apperrors.Internal("failed to check the public host", err), s.logger)
+		}
+		return
 	}
 
 	// Landing path the tile opens at — "/" unless the app's UI lives elsewhere.
 	landingPath := strings.TrimSpace(req.LandingPath)
+	if landingPath == "" {
+		landingPath = storedLanding
+	}
 	if landingPath == "" {
 		landingPath = "/"
 	}
@@ -825,8 +816,10 @@ func (s *Service) handlePublishApp(c *gin.Context) {
 		return
 	}
 
-	routeID, err := s.ensureHostRoute(ctx, org.ID, appName, fromURL, targetURL, preserveHost)
-	if s.answerRouteHostTaken(c, org.ID, fromURL, err) {
+	route, err := s.ensureHostRoute(ctx, hostPublish{orgID: org.ID, appID: appID, appName: appName, appDesc: appDesc,
+		fromURL: fromURL, targetURL: targetURL, tileURL: publicURL, preserveHost: req.PreserveHost})
+	routeID := route.ID
+	if answerTargetRefused(c, "target_url", err) || answerPublishRefused(c, err) || s.answerRouteHostTaken(c, org.ID, fromURL, err) {
 		return
 	}
 	if err != nil {
@@ -834,13 +827,15 @@ func (s *Service) handlePublishApp(c *gin.Context) {
 		return
 	}
 
-	if err := s.appWrite(ctx, "record route site",
-		`UPDATE proxy_routes SET site_id=$1 WHERE id=$2 AND org_id=$3`, siteID, routeID, org.ID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "The route was created but its site could not be recorded; publish it again."})
-		return
+	// A publish that names no site leaves an existing route where it is.
+	if route.Created || strings.TrimSpace(req.Site) != "" {
+		if err := s.appWrite(ctx, "record route site",
+			`UPDATE proxy_routes SET site_id=$1 WHERE id=$2 AND org_id=$3`, siteID, routeID, org.ID); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "The route was saved but its site could not be recorded; publish it again."})
+			return
+		}
 	}
-	s.upsertAppLauncherTile(ctx, org.ID, appID, appName, appDesc, publicURL)
-	s.registerAccessProxyCallback(ctx, publicHost)
+	route.CallbackWarning = s.registerAccessProxyCallback(ctx, publicHost)
 
 	// Record the public host / landing path on the app for display + idempotency.
 	// The route is already live; if this does not land, the console will not
@@ -863,8 +858,8 @@ func (s *Service) handlePublishApp(c *gin.Context) {
 		PublicHost: publicHost,
 		PublicURL:  publicURL,
 		RouteID:    routeID,
-		TileID:     "proxy-app-" + appID,
-		Message:    "App published. It now appears in My Apps.",
+		TileID:     appTileClientID(routeID),
+		Message:    s.publishMessage(ctx, org.ID, route),
 	})
 }
 
@@ -905,6 +900,15 @@ func (s *Service) runAppDiscovery(ctx context.Context, appID, orgID string) {
 		_ = s.appWrite(ctx, "record discovery lookup failure",
 			`UPDATE published_apps SET status='error', discovery_error=$1, updated_at=NOW() WHERE id=$2 AND org_id=$3`,
 			err.Error(), appID, orgID)
+		return
+	}
+
+	// The target and the specification are judged before discovery connects to
+	// them, so the operator reads why nothing was found (publish_target_guard.go).
+	if refusal := publishTargetRefusal(ctx, targetURL, specURL); refusal != "" {
+		_ = s.appWrite(ctx, "record discovery refusal",
+			`UPDATE published_apps SET status='error', discovery_error=$1, updated_at=NOW() WHERE id=$2 AND org_id=$3`,
+			refusal, appID, orgID)
 		return
 	}
 
@@ -1021,7 +1025,7 @@ func (s *Service) discoverFromOpenAPI(ctx context.Context, targetURL, specURL st
 		urls = append(urls, base+p)
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := publishOutbound().Client(10 * time.Second)
 
 	for _, u := range urls {
 		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
@@ -1110,12 +1114,7 @@ var commonProbePaths = []string{
 
 func (s *Service) discoverFromProbing(ctx context.Context, targetURL string) ([]DiscoveredPath, error) {
 	base := strings.TrimSuffix(targetURL, "/")
-	client := &http.Client{
-		Timeout: 5 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	client := publishOutbound().Client(5 * time.Second)
 
 	var discovered []DiscoveredPath
 	for _, path := range commonProbePaths {
@@ -1142,7 +1141,7 @@ func (s *Service) discoverFromProbing(ctx context.Context, targetURL string) ([]
 
 func (s *Service) discoverFromSitemap(ctx context.Context, targetURL string) ([]DiscoveredPath, error) {
 	base := strings.TrimSuffix(targetURL, "/")
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := publishOutbound().Client(10 * time.Second)
 	var discovered []DiscoveredPath
 
 	// Try sitemap.xml
@@ -1217,7 +1216,7 @@ func (s *Service) discoverFromHTMLCrawl(ctx context.Context, targetURL string) (
 		return nil, err
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := publishOutbound().Client(10 * time.Second)
 	req, err := http.NewRequestWithContext(ctx, "GET", base+"/", nil)
 	if err != nil {
 		return nil, err
@@ -1388,24 +1387,6 @@ func containsMethod(methods []string, target string) bool {
 	return false
 }
 
-func parseTargetHostPort(targetURL string) (string, int) {
-	u, err := url.Parse(targetURL)
-	if err != nil {
-		return "localhost", 80
-	}
-	host := u.Hostname()
-	port := 80
-	if u.Scheme == "https" {
-		port = 443
-	}
-	if p := u.Port(); p != "" {
-		if v, err := strconv.Atoi(p); err == nil {
-			port = v
-		}
-	}
-	return host, port
-}
-
 // handleConsolidateApp collapses an app that was previously exploded into many
 // per-path routes (legacy publish) down to a single host route, tearing down the
 // orphaned per-path Ziti services/policies/configs and stale APISIX routes.
@@ -1420,8 +1401,9 @@ func (s *Service) handleConsolidateApp(c *gin.Context) {
 	if uid, exists := c.Get("user_id"); exists {
 		userID = uid.(string)
 	}
-	routeID, paths, err := s.consolidateApp(c.Request.Context(), org.ID, appID, userID)
-	if s.answerRouteHostTaken(c, org.ID, "", err) {
+	route, paths, err := s.consolidateApp(c.Request.Context(), org.ID, appID, userID)
+	routeID := route.ID
+	if answerTargetRefused(c, "target_url", err) || answerPublishRefused(c, err) || s.answerRouteHostTaken(c, org.ID, "", err) {
 		return
 	}
 	if err != nil {
@@ -1433,75 +1415,134 @@ func (s *Service) handleConsolidateApp(c *gin.Context) {
 	})
 	c.JSON(http.StatusOK, gin.H{
 		"route_id": routeID, "paths_relinked": paths,
-		"message": "App consolidated to a single host route.",
+		"message": "App consolidated to a single host route. " + s.publishMessage(c.Request.Context(), org.ID, route),
 	})
 }
 
 // consolidateApp collapses all of an app's routes (the legacy per-path explosion)
-// into one canonical host route. It tears down each old route's Ziti service +
-// policies + host.v1 + SERP (via TeardownZitiForRoute, which must run BEFORE the
-// proxy_routes row is deleted — it reads ziti_services.route_id), deletes the old
-// routes + their per-route tiles, repoints discovered_paths to the canonical
-// route, re-enables Ziti/BrowZer once (clean service name), and regenerates the
-// edge (RegenerateConfigs prunes stale browzer-* APISIX routes). Idempotent.
-func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID string) (string, int, error) {
-	var appName, appDesc, targetURL, publicHostCol string
+// into one host route. It keeps one of them (consolidationRoutes), updated in
+// place with its application and assignments, or creates one when the app has
+// none. It tears down each superseded route's Ziti service + policies +
+// host.v1 + SERP (via TeardownZitiForRoute, which must run BEFORE the
+// proxy_routes row is deleted — it reads ziti_services.route_id), deletes the
+// superseded routes + their per-route tiles, repoints discovered_paths to the
+// kept route, re-enables Ziti/BrowZer once (clean service name) where that
+// needs doing, and regenerates the edge (RegenerateConfigs prunes stale
+// browzer-* APISIX routes). Idempotent.
+func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID string) (publishedRoute, int, error) {
+	none := publishedRoute{}
+	// The health doctor calls this too, on a context that may name no
+	// organization; the feature manager needs one.
+	if _, err := orgctx.From(ctx); err != nil {
+		ctx = orgctx.With(ctx, orgctx.Org{ID: orgID})
+	}
+	var appName, appDesc, targetURL, publicHostCol, landingPath string
 	if err := s.db.Pool.QueryRow(ctx,
-		`SELECT name, COALESCE(description,''), target_url, COALESCE(public_host,'') FROM published_apps WHERE id=$1 AND org_id=$2`,
-		appID, orgID).Scan(&appName, &appDesc, &targetURL, &publicHostCol); err != nil {
-		return "", 0, fmt.Errorf("app not found: %w", err)
+		`SELECT name, COALESCE(description,''), target_url, COALESCE(public_host,''), COALESCE(NULLIF(landing_path,''),'/') FROM published_apps WHERE id=$1 AND org_id=$2`,
+		appID, orgID).Scan(&appName, &appDesc, &targetURL, &publicHostCol, &landingPath); err != nil {
+		return none, 0, fmt.Errorf("app not found: %w", err)
+	}
+	// Judged before anything is torn down: a refused target must leave the
+	// app's routes as they are.
+	if _, err := judgePublishTarget(ctx, targetURL); err != nil {
+		return none, 0, err
+	}
+	if _, _, err := publishAddress(targetURL); err != nil {
+		return none, 0, err
 	}
 	publicHost, err := s.resolveAppPublicHost(publicHostCol, appName)
 	if err != nil {
-		return "", 0, err
+		return none, 0, err
+	}
+	if err := s.refusePublishHost(ctx, publicHost, publicHostCol); err != nil {
+		return none, 0, err
 	}
 	fromURL := "https://" + publicHost
 
-	// Collect every existing route for this app: those linked from discovered_paths
-	// plus any proxy_route on this host (the exploded per-path ones carry a path).
-	routeIDs := map[string]bool{}
-	if rows, e := s.db.Pool.Query(ctx,
-		`SELECT DISTINCT route_id FROM discovered_paths WHERE app_id=$1 AND route_id IS NOT NULL AND org_id=$2`, appID, orgID); e == nil {
-		for rows.Next() {
-			var id string
-			if rows.Scan(&id) == nil {
-				routeIDs[id] = true
-			}
-		}
-		rows.Close()
-	}
-	if rows, e := s.db.Pool.Query(ctx,
-		//orgscope:ignore scoped by org_id in predicate
-		`SELECT id FROM proxy_routes WHERE org_id=$1 AND (from_url=$2 OR from_url LIKE $3)`,
-		orgID, fromURL, fromURL+"/%"); e == nil {
-		for rows.Next() {
-			var id string
-			if rows.Scan(&id) == nil {
-				routeIDs[id] = true
-			}
-		}
-		rows.Close()
+	own, keep, err := s.consolidationRoutes(ctx, orgID, appID, fromURL)
+	if err != nil {
+		return none, 0, err
 	}
 
-	// Did the app have Ziti/BrowZer on any route?
+	// Did the app have Ziti/BrowZer on any route? The kept route's overlay
+	// stays as it is when it already has the clean service name.
+	canonicalSvc := "openidx-" + sanitizeName(appName)
+	keepOverlay := keep != nil && keep.ziti && keep.zitiService == canonicalSvc
 	var hadZiti, hadBrowzer bool
-	for id := range routeIDs {
-		var z, b bool
-		s.db.Pool.QueryRow(ctx,
-			//orgscope:ignore app consolidation reads each of the app's own routes by globally-unique primary-key id
-			`SELECT COALESCE(ziti_enabled,false), COALESCE(browzer_enabled,false) FROM proxy_routes WHERE id=$1`, id).Scan(&z, &b)
-		hadZiti = hadZiti || z
-		hadBrowzer = hadBrowzer || b
+	for _, r := range own {
+		hadZiti = hadZiti || r.ziti
+		hadBrowzer = hadBrowzer || r.browzer
 	}
 
-	// Tear down Ziti for each old route BEFORE deleting the rows (teardown reads
-	// ziti_services.route_id), then delete the routes + their per-route tiles.
+	// What has to be turned on again is checked before anything changes.
+	needZiti := hadZiti && !keepOverlay
+	needBrowzer := hadBrowzer && !(keepOverlay && keep.browzer)
+	if needBrowzer && (s.config == nil || !s.config.BrowZerEnabled) {
+		return none, 0, &publishRefusedError{status: http.StatusBadRequest,
+			msg: "this application is a BrowZer route and BrowZer is off (ADR 0005); consolidating would have to enable it again. " +
+				"Set BROWZER_ENABLED=true or remove BrowZer from its routes first."}
+	}
+	if (needZiti || needBrowzer) && s.featureManager == nil {
+		return none, 0, &publishRefusedError{status: http.StatusServiceUnavailable, msg: "the overlay is not available on this install"}
+	}
+
+	// The kept route first: a publish that fails leaves every route in place.
+	p := hostPublish{orgID: orgID, appID: appID, appName: appName, appDesc: appDesc,
+		fromURL: fromURL, targetURL: targetURL, tileURL: fromURL + landingPath}
+	if keep != nil {
+		p.keepRouteID = keep.id
+	}
+	route, err := s.ensureHostRoute(ctx, p)
+	if err != nil {
+		return none, 0, err
+	}
+	canonicalID := route.ID
+
+	// Then its overlay, once, under the clean service name, before any other
+	// route is removed. needZiti and needBrowzer imply a kept route.
 	zm := s.ziti()
-	for id := range routeIDs {
+	teardown := func(id string) {
 		if zm != nil {
 			if err := zm.TeardownZitiForRoute(ctx, id); err != nil {
 				s.logger.Warn("consolidate: ziti teardown failed", zap.String("route_id", id), zap.Error(err))
 			}
+		}
+	}
+	if needZiti || needBrowzer {
+		// A route that holds the clean name gives it up first.
+		for _, r := range own {
+			if r != keep && r.zitiService == canonicalSvc {
+				teardown(r.id)
+			}
+		}
+		if needZiti && keep.ziti {
+			teardown(keep.id)
+			if err := s.appWrite(ctx, "clear the kept route's overlay", `
+				UPDATE proxy_routes SET ziti_enabled=false, browzer_enabled=false, ziti_service_name=NULL WHERE id=$1 AND org_id=$2`,
+				keep.id, orgID); err != nil {
+				return none, 0, fmt.Errorf("clear the overlay of the kept route: %w", err)
+			}
+			if err := s.appWrite(ctx, "clear the kept route's features",
+				`DELETE FROM service_features WHERE route_id=$1 AND org_id=$2 AND feature_name IN ('ziti','browzer')`,
+				keep.id, orgID); err != nil {
+				return none, 0, fmt.Errorf("clear the features of the kept route: %w", err)
+			}
+		}
+		if step, err := s.enableAppOverlay(ctx, canonicalID, appName, targetURL, needZiti, needBrowzer, userID); err != nil {
+			msg := step + " could not be enabled on the kept route, so no route was removed; consolidate again once the overlay answers."
+			if rerr := s.restoreOverlay(ctx, orgID, keep, keepOverlay); rerr != nil {
+				s.logger.Error("consolidate: could not restore the kept route", zap.Error(rerr))
+				msg = step + " could not be enabled on the kept route, and its overlay settings could not be restored. No route was removed."
+			}
+			return none, 0, &publishRefusedError{status: http.StatusBadGateway, msg: msg}
+		}
+	}
+
+	// Tear down Ziti for each superseded route BEFORE deleting the rows
+	// (teardown reads ziti_services.route_id).
+	for _, r := range own {
+		if r != keep {
+			teardown(r.id)
 		}
 	}
 	// The reconciler creates controller services WITHOUT a ziti_services row, so
@@ -1510,7 +1551,6 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 	// (openidx-<app><path>, the old derivation), excluding the canonical
 	// openidx-<app>. Precise computation avoids matching a different app's prefix.
 	if zm != nil {
-		canonicalSvc := "openidx-" + sanitizeName(appName)
 		if rows, e := s.db.Pool.Query(ctx, `SELECT path FROM discovered_paths WHERE app_id=$1 AND org_id=$2`, appID, orgID); e == nil {
 			var paths []string
 			for rows.Next() {
@@ -1530,61 +1570,34 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 			}
 		}
 	}
-	// Unlink discovered_paths first (FK is ON DELETE SET NULL; unlink keeps it
-	// explicit). Consolidation replaces many per-path routes with one host
-	// route, so a delete that fails leaves an old route still serving beside
-	// the new one -- the operator is told the app was consolidated and the
-	// stale route keeps answering. Refuse rather than half-consolidate.
-	if err := s.appWrite(ctx, "unlink paths from old routes",
-		`UPDATE discovered_paths SET route_id=NULL WHERE app_id=$1 AND org_id=$2`, appID, orgID); err != nil {
-		return "", 0, fmt.Errorf("unlink paths from their old routes: %w", err)
-	}
-	for id := range routeIDs {
-		if err := s.appWrite(ctx, "delete superseded route",
-			`DELETE FROM proxy_routes WHERE id=$1 AND org_id=$2`, id, orgID); err != nil {
-			return "", 0, fmt.Errorf("remove the superseded route %s: %w", id, err)
-		}
-		s.deleteAppTile(ctx, id)
-	}
-
-	// One canonical host route.
-	canonicalID, err := s.ensureHostRoute(ctx, orgID, appName, fromURL, targetURL, true)
-	if err != nil {
-		return "", 0, err
-	}
 	res, err := s.db.Pool.Exec(ctx,
 		`UPDATE discovered_paths SET route_id=$1, published=true, updated_at=NOW() WHERE app_id=$2 AND org_id=$3`, canonicalID, appID, orgID)
 	if err != nil {
 		// The canonical route exists but nothing points at it: the app would
 		// report zero published paths over a route that is serving all of them.
-		return "", 0, fmt.Errorf("point the app's paths at the canonical route: %w", err)
+		return none, 0, fmt.Errorf("point the app's paths at the canonical route: %w", err)
 	}
 	pathCount := int(res.RowsAffected())
 
-	// Re-enable Ziti/BrowZer once on the canonical route (clean service name).
-	if hadZiti && s.featureManager != nil {
-		host, port := parseTargetHostPort(targetURL)
-		cfgJSON, _ := json.Marshal(map[string]interface{}{
-			"ziti_service_name": "openidx-" + sanitizeName(appName),
-			"ziti_host":         host,
-			"ziti_port":         port,
-		})
-		var fc FeatureConfig
-		json.Unmarshal(cfgJSON, &fc)
-		if err := s.featureManager.EnableFeature(ctx, canonicalID, FeatureZiti, &fc, userID); err != nil {
-			s.logger.Warn("consolidate: enable ziti failed", zap.Error(err))
-		} else if hadBrowzer {
-			s.featureManager.EnableFeature(ctx, canonicalID, FeatureBrowZer, &FeatureConfig{}, userID)
+	// A delete that fails leaves an old route beside the kept one; the app is
+	// not reported as consolidated.
+	for _, r := range own {
+		if r == keep {
+			continue
 		}
+		if err := s.appWrite(ctx, "delete superseded route",
+			`DELETE FROM proxy_routes WHERE id=$1 AND org_id=$2`, r.id, orgID); err != nil {
+			return none, 0, fmt.Errorf("remove the superseded route %s: %w", r.id, err)
+		}
+		s.deleteAppTile(ctx, r.id)
 	}
 
-	s.upsertAppLauncherTile(ctx, orgID, appID, appName, appDesc, fromURL+"/")
-	s.registerAccessProxyCallback(ctx, publicHost)
+	route.CallbackWarning = s.registerAccessProxyCallback(ctx, publicHost)
 	if err := s.appWrite(ctx, "record consolidated app", `
 		UPDATE published_apps SET public_host=$1, status='published',
 			total_paths_published=(SELECT COUNT(*) FROM discovered_paths WHERE app_id=$2 AND published=true AND org_id=$3),
 			updated_at=NOW() WHERE id=$2 AND org_id=$3`, publicHost, appID, orgID); err != nil {
-		return "", 0, fmt.Errorf("record the consolidated app: %w", err)
+		return none, 0, fmt.Errorf("record the consolidated app: %w", err)
 	}
 
 	// Regenerate the edge (prunes stale browzer-* APISIX routes) + reconcile Ziti.
@@ -1595,7 +1608,7 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 	}
 	s.enqueueReconcile()
 	s.healthEngine.HealRoute(ctx, canonicalID)
-	return canonicalID, pathCount, nil
+	return route, pathCount, nil
 }
 
 // handleGetAppZitiServices returns Ziti services linked to a published app

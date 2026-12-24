@@ -80,7 +80,7 @@ func (e enrollError) Error() string { return e.msg }
 // entitlement is present. This is the security-critical gate; keep it small.
 func (s *Service) resolveEnrollSubject(c *gin.Context, req *darkEnrollRequest) (subject, method string, err error) {
 	// 1. Verified session (bearer). Reuses the same JWKS verification as the
-	//    proxy's getSessionFromBearer — a forged/unsigned token yields nothing,
+	//    the proxy's bearer checks — a forged/unsigned token yields nothing,
 	//    and neither does one minted in another organization than the one this
 	//    request resolved to.
 	if authHeader := c.GetHeader("Authorization"); strings.HasPrefix(authHeader, "Bearer ") {

@@ -77,6 +77,9 @@ func (s *Service) handleDisableZitiFeature(c *gin.Context) {
 
 // handleEnableBrowZerFeature enables BrowZer on a service
 func (s *Service) handleEnableBrowZerFeature(c *gin.Context) {
+	if s.refuseBrowZerWhileOff(c) {
+		return
+	}
 	routeID := c.Param("id")
 	s.enableFeature(c, routeID, FeatureBrowZer)
 }
@@ -108,6 +111,11 @@ func (s *Service) enableFeature(c *gin.Context, routeID string, feature FeatureN
 	var req FeatureEnableRequest
 	if err := c.ShouldBindJSON(&req); err != nil && c.Request.ContentLength > 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// The hosts a feature is pointed at are addresses like a route's target.
+	if refusedTargetHost(c, "ziti_host", req.ZitiHost) || refusedTargetHost(c, "guacamole_host", req.GuacamoleHost) {
 		return
 	}
 

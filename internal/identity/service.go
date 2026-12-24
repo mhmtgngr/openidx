@@ -1279,7 +1279,9 @@ func (s *Service) publishSessionEnded(ctx context.Context, sessionID string) {
 		if err := rdb.Set(ctx, "revoked_session:"+sessionID, "1", revokedSessionTTL).Err(); err != nil {
 			s.logger.Warn("session ended; its revoked-session marker was not published, "+
 				"its refresh tokens are revoked in the database", logsafe.String("session_id", sessionID), zap.Error(err))
+			return
 		}
+		revocation.SignalSessionEnded(ctx, rdb, sessionID)
 	}
 }
 

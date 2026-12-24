@@ -73,6 +73,7 @@ func TestStartupReportsTheCountEvenWhenFullyEnforcing(t *testing.T) {
 	cfg := &Config{
 		AccessAssignmentEnforce: true,
 		ABACEnforce:             "enforce",
+		AccessRequestBarrier:    "enforce",
 		StepUpGate:              "enforce",
 		BotGate:                 "enforce",
 		EnableOPAAuthz:          true,

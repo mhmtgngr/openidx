@@ -48,6 +48,8 @@ import { QueryError } from '../components/query-error'
 import { api } from '../lib/api'
 import { SiteSelect } from '../components/site-select'
 import { useToast } from '../hooks/use-toast'
+import { serverErrorText } from '../lib/server-error'
+import { BrowZerNote } from '../components/BrowZerNote'
 
 // ---- Types ----
 
@@ -204,7 +206,7 @@ export function AppPublishPage() {
     onError: (error: Error) => {
       toast({
         title: t('pages.appPublish.toasts.registerFailed'),
-        description: error.message,
+        description: serverErrorText(error, error.message),
         variant: 'destructive',
       })
     },
@@ -223,7 +225,7 @@ export function AppPublishPage() {
     onError: (error: Error) => {
       toast({
         title: t('pages.appPublish.toasts.deleteFailed'),
-        description: error.message,
+        description: serverErrorText(error, error.message),
         variant: 'destructive',
       })
     },
@@ -243,7 +245,7 @@ export function AppPublishPage() {
     onError: (error: Error) => {
       toast({
         title: t('pages.appPublish.toasts.discoveryFailed'),
-        description: error.message,
+        description: serverErrorText(error, error.message),
         variant: 'destructive',
       })
     },
@@ -261,7 +263,7 @@ export function AppPublishPage() {
     onError: (error: Error) => {
       toast({
         title: t('pages.appPublish.toasts.updateFailed'),
-        description: error.message,
+        description: serverErrorText(error, error.message),
         variant: 'destructive',
       })
     },
@@ -284,7 +286,7 @@ export function AppPublishPage() {
     onError: (error: Error) => {
       toast({
         title: t('pages.appPublish.toasts.publishFailed'),
-        description: error.message,
+        description: serverErrorText(error, error.message),
         variant: 'destructive',
       })
     },
@@ -293,7 +295,7 @@ export function AppPublishPage() {
   // One-click publish: expose the whole app at a public host + launcher tile.
   const publishApp = useMutation({
     mutationFn: (data: { public_host?: string; landing_path?: string; site?: string }) =>
-      api.post<{ public_url: string; public_host: string }>(
+      api.post<{ public_url: string; public_host: string; message?: string }>(
         `/api/v1/access/apps/${publishAppTarget!.id}/publish-app`,
         data,
       ),
@@ -303,7 +305,7 @@ export function AppPublishPage() {
       queryClient.invalidateQueries({ queryKey: ['my-applications'] })
       toast({
         title: t('pages.appPublish.toasts.appPublished'),
-        description: t('pages.appPublish.toasts.appPublishedDesc', { url: res.public_url }),
+        description: t('pages.appPublish.toasts.appPublishedDesc', { url: res.public_url, message: res.message ?? '' }),
       })
       setPublishAppOpen(false)
       setPublicHost('')
@@ -311,7 +313,7 @@ export function AppPublishPage() {
     onError: (error: Error) => {
       toast({
         title: t('pages.appPublish.toasts.publishFailed'),
-        description: error.message,
+        description: serverErrorText(error, error.message),
         variant: 'destructive',
       })
     },
@@ -698,18 +700,15 @@ export function AppPublishPage() {
                                   </Select>
                                 </TableCell>
                                 <TableCell className="p-4 text-sm">
-                                  {path.require_auth ? (
-                                    <span className="flex items-center gap-1 text-amber-600">
-                                      <Lock className="h-3 w-3" /> {t('pages.appPublish.authRequired')}
-                                      {path.allowed_roles.length > 0 && (
-                                        <span className="text-xs text-muted-foreground ml-1">
-                                          ({path.allowed_roles.join(', ')})
-                                        </span>
-                                      )}
-                                    </span>
-                                  ) : (
-                                    <span className="text-green-600">{t('pages.appPublish.authPublic')}</span>
-                                  )}
+                                  {/* A published application always asks for sign-in. */}
+                                  <span className="flex items-center gap-1 text-amber-600">
+                                    <Lock className="h-3 w-3" /> {t('pages.appPublish.authRequired')}
+                                    {path.allowed_roles.length > 0 && (
+                                      <span className="text-xs text-muted-foreground ml-1">
+                                        ({path.allowed_roles.join(', ')})
+                                      </span>
+                                    )}
+                                  </span>
                                 </TableCell>
                                 <TableCell className="p-4">
                                   <Badge variant="outline" className="text-xs">
@@ -790,13 +789,11 @@ export function AppPublishPage() {
                                 </Badge>
                               </TableCell>
                               <TableCell className="p-4 text-sm">
-                                {path.require_auth
-                                  ? t('pages.appPublish.authPolicy', {
-                                      roles: path.allowed_roles.length > 0
-                                        ? path.allowed_roles.join(', ')
-                                        : t('pages.appPublish.anyUser'),
-                                    })
-                                  : t('pages.appPublish.authPublic')}
+                                {t('pages.appPublish.authPolicy', {
+                                  roles: path.allowed_roles.length > 0
+                                    ? path.allowed_roles.join(', ')
+                                    : t('pages.appPublish.anyUser'),
+                                })}
                                 {path.require_device_trust && t('pages.appPublish.plusDeviceTrust')}
                               </TableCell>
                               <TableCell className="p-4">
@@ -936,6 +933,7 @@ export function AppPublishPage() {
                 />
                 <Label htmlFor="enable-browzer">{t('pages.appPublish.publishDialog.enableBrowzer')}</Label>
               </div>
+              <BrowZerNote show={publishConfig.enable_browzer} />
             </div>
           </div>
           <DialogFooter>
@@ -981,7 +979,7 @@ export function AppPublishPage() {
               />
               <p className="text-xs text-muted-foreground">
                 {t('pages.appPublish.publishAppDialog.publicHostHintBefore')}
-                <code>netgraph</code>
+                <code>netgraph.apps.example.com</code>
                 {t('pages.appPublish.publishAppDialog.publicHostHintAfter')}
               </p>
             </div>

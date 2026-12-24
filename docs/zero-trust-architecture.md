@@ -40,10 +40,55 @@ trust and posture. Order, each step short-circuits to DENY or adds risk:
 4. **Device trust** — `require_device_trust` and session not trusted → DENY (step-up).
 5. **Posture** — `posture_check_ids`; posture score below threshold → +risk / DENY.
 6. **Risk cap** — accumulated `risk_score` > `max_risk_score` → DENY (step-up).
-7. **Inline policy DSL** — `inline_policy` evaluated against the request context → DENY if false.
+7. **Inline policy DSL** — `inline_policy` evaluated against the request context → DENY if false. A rule reads `user.email`, `user.roles`, `request.ip`, `device.trusted`, `device.posture_score`, `time.hour`, `geo.country`, `session.risk_score`, `request.method` and `request.path`. The last two are the method and request-target of the request being decided, query string included, as sent: on the built-in proxy they are the request the proxy carries, and under forward-auth they are the edge's `X-Forwarded-Method` and `X-Forwarded-Uri`. A live request that does not state them is refused by a rule that reads them. The target is not normalised: a rule is judged on it as sent, so write a path rule as an anchored pattern, and see *Path rules and spellings* below for what is refused before the rule is read.
+
+The inline policy is judged on every request the proxy would forward, on the
+built-in proxy and under forward-auth, whether or not anyone is signed in. On a
+route with `require_auth` off, and on a CORS preflight forwarded without a
+session, the person's inputs are empty (no user, no roles), so a rule that needs
+a person refuses with 403; nobody is sent to sign in. A rule that only excludes
+a person (`user.email != "..."`) admits such a request. A pool-backed route,
+which APISIX serves from the pool, carries the `forward-auth` plugin when it has
+a rule, with or without sign-in; with no `APISIX_FORWARD_AUTH_URI` it is not
+rendered. The built-in proxy
+judges a forwarded preflight on the method it asks for
+(`Access-Control-Request-Method`) and forwards it with no body and no header of
+the page's own; under forward-auth the edge states only `OPTIONS`, and that is
+what is judged. The other controls of this list, and the role and group gate,
+are not applied where there is no session.
+
+### Path rules and spellings
+
+An application decodes and normalises the path it receives, and the rule is
+matched against the path as sent. So on a route whose rule reads `request.path`,
+a request whose path could be read as a different one is refused before the rule
+is judged: 403 with the code `ambiguous_path` (a page for a browser navigation on
+the built-in proxy), on the built-in proxy and under forward-auth alike
+(`internal/access/path_ambiguity.go`). The built-in proxy checks the target as the
+client wrote it as well as the one it carries on. Refused in the path, the part
+before `?`:
+
+- a `.` or `..` segment, or an empty one (`//`; a trailing `/` is fine);
+- a backslash or `%5C`, an encoded slash `%2F`, and `%00`;
+- an encoded letter, digit, `-`, `.`, `_` or `~` (`%61` for `a`, `%2E` for `.`);
+- `;` or `%3B`: servlet containers drop a `;` path parameter from the segment,
+  so `/admin;x` is `/admin` to them;
+- a percent-encoded `%` followed by two hex digits (`%2561`), and a malformed
+  escape;
+- a space, a control character, `#`, or a target that does not begin with `/`.
+
+The query string is not inspected. A route whose rule does not read the path is
+not affected. Other encodings, such as `%20` or the bytes of a non-ASCII letter,
+pass and reach the rule as written: the hex digits may be in either case, a
+rule that names a reserved character such as `@` or `:` does not match its
+encoded form (`%40`, `%3A`), and matching is case-sensitive, so write `(?i)`
+where the application ignores case. Write path rules on plain path segments
+where you can.
 
 Continuous verification (`continuous_verify.go`) re-checks live sessions and can
-flag step-up mid-session.
+flag step-up mid-session. It has no request, so it skips an inline policy rule
+that reads `request.method` or `request.path` (every request judges that rule);
+the route's other conditions are still judged.
 
 ## Where each control lives
 
@@ -67,7 +112,7 @@ Client ──HTTPS──> nginx / APISIX (TLS terminate, X-Forwarded-Proto, geo 
               access service · handleProxy (service.go:1450)
                       │  findRouteByHost (service.go:2044)
                       ▼
-              session resolve (cookie / bearer)
+              session resolve (route cookie / service token)
                       │  none? → OAuth PKCE login at /access/.auth/login
                       ▼
               buildAccessContext (context_evaluator.go:44)

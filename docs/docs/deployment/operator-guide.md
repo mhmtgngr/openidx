@@ -265,7 +265,9 @@ CI (`internal/migrations`), so a `down` is a tested path, but it is one step
 at a time and it runs as the owner role, never as `openidx_app`.
 
 Two upgrades have their own runbooks and are not a plain `helm upgrade`:
-crossing the v37 tenant-isolation boundary on an existing single-tenant
+on every installation with published apps, migration 272 (published apps need an
+assignment before anyone can open them) needs the pre-upgrade check in [`runbooks/enforce-rollout.md`](https://github.com/mhmtgngr/openidx/blob/main/docs/runbooks/enforce-rollout.md#migration-272-published-applications).
+Crossing the v37 tenant-isolation boundary on an existing single-tenant
 install
 ([`multitenancy-upgrade-runbook.md`](https://github.com/mhmtgngr/openidx/blob/main/docs/multitenancy-upgrade-runbook.md):
 backfill, then NOT NULL and foreign keys, then FORCE), and the managed-data-plane

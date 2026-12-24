@@ -591,7 +591,7 @@ func (s *Service) handleMagicLinkVerify(c *gin.Context) {
 		oauthParams["session_id"] = session.ID
 	}
 
-	if !s.assignmentGateAllows(c, oauthParams["client_id"], userID, oauthParams["redirect_uri"]) {
+	if !s.assignmentGateAllows(c, oauthParams["client_id"], userID, oauthParams["redirect_uri"]) || !s.accessProxyReturnAllows(c, oauthParams["client_id"], userID, oauthParams["redirect_uri"]) {
 		return
 	}
 	if !s.acrGateAllows(c, oauthParams, userID, true) {

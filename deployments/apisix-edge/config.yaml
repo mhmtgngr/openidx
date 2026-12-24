@@ -25,6 +25,12 @@ nginx_config:
     proxy_send_timeout: 600s
     proxy_read_timeout: 600s
     keepalive_timeout: 360s
+    # Application hosts read request headers of up to 64 KiB, as the other
+    # edges do. This is APISIX-wide: every host and API route on it. A request
+    # body has no limit here (APISIX's default, client_max_body_size 0); do not
+    # add that directive to the snippet, APISIX already renders it.
+    http_configuration_snippet: |
+      large_client_header_buffers 4 64k;
 
 deployment:
   role: traditional

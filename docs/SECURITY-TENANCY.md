@@ -277,9 +277,11 @@ gives to an organization is the install's.
 - The reconciler's Dial policy for a route grants `#browzer-users` (BrowZer and
   router-hosted routes) or `#access-proxy-clients` (identity mode), which the
   users or tunnelers of every organization hold. `ZITI_PER_ORG_ATTRIBUTES` adds
-  an organization-only Dial policy beside it and does not remove it; only
-  `ACCESS_ASSIGNMENT_ENFORCE`, for a route with an application behind it,
-  replaces it with the application's marker. Otherwise a route's service is
+  an organization-only Dial policy beside it and does not remove it. Where
+  assignment binds (a published application's route, or
+  `ACCESS_ASSIGNMENT_ENFORCE` for a route with an application behind it) the
+  application's marker replaces the blanket grant, and the organization-only
+  policy is removed. Otherwise a route's service is
   dialable on the overlay by other organizations' users, and the route's own
   sign-in is what keeps them out.
 
@@ -294,7 +296,7 @@ The rules are in `internal/access/ziti_scope.go` and `internal/access/ziti_roles
 | Tokens and API keys | Bound — accepted only in their own organization, except a platform admin's |
 | Authorization / governance | Scoped — campaigns, certifications, ABAC, SoD, and risk policies carry `org_id` |
 | Audit | Scoped — `audit_events` is org-scoped, including Elasticsearch search; only the platform's own services write events (`INTERNAL_SERVICE_TOKEN`), so no caller can file an event under another organization |
-| Outbound requests | Contained — URLs an organization's administrator supplies (webhooks, audit-stream webhooks, outbound SCIM targets, SSF receivers, SAML metadata) reach public addresses only, so no organization can use the platform's network position to reach its services or their data (`internal/common/netutil/outbound.go`). The exceptions, `OIDX_OUTBOUND_ALLOWLIST`, apply to every organization. A refused URL does not count against the webhook circuit breaker every organization shares |
+| Outbound requests | Contained — URLs an organization's administrator supplies (webhooks, audit-stream webhooks, outbound SCIM targets, SSF receivers, SAML metadata) reach public addresses only, so no organization can use the platform's network position to reach its services or their data (`internal/common/netutil/outbound.go`). The exceptions, `OIDX_OUTBOUND_ALLOWLIST`, apply to every organization. A refused URL does not count against the webhook circuit breaker every organization shares. Publish targets (proxy routes, published applications, their connection tests) may name private addresses, but not loopback or the platform's own addresses, judged when saved, at each connection, and before an address is written to a router, a gateway or the edge (`internal/access/publish_target_guard.go`, `internal/access/publish_target_pin.go`) |
 | CI / tests | Enforced — `orgscope` merge gate + cross-org integration test |
 
 ## Federation vs. multi-tenancy

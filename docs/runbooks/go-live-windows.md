@@ -185,6 +185,7 @@ Close the observe window (enforce-rollout.md step 3).
 | Device non-compliant | Agent Fleet → the device's posture shows the failing check. |
 | Device lost or stolen | Revoke it (user's devices page or Agent Fleet): sessions, identity and tokens go. |
 | Person leaves | Kill switch with disable: sessions, tokens and devices are cut. |
+| Cut someone's access now, keep the account | Sessions page → **Revoke all sessions**: their sign-ins, access tokens, application sessions and open connections end. Revoking one session ends only what was signed in from it. See [Cutting someone's access](../docs/guide/network-access.md#cutting-someones-access-to-published-applications). |
 
 ## Limits worth knowing
 

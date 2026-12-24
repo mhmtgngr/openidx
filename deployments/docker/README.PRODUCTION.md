@@ -9,6 +9,7 @@ Deploying OpenIDX Zero Trust Access Platform on openidx.tdv.org
 - [Configuration](#configuration)
 - [Deployment Steps](#deployment-steps)
 - [SSL Certificate Management](#ssl-certificate-management)
+- [Application Hosts](#application-hosts)
 - [Service Access](#service-access)
 - [Monitoring and Logging](#monitoring-and-logging)
 - [Backup and Restore](#backup-and-restore)
@@ -295,6 +296,83 @@ docker compose exec nginx-proxy openssl x509 -in \
 ```
 
 ---
+
+## Application Hosts
+
+Web applications published through OpenIDX can be served on their own host
+names, `<label>.<ACCESS_APPS_DOMAIN>`, next to the console's host. Nothing
+changes until the domain is set.
+
+| Value | Where | Meaning |
+|---|---|---|
+| `ACCESS_APPS_DOMAIN` | `.env` | The wildcard base, for example `apps.example.com`. Set once: the edge serves `*.apps.example.com` and access-service uses it for bare-label publishing. Unset, the edge is as it was before this block. |
+| `OPENIDX_APPS_TLS_DIR` | `.env` (optional) | Host directory mounted read-only at `/etc/openidx/apps-tls`. Default `./data/apps-tls`. |
+| `OPENIDX_APPS_TLS_CERT` | `.env` (optional) | Container path of the certificate chain. Default `/etc/openidx/apps-tls/fullchain.pem`. |
+| `OPENIDX_APPS_TLS_KEY` | `.env` (optional) | Container path of the private key. Default `/etc/openidx/apps-tls/privkey.pem`. |
+
+Compose reads `.env` for these values. The commands in this guide pass no
+`--env-file`, so a value kept in any other file is not read and the domain stays
+empty without an error. If you keep the values elsewhere, add `--env-file <file>`
+to every `docker compose` command.
+
+### What the operator supplies
+
+- **A wildcard DNS record** `*.apps.example.com` pointing at this host.
+- **A certificate for `*.apps.example.com`.** The certbot sidecar issues
+  certificates over HTTP-01, which cannot issue a wildcard, so the certificate
+  comes from you (a wildcard issuer, or a DNS-01 client run outside this stack).
+  Put `fullchain.pem` and `privkey.pem` in `OPENIDX_APPS_TLS_DIR`, or point the
+  two path values at files the container can read. Renew it yourself and
+  restart `nginx-proxy` after each renewal.
+
+### What the edge does
+
+- Requests to `*.apps.example.com` go straight to access-service, as the
+  `/access/` block does, with the host name the client asked for, so the
+  decision is made on that host. APISIX is not in this path.
+- The edge sets `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto`,
+  `X-Forwarded-Host`, `X-Forwarded-Port`, `X-Forwarded-Uri` and
+  `X-Forwarded-Method` from the connection it accepted. A client's own
+  `X-Org-Slug`, `X-Org-ID`, `Forwarded` and `X-Forwarded-Prefix` are deleted.
+- Request bodies up to 1 GB are accepted on application hosts (the console keeps
+  10 MB). Streams are not buffered, and WebSocket upgrades are passed on.
+- A name outside the wildcard, and the bare domain, get no answer: the connection
+  is closed (444) on port 443 and on port 80. Plain HTTP for an application
+  host redirects to its HTTPS address. The console's own host names are
+  unaffected on both ports.
+- The edge refuses no path. For a name an application holds, every path outside
+  `/access/.auth/` is the application's, `/health`, `/metrics` and `/api/...`
+  included. access-service answers 404 on every path of a name under the apps
+  domain that no application holds, unless it is one of OpenIDX's own host names
+  (`ACCESS_PROXY_DOMAIN`, `PUBLIC_BASE_URL`, `OAUTH_ISSUER`,
+  `APISIX_FORWARD_AUTH_URI`).
+- **access-service sees the edge as the client** unless it trusts the edge's
+  address. Sign-in on an application host does not need this (the return
+  address takes its scheme from the application's route), but it is
+  recommended. Set `OIDX_TRUSTED_PROXIES` in `.env` to the edge's address on
+  `openidx-network`, one address, not the subnet (the subnet includes the bridge
+  gateway that published ports use). List the edge's addresses and take the one
+  on the network whose name ends in `openidx-network`:
+
+  ```bash
+  docker inspect -f '{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{$net.IPAddress}}{{"\n"}}{{end}}' openidx-nginx-proxy
+  ```
+
+  Then apply it:
+
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d access-service
+  ```
+
+  Check the address again after a restart of `nginx-proxy`, because it can
+  change. Until it is set, the application is told `X-Forwarded-Proto: http`,
+  the per-address limits are one allowance shared by every client, and the IP
+  rules see the edge's address.
+
+The rendered block is written when the edge starts
+(`nginx/apps-entrypoint.prod.sh`, from `nginx/apps.conf.template`). A value that is
+not a plain domain or a readable absolute path stops the edge at start with the
+reason, the same as a missing certificate for the console.
 
 ## Service Access
 

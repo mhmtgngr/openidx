@@ -270,7 +270,7 @@ ZITI_ADMIN_USER=admin
 ZITI_ADMIN_PASSWORD=***            # admin creds (also storable encrypted in DB)
 ZITI_IDENTITY_DIR=/tmp/oidx-ziti/identity   # holds access-proxy.json (the SDK identity)
 ZITI_INSECURE_SKIP_VERIFY=true     # DEV ONLY — skips controller cert verification
-BROWZER_ENABLED=true
+BROWZER_ENABLED=false              # BrowZer is frozen (ADR 0005); true only on an install that already runs it
 BROWZER_CLIENT_ID=browzer-client
 BROWZER_TARGETS_PATH=/tmp/oidx-ziti/browzer-config/config.json
 BROWZER_ROUTER_CONFIG_PATH=/tmp/oidx-ziti/browzer-config/browzer-router.conf
@@ -521,8 +521,11 @@ enrolled and (for Tier 2) device-trusted, or you will lock yourself out.
   valid session/token for a Ziti enrollment JWT.
 - Confirm device-trust: `GET /api/v1/access/my-devices` must show the device as
   trusted (this is what grants `#device-trusted` → Tier-2 dial).
-- Register the console dark app: `bash scripts/register-console-dark-app.sh`
-  (idempotent; the reconciler converges `openidx-console` + its BrowZer route).
+- Do not run `scripts/register-console-dark-app.sh`: it is no longer usable and
+  exits with an error. The route it wrote claims the reserved service name
+  `openidx-console`, which the reconciler does not converge. The dark service of
+  that name is created by the reconciler itself when `DARK_MODE_TIER1` or
+  `DARK_MODE_TIER2` is on (hosted on `127.0.0.1:8443`); it gets no BrowZer route.
 
 ### 2. Deploy Phases 1-5 with all flags OFF
 

@@ -16,9 +16,10 @@ package access
 // keyed to that session and route), and served under a policy that admits
 // nothing but its own nonce'd style and posting to itself.
 //
-// A bearer-token caller has no proxy session to remember the answer on, so
-// on a route that requires a justification it is refused with
-// justification_required; such a route is for people in a browser.
+// A machine has no proxy session to remember the answer on, and a route that
+// requires a justification admits no service token, so such a route is for
+// people in a browser. A bearer that is not a session of the route is refused
+// before this gate, with credential_not_for_route.
 
 import (
 	"bytes"
@@ -53,12 +54,6 @@ func justifiedKey(sessionID, routeID string) string {
 
 func justifyFormKey(token string) string { return "proxy_justify_form:" + token }
 
-// wantsHTML reports whether the request is a browser navigation: a GET that
-// accepts HTML.
-func wantsHTML(c *gin.Context) bool {
-	return c.Request.Method == http.MethodGet && strings.Contains(c.GetHeader("Accept"), "text/html")
-}
-
 // justificationGate answers a request the decision admitted on a route that
 // requires a justification and has none on record for this session. ok is
 // false when it has answered (a redirect to the form or a 403).
@@ -78,7 +73,7 @@ func (s *Service) justificationGate(c *gin.Context, route *ProxyRoute, session *
 		c.Redirect(http.StatusFound, justifyPath+"?redirect_url="+url.QueryEscape(originalURI))
 		return false
 	}
-	c.JSON(http.StatusForbidden, gin.H{"error": "this application asks why you are opening it; open it in a browser", "code": "justification_required"})
+	s.refuse(c, http.StatusForbidden, refusedNeedsReason, gin.H{"error": "this application asks why you are opening it; open it in a browser", "code": "justification_required"})
 	return false
 }
 
@@ -127,7 +122,7 @@ func justifyPageCSP(nonce string) string {
 // caller with no proxy cookie is refused (401) before anything is read: the
 // proxy only sends a signed-in browser here.
 func (s *Service) justifyContext(c *gin.Context) (*ProxyRoute, *ProxySession, bool) {
-	if cookie, err := c.Cookie(proxySessionCookie); err != nil || cookie == "" {
+	if cookie, err := s.proxyCookie(c); err != nil || cookie == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "sign in to the application first"})
 		return nil, nil, false
 	}
@@ -137,7 +132,11 @@ func (s *Service) justifyContext(c *gin.Context) (*ProxyRoute, *ProxySession, bo
 		c.JSON(http.StatusNotFound, gin.H{"error": "nothing to justify here"})
 		return nil, nil, false
 	}
-	session := sessionOnRoute(s.getSessionFromRequest(c, host), route)
+	cookieSess, handled := s.cookieSession(c, host)
+	if handled {
+		return nil, nil, false
+	}
+	session := sessionOnRoute(cookieSess, route)
 	if session == nil || session.ID == "" {
 		c.Redirect(http.StatusFound, "/access/.auth/login?redirect_url="+url.QueryEscape(c.Query("redirect_url")))
 		return nil, nil, false
@@ -168,7 +167,9 @@ func (s *Service) serveJustifyPage(c *gin.Context, route *ProxyRoute, session *P
 	}
 	c.Header("Content-Security-Policy", justifyPageCSP(nonce))
 	c.Header("Cache-Control", "no-store")
-	c.Header("Referrer-Policy", "no-referrer")
+	// same-origin, not no-referrer: the form's POST must carry the page's own
+	// Origin, which a browser sends under this policy only to its own host.
+	c.Header("Referrer-Policy", "same-origin")
 	c.Data(status, "text/html; charset=utf-8", page.Bytes())
 }
 

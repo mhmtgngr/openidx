@@ -89,14 +89,22 @@ func (s *Service) requirePlatformAdmin() gin.HandlerFunc {
 // env (cfg.Ziti*). Returns the decrypted plaintext password.
 func (s *Service) buildZitiConnParams(ctx context.Context) (ctrlURL, user, pwd, dir string, insecure, enabled bool, err error) {
 	ctx = orgctx.WithBypassRLS(ctx)
-	if st, ok, lerr := loadZitiConnSettings(ctx, s.db); lerr == nil && ok {
+	// The publish guard follows the overlay's effective state and the
+	// controller's effective address (publish_target_guard.go).
+	st, ok, lerr := loadZitiConnSettings(ctx, s.db)
+	if lerr == nil && ok {
+		SetNetworkTargetPlatformHosts(st.ControllerURL)
+		noteZitiEnabled(st.Enabled)
 		p, derr := st.decryptPassword(s.config.EncryptionKey)
 		if derr != nil {
 			return "", "", "", "", false, false, derr
 		}
 		return st.ControllerURL, st.AdminUser, p, st.IdentityDir, st.InsecureSkipVerify, st.Enabled, nil
 	}
-	// Env fallback (Phase-1 path).
+	// Env fallback (Phase-1 path). A setting that could not be read counts as
+	// enabled: the router hosts are then required.
+	SetNetworkTargetPlatformHosts(s.config.ZitiCtrlURL)
+	noteZitiEnabled(s.config.ZitiEnabled || lerr != nil)
 	return s.config.ZitiCtrlURL, s.config.ZitiAdminUser, s.config.ZitiAdminPassword,
 		s.config.ZitiIdentityDir, s.config.ZitiInsecureSkipVerify, s.config.ZitiEnabled, nil
 }

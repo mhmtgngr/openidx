@@ -166,9 +166,11 @@ func TestAnotherOrganizationCannotTakeARoutesHost(t *testing.T) {
 	if n := evilUp.count(); n != 0 {
 		t.Errorf("the other organization's upstream received %d requests for the host", n)
 	}
-	// Forward-auth resolves the host to the same route.
+	// Forward-auth resolves the host to the same route. The route's session
+	// passes it; the bearer is what the access API's middleware checks.
 	resp, body = p.send(t, http.MethodGet, proxyFlowDomain, "/api/v1/access/auth/decide", http.Header{
 		"Authorization":    {"Bearer " + p.issuer.bearer(t, p.f.userA, p.f.orgA, "staff")},
+		"Cookie":           {signedIn(session)},
 		"X-Forwarded-Host": {host},
 		"X-Forwarded-Uri":  {"/payslips"},
 	}, "")
@@ -316,6 +318,11 @@ func TestBrowZerAndZitiImportCannotTakeAnotherOrganizationsHost(t *testing.T) {
 	}
 
 	s.ziti().initialized = true
+	// The import asks who holds the service name, which reads pam_entries too;
+	// this fixture's hand-built schema does not have it.
+	if _, err := db.Pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS pam_entries (ziti_service_name TEXT, org_id UUID)`); err != nil {
+		t.Fatal(err)
+	}
 	stub.ok("GET /edge/management/v1/services", `{"data":[{"id":"svc-import","name":"import-me"}]}`)
 	w = call(t, s, ctx, http.MethodPost, "", map[string]any{"ziti_id": "svc-import", "from_url": "http://held.example.test:8080/"},
 		s.handleImportZitiService)

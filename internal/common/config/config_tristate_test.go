@@ -62,6 +62,11 @@ func TestTriStateListCoversEveryTriStateDefault(t *testing.T) {
 		switch strings.ToLower(fmt.Sprint(v.Get(key))) {
 		case "off", "observe", "enforce":
 			found++
+			// observe|enforce with no off: validateRequestBarrier checks it
+			// (request_barrier_test.go).
+			if key == "access_request_barrier" {
+				continue
+			}
 			if env := strings.ToUpper(key); !listed[env] {
 				t.Errorf("%s defaults to %q, so it is an off|observe|enforce setting, but triStateSettings does not check %s", key, v.Get(key), env)
 			}

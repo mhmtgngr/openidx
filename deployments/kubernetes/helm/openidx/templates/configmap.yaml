@@ -6,12 +6,47 @@ metadata:
     {{- include "openidx.labels" . | nindent 4 }}
 data:
   OPA_URL: {{ .Values.config.opaUrl | default "http://opa:8281" | quote }}
-  ELASTICSEARCH_URL: {{ .Values.config.elasticsearchUrl | default "http://elasticsearch:9200" | quote }}
+  {{- /* An explicit config.elasticsearchUrl, else the bundled Elasticsearch's
+         Service, else empty, which the services read as "no Elasticsearch". */}}
+  {{- $elasticsearchUrl := .Values.config.elasticsearchUrl | default "" }}
+  {{- if and (not $elasticsearchUrl) .Values.elasticsearch.enabled }}
+  {{- $esScheme := ternary "https" "http" (and (dig "security" "enabled" false .Values.elasticsearch) (dig "security" "tls" "restEncryption" true .Values.elasticsearch)) }}
+  {{- $elasticsearchUrl = printf "%s://%s:%v" $esScheme (include "openidx.elasticsearchHost" .) (dig "service" "ports" "restAPI" 9200 .Values.elasticsearch) }}
+  {{- end }}
+  ELASTICSEARCH_URL: {{ $elasticsearchUrl | quote }}
   # No default: the issuer is where browsers, phones and emailed links are sent,
   # so a value that is not this install's own public URL hands them to whoever
   # holds that name. The chart shipped one on a domain the project does not own.
   OAUTH_ISSUER: {{ required "config.oauthIssuer is required: set it to the public URL of this install's OAuth service, for example https://auth.example.com. It is the issuer of every token and the base of the discovery document." .Values.config.oauthIssuer | quote }}
-  OAUTH_JWKS_URL: {{ .Values.config.oauthJwksUrl | default "http://oauth-service:8006/.well-known/jwks.json" | quote }}
+  # Where the token verifiers fetch the signing keys; the access service takes
+  # its token-exchange address from it too. Left empty, it is derived from the
+  # OAuth Service this chart creates: <fullname>-oauth-service, its port, and
+  # https when serviceTLS is on.
+  {{- $jwksUrl := .Values.config.oauthJwksUrl }}
+  {{- if not $jwksUrl }}
+  {{- if not .Values.oauthService.enabled }}
+  {{- fail "config.oauthJwksUrl is required when oauthService.enabled=false: set it to the JWKS endpoint of the OAuth service this install uses, for example https://auth.example.com/.well-known/jwks.json. With oauthService.enabled=false the chart does not derive it from its own OAuth Service." }}
+  {{- end }}
+  {{- $jwksUrl = include "openidx.oauthServiceJwksUrl" . }}
+  {{- end }}
+  OAUTH_JWKS_URL: {{ $jwksUrl | quote }}
+  {{- /* Where the access service asks governance for its policy checks and
+         writes its audit events. Left empty, the chart's own Service; with
+         that service off and no value, the key is not rendered. */}}
+  {{- $governanceUrl := .Values.config.governanceUrl }}
+  {{- if and (not $governanceUrl) .Values.governanceService.enabled }}
+  {{- $governanceUrl = printf "%s://%s-governance-service:%v" (include "openidx.serviceScheme" .) (include "openidx.fullname" .) .Values.governanceService.service.port }}
+  {{- end }}
+  {{- with $governanceUrl }}
+  GOVERNANCE_URL: {{ . | quote }}
+  {{- end }}
+  {{- $auditUrl := .Values.config.auditUrl }}
+  {{- if and (not $auditUrl) .Values.auditService.enabled }}
+  {{- $auditUrl = printf "%s://%s-audit-service:%v" (include "openidx.serviceScheme" .) (include "openidx.fullname" .) .Values.auditService.service.port }}
+  {{- end }}
+  {{- with $auditUrl }}
+  AUDIT_URL: {{ . | quote }}
+  {{- end }}
   VITE_API_URL: {{ .Values.config.viteApiUrl | default "" | quote }}
   VITE_OAUTH_URL: {{ .Values.config.viteOauthUrl | default "" | quote }}
   VITE_OAUTH_CLIENT_ID: {{ .Values.config.viteOauthClientId | default "admin-console" | quote }}
@@ -58,6 +93,40 @@ data:
   # install; an upgrade keeps what the running release has, and a release
   # that predates this key stays report-only until the operator sets it.
   ACCESS_ASSIGNMENT_ENFORCE: {{ include "openidx.installDefault" (dict "ctx" . "key" "ACCESS_ASSIGNMENT_ENFORCE" "value" .Values.config.accessAssignmentEnforce "install" "true" "upgrade" "false") | quote }}
+  # The access proxy's cross-application request barrier: observe | enforce.
+  ACCESS_REQUEST_BARRIER: {{ .Values.config.accessRequestBarrier | default "observe" | quote }}
+  # Another host the access proxy takes a cookie-carrying write from, besides
+  # the host it is addressed to. Empty admits none.
+  CSRF_TRUSTED_DOMAIN: {{ .Values.config.csrfTrustedDomain | default "" | quote }}
+  # BrowZer (clientless browser access) on the access service.
+  BROWZER_ENABLED: {{ .Values.config.browzerEnabled | default false | quote }}
+  # The Services of this install: none of them can be the target of a published
+  # application or route. The access service refuses each by name and address.
+  # This chart names its Services after its full name, the dependency charts
+  # after the release. A name the install does not render protects nothing.
+  {{- $fullname := include "openidx.fullname" . }}
+  {{- /* opa.yaml names its Service without a prefix. */}}
+  {{- $hosts := list "opa" }}
+  {{- range list "access-service" "access-service-apps" "admin-api" "admin-console" "audit-service" "event-relay" "gateway-service" "governance-service" "identity-service" "identity-auth" "identity-admin" "nats" "nats-headless" "oauth-service" "pam-guacd" "pam-guacamole" "pam-guacd-ziti" "pam-guacamole-ziti" "pgcat" "provisioning-service" "verify-service" "ziti-controller" "ziti-router" }}
+  {{- $hosts = append $hosts (printf "%s-%s" $fullname .) }}
+  {{- end }}
+  {{- $pg := include "openidx.dependencyFullname" (dict "ctx" . "chart" "postgresql") }}
+  {{- $pgPrimary := printf "%s-%s" $pg (dig "primary" "name" "primary" .Values.postgresql) | trunc 63 | trimSuffix "-" }}
+  {{- $pgRead := include "openidx.postgresReadHost" . }}
+  {{- range list $pg (printf "%s-hl" $pg) $pgPrimary (printf "%s-hl" $pgPrimary) (printf "%s-metrics" $pgPrimary) $pgRead (printf "%s-hl" $pgRead) (printf "%s-metrics" $pgRead) (printf "%s-metrics" $pg) }}
+  {{- $hosts = append $hosts . }}
+  {{- end }}
+  {{- $redis := include "openidx.dependencyFullname" (dict "ctx" . "chart" "redis") }}
+  {{- range list "" "-master" "-replicas" "-headless" "-metrics" }}
+  {{- $hosts = append $hosts (printf "%s%s" $redis .) }}
+  {{- end }}
+  {{- $es := include "openidx.dependencyFullname" (dict "ctx" . "chart" "elasticsearch") }}
+  {{- $hosts = append $hosts (include "openidx.elasticsearchHost" .) }}
+  {{- range list "" "-hl" "-master" "-master-hl" "-data" "-data-hl" "-ingest" "-ingest-hl" "-coordinating" "-coordinating-hl" "-metrics" }}
+  {{- $hosts = append $hosts (printf "%s%s" $es .) }}
+  {{- end }}
+  {{- $hosts = concat $hosts (.Values.config.publishPlatformHostsExtra | default list) }}
+  PUBLISH_PLATFORM_HOSTS: {{ $hosts | uniq | join "," | quote }}
   # Attribute-based policies (#956): off | observe | enforce. A fresh install
   # evaluates and audits in observe; an upgrade keeps its current mode.
   ABAC_ENFORCE: {{ include "openidx.installDefault" (dict "ctx" . "key" "ABAC_ENFORCE" "value" .Values.config.abacEnforce "install" "observe" "upgrade" "off") | quote }}

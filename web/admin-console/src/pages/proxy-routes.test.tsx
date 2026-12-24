@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -13,8 +13,9 @@ vi.mock('../lib/api', () => ({
   },
 }))
 
+const toastMock = vi.hoisted(() => vi.fn())
 vi.mock('../hooks/use-toast', () => ({
-  useToast: () => ({ toast: vi.fn() }),
+  useToast: () => ({ toast: toastMock }),
 }))
 
 import { ProxyRoutesPage } from './proxy-routes'
@@ -136,6 +137,32 @@ describe('ProxyRoutesPage', () => {
     expect(groupsInput).not.toHaveAttribute('readonly')
   })
 
+  it('holds sign-in on for a published application and says why', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockResolvedValue({ routes: [{ ...appBackedRoute, requires_application: true }], total: 1 })
+    render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+    await screen.findByText('confluence')
+    await user.click(screen.getByRole('button', { name: '' }))
+    await user.click(await screen.findByRole('menuitem', { name: /edit/i }))
+    const dialog = await screen.findByRole('dialog')
+    const toggle = within(dialog).getByRole('switch', { name: /require authentication/i })
+    expect(toggle).toBeChecked()
+    expect(toggle).toBeDisabled()
+    expect(within(dialog).getByText(/a published application always asks for sign-in/i)).toBeInTheDocument()
+  })
+
+  it('lets sign-in be switched off on a route no publish made', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockResolvedValue({ routes: [activeRoute], total: 1 })
+    render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+    await screen.findByText('jira')
+    await user.click(screen.getByRole('button', { name: '' }))
+    await user.click(await screen.findByRole('menuitem', { name: /edit/i }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('switch', { name: /require authentication/i })).toBeEnabled()
+    expect(within(dialog).queryByText(/always asks for sign-in/i)).not.toBeInTheDocument()
+  })
+
   it('does not render the annotation, and keeps roles/groups editable, when application_id is absent', async () => {
     const user = userEvent.setup()
     vi.mocked(api.get).mockResolvedValue({ routes: [activeRoute], total: 1 })
@@ -222,5 +249,201 @@ describe('ProxyRoutesPage', () => {
     expect(
       screen.getByText(/create a proxy route to get started/i),
     ).toBeInTheDocument()
+  })
+
+  it('carries the BrowZer note in quick create only while its BrowZer switch is on (ADR 0005)', async () => {
+    const user = userEvent.setup()
+    render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+    await user.click(await screen.findByRole('button', { name: /quick create/i }))
+    const dialog = await screen.findByRole('dialog')
+    const note = 'On this path OpenIDX does not decide per request; the kill switch removes only the Ziti sessions, and the Ziti identity when the account is closed.'
+    expect(within(dialog).queryByText(note)).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole('switch', { name: /browzer/i }))
+    expect(within(dialog).getByText(note)).toBeInTheDocument()
+  })
+
+  describe('route form: CORS preflight and header switches', () => {
+    const openAddRoute = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(await screen.findByRole('button', { name: /add route/i }))
+      return screen.findByRole('dialog')
+    }
+    const fillRequired = (dialog: HTMLElement) => {
+      fireEvent.change(within(dialog).getByPlaceholderText('My Internal App'), { target: { value: 'wiki' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('https://app.company.com'), { target: { value: 'wiki.example.test' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('http://internal-app:8080'), { target: { value: 'http://wiki.internal:8080' } })
+    }
+    const pickMode = async (user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement, label: RegExp) => {
+      await user.click(within(dialog).getByRole('combobox', { name: /cors preflight/i }))
+      await user.click(await screen.findByRole('option', { name: label }))
+    }
+
+    beforeEach(() => {
+      vi.mocked(api.get).mockResolvedValue({ routes: [activeRoute], total: 1 })
+    })
+
+    it('a new route defaults to refuse, no origins and both switches off, and sends those values', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+      const dialog = await openAddRoute(user)
+
+      expect(within(dialog).getByRole('combobox', { name: /cors preflight/i })).toHaveTextContent('Refuse')
+      expect(within(dialog).getByPlaceholderText('https://app.example.test')).toHaveValue('')
+      expect(within(dialog).getByRole('switch', { name: /frame.ancestors/i })).not.toBeChecked()
+      expect(within(dialog).getByRole('switch', { name: /nosniff/i })).not.toBeChecked()
+
+      await fillRequired(dialog)
+      await user.click(within(dialog).getByRole('button', { name: /create route/i }))
+      await waitFor(() => expect(api.post).toHaveBeenCalled())
+      expect(vi.mocked(api.post).mock.calls[0][1]).toMatchObject({
+        cors_preflight_mode: 'refuse',
+        cors_allowed_origins: [],
+        frame_ancestors_off: false,
+        nosniff_off: false,
+      })
+    }, 20000)
+
+    it('a new route sends the chosen mode, its origins and the switches that are on', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+      const dialog = await openAddRoute(user)
+
+      await pickMode(user, dialog, /^proxy/i)
+      fireEvent.change(within(dialog).getByPlaceholderText('https://app.example.test'), { target: { value: 'https://app.example.test, https://admin.example.test' } })
+      await user.click(within(dialog).getByRole('switch', { name: /frame.ancestors/i }))
+      await user.click(within(dialog).getByRole('switch', { name: /nosniff/i }))
+      await fillRequired(dialog)
+      await user.click(within(dialog).getByRole('button', { name: /create route/i }))
+
+      await waitFor(() => expect(api.post).toHaveBeenCalled())
+      expect(vi.mocked(api.post).mock.calls[0][1]).toMatchObject({
+        cors_preflight_mode: 'proxy',
+        cors_allowed_origins: ['https://app.example.test', 'https://admin.example.test'],
+        frame_ancestors_off: true,
+        nosniff_off: true,
+      })
+    }, 20000)
+
+    it('an edit shows the stored values and sends them back unchanged', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      vi.mocked(api.get).mockResolvedValue({
+        routes: [{
+          ...activeRoute,
+          cors_preflight_mode: 'forward',
+          cors_allowed_origins: ['https://app.example.test'],
+          frame_ancestors_off: true,
+          nosniff_off: false,
+        }],
+        total: 1,
+      })
+      render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+      expect(await screen.findByText('jira')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: '' }))
+      await user.click(await screen.findByText(/^edit$/i))
+      const dialog = await screen.findByRole('dialog')
+
+      expect(within(dialog).getByRole('combobox', { name: /cors preflight/i })).toHaveTextContent('Forward')
+      expect(within(dialog).getByPlaceholderText('https://app.example.test')).toHaveValue('https://app.example.test')
+      expect(within(dialog).getByRole('switch', { name: /frame.ancestors/i })).toBeChecked()
+      expect(within(dialog).getByRole('switch', { name: /nosniff/i })).not.toBeChecked()
+
+      await user.click(within(dialog).getByRole('button', { name: /save changes/i }))
+      await waitFor(() => expect(api.put).toHaveBeenCalled())
+      expect(vi.mocked(api.put).mock.calls[0][1]).toMatchObject({
+        cors_preflight_mode: 'forward',
+        cors_allowed_origins: ['https://app.example.test'],
+        frame_ancestors_off: true,
+        nosniff_off: false,
+      })
+    }, 20000)
+
+    it('an edit of a route the answer left without the new fields shows the defaults', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+      expect(await screen.findByText('jira')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: '' }))
+      await user.click(await screen.findByText(/^edit$/i))
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByRole('combobox', { name: /cors preflight/i })).toHaveTextContent('Refuse')
+      expect(within(dialog).getByRole('switch', { name: /frame.ancestors/i })).not.toBeChecked()
+    }, 20000)
+
+    it('shows the server sentence when a proxy mode is saved without an origin', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      const sentence = 'cors_preflight_mode proxy needs cors_allowed_origins'
+      vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 400, data: { error: sentence } } })
+      render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+      const dialog = await openAddRoute(user)
+      await pickMode(user, dialog, /^proxy/i)
+      await fillRequired(dialog)
+      await user.click(within(dialog).getByRole('button', { name: /create route/i }))
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: sentence, variant: 'destructive' })))
+    }, 20000)
+  })
+
+  describe('refused saves show the server sentence', () => {
+    beforeEach(() => {
+      vi.mocked(api.get).mockResolvedValue({ routes: [activeRoute], total: 1 })
+    })
+
+    it('a target_refused answer shows its error text, not the generic message', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      const sentence = 'to_url: the host is an address OpenIDX itself serves'
+      vi.mocked(api.post).mockRejectedValueOnce({
+        response: { status: 400, data: { error: sentence, code: 'target_refused', field: 'to_url', host: 'console.example.test' } },
+      })
+      render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+      await user.click(await screen.findByRole('button', { name: /add route/i }))
+      const dialog = await screen.findByRole('dialog')
+      fireEvent.change(within(dialog).getByPlaceholderText('My Internal App'), { target: { value: 'wiki' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('https://app.company.com'), { target: { value: 'wiki.example.test' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('http://internal-app:8080'), { target: { value: 'http://console.example.test' } })
+      await user.click(within(dialog).getByRole('button', { name: /create route/i }))
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: sentence })))
+      expect(toastMock).not.toHaveBeenCalledWith(expect.objectContaining({ description: 'Failed to create proxy route.' }))
+    }, 20000)
+
+    it('an answer with no readable body shows the generic message', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      vi.mocked(api.put).mockRejectedValueOnce({ response: { status: 502, data: '<html>bad gateway</html>' } })
+      render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+      expect(await screen.findByText('jira')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: '' }))
+      await user.click(await screen.findByText(/^edit$/i))
+      const dialog = await screen.findByRole('dialog')
+      await user.click(within(dialog).getByRole('button', { name: /save changes/i }))
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: 'Failed to update proxy route.' })))
+    }, 20000)
+
+    it('a network failure with no answer shows the generic message', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      vi.mocked(api.post).mockRejectedValueOnce(new Error('Network Error'))
+      render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+      await user.click(await screen.findByRole('button', { name: /add route/i }))
+      const dialog = await screen.findByRole('dialog')
+      fireEvent.change(within(dialog).getByPlaceholderText('My Internal App'), { target: { value: 'wiki' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('https://app.company.com'), { target: { value: 'wiki.example.test' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('http://internal-app:8080'), { target: { value: 'http://wiki.internal:8080' } })
+      await user.click(within(dialog).getByRole('button', { name: /create route/i }))
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: 'Failed to create proxy route.' })))
+    }, 20000)
+
+    it('a quick-create refusal shows the server sentence', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      const sentence = 'target_url: the host is an address OpenIDX itself serves'
+      vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 400, data: { error: sentence, code: 'target_refused' } } })
+      render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+      await user.click(await screen.findByRole('button', { name: /quick create/i }))
+      const dialog = await screen.findByRole('dialog')
+      fireEvent.change(within(dialog).getByPlaceholderText('my-internal-app'), { target: { value: 'wiki' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('http://internal-app:8080'), { target: { value: 'http://console.example.test' } })
+      fireEvent.change(within(dialog).getByPlaceholderText('browzer.localtest.me'), { target: { value: 'wiki.example.test' } })
+      await user.click(within(dialog).getByRole('button', { name: /create service/i }))
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: sentence })))
+    }, 20000)
   })
 })

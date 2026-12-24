@@ -64,6 +64,16 @@ func (rec *APISIXReconciler) Reconcile(ctx context.Context) error {
 		return rec.applyRoutes(ctx, objs, prunePrefixes(browzerRoutePrefix))
 	}
 	objs = append(objs, pooled...)
+	if rec.opts.ownHosts != nil {
+		hosted, herr := BuildEdgeRoutesForApplicationHosts(ctx, rec.db, rec.logger, rec.opts.forwardAuthURI, rec.opts.ownHosts)
+		if herr != nil {
+			// As above: unread desired state is not pruned.
+			rec.logger.Error("could not read the application hosts; leaving generated routes as they are this pass",
+				zap.Error(herr))
+			return rec.applyRoutes(ctx, objs, prunePrefixes(browzerRoutePrefix))
+		}
+		objs = append(objs, hosted...)
+	}
 	return rec.applyRoutes(ctx, objs, prunePrefixes(browzerRoutePrefix, edgeRoutePrefix))
 }
 

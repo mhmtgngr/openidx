@@ -39,7 +39,8 @@ export ZITI_IDENTITY_DIR="/home/cmit/oidx-runtime/oidx-ziti/identity"
 export ZITI_INSECURE_SKIP_VERIFY=true   # dev only
 
 # --- BrowZer ---------------------------------------------------------------
-export BROWZER_ENABLED=true
+# BrowZer is frozen (ADR 0005): off unless this install already runs BrowZer routes.
+export BROWZER_ENABLED=false
 export BROWZER_CLIENT_ID=browzer-client
 export BROWZER_TARGETS_PATH=/home/cmit/oidx-runtime/oidx-ziti/browzer-config/config.json
 export BROWZER_CERTS_PATH=/home/cmit/oidx-runtime/oidx-ziti/browzer-certs

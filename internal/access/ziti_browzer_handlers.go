@@ -2,11 +2,14 @@
 package access
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	apperrors "github.com/openidx/openidx/internal/common/errors"
 	"go.uber.org/zap"
 
@@ -51,6 +54,9 @@ func (s *Service) handleBrowZerStatus(c *gin.Context) {
 
 // handleEnableBrowZer creates all BrowZer resources on the Ziti controller
 func (s *Service) handleEnableBrowZer(c *gin.Context) {
+	if s.refuseBrowZerWhileOff(c) {
+		return
+	}
 	if s.ziti() == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "ziti not initialized"})
 		return
@@ -91,6 +97,9 @@ func (s *Service) handleDisableBrowZer(c *gin.Context) {
 // attribute publishes the service to every BrowZer user of the install, so an
 // organization's admin publishes only the organization's own services.
 func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
+	if s.refuseBrowZerWhileOff(c) {
+		return
+	}
 	if s.ziti() == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "ziti not initialized"})
 		return
@@ -160,12 +169,83 @@ func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
 		}
 	}
 
+	// The routes are read and judged before the controller is touched: a
+	// route that cannot be made must not leave the service changed.
+	var routes []browzerRouteWrite
+	if pathFromURL != "" || vhostFromURL != "" {
+		var serviceName, serviceHost string
+		var servicePort int
+		err := s.db.Pool.QueryRow(c.Request.Context(),
+			`SELECT name, host, port FROM ziti_services WHERE ziti_id = $1 AND org_id = $2`, zitiServiceID, org.ID,
+		).Scan(&serviceName, &serviceHost, &servicePort)
+		if errors.Is(err, pgx.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "the service has no record here, so no BrowZer route was created"})
+			return
+		}
+		if err != nil {
+			apperrors.HandleErrorWithLogger(c, apperrors.Internal("Failed to read the service for its BrowZer route", err), s.logger)
+			return
+		}
+		toURL := fmt.Sprintf("http://%s:%d", serviceHost, servicePort)
+		// The service's host was typed in when it was created; it is judged
+		// before it becomes a route's target.
+		targetPin, pinErr := judgePublishTarget(c.Request.Context(), toURL)
+		if refusedJudgement(c, "host", pinErr) {
+			return
+		}
+		if pathFromURL != "" {
+			// Delete any existing route for this service, then insert fresh. The
+			// delete and the insert share one transaction in writeBrowZerRoutes.
+			routes = append(routes, browzerRouteWrite{
+				label:       "path",
+				deleteSQL:   `DELETE FROM proxy_routes WHERE ziti_service_name = $1 AND browzer_enabled = true AND org_id = $2`,
+				deleteKey:   serviceName,
+				matches:     `r.ziti_service_name = $2`,
+				name:        fmt.Sprintf("browzer-%s", serviceName),
+				description: fmt.Sprintf("BrowZer path route for %s", serviceName),
+				fromURL:     pathFromURL,
+				toURL:       toURL,
+				serviceName: serviceName,
+				targetPin:   targetPin,
+			})
+		}
+		if vhostFromURL != "" {
+			// Same replacement, keyed by the vhost route's name.
+			routeName := fmt.Sprintf("browzer-vhost-%s", serviceName)
+			routes = append(routes, browzerRouteWrite{
+				label:       "vhost",
+				deleteSQL:   `DELETE FROM proxy_routes WHERE name = $1 AND browzer_enabled = true AND org_id = $2`,
+				deleteKey:   routeName,
+				matches:     `r.name = $2`,
+				name:        routeName,
+				description: fmt.Sprintf("BrowZer vhost route for %s", serviceName),
+				fromURL:     vhostFromURL,
+				toURL:       toURL,
+				serviceName: serviceName,
+				targetPin:   targetPin,
+			})
+		}
+	}
+
+	// A route that would be deleted and may not be refuses the request before
+	// the controller is touched; writeBrowZerRoutes looks again.
+	kept, err := keptBrowZerRoute(c.Request.Context(), s.db.Pool, org.ID, routes, false)
+	if err != nil {
+		apperrors.HandleErrorWithLogger(c, apperrors.Internal("Failed to check the service's BrowZer routes", err), s.logger)
+		return
+	}
+	if kept != nil {
+		respondBrowZerRouteKept(c, kept, "BrowZer was not enabled on the service", "")
+		return
+	}
+
 	// Get current attributes
 	attrs, err := s.ziti().GetServiceRoleAttributes(c.Request.Context(), zitiServiceID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "service not found"})
 		return
 	}
+	originalAttrs := append([]string(nil), attrs...)
 
 	// Add browzer-enabled if not present
 	hasBrowzer := false
@@ -184,102 +264,33 @@ func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
 		return
 	}
 
-	// If a path was provided, create/update a proxy_route for path-based BrowZer routing
-	var routePath string
-	if browzerPath != "" {
-		routePath = browzerPath
-
-		// Look up the service details from the database
-		var serviceName, serviceHost string
-		var servicePort int
-		err := s.db.Pool.QueryRow(c.Request.Context(),
-			`SELECT name, host, port FROM ziti_services WHERE ziti_id = $1 AND org_id = $2`, zitiServiceID, org.ID,
-		).Scan(&serviceName, &serviceHost, &servicePort)
-		if err != nil {
-			s.logger.Warn("Could not look up service details for BrowZer path route", zap.Error(err))
-		} else {
-			fromURL := pathFromURL
-			toURL := fmt.Sprintf("http://%s:%d", serviceHost, servicePort)
-			routeName := fmt.Sprintf("browzer-%s", serviceName)
-
-			// Delete any existing route for this service, then insert fresh.
-			//
-			// The delete used to be unchecked, and from_url carries no unique
-			// constraint: a failed delete followed by a successful insert
-			// leaves two BrowZer routes for the same service, with no defined
-			// winner in the route table or in the generated BrowZer config.
-			// Refuse to insert rather than create the ambiguity.
-			if _, delErr := s.db.Pool.Exec(c.Request.Context(),
-				`DELETE FROM proxy_routes WHERE ziti_service_name = $1 AND browzer_enabled = true AND org_id = $2`,
-				serviceName, org.ID); delErr != nil {
-				s.logger.Error("could not clear the existing BrowZer path route; not inserting a second one",
-					logsafe.String("service", serviceName), zap.Error(delErr))
-				apperrors.HandleErrorWithLogger(c, apperrors.Internal(
-					"BrowZer was enabled on the service, but its path route could not be replaced", delErr), s.logger)
-				return
-			}
-			_, dbErr := s.db.Pool.Exec(c.Request.Context(),
-				`INSERT INTO proxy_routes (name, description, from_url, to_url, require_auth, enabled, priority, ziti_enabled, ziti_service_name, browzer_enabled, org_id)
-				 VALUES ($1, $2, $3, $4, true, true, 10, true, $5, true, $6)`,
-				routeName, fmt.Sprintf("BrowZer path route for %s", serviceName), fromURL, toURL, serviceName, org.ID,
-			)
-			if isRouteHostTaken(dbErr) {
-				respondRouteHostTaken(c, org.ID, s.routeHostTaken(c.Request.Context(), fromURL))
-				return
-			}
-			if dbErr != nil {
-				s.logger.Warn("Failed to create BrowZer path route", zap.Error(dbErr))
-			} else {
-				s.logger.Info("Created BrowZer path route",
-					zap.String("from", fromURL), zap.String("to", toURL), zap.String("service", serviceName))
-			}
+	// The routes are written in one transaction. When they cannot be, the
+	// controller's role attributes this request added are put back, so the
+	// answer and the service agree: BrowZer is not enabled.
+	if failure := s.writeBrowZerRoutes(c.Request.Context(), org.ID, routes); failure != nil {
+		msg := failure.msg
+		if !hasBrowzer && !s.restoreBrowZerAttributes(c.Request.Context(), zitiServiceID, originalAttrs) {
+			msg += "; the service's role attributes could not be restored and may still carry browzer-enabled"
 		}
+		if failure.kept != nil {
+			respondBrowZerRouteKept(c, failure.kept, "BrowZer was not enabled on the service", strings.TrimPrefix(msg, failure.msg))
+			return
+		}
+		if failure.hostTaken {
+			respondRouteHostTaken(c, org.ID, s.routeHostTaken(c.Request.Context(), failure.host))
+			return
+		}
+		apperrors.HandleErrorWithLogger(c, apperrors.Internal(msg, failure.err), s.logger)
+		return
 	}
-
-	// If a domain was provided, create/update a proxy_route for vhost-based BrowZer routing
-	var routeDomain string
-	if browzerDomain != "" {
+	var routePath, routeDomain string
+	if pathFromURL != "" {
+		routePath = browzerPath
+		s.logger.Info("Created BrowZer path route", logsafe.String("from", pathFromURL), logsafe.String("service", routes[0].serviceName))
+	}
+	if vhostFromURL != "" {
 		routeDomain = browzerDomain
-
-		var serviceName, serviceHost string
-		var servicePort int
-		err := s.db.Pool.QueryRow(c.Request.Context(),
-			`SELECT name, host, port FROM ziti_services WHERE ziti_id = $1 AND org_id = $2`, zitiServiceID, org.ID,
-		).Scan(&serviceName, &serviceHost, &servicePort)
-		if err != nil {
-			s.logger.Warn("Could not look up service details for BrowZer vhost route", zap.Error(err))
-		} else {
-			fromURL := vhostFromURL
-			toURL := fmt.Sprintf("http://%s:%d", serviceHost, servicePort)
-			routeName := fmt.Sprintf("browzer-vhost-%s", serviceName)
-
-			// Same replacement, same reason: two vhost routes for one domain
-			// is not a state the router or the BrowZer config can resolve.
-			if _, delErr := s.db.Pool.Exec(c.Request.Context(),
-				`DELETE FROM proxy_routes WHERE name = $1 AND browzer_enabled = true AND org_id = $2`,
-				routeName, org.ID); delErr != nil {
-				s.logger.Error("could not clear the existing BrowZer vhost route; not inserting a second one",
-					logsafe.String("service", serviceName), zap.Error(delErr))
-				apperrors.HandleErrorWithLogger(c, apperrors.Internal(
-					"BrowZer was enabled on the service, but its vhost route could not be replaced", delErr), s.logger)
-				return
-			}
-			_, dbErr := s.db.Pool.Exec(c.Request.Context(),
-				`INSERT INTO proxy_routes (name, description, from_url, to_url, require_auth, enabled, priority, ziti_enabled, ziti_service_name, browzer_enabled, org_id)
-				 VALUES ($1, $2, $3, $4, true, true, 10, true, $5, true, $6)`,
-				routeName, fmt.Sprintf("BrowZer vhost route for %s", serviceName), fromURL, toURL, serviceName, org.ID,
-			)
-			if isRouteHostTaken(dbErr) {
-				respondRouteHostTaken(c, org.ID, s.routeHostTaken(c.Request.Context(), fromURL))
-				return
-			}
-			if dbErr != nil {
-				s.logger.Warn("Failed to create BrowZer vhost route", zap.Error(dbErr))
-			} else {
-				s.logger.Info("Created BrowZer vhost route",
-					zap.String("domain", browzerDomain), zap.String("to", toURL), zap.String("service", serviceName))
-			}
-		}
+		s.logger.Info("Created BrowZer vhost route", logsafe.String("domain", browzerDomain), logsafe.String("service", routes[len(routes)-1].serviceName))
 	}
 
 	// Regenerate BrowZer configs synchronously (the proxy_routes rows above are
@@ -301,6 +312,88 @@ func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
 		resp["browzer_domain"] = routeDomain
 	}
 	c.JSON(http.StatusOK, resp)
+}
+
+// browzerRouteWrite is one BrowZer route an enable request writes: the route
+// it replaces, and the route itself.
+type browzerRouteWrite struct {
+	label       string // "path" or "vhost", for the answer
+	deleteSQL   string // removes the route this one replaces; takes deleteKey and the organization
+	deleteKey   string
+	matches     string // deleteSQL's condition on deleteKey, over proxy_routes r
+	name        string
+	description string
+	fromURL     string
+	toURL       string
+	serviceName string
+	targetPin   string
+}
+
+// browzerRouteFailure is why writeBrowZerRoutes wrote nothing.
+type browzerRouteFailure struct {
+	msg       string // what the answer says
+	err       error
+	hostTaken bool              // the host is held by another route; answered 409
+	host      string            // the host that is held
+	kept      *browzerKeptRoute // a route that may not be deleted; answered 409
+}
+
+// writeBrowZerRoutes replaces the service's BrowZer routes in one transaction:
+// every route is replaced, or none is and the previous routes stay as they were.
+func (s *Service) writeBrowZerRoutes(ctx context.Context, orgID string, routes []browzerRouteWrite) *browzerRouteFailure {
+	if len(routes) == 0 {
+		return nil
+	}
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return &browzerRouteFailure{msg: "BrowZer was not enabled on the service: its routes could not be written", err: err}
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	// Every write's delete is judged before the first: one delete may cover
+	// the routes of another.
+	kept, err := keptBrowZerRoute(ctx, tx, orgID, routes, true)
+	if err != nil {
+		return &browzerRouteFailure{msg: "BrowZer was not enabled on the service: its routes could not be checked", err: err}
+	}
+	if kept != nil {
+		return &browzerRouteFailure{kept: kept}
+	}
+
+	for _, r := range routes {
+		if _, err := tx.Exec(ctx, r.deleteSQL, r.deleteKey, orgID); err != nil {
+			s.logger.Error("could not clear an existing BrowZer route; not inserting a second one",
+				zap.String("route", r.label), logsafe.String("service", r.serviceName), zap.Error(err))
+			return &browzerRouteFailure{msg: "BrowZer was not enabled on the service: its " + r.label + " route could not be replaced", err: err}
+		}
+		_, err := tx.Exec(ctx,
+			`INSERT INTO proxy_routes (name, description, from_url, to_url, require_auth, enabled, priority, ziti_enabled, ziti_service_name, browzer_enabled, org_id, target_pin)
+			 VALUES ($1, $2, $3, $4, true, true, 10, true, $5, true, $6, $7)`,
+			r.name, r.description, r.fromURL, r.toURL, r.serviceName, orgID, r.targetPin,
+		)
+		if isRouteHostTaken(err) {
+			return &browzerRouteFailure{hostTaken: true, host: r.fromURL, err: err}
+		}
+		if err != nil {
+			return &browzerRouteFailure{msg: "BrowZer was not enabled on the service: its " + r.label + " route could not be created", err: err}
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return &browzerRouteFailure{msg: "BrowZer was not enabled on the service: its routes could not be saved", err: err}
+	}
+	return nil
+}
+
+// restoreBrowZerAttributes puts a service's role attributes back as they were
+// before the request patched them. It reports whether that succeeded; a failure
+// is logged with the service it concerns.
+func (s *Service) restoreBrowZerAttributes(ctx context.Context, zitiServiceID string, original []string) bool {
+	if err := s.ziti().PatchServiceRoleAttributes(context.WithoutCancel(ctx), zitiServiceID, original); err != nil {
+		s.logger.Error("BrowZer was not enabled on the service, but its role attributes could not be restored",
+			logsafe.String("ziti_service_id", zitiServiceID), zap.Error(err))
+		return false
+	}
+	return true
 }
 
 // handleDisableBrowZerOnService removes the "browzer-enabled" role attribute from a Ziti service
@@ -327,6 +420,30 @@ func (s *Service) handleDisableBrowZerOnService(c *gin.Context) {
 		return
 	}
 
+	// A route that would be deleted and may not be refuses the request before
+	// the controller is touched; deleteServiceBrowZerRoutes looks again.
+	var serviceName string
+	err = s.db.Pool.QueryRow(c.Request.Context(),
+		`SELECT name FROM ziti_services WHERE ziti_id = $1 AND org_id = $2`, zitiServiceID, org.ID,
+	).Scan(&serviceName)
+	recorded := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		apperrors.HandleErrorWithLogger(c, apperrors.Internal("Failed to read the service", err), s.logger)
+		return
+	}
+	const refused = "BrowZer was not disabled on the service"
+	if recorded {
+		kept, err := keptBrowZerRoute(c.Request.Context(), s.db.Pool, org.ID, serviceBrowZerRoutes(serviceName), false)
+		if err != nil {
+			apperrors.HandleErrorWithLogger(c, apperrors.Internal("Failed to check the service's BrowZer routes", err), s.logger)
+			return
+		}
+		if kept != nil {
+			respondBrowZerRouteKept(c, kept, refused, "")
+			return
+		}
+	}
+
 	// Remove browzer-enabled
 	filtered := make([]string, 0, len(attrs))
 	for _, a := range attrs {
@@ -341,19 +458,23 @@ func (s *Service) handleDisableBrowZerOnService(c *gin.Context) {
 	}
 
 	// Clean up any BrowZer proxy_route for this service
-	var serviceName string
-	if err := s.db.Pool.QueryRow(c.Request.Context(),
-		`SELECT name FROM ziti_services WHERE ziti_id = $1 AND org_id = $2`, zitiServiceID, org.ID,
-	).Scan(&serviceName); err == nil {
+	if recorded {
 		// BrowZer has already been taken off the service on the controller.
 		// This route row is what RegenerateConfigs (immediately below) reads to
 		// build the BrowZer target list, so a discarded error here republishes
 		// the service in the BrowZer config after the API said BrowZer was
 		// disabled on it -- the network changed, the record did not, and the
 		// generated config follows the record.
-		if _, delErr := s.db.Pool.Exec(c.Request.Context(),
-			`DELETE FROM proxy_routes WHERE ziti_service_name = $1 AND browzer_enabled = true AND org_id = $2`,
-			serviceName, org.ID); delErr != nil {
+		kept, delErr := s.deleteServiceBrowZerRoutes(c.Request.Context(), org.ID, serviceName)
+		if kept != nil {
+			note := ""
+			if !s.restoreBrowZerAttributes(c.Request.Context(), zitiServiceID, attrs) {
+				note = " The service's role attributes could not be restored and may lack browzer-enabled."
+			}
+			respondBrowZerRouteKept(c, kept, refused, note)
+			return
+		}
+		if delErr != nil {
 			s.logger.Error("BrowZer was disabled on the service but its route row was not removed; "+
 				"the regenerated BrowZer config will still publish it",
 				logsafe.String("service", serviceName), zap.Error(delErr))

@@ -32,6 +32,7 @@ func TestAProxySessionBelongsToItsRouteAndIsReverified(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.issuer.as(p.f.adminB, "admin-b@example.test", "staff")
+	p.issuer.inOrg(p.f.orgB)
 	session, _ := p.signIn(t, host, "/")
 
 	var org, routeID string

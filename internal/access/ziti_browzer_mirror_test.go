@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/database"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
@@ -30,7 +31,7 @@ import (
 
 const zitiBrowzerSchema = `
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
-CREATE TABLE IF NOT EXISTS proxy_routes (
+CREATE TABLE IF NOT EXISTS proxy_routes (target_pin TEXT NOT NULL DEFAULT '', 
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name VARCHAR(255), description TEXT, from_url TEXT, to_url TEXT,
     require_auth BOOLEAN DEFAULT true, enabled BOOLEAN DEFAULT true,
@@ -38,7 +39,15 @@ CREATE TABLE IF NOT EXISTS proxy_routes (
     ziti_enabled BOOLEAN DEFAULT false, ziti_service_name VARCHAR(255),
     browzer_enabled BOOLEAN DEFAULT false,
     created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW(),
-    org_id UUID);
+    org_id UUID,
+    requires_application BOOLEAN NOT NULL DEFAULT false, published_app_id UUID,
+    allowed_roles JSONB, allowed_groups JSONB, policy_ids JSONB, posture_check_ids JSONB,
+    allowed_countries JSONB, inline_policy TEXT, require_device_trust BOOLEAN,
+    require_justification BOOLEAN, max_risk_score INTEGER, idle_timeout INTEGER, absolute_timeout INTEGER);
+CREATE TABLE IF NOT EXISTS applications (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), route_id UUID, org_id UUID);
+CREATE TABLE IF NOT EXISTS user_application_assignments (user_id UUID, application_id UUID, org_id UUID);
+CREATE TABLE IF NOT EXISTS group_application_assignments (group_id UUID, application_id UUID, org_id UUID);
+CREATE TABLE IF NOT EXISTS resource_conditions (application_id UUID, org_id UUID, updated_at TIMESTAMPTZ, updated_by UUID);
 CREATE TABLE IF NOT EXISTS ziti_services (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     ziti_id VARCHAR(255), name VARCHAR(255),
@@ -106,6 +115,7 @@ func browzerFixture(t *testing.T) (*Service, *zitiStub, *database.PostgresDB, co
 
 	svc := &Service{
 		db:           db,
+		config:       &config.Config{BrowZerEnabled: true}, // BrowZer is frozen (ADR 0005); these tests drive it on
 		logger:       zap.NewNop(),
 		zitiProvider: newZitiProviderWith(zitiManagerAgainst(t, stub, db)),
 	}

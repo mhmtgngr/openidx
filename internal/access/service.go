@@ -23,6 +23,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	goredis "github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/abac"
@@ -33,6 +34,7 @@ import (
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/common/secretcrypt"
 	"github.com/openidx/openidx/internal/mcpserver"
+	"github.com/openidx/openidx/internal/revocation"
 	"github.com/openidx/openidx/internal/vault"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
@@ -76,6 +78,21 @@ type ProxyRoute struct {
 	// route_justification.go).
 	RequireJustification    bool `json:"require_justification"`
 	JustificationTTLMinutes int  `json:"justification_ttl_minutes"`
+	// RequiresApplication marks a route a publish path made (migration 272):
+	// under enforcement it is decided by its application, and with no enabled
+	// application it admits nobody.
+	RequiresApplication bool `json:"requires_application"`
+	// CORSPreflightMode says who answers a CORS preflight that carries no
+	// session (migration 274, app_hosts.go): "refuse", "proxy" from
+	// CORSAllowedOrigins, or "forward" to the application for a listed origin.
+	CORSPreflightMode string `json:"cors_preflight_mode"`
+	// FrameAncestorsOff and NosniffOff switch off two headers the proxy adds to
+	// an application's answer when the application sent none: framing
+	// (frame-ancestors 'self') and nosniff (migration 275, proxy_headers.go).
+	// Their names say what is off, so a route stored before the migration keeps
+	// both headers.
+	FrameAncestorsOff bool `json:"frame_ancestors_off"`
+	NosniffOff        bool `json:"nosniff_off"`
 	// UpstreamPoolID points the route at an upstream pool instead of the single
 	// address in ToURL. Empty means "use to_url", which is what every route did
 	// before pools existed and what one still does when the pool it names has no
@@ -140,8 +157,8 @@ type ProxySession struct {
 	// callback and read by nothing until this field existed.
 	IDPName string `json:"idp_name,omitempty"`
 	// bearer is the Authorization header value the proxy authenticated this
-	// request with, when it came from getSessionFromBearer. The proxy removes
-	// exactly that value before the request goes upstream.
+	// request with, when it came from a service token the route admits. The
+	// proxy removes exactly that value before the request goes upstream.
 	bearer string
 	// orgID is the organization of the route the session was signed in on,
 	// which is where its roles hold: a proxy session is accepted only on that
@@ -154,6 +171,11 @@ type ProxySession struct {
 	// this field existed has none and its fresh-factor condition stays
 	// unjudged, as before.
 	loginSessionID string
+	// since is the date the session dates from: the grant time and issue time
+	// of the token it was signed in with, or the sign-in's own time when the
+	// token had neither. The user's revocation mark cuts a session it reaches
+	// (cookieSession). Zero only for a blob an earlier release wrote.
+	since revocation.IssuedAt
 }
 
 // Service provides access proxy operations
@@ -203,6 +225,8 @@ type Service struct {
 	// assignCache memoizes the assignment predicate used by the same overlay,
 	// keyed by "userID|applicationID" with a short TTL.
 	assignCache sync.Map
+	// live is the open connections of this replica (live_connections.go).
+	live liveRegistry
 }
 
 // handleAgentDownload serves the per-OS agent installers + manifest + APK
@@ -322,6 +346,12 @@ func appTileClientID(routeID string) string { return "proxy-app-" + routeID }
 // page with working row actions — instead of needing a tile backfilled by hand.
 // Same upsert shape the one-click publish flow produces. Best-effort: a tile
 // failure must not fail the route mutation.
+//
+// For a route that requires an application, the tile is that application. It is
+// linked to the route when the route has none, so a deleted one is made again
+// with nobody assigned. A route without the mark is never linked: that would
+// move it from role and group checks to assignment. Whether an application is
+// enabled is the administrator's: an edit of the route leaves it.
 func (s *Service) upsertAppTile(ctx context.Context, routeID, name, description, fromURL, landingPath string, orgID string) {
 	baseURL := strings.TrimRight(fromURL, "/")
 	if landingPath == "" {
@@ -329,12 +359,17 @@ func (s *Service) upsertAppTile(ctx context.Context, routeID, name, description,
 	}
 	baseURL += landingPath
 	_, err := s.db.Pool.Exec(ctx, `
-		INSERT INTO applications (id, client_id, name, description, type, protocol, base_url, redirect_uris, enabled, org_id)
-		VALUES ($1, $2, $3, $4, 'proxy', 'proxy', $5, '{}', true, $6)
+		INSERT INTO applications (id, client_id, name, description, type, protocol, base_url, redirect_uris, enabled, org_id, route_id)
+		VALUES ($1, $2, $3, $4, 'proxy', 'proxy', $5, '{}', true, $6,
+			(SELECT r.id FROM proxy_routes r
+			  WHERE r.id = $7 AND r.org_id = $6 AND r.requires_application
+			    AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.route_id = r.id AND a.org_id = r.org_id)))
 		ON CONFLICT (client_id) DO UPDATE SET
 			name = EXCLUDED.name, description = EXCLUDED.description,
-			base_url = EXCLUDED.base_url, enabled = true, updated_at = NOW()`,
-		uuid.New().String(), appTileClientID(routeID), name, description, baseURL, orgID)
+			base_url = EXCLUDED.base_url, updated_at = NOW(),
+			route_id = COALESCE(applications.route_id,
+				CASE WHEN applications.org_id = EXCLUDED.org_id THEN EXCLUDED.route_id END)`,
+		uuid.New().String(), appTileClientID(routeID), name, description, baseURL, orgID, routeID)
 	if err != nil {
 		s.logger.Warn("upsert app tile failed", zap.String("route_id", routeID), zap.Error(err))
 	}
@@ -437,10 +472,13 @@ func NewService(db *database.PostgresDB, redis *database.RedisClient, cfg *confi
 func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.HandlerFunc) {
 	// Auth flow endpoints (no auth required)
 	auth := router.Group("/access/.auth")
+	auth.Use(svc.limitAuthRequests)
 	{
+		auth.Use(svc.reservedPathBarrier)
 		auth.GET("/login", svc.handleLogin)
 		auth.GET("/callback", svc.handleCallback)
-		auth.GET("/logout", svc.handleLogout)
+		auth.GET("/logout", svc.refuseLogoutGet)
+		auth.POST("/logout", svc.handleLogout)
 		auth.GET("/session", svc.handleSessionInfo)
 		auth.GET("/idps", svc.handleIDPDiscovery)
 		// Purpose justification (route_justification.go): the form on the
@@ -505,9 +543,16 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		// rule set across. Targets name internal addresses, so reads are
 		// admin-only like the route table.
 		// A target may not name the controller (network_target_guard.go).
+		// The platform's own endpoints, for the publish guard and the network
+		// guard alike (publish_target_guard.go). The overlay's effective state
+		// is read here too, so the publish guard knows whether to require the
+		// router hosts from the first request on, and the Ziti connection is
+		// what it reads them through when a judgement finds them not fresh.
 		if svc.config != nil {
-			SetNetworkTargetPlatformHosts(append([]string{svc.config.ZitiCtrlURL}, strings.Split(svc.config.ZitiCtrlURLs, ",")...)...)
+			setPublishPlatform(svc.config, svc.logger)
+			svc.noteZitiForPublish()
 		}
+		setPublishRouterSource(svc.ziti)
 		api.GET("/network-resources", adminOnly, svc.handleListNetworkResources)
 		api.POST("/network-resources", adminOnly, svc.handleCreateNetworkResource)
 		api.POST("/network-resources/import", adminOnly, svc.handleImportNetworkResources)
@@ -1429,9 +1474,10 @@ func (s *Service) handleListRoutes(c *gin.Context) {
 	}
 
 	rows, err := s.db.Pool.Query(c.Request.Context(),
-		`SELECT id, name, description, from_url, to_url, preserve_host, require_auth,
-		        allowed_roles, allowed_groups, policy_ids, idle_timeout, absolute_timeout,
-		        cors_allowed_origins, custom_headers, enabled, priority,
+		`SELECT id, name, description, from_url, to_url, COALESCE(preserve_host, false), COALESCE(require_auth, true),
+		        allowed_roles, allowed_groups, policy_ids,
+		        COALESCE(idle_timeout, 900), COALESCE(absolute_timeout, 43200),
+		        cors_allowed_origins, custom_headers, COALESCE(enabled, false), COALESCE(priority, 0),
 		        COALESCE(ziti_enabled, false), ziti_service_name,
 		        idp_id, COALESCE(route_type, 'http'), remote_host, remote_port,
 		        COALESCE(reverify_interval, 0), posture_check_ids, inline_policy,
@@ -1441,7 +1487,9 @@ func (s *Service) handleListRoutes(c *gin.Context) {
 		        COALESCE(hosting_mode, 'identity'),
 		        COALESCE(upstream_pool_id::text, ''),
 		        COALESCE(require_justification, false), COALESCE(justification_ttl_minutes, 480),
-		        created_at, updated_at,
+		        COALESCE(requires_application, false), cors_preflight_mode,
+		        frame_ancestors_off, nosniff_off,
+		        COALESCE(created_at, NOW()), COALESCE(updated_at, NOW()),
 		        -- ORDER BY id LIMIT 1 mirrors appForRoute + ziti_reconciler's pick when
 		        -- more than one application links to the same route (Ruling 13: the
 		        -- route<->application link is a convention, not a DB-enforced 1:1).
@@ -1470,7 +1518,8 @@ func (s *Service) handleListRoutes(c *gin.Context) {
 			&r.RequireDeviceTrust, &allowedCountries,
 			&r.MaxRiskScore, &guacConnID,
 			&r.LandingPath, &r.HostingMode, &r.UpstreamPoolID,
-			&r.RequireJustification, &r.JustificationTTLMinutes,
+			&r.RequireJustification, &r.JustificationTTLMinutes, &r.RequiresApplication, &r.CORSPreflightMode,
+			&r.FrameAncestorsOff, &r.NosniffOff,
 			&r.CreatedAt, &r.UpdatedAt,
 			&r.ApplicationID, &r.ApplicationName)
 		if err != nil {
@@ -1540,6 +1589,7 @@ func (s *Service) handleListRoutes(c *gin.Context) {
 		if r.AllowedCountries == nil {
 			r.AllowedCountries = []string{}
 		}
+		r.RequireAuth = routeAsksSignIn(&r) // what the proxy does (route_asks_sign_in.go)
 		routes = append(routes, r)
 	}
 
@@ -1576,6 +1626,9 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 		IdleTimeout        int               `json:"idle_timeout"`
 		AbsoluteTimeout    int               `json:"absolute_timeout"`
 		CORSAllowedOrigins []string          `json:"cors_allowed_origins"`
+		CORSPreflightMode  string            `json:"cors_preflight_mode"`
+		FrameAncestorsOff  bool              `json:"frame_ancestors_off"`
+		NosniffOff         bool              `json:"nosniff_off"`
 		CustomHeaders      map[string]string `json:"custom_headers"`
 		Enabled            *bool             `json:"enabled"`
 		Priority           int               `json:"priority"`
@@ -1646,6 +1699,14 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 		}
 	}
 
+	if req.CORSPreflightMode == "" {
+		req.CORSPreflightMode = preflightRefuse
+	}
+	if err := validatePreflight(req.CORSPreflightMode, req.CORSAllowedOrigins); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
 	rolesJSON, _ := json.Marshal(req.AllowedRoles)
 	groupsJSON, _ := json.Marshal(req.AllowedGroups)
 	policyJSON, _ := json.Marshal(req.PolicyIDs)
@@ -1665,12 +1726,23 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 		return
 	}
 
+	if s.answerRouteAddressRefused(c, "", req.FromURL) {
+		return
+	}
+
 	// A pool id is resolved inside the caller's org before it is stored: the FK
 	// alone would accept another tenant's pool and send this route's traffic to
 	// their backends.
 	poolID, err := s.resolvePoolForRoute(c.Request.Context(), org.ID, req.UpstreamPoolID)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// The addresses the route names are judged now, and the target's address
+	// is kept for what is written to a router, a hop or the edge.
+	targetPin, err := judgePublishTarget(c.Request.Context(), req.ToURL)
+	if refusedJudgement(c, "to_url", err) || refusedTargetHost(c, "remote_host", req.RemoteHost) {
 		return
 	}
 
@@ -1681,16 +1753,16 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 		  idp_id, route_type, remote_host, remote_port,
 		  reverify_interval, posture_check_ids, inline_policy,
 		  require_device_trust, allowed_countries, max_risk_score, landing_path, hosting_mode, org_id,
-		  upstream_pool_id)
+		  upstream_pool_id, target_pin, cors_preflight_mode, frame_ancestors_off, nosniff_off)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-		         $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)`,
+		         $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34)`,
 		id, req.Name, req.Description, req.FromURL, req.ToURL, req.PreserveHost,
 		requireAuth, rolesJSON, groupsJSON, policyJSON, req.IdleTimeout, req.AbsoluteTimeout,
 		corsJSON, headersJSON, enabled, req.Priority,
 		idpID, req.RouteType, req.RemoteHost, req.RemotePort,
 		req.ReverifyInterval, postureJSON, req.InlinePolicy,
 		req.RequireDeviceTrust, countriesJSON, req.MaxRiskScore, landingPath, hostingMode, org.ID,
-		poolID)
+		poolID, targetPin, req.CORSPreflightMode, req.FrameAncestorsOff, req.NosniffOff)
 	if err != nil {
 		// Another enabled route, in this organization or any other, already
 		// serves the host from_url names.
@@ -1714,6 +1786,7 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 	// Mirror the route as an Applications launcher tile so it shows on the
 	// Applications page (which reads `applications`) with working row actions.
 	s.upsertAppTile(c.Request.Context(), id, req.Name, req.Description, req.FromURL, landingPath, org.ID)
+	s.reconcileApplicationHosts(c.Request.Context())
 
 	s.logAuditEvent(c, "proxy_route_created", id, "proxy_route", map[string]interface{}{
 		"name":       req.Name,
@@ -1722,7 +1795,11 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 		"route_type": req.RouteType,
 	})
 
-	c.JSON(http.StatusCreated, gin.H{"id": id, "message": "route created"})
+	answer := gin.H{"id": id, "message": "route created"}
+	if warning := s.registerRouteCallback(c.Request.Context(), req.FromURL, requireAuth, enabled); warning != "" {
+		answer["warning"] = warning
+	}
+	c.JSON(http.StatusCreated, answer)
 }
 
 func (s *Service) handleGetRoute(c *gin.Context) {
@@ -1755,6 +1832,9 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 		IdleTimeout        *int              `json:"idle_timeout"`
 		AbsoluteTimeout    *int              `json:"absolute_timeout"`
 		CORSAllowedOrigins []string          `json:"cors_allowed_origins"`
+		CORSPreflightMode  *string           `json:"cors_preflight_mode"`
+		FrameAncestorsOff  *bool             `json:"frame_ancestors_off"`
+		NosniffOff         *bool             `json:"nosniff_off"`
 		CustomHeaders      map[string]string `json:"custom_headers"`
 		Enabled            *bool             `json:"enabled"`
 		Priority           *int              `json:"priority"`
@@ -1804,8 +1884,12 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 		existing.Description = *req.Description
 	}
 	if req.FromURL != nil {
+		if s.answerRouteAddressRefused(c, existing.FromURL, *req.FromURL) {
+			return
+		}
 		existing.FromURL = *req.FromURL
 	}
+	storedToURL, storedRemoteHost := existing.ToURL, existing.RemoteHost
 	if req.ToURL != nil {
 		existing.ToURL = *req.ToURL
 	}
@@ -1814,6 +1898,12 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 	}
 	if req.RequireAuth != nil {
 		existing.RequireAuth = *req.RequireAuth
+	}
+	// getRouteByID reads a published route as asking for sign-in, so only a
+	// request that says false leaves it off here (route_asks_sign_in.go).
+	if existing.RequiresApplication && !existing.RequireAuth {
+		c.JSON(http.StatusBadRequest, gin.H{"error": publishedRouteSignInRefusal})
+		return
 	}
 	if req.AllowedRoles != nil {
 		existing.AllowedRoles = req.AllowedRoles
@@ -1835,6 +1925,26 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 	}
 	if req.CustomHeaders != nil {
 		existing.CustomHeaders = req.CustomHeaders
+	}
+	if req.CORSPreflightMode != nil {
+		existing.CORSPreflightMode = *req.CORSPreflightMode
+		if existing.CORSPreflightMode == "" {
+			existing.CORSPreflightMode = preflightRefuse
+		}
+	}
+	// Judged only when the request touches it, so an update of something else is
+	// not refused over a list stored before the list was read.
+	if req.CORSPreflightMode != nil || req.CORSAllowedOrigins != nil {
+		if err := validatePreflight(existing.CORSPreflightMode, existing.CORSAllowedOrigins); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	if req.FrameAncestorsOff != nil {
+		existing.FrameAncestorsOff = *req.FrameAncestorsOff
+	}
+	if req.NosniffOff != nil {
+		existing.NosniffOff = *req.NosniffOff
 	}
 	if req.Enabled != nil {
 		existing.Enabled = *req.Enabled
@@ -1923,6 +2033,22 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 		return
 	}
 
+	// The route's addresses are judged on every save, whichever field is
+	// written, so a route stored before with a refused target cannot be put
+	// back into service. Two saves keep the stored target unjudged: switching
+	// the route off without touching its addresses, and editing a discovered
+	// route, whose ziti:// target names a service and not an address.
+	var targetPin *string
+	unchanged := existing.ToURL == storedToURL && existing.RemoteHost == storedRemoteHost
+	discovered := unchanged && strings.HasPrefix(existing.ToURL, "ziti://")
+	if !(unchanged && !existing.Enabled) && !discovered {
+		pin, err := judgePublishTarget(c.Request.Context(), existing.ToURL)
+		if refusedJudgement(c, "to_url", err) || refusedTargetHost(c, "remote_host", existing.RemoteHost) {
+			return
+		}
+		targetPin = &pin
+	}
+
 	_, err = s.db.Pool.Exec(c.Request.Context(),
 		`UPDATE proxy_routes SET name=$1, description=$2, from_url=$3, to_url=$4,
 		  preserve_host=$5, require_auth=$6, allowed_roles=$7, allowed_groups=$8,
@@ -1931,7 +2057,9 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 		  idp_id=$16, route_type=$17, remote_host=$18, remote_port=$19,
 		  reverify_interval=$20, posture_check_ids=$21, inline_policy=$22,
 		  require_device_trust=$23, allowed_countries=$24, max_risk_score=$25,
-		  landing_path=$26, hosting_mode=$27, upstream_pool_id=$28, updated_at=NOW()
+		  landing_path=$26, hosting_mode=$27, upstream_pool_id=$28,
+		  target_pin=COALESCE($31, target_pin), cors_preflight_mode=$32,
+		  frame_ancestors_off=$33, nosniff_off=$34, updated_at=NOW()
 		 WHERE id=$29 AND org_id=$30`,
 		existing.Name, existing.Description, existing.FromURL, existing.ToURL,
 		existing.PreserveHost, existing.RequireAuth, rolesJSON, groupsJSON,
@@ -1940,7 +2068,7 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 		idpID, existing.RouteType, existing.RemoteHost, existing.RemotePort,
 		existing.ReverifyInterval, postureJSON, existing.InlinePolicy,
 		existing.RequireDeviceTrust, countriesJSON, existing.MaxRiskScore,
-		existing.LandingPath, existing.HostingMode, poolID, id, org.ID)
+		existing.LandingPath, existing.HostingMode, poolID, id, org.ID, targetPin, existing.CORSPreflightMode, existing.FrameAncestorsOff, existing.NosniffOff)
 	if err != nil {
 		// A new from_url, or enabling the route, puts it on a host another
 		// enabled route already serves.
@@ -1958,13 +2086,19 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 	// host name. No-op for non-Ziti routes.
 	if existing.ZitiEnabled {
 		s.refreshBrowZerEdge(c.Request.Context())
+	} else {
+		s.reconcileApplicationHosts(c.Request.Context())
 	}
 
 	// Keep the Applications launcher tile in sync (name/description/base_url),
 	// and backfill one for a route created before tiles were auto-created.
 	s.upsertAppTile(c.Request.Context(), id, existing.Name, existing.Description, existing.FromURL, existing.LandingPath, org.ID)
 
-	c.JSON(http.StatusOK, gin.H{"message": "route updated"})
+	answer := gin.H{"message": "route updated"}
+	if warning := s.registerRouteCallback(c.Request.Context(), existing.FromURL, existing.RequireAuth, existing.Enabled); warning != "" {
+		answer["warning"] = warning
+	}
+	c.JSON(http.StatusOK, answer)
 }
 
 func (s *Service) handleDeleteRoute(c *gin.Context) {
@@ -2068,20 +2202,19 @@ func (s *Service) handleListSessions(c *gin.Context) {
 // handleRevokeSession ends one of the organization's proxy sessions.
 //
 // A live session is the Redis blob under proxy_session:<hash of the cookie>, and
-// the proxy and forward-auth read that and nothing else (getSessionFromRequest).
-// The row keeps the same hash in session_token, so the revocation reaches the
-// blob through the row. It used to mark the row and delete a key named after the
-// row's id -- a key no session is stored under -- so a revoked session went on
-// working until its blob expired, up to twelve hours later, and the answer was
-// 200 whether or not anything had matched.
+// the proxy and forward-auth read that blob and the user's revocation mark
+// (cookieSession). The row keeps the same hash in session_token, so the
+// revocation reaches the blob through the row. It used to mark the row and delete
+// a key named after the row's id -- a key no session is stored under -- so a
+// revoked session went on working until its blob expired, up to twelve hours
+// later, and the answer was 200 whether or not anything had matched.
 //
-// Deleting the blob is the data plane's whole check, and it costs nothing per
-// proxied request: every path that revokes a row deletes its blob (sign-out, the
-// idle timeout, continuous verification, and this one), and the only write that
-// could bring a deleted blob back, the idle window's refresh in
-// updateSessionActivity, only updates a blob that still exists. A revoked marker
-// read on every request would need exactly the same writes and add a round trip
-// to each of them.
+// Deleting the blob is how one session is ended. The mark read is what covers the
+// paths that end a USER (a disable, a role or group removed, sign-out everywhere,
+// the kill switch): they cannot know which blobs exist, so they write the mark,
+// and every session the mark reaches is refused on its next request. This
+// revocation writes no mark, so a delete that Redis refuses leaves the session
+// live until it is retried, and the answer below says so.
 func (s *Service) handleRevokeSession(c *gin.Context) {
 	id := c.Param("id")
 	org, err := orgctx.From(c.Request.Context())
@@ -2107,6 +2240,9 @@ func (s *Service) handleRevokeSession(c *gin.Context) {
 		return
 	}
 
+	// The row is revoked: whoever carries a connection of this session looks now.
+	s.signalSessionCut(c.Request.Context(), id)
+
 	if err := s.redis.Client.Del(c.Request.Context(), "proxy_session:"+tokenHash).Err(); err != nil {
 		// The row reads revoked and the session still works. Say which is
 		// true; a retry finds the row again and deletes the blob.
@@ -2120,26 +2256,6 @@ func (s *Service) handleRevokeSession(c *gin.Context) {
 }
 
 // ---- OAuth Login Flow ----
-
-// callbackScheme returns the external URL scheme for building OAuth callback /
-// redirect URLs. Behind a TLS-terminating proxy (nginx/APISIX) the public
-// request is HTTPS but reaches this service as HTTP, so honor X-Forwarded-Proto
-// first; fall back to the request's own TLS state, then http. Without this the
-// emitted redirect_uri is http:// and won't match the public https:// URL.
-func callbackScheme(c *gin.Context) string {
-	if proto := c.GetHeader("X-Forwarded-Proto"); proto != "" {
-		if i := strings.IndexByte(proto, ','); i >= 0 { // may be a list; take the first
-			proto = proto[:i]
-		}
-		if p := strings.TrimSpace(proto); p != "" {
-			return p
-		}
-	}
-	if c.Request != nil && c.Request.TLS != nil {
-		return "https"
-	}
-	return "http"
-}
 
 func (s *Service) handleLogin(c *gin.Context) {
 	// A specific identity provider is requested (?idp=, or a route's idp_id).
@@ -2174,9 +2290,16 @@ func (s *Service) handleLogin(c *gin.Context) {
 	}
 	redirectURL := s.redirectTarget(c, c.Query("redirect_url"), fallback)
 
+	browser, err := s.bindSignInToBrowser(c)
+	if err != nil {
+		s.logger.Error("a sign-in could not be bound to its browser", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "sign-in could not be started"})
+		return
+	}
 	sessionData, _ := json.Marshal(map[string]string{
 		"verifier":     verifier,
 		"redirect_url": redirectURL,
+		"browser":      browser,
 	})
 	s.redis.Client.Set(c.Request.Context(), "access_oauth_state:"+state, sessionData, 10*time.Minute)
 
@@ -2196,7 +2319,7 @@ func (s *Service) handleLogin(c *gin.Context) {
 	if callbackHost == "" {
 		callbackHost = fmt.Sprintf("%s:%d", s.config.AccessProxyDomain, s.config.Port)
 	}
-	callbackURL := fmt.Sprintf("%s://%s/access/.auth/callback", callbackScheme(c), callbackHost)
+	callbackURL := fmt.Sprintf("%s://%s/access/.auth/callback", s.callbackScheme(c), callbackHost)
 
 	authURL := fmt.Sprintf("%s/oauth/authorize?client_id=access-proxy&response_type=code&redirect_uri=%s&code_challenge=%s&code_challenge_method=S256&state=%s&scope=openid+profile+email",
 		s.oauthIssuer,
@@ -2216,19 +2339,12 @@ func (s *Service) handleLogin(c *gin.Context) {
 }
 
 func (s *Service) handleCallback(c *gin.Context) {
-	// If login_session is present, the OAuth service is asking us to show a
-	// login form. Anyone can put anything in the link, and the value goes into
-	// the page, so only the shape the OAuth service mints is served.
-	loginSession := c.Query("login_session")
-	if loginSession != "" {
-		if !loginSessionPattern.MatchString(loginSession) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid login_session"})
-			return
-		}
-		s.serveLoginPage(c, loginSession)
-		return
-	}
-
+	// The callback completes a sign-in and renders nothing, on any host. A
+	// credential is asked for only by OpenIDX's own login UI, where
+	// /oauth/authorize sends the browser: this host is an application's
+	// origin, and the application's script can read any page served on it.
+	// A login_session in the link is not read; without code and state the
+	// answer is the 400 below.
 	code := c.Query("code")
 	state := c.Query("state")
 
@@ -2243,16 +2359,28 @@ func (s *Service) handleCallback(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid or expired state"})
 		return
 	}
-	s.redis.Client.Del(c.Request.Context(), "access_oauth_state:"+state)
 
 	var storedState struct {
 		Verifier    string `json:"verifier"`
 		RedirectURL string `json:"redirect_url"`
+		Browser     string `json:"browser"`
 	}
 	// A state written before B1.5 may still carry idp_id/idp_issuer; those
 	// fields are ignored and the code is exchanged with OpenIDX as for any
 	// other sign-in.
 	json.Unmarshal(stateData, &storedState)
+
+	// Only the browser that started the sign-in completes it. A refusal leaves
+	// the state for that browser; consuming it is one step, so two callbacks of
+	// one state cannot both go on.
+	if !s.startedThisSignIn(c, storedState.Browser) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "sign-in was not started in this browser"})
+		return
+	}
+	if err := s.redis.Client.GetDel(c.Request.Context(), "access_oauth_state:"+state).Err(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid or expired state"})
+		return
+	}
 
 	// Exchange code for tokens (callback URL must match what was sent to the authorize endpoint)
 	callbackHost := c.Request.Host
@@ -2267,7 +2395,7 @@ func (s *Service) handleCallback(c *gin.Context) {
 	if callbackHost == "" {
 		callbackHost = fmt.Sprintf("%s:%d", s.config.AccessProxyDomain, s.config.Port)
 	}
-	callbackURL := fmt.Sprintf("%s://%s/access/.auth/callback", callbackScheme(c), callbackHost)
+	callbackURL := fmt.Sprintf("%s://%s/access/.auth/callback", s.callbackScheme(c), callbackHost)
 
 	tokenResp, err := s.exchangeCode(c.Request.Context(), code, storedState.Verifier, callbackURL)
 	if err != nil {
@@ -2286,6 +2414,11 @@ func (s *Service) handleCallback(c *gin.Context) {
 
 	// Create proxy session
 	session, err := s.createSession(c, claims)
+	var otherOrg *otherOrganizationError
+	if errors.As(err, &otherOrg) {
+		s.refuseOtherOrganization(c, otherOrg)
+		return
+	}
 	if err != nil {
 		s.logger.Error("Failed to create session", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create session"})
@@ -2313,7 +2446,7 @@ func (s *Service) handleCallback(c *gin.Context) {
 	// transport and is covered by session_cookie_test.go.
 	// nosemgrep: go.lang.security.audit.net.cookie-missing-secure.cookie-missing-secure
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     "_openidx_proxy_session",
+		Name:     s.proxyCookieName(c),
 		Value:    session.SessionToken,
 		MaxAge:   session.AbsoluteTimeout(),
 		Path:     "/",
@@ -2334,51 +2467,37 @@ func (s *Service) handleCallback(c *gin.Context) {
 }
 
 func (s *Service) handleLogout(c *gin.Context) {
-	cookie, err := c.Cookie("_openidx_proxy_session")
+	if !s.sameOriginWrite(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "sign out from a page of this site"})
+		return
+	}
+	cookie, err := s.proxyCookie(c)
 	if err == nil && cookie != "" {
-		// Find and revoke session
-		var sessionID string
-		err := s.db.Pool.QueryRow(orgctx.WithBypassRLS(c.Request.Context()),
-			//orgscope:ignore proxy data-plane logout; session looked up by globally-unique session_token hash, pre-org-resolution
-			"SELECT id FROM proxy_sessions WHERE session_token=$1", hashToken(cookie)).Scan(&sessionID)
-		if err == nil {
-			// A logout that did not log anybody out. Both of these had their
-			// errors discarded: the Redis key is what the proxy checks on every
-			// request, so a failed Del leaves the session WORKING, and a failed
-			// UPDATE leaves the durable record saying it is live. The cookie is
-			// cleared either way, so the person is told they signed out.
-			if _, uerr := s.db.Pool.Exec(orgctx.WithBypassRLS(c.Request.Context()),
-				//orgscope:ignore proxy data-plane logout; revoke by primary key resolved from the unique session_token above
-				"UPDATE proxy_sessions SET revoked=true WHERE id=$1", sessionID); uerr != nil {
-				s.logger.Error("logout could not mark the session revoked", zap.Error(uerr))
-			}
-			if derr := s.redis.Client.Del(c.Request.Context(), "proxy_session:"+hashToken(cookie)).Err(); derr != nil {
-				s.logger.Error("logout could not drop the session marker the proxy reads; "+
-					"the session may still be usable", zap.Error(derr))
-			}
+		if err := s.endSignedOutSession(c.Request.Context(), cookie); err != nil {
+			s.logger.Error("sign-out could not end the session; the cookie is kept so it can be retried", zap.Error(err))
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sign-out failed, try again"})
+			return
 		}
 	}
 
-	// The Secure flag is computed, not a literal, so the scanner cannot see it;
-	// sessionCookieSecure (session_cookie.go) sets it from the request's real
-	// transport and is covered by session_cookie_test.go.
-	// nosemgrep: go.lang.security.audit.net.cookie-missing-secure.cookie-missing-secure
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     "_openidx_proxy_session",
-		Value:    "",
-		MaxAge:   -1,
-		Path:     "/",
-		Secure:   sessionCookieSecure(c, s.config),
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	s.clearProxySessionCookie(c)
+
+	// The refusal page's own button stays on this host (refusal_page.go).
+	if c.Query("signed_out") == "page" {
+		s.signedOutPage(c)
+		return
+	}
 
 	// Signing out needs no session, so this redirect is anybody's to write.
-	c.Redirect(http.StatusFound, s.redirectTarget(c, c.Query("redirect_url"), "/access/.auth/login"))
+	// 303, so the browser follows with a GET.
+	c.Redirect(http.StatusSeeOther, s.redirectTarget(c, c.Query("redirect_url"), "/access/.auth/login"))
 }
 
 func (s *Service) handleSessionInfo(c *gin.Context) {
-	session := s.getSessionFromRequest(c, s.browserHost(c))
+	session, handled := s.cookieSession(c, s.browserHost(c))
+	if handled {
+		return
+	}
 	if session == nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "no active session"})
 		return
@@ -2464,9 +2583,23 @@ func (s *Service) recordAssignmentDecision(ctx context.Context, route *ProxyRout
 }
 
 func (s *Service) handleProxy(c *gin.Context) {
+	// What is never carried is refused before the route, the session or the
+	// upstream is looked at (proxy_headers.go).
+	if status, reason := refuseUnproxyable(c.Request); status != 0 {
+		c.JSON(status, gin.H{"error": reason})
+		return
+	}
+
+	// The reserved prefix is the access service's: a path under it that none of
+	// its routes serves is not the application's.
+	if strings.HasPrefix(c.Request.URL.Path, reservedPrefix) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+		return
+	}
+
 	// Find matching route by host header
 	host := c.Request.Host
-	route, err := s.findRouteByHost(c.Request.Context(), host)
+	route, err := s.routeForRequest(c)
 	if err != nil || route == nil {
 		// No matching route - return 404
 		c.JSON(http.StatusNotFound, gin.H{"error": "no proxy route configured for this host"})
@@ -2478,10 +2611,37 @@ func (s *Service) handleProxy(c *gin.Context) {
 		return
 	}
 
+	// Everything from here on is decided in the route's organization
+	// (app_hosts.go).
+	orgCtx, err := s.withRouteOrganization(c.Request.Context(), route)
+	if err != nil {
+		s.logger.Error("the organization of a route could not be read; the request is refused", zap.Error(err))
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "access could not be verified"})
+		return
+	}
+	c.Request = c.Request.WithContext(orgCtx)
+	// The request limit of a route without sign-in counts by the client's address
+	// (apphost_ratelimit.go).
+	if !routeAsksSignIn(route) && s.refuseOverRequestLimit(c, "appip", c.ClientIP(), appSessionRequestLimit) {
+		return
+	}
+
+	// Another application's request that carries the session cookie stops
+	// here, before the session is read (request_barrier.go).
+	if !s.requestBarrier(c, orgCtx, route) {
+		return
+	}
+
+	// With no sign-in asked for, the route's rule is still judged
+	// (proxy_rule_anonymous.go).
+	if !routeAsksSignIn(route) && !s.admitWithoutSession(c, route) {
+		return
+	}
+
 	// Check authentication
 	var session *ProxySession
 	machine := false
-	if route.RequireAuth {
+	if routeAsksSignIn(route) {
 		// A service token (route_service_tokens.go) is decided on its own
 		// path, before the person paths, and never becomes a person.
 		if id, handled, ok := s.serviceTokenReach(c, route); handled {
@@ -2489,13 +2649,19 @@ func (s *Service) handleProxy(c *gin.Context) {
 				return
 			}
 			session, machine = id.asProxySession(), true
+			if s.refuseOverRequestLimit(c, "appservice", id.ServiceAccountID, appSessionRequestLimit) {
+				return
+			}
 		}
 	}
-	if route.RequireAuth && !machine {
-		session = sessionOnRoute(s.getSessionFromRequest(c, host), route)
+	if routeAsksSignIn(route) && !machine {
+		cookieSess, handled := s.cookieSession(c, host)
+		if handled {
+			return
+		}
+		session = sessionOnRoute(cookieSess, route)
 		// Enforce the route's idle timeout on the cookie session: if it has been
-		// idle longer than idle_timeout, revoke it and re-auth. (Bearer tokens
-		// carry their own JWT expiry, so this only applies to the cookie path.)
+		// idle longer than idle_timeout, revoke it and re-auth.
 		if session != nil && isIdleExpired(route, session, time.Now()) {
 			s.revokeIdleProxySession(c, session)
 			s.logAuditEvent(c, "proxy_session_idle_expired", route.ID, "proxy_route", map[string]interface{}{
@@ -2504,23 +2670,25 @@ func (s *Service) handleProxy(c *gin.Context) {
 			})
 			session = nil
 		}
-		if session == nil {
-			// Also check for Bearer token, held to this route's organization
-			// as the cookie session is.
-			session = sessionOnRoute(s.getSessionFromBearer(c), route)
+		// The request limit of a proxy session (apphost_ratelimit.go).
+		if session != nil && s.refuseOverRequestLimit(c, "appsession", session.ID, appSessionRequestLimit) {
+			return
+		}
+		// A bearer with no session of the route is refused, not sent to sign in.
+		if session == nil && s.refuseBearerWithoutRouteSession(c, route, c.Request.URL.Path) {
+			return
 		}
 		if session == nil {
-			// Redirect to login, back to this path on this host afterwards.
-			// RequestURI and not URL.String(): a request line in absolute form
-			// names a scheme and host of its own, and they are not this one.
-			loginURL := fmt.Sprintf("/access/.auth/login?redirect_url=%s",
-				url.QueryEscape(c.Request.URL.RequestURI()))
-			// A route bound to an identity provider signs in through it:
-			// handleLogin turns idp into OpenIDX's idp_hint (B1.5).
-			if route.IDPId != "" {
-				loginURL += "&idp=" + url.QueryEscape(route.IDPId)
+			// A preflight carries no session, so the route says what becomes of
+			// it; every other request is asked to sign in (app_hosts.go).
+			if isPreflight(c.Request) {
+				clientIP := c.ClientIP()
+				if s.preflightWithoutSession(c, route) && s.admitWithoutSession(c, route) {
+					s.forwardToApplication(c, route, nil, clientIP)
+				}
+				return
 			}
-			c.Redirect(http.StatusFound, loginURL)
+			s.askToSignIn(c, route)
 			return
 		}
 
@@ -2530,16 +2698,19 @@ func (s *Service) handleProxy(c *gin.Context) {
 		// their outcome after a denial has already fired. Cached (see
 		// proxy_assignment_cache.go): forward-auth fires on every request the
 		// proxy forwards, not once per page load.
-		appID, appOrgID := s.appForRoute(c.Request.Context(), route.ID)
+		appID, appOrgID, known := s.routeApplication(c, route)
+		if !known {
+			return
+		}
 
-		// Under enforcement, an app-backed route's verdict comes solely from
+		// Where assignment binds (assignment_binds.go), an app-backed route's verdict comes solely from
 		// assignment: the role/group check below is skipped entirely rather than
 		// intersected with the assignment predicate — checking both would be the
 		// intersect model this design rejected. Every other case — the route has
-		// no application, or the flag is off — runs the role/group check exactly
+		// no application, or assignment does not bind — runs the role/group check exactly
 		// as it always has, so both the verdict and its audit trail are
 		// byte-for-byte unchanged there.
-		assignmentReplacesLegacy := appID != "" && s.config.AccessAssignmentEnforce
+		assignmentReplacesLegacy := appID != "" && s.assignmentBinds(route)
 
 		if !assignmentReplacesLegacy {
 			// Check roles
@@ -2549,7 +2720,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 					"user_id": session.UserID,
 					"path":    c.Request.URL.Path,
 				})
-				c.JSON(http.StatusForbidden, gin.H{"error": "insufficient permissions"})
+				s.refuse(c, http.StatusForbidden, refusedAccess, gin.H{"error": "insufficient permissions"})
 				return
 			}
 
@@ -2562,7 +2733,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 					"user_id": session.UserID,
 					"path":    c.Request.URL.Path,
 				})
-				c.JSON(http.StatusForbidden, gin.H{"error": "insufficient permissions"})
+				s.refuse(c, http.StatusForbidden, refusedAccess, gin.H{"error": "insufficient permissions"})
 				return
 			}
 		}
@@ -2578,15 +2749,18 @@ func (s *Service) handleProxy(c *gin.Context) {
 		// The request's situation first — the device, the country, the risk it
 		// carries — so the shared decision judges the resource's conditions for
 		// real instead of listing them unjudged.
-		accessCtx, ctxErr := s.buildAccessContext(c, route, session)
+		// The method and target are this request's own, never a header's: the
+		// rule judges the request the proxy carries.
+		accessCtx, ctxErr := s.buildAccessContext(c, route, session, c.Request.Method, c.Request.URL.RequestURI())
 		if ctxErr != nil {
 			s.logger.Error("Failed to build access context", zap.Error(ctxErr))
-			c.JSON(http.StatusForbidden, gin.H{"error": "context evaluation failed"})
+			s.refuse(c, http.StatusForbidden, refusedUnchecked, gin.H{"error": "context evaluation failed"})
 			return
 		}
+		accessCtx.SentTarget = originForm(c.Request.RequestURI)
 		risk, early := s.scoreAccessContext(accessCtx)
 		if early != nil {
-			s.refuseOnContext(c, route, session, early, c.Request.URL.Path, "")
+			s.refuseOnContext(c, route, session, early, c.Request.URL.Path, c.Request.Method)
 			return
 		}
 
@@ -2612,7 +2786,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 		// the inline policy.
 		decision := s.judgeRouteContext(accessCtx, risk, !conditionsRuled)
 		if !decision.Allowed {
-			s.refuseOnContext(c, route, session, decision, c.Request.URL.Path, "")
+			s.refuseOnContext(c, route, session, decision, c.Request.URL.Path, c.Request.Method)
 			return
 		}
 		session.RiskScore = decision.RiskScore
@@ -2623,7 +2797,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 			if err != nil {
 				s.logger.Error("Policy evaluation failed", zap.Error(err))
 				// Fail closed
-				c.JSON(http.StatusForbidden, gin.H{"error": "policy evaluation failed"})
+				s.refuse(c, http.StatusForbidden, refusedUnchecked, gin.H{"error": "policy evaluation failed"})
 				return
 			}
 			if !allowed {
@@ -2632,45 +2806,19 @@ func (s *Service) handleProxy(c *gin.Context) {
 					"user_id": session.UserID,
 					"path":    c.Request.URL.Path,
 				})
-				c.JSON(http.StatusForbidden, gin.H{"error": "access denied by policy"})
+				s.refuse(c, http.StatusForbidden, refusedAccess, gin.H{"error": "access denied by policy"})
 				return
 			}
 		}
 
 		// Last, once everything else admitted the person: a route that asks
 		// why sends them to the question before anything is forwarded.
-		if !s.justificationGate(c, route, session, c.Request.URL.RequestURI(), wantsHTML(c)) {
+		if !s.justificationGate(c, route, session, c.Request.URL.RequestURI(), c.Request.Method == http.MethodGet && isNavigation(c.Request)) {
 			return
 		}
 
 		// Update session activity (also slides the idle-timeout window)
 		s.updateSessionActivity(c, session)
-	}
-
-	// Proxy the request
-	target, err := url.Parse(route.ToURL)
-	if err != nil {
-		s.logger.Error("Invalid upstream URL", zap.String("to_url", route.ToURL), zap.Error(err))
-		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid upstream configuration"})
-		return
-	}
-
-	proxy := &httputil.ReverseProxy{
-		Rewrite: proxyRewrite(target, route, session, c.ClientIP()),
-	}
-
-	// Use Ziti transport if the route has Ziti enabled and ZitiManager is available
-	if route.ZitiEnabled && route.ZitiServiceName != "" && s.ziti() != nil && s.ziti().IsInitialized() {
-		proxy.Transport = s.ziti().ZitiTransport(route.ZitiServiceName)
-		s.logger.Debug("Proxying through Ziti overlay",
-			zap.String("service", route.ZitiServiceName),
-			zap.String("route", route.Name))
-	}
-
-	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		s.logger.Error("Proxy error", zap.String("route", route.Name), zap.Error(err))
-		w.WriteHeader(http.StatusBadGateway)
-		json.NewEncoder(w).Encode(gin.H{"error": "upstream unavailable"})
 	}
 
 	// Log successful proxy
@@ -2691,7 +2839,52 @@ func (s *Service) handleProxy(c *gin.Context) {
 		})
 	}
 
-	proxy.ServeHTTP(c.Writer, c.Request)
+	s.forwardToApplication(c, route, session, c.ClientIP())
+}
+
+// forwardToApplication makes the upstream call for a request the route's
+// controls have admitted, a WebSocket upgrade included. session is nil when the
+// request carries no identity.
+func (s *Service) forwardToApplication(c *gin.Context, route *ProxyRoute, session *ProxySession, clientIP string) {
+	// Proxy the request
+	target, err := url.Parse(route.ToURL)
+	if err != nil {
+		s.logger.Error("Invalid upstream URL", zap.String("to_url", route.ToURL), zap.Error(err))
+		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid upstream configuration"})
+		return
+	}
+
+	scheme := clientScheme(c.Request, middleware.TrustedPeer(c.Request.RemoteAddr))
+	proxy := &httputil.ReverseProxy{
+		Rewrite: proxyRewrite(target, route, session, clientIP, scheme),
+	}
+	// The hook reads and sets headers only; the reverse proxy closes the body.
+	proxy.ModifyResponse = applicationResponseHook(c.Writer, c.Request, sessionHost(c.Request.Host), route, scheme) //nolint:bodyclose // no response is made here
+	// The upstream is an address an organization typed in: every connection is
+	// judged by the publish guard when it is made, so a target that names the
+	// platform's own address is not connected, whenever the route was stored
+	// (publish_target_guard.go). The Ziti transport below replaces it when the
+	// route is carried by the overlay.
+	proxy.Transport = appTransport()
+
+	// Use Ziti transport if the route has Ziti enabled and ZitiManager is available
+	if route.ZitiEnabled && route.ZitiServiceName != "" && s.ziti() != nil && s.ziti().IsInitialized() {
+		proxy.Transport = s.ziti().ZitiTransport(route.ZitiServiceName)
+		s.logger.Debug("Proxying through Ziti overlay",
+			zap.String("service", route.ZitiServiceName),
+			zap.String("route", route.Name))
+	}
+
+	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		s.logger.Error("Proxy error", zap.String("route", route.Name), zap.Error(err))
+		w.WriteHeader(http.StatusBadGateway)
+		json.NewEncoder(w).Encode(gin.H{"error": "upstream unavailable"})
+	}
+
+	s.serveCuttable(c, route, session, proxy)
+	// The application's status is the answer, an empty 404 included: without
+	// this gin writes its own "404 page not found" after it.
+	c.Writer.WriteHeaderNow()
 }
 
 // ---- Helper methods ----
@@ -2714,9 +2907,10 @@ func (s *Service) getRouteByID(ctx context.Context, id string) (*ProxyRoute, err
 	var allowedRoles, allowedGroups, policyIDs, corsOrigins, customHeaders, postureCheckIDs, allowedCountries []byte
 
 	err := s.db.Pool.QueryRow(ctx,
-		`SELECT id, name, description, from_url, to_url, preserve_host, require_auth,
-		        allowed_roles, allowed_groups, policy_ids, idle_timeout, absolute_timeout,
-		        cors_allowed_origins, custom_headers, enabled, priority,
+		`SELECT id, name, description, from_url, to_url, COALESCE(preserve_host, false), COALESCE(require_auth, true),
+		        allowed_roles, allowed_groups, policy_ids,
+		        COALESCE(idle_timeout, 900), COALESCE(absolute_timeout, 43200),
+		        cors_allowed_origins, custom_headers, COALESCE(enabled, false), COALESCE(priority, 0),
 		        COALESCE(ziti_enabled, false), ziti_service_name,
 		        idp_id, COALESCE(route_type, 'http'), remote_host, remote_port,
 		        COALESCE(reverify_interval, 0), posture_check_ids, inline_policy,
@@ -2726,7 +2920,9 @@ func (s *Service) getRouteByID(ctx context.Context, id string) (*ProxyRoute, err
 		        COALESCE(hosting_mode, 'identity'),
 		        COALESCE(upstream_pool_id::text, ''),
 		        COALESCE(require_justification, false), COALESCE(justification_ttl_minutes, 480),
-		        created_at, updated_at
+		        COALESCE(requires_application, false), cors_preflight_mode,
+		        frame_ancestors_off, nosniff_off,
+		        COALESCE(created_at, NOW()), COALESCE(updated_at, NOW())
 		 FROM proxy_routes WHERE id=$1`+orgFilter, args...).Scan(
 		&r.ID, &r.Name, &desc, &r.FromURL, &r.ToURL, &r.PreserveHost,
 		&r.RequireAuth, &allowedRoles, &allowedGroups, &policyIDs,
@@ -2737,7 +2933,8 @@ func (s *Service) getRouteByID(ctx context.Context, id string) (*ProxyRoute, err
 		&r.RequireDeviceTrust, &allowedCountries,
 		&r.MaxRiskScore, &guacConnID,
 		&r.LandingPath, &r.HostingMode, &r.UpstreamPoolID,
-		&r.RequireJustification, &r.JustificationTTLMinutes,
+		&r.RequireJustification, &r.JustificationTTLMinutes, &r.RequiresApplication, &r.CORSPreflightMode,
+		&r.FrameAncestorsOff, &r.NosniffOff,
 		&r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return nil, err
@@ -2805,6 +3002,7 @@ func (s *Service) getRouteByID(ctx context.Context, id string) (*ProxyRoute, err
 	if r.AllowedCountries == nil {
 		r.AllowedCountries = []string{}
 	}
+	r.RequireAuth = routeAsksSignIn(&r) // what the proxy does (route_asks_sign_in.go)
 	return &r, nil
 }
 
@@ -2936,7 +3134,7 @@ func (s *Service) EnsureBrowZerRouterService(ctx context.Context, zm *ZitiManage
 
 	// 1. Create or find the service
 	var serviceID string
-	err := zm.SetupZitiForRoute(ctx, "", BrowZerRouterServiceName, routerHost, routerPort)
+	err := zm.setupZitiForRoute(ctx, "", BrowZerRouterServiceName, routerHost, routerHost, routerPort)
 	if err != nil {
 		s.logger.Debug("SetupZitiForRoute returned (service may already exist)", zap.Error(err))
 	}
@@ -3009,11 +3207,22 @@ func (s *Service) EnsureBrowZerRouterService(ctx context.Context, zm *ZitiManage
 	s.logger.Info("Waiting for Ziti SDK to discover browzer-router-zt service...")
 	time.Sleep(10 * time.Second)
 
-	if hostErr := zm.HostService(BrowZerRouterServiceName, routerHost, routerPort); hostErr != nil {
+	if hostErr := zm.HostPlatformService(BrowZerRouterServiceName, routerHost, routerPort); hostErr != nil {
 		s.logger.Error("Failed to host BrowZer router Ziti service", zap.Error(hostErr))
 	} else {
 		s.logger.Info("BrowZer router Ziti service hosted successfully")
 	}
+}
+
+// refuseBrowZerWhileOff answers 400 and reports true when this install's BrowZer
+// flag is off (ADR 0005, BrowZer is frozen). Every request that would make a
+// route a BrowZer route calls it before anything is written.
+func (s *Service) refuseBrowZerWhileOff(c *gin.Context) bool {
+	if s.config != nil && s.config.BrowZerEnabled {
+		return false
+	}
+	c.JSON(http.StatusBadRequest, gin.H{"error": "BrowZer is not enabled on this install (ADR 0005), so a BrowZer route cannot be created or enabled. Use Ziti only."})
+	return true
 }
 
 // handleQuickCreate creates a proxy route with Ziti and BrowZer enabled in a single API call.
@@ -3040,6 +3249,18 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 	// BrowZer implies Ziti
 	if req.BrowzerEnabled {
 		req.ZitiEnabled = true
+	}
+
+	// BrowZer is frozen (ADR 0005). With the install's flag off, a BrowZer route
+	// is refused before anything is written.
+	if req.BrowzerEnabled && s.refuseBrowZerWhileOff(c) {
+		return
+	}
+	// The overlay steps need the feature manager; without it the route would be
+	// created without the features the caller asked for.
+	if (req.ZitiEnabled || req.BrowzerEnabled) && s.featureManager == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "the overlay is not available on this install"})
+		return
 	}
 
 	if req.RouteType == "" {
@@ -3073,17 +3294,26 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 		return
 	}
 
+	if s.answerRouteAddressRefused(c, "", fromURL) {
+		return
+	}
+
+	targetPin, err := judgePublishTarget(c.Request.Context(), req.TargetURL)
+	if refusedJudgement(c, "target_url", err) {
+		return
+	}
+
 	_, err = s.db.Pool.Exec(c.Request.Context(),
 		`INSERT INTO proxy_routes (id, name, from_url, to_url, require_auth, enabled, priority,
 		  route_type, allowed_roles, allowed_groups,
 		  idle_timeout, absolute_timeout, max_risk_score,
-		  allowed_countries, cors_allowed_origins, custom_headers, policy_ids, posture_check_ids, org_id)
+		  allowed_countries, cors_allowed_origins, custom_headers, policy_ids, posture_check_ids, org_id, target_pin)
 		 VALUES ($1, $2, $3, $4, $5, true, 0,
 		         $6, $7, $8,
 		         900, 43200, 100,
-		         '[]', '[]', '{}', '[]', '[]', $9)`,
+		         '[]', '[]', '{}', '[]', '[]', $9, $10)`,
 		routeID, req.Name, fromURL, req.TargetURL, requireAuth,
-		req.RouteType, rolesJSON, groupsJSON, org.ID)
+		req.RouteType, rolesJSON, groupsJSON, org.ID, targetPin)
 	if err != nil {
 		if s.answerRouteHostTaken(c, org.ID, fromURL, err) {
 			return
@@ -3108,11 +3338,19 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 		"message": "route created",
 	}
 
-	// Enable Ziti if requested
-	if req.ZitiEnabled && s.featureManager != nil {
+	// Enable Ziti if requested. A failure takes the route back out and answers
+	// an error status: a 201 with the error in a field tells the console the
+	// application was published when it was not.
+	serviceName := fmt.Sprintf("openidx-%s", req.Name)
+	// The rollback may delete the Ziti service only when this request is the
+	// one that makes it: a name already in use belongs to something else.
+	ownService := false
+	if req.ZitiEnabled || req.BrowzerEnabled {
+		ownService = s.zitiServiceNameUnused(c.Request.Context(), org.ID, serviceName)
+	}
+	if req.ZitiEnabled {
 		// Parse target URL to get host/port for Ziti
 		host, port := parseHostPort(req.TargetURL)
-		serviceName := fmt.Sprintf("openidx-%s", req.Name)
 
 		zitiConfig := &FeatureConfig{
 			ZitiServiceName: serviceName,
@@ -3122,23 +3360,25 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 
 		if err := s.featureManager.EnableFeature(c.Request.Context(), routeID, FeatureZiti, zitiConfig, userID); err != nil {
 			s.logger.Error("Quick-create: failed to enable Ziti", zap.Error(err))
-			result["ziti_error"] = err.Error()
-		} else {
-			result["ziti_enabled"] = true
-			result["ziti_service_name"] = serviceName
-			s.logger.Info("Quick-create: Ziti enabled", zap.String("service", serviceName))
+			s.discardQuickCreate(c, routeID, org.ID, serviceName, ownService, false)
+			c.JSON(http.StatusBadGateway, gin.H{"error": "failed to enable Ziti, route not created: " + err.Error()})
+			return
 		}
+		result["ziti_enabled"] = true
+		result["ziti_service_name"] = serviceName
+		s.logger.Info("Quick-create: Ziti enabled", logsafe.String("service", serviceName))
 	}
 
-	// Enable BrowZer if requested (Ziti must have succeeded)
-	if req.BrowzerEnabled && s.featureManager != nil && result["ziti_error"] == nil {
+	// Enable BrowZer if requested (BrowZer implies Ziti, which has succeeded)
+	if req.BrowzerEnabled {
 		if err := s.featureManager.EnableFeature(c.Request.Context(), routeID, FeatureBrowZer, &FeatureConfig{}, userID); err != nil {
 			s.logger.Error("Quick-create: failed to enable BrowZer", zap.Error(err))
-			result["browzer_error"] = err.Error()
-		} else {
-			result["browzer_enabled"] = true
-			s.logger.Info("Quick-create: BrowZer enabled")
+			s.discardQuickCreate(c, routeID, org.ID, serviceName, ownService, true)
+			c.JSON(http.StatusBadGateway, gin.H{"error": "failed to enable BrowZer, route not created: " + err.Error()})
+			return
 		}
+		result["browzer_enabled"] = true
+		s.logger.Info("Quick-create: BrowZer enabled")
 
 		if req.PathPrefix != "" {
 			result["path_prefix"] = req.PathPrefix
@@ -3148,6 +3388,8 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 		}
 	}
 
+	s.reconcileApplicationHosts(c.Request.Context())
+
 	s.logAuditEvent(c, "service_quick_created", routeID, "proxy_route", map[string]interface{}{
 		"name":            req.Name,
 		"domain":          req.Domain,
@@ -3156,7 +3398,72 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 		"browzer_enabled": req.BrowzerEnabled,
 	})
 
+	if warning := s.registerRouteCallback(c.Request.Context(), fromURL, requireAuth, true); warning != "" {
+		result["warning"] = warning
+	}
 	c.JSON(http.StatusCreated, result)
+}
+
+// zitiServiceNameUnused reports whether nothing holds a controller service name
+// yet: no other organization or install service (zitiServiceNameClaimed), no
+// service, route or PAM entry of this organization, and no service on the
+// controller. Only then may a failed quick create delete what carries the name.
+// A check that cannot be made reads as "held": leaving a service behind is
+// recoverable, deleting one that serves another route is not.
+func (s *Service) zitiServiceNameUnused(ctx context.Context, orgID, name string) bool {
+	claimed, err := zitiServiceNameClaimed(ctx, s.db, orgID, name)
+	if err != nil || claimed {
+		return false
+	}
+	var recorded bool
+	if err := s.db.Pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM ziti_services WHERE name = $1 AND org_id = $2)
+		     OR EXISTS (SELECT 1 FROM proxy_routes WHERE ziti_service_name = $1 AND org_id = $2)
+		     OR EXISTS (SELECT 1 FROM pam_entries WHERE ziti_service_name = $1 AND org_id = $2)`,
+		name, orgID).Scan(&recorded); err != nil || recorded {
+		return false
+	}
+	if zm := s.ziti(); zm != nil {
+		id, err := zm.serviceIDByName(ctx, name)
+		return err == nil && id == ""
+	}
+	return true
+}
+
+// quickCreateRollbackTimeout bounds the rollback of a failed quick create.
+const quickCreateRollbackTimeout = 30 * time.Second
+
+// discardQuickCreate takes back what a quick create wrote before one of its
+// overlay steps failed: the route's Ziti service and policies on the controller,
+// then the route row (its feature rows go with it, ON DELETE CASCADE). The
+// service is looked up both by the route (reconciler-recorded rows) and by its
+// name (the imperative path records none), and by name only when ownService says
+// nothing held the name before this request's own step. The caller answers the error, so a failure here is
+// logged and the answer is not changed.
+//
+// The request may already be gone (the client left, the gateway timed out), and
+// the rollback must still finish, so it runs on a context that cannot be
+// cancelled, with its own deadline.
+func (s *Service) discardQuickCreate(c *gin.Context, routeID, orgID, serviceName string, ownService, browzer bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), quickCreateRollbackTimeout)
+	defer cancel()
+	if zm := s.ziti(); zm != nil {
+		if err := zm.TeardownZitiForRoute(ctx, routeID); err != nil {
+			s.logger.Warn("Quick-create: ziti teardown after a failed step", logsafe.String("route_id", routeID), zap.Error(err))
+		}
+		if ownService {
+			if err := zm.DiscardZitiServiceNamed(ctx, orgID, serviceName); err != nil {
+				s.logger.Warn("Quick-create: ziti service removal after a failed step", logsafe.String("service", logsafe.Clean(serviceName)), zap.Error(err))
+			}
+		}
+	}
+	if _, err := s.db.Pool.Exec(ctx, `DELETE FROM proxy_routes WHERE id=$1 AND org_id=$2`, routeID, orgID); err != nil {
+		s.logger.Error("Quick-create: could not remove the route after a failed step", logsafe.String("route_id", routeID), zap.Error(err))
+		return
+	}
+	if browzer {
+		s.refreshBrowZerEdge(ctx)
+	}
 }
 
 func (s *Service) findRouteByHost(ctx context.Context, host string) (*ProxyRoute, error) {
@@ -3180,16 +3487,19 @@ func (s *Service) findRouteByHost(ctx context.Context, host string) (*ProxyRoute
 	// what resolves the tenant.
 	err := s.db.Pool.QueryRow(orgctx.WithBypassRLS(ctx),
 		//orgscope:ignore proxy data-plane route resolution; the reverse proxy matches an inbound request to its route by host before any user/org is resolved
-		`SELECT id, name, description, from_url, to_url, preserve_host, require_auth,
-		        allowed_roles, allowed_groups, policy_ids, idle_timeout, absolute_timeout,
-		        cors_allowed_origins, custom_headers, enabled, priority,
+		`SELECT id, name, description, from_url, to_url, COALESCE(preserve_host, false), COALESCE(require_auth, true),
+		        allowed_roles, allowed_groups, policy_ids,
+		        COALESCE(idle_timeout, 900), COALESCE(absolute_timeout, 43200),
+		        cors_allowed_origins, custom_headers, COALESCE(enabled, false), COALESCE(priority, 0),
 		        COALESCE(ziti_enabled, false), ziti_service_name,
 		        idp_id, COALESCE(route_type, 'http'), remote_host, remote_port,
 		        COALESCE(reverify_interval, 0), posture_check_ids, inline_policy,
 		        COALESCE(require_device_trust, false), allowed_countries,
 		        COALESCE(max_risk_score, 100), guacamole_connection_id,
 		        COALESCE(require_justification, false), COALESCE(justification_ttl_minutes, 480),
-		        created_at, updated_at, org_id::text
+		        COALESCE(requires_application, false), cors_preflight_mode,
+		        frame_ancestors_off, nosniff_off,
+		        COALESCE(created_at, NOW()), COALESCE(updated_at, NOW()), org_id::text
 		 FROM proxy_routes WHERE host = proxy_route_host($1) AND enabled = true
 		 LIMIT 1`, host).Scan(
 		&r.ID, &r.Name, &desc, &r.FromURL, &r.ToURL, &r.PreserveHost,
@@ -3200,7 +3510,8 @@ func (s *Service) findRouteByHost(ctx context.Context, host string) (*ProxyRoute
 		&r.ReverifyInterval, &postureCheckIDs, &inlinePolicy,
 		&r.RequireDeviceTrust, &allowedCountries,
 		&r.MaxRiskScore, &guacConnID,
-		&r.RequireJustification, &r.JustificationTTLMinutes,
+		&r.RequireJustification, &r.JustificationTTLMinutes, &r.RequiresApplication, &r.CORSPreflightMode,
+		&r.FrameAncestorsOff, &r.NosniffOff,
 		&r.CreatedAt, &r.UpdatedAt, &r.OrgID)
 	if err != nil {
 		return nil, err
@@ -3289,6 +3600,16 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 
 	expiresAt := time.Now().Add(12 * time.Hour)
 
+	// The session dates from the token it was signed in with, so a revocation
+	// mark written after the grant refuses it, including a code issued before a
+	// cut and redeemed after it. A token with neither date gets the sign-in's own
+	// time: a stored session is never undated.
+	since := issuedAt(claims)
+	if since.Seconds <= 0 {
+		now := time.Now()
+		since = revocation.IssuedAt{Seconds: now.Unix(), GrantedMicros: now.UnixMicro()}
+	}
+
 	// Proxy data-plane login: the session belongs to the route the user signed
 	// in on -- the one holding the host whose callback this is -- and to that
 	// route's organization. It used to take the organization the tenant
@@ -3304,8 +3625,18 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 		orgID = org.ID
 	}
 	var routeID *string
-	if route, rerr := s.findRouteByHost(c.Request.Context(), s.browserHost(c)); rerr == nil && route != nil && route.OrgID != "" {
+	route, rerr := s.findRouteByHost(c.Request.Context(), s.browserHost(c))
+	switch {
+	case rerr == nil && route != nil && route.OrgID != "":
+		// The session is the route's organization's, and so has to be the
+		// person whose roles it carries (sign_in_organization.go).
+		if err := tokenInOrganization(claims, route); err != nil {
+			return nil, err
+		}
 		orgID, routeID = route.OrgID, &route.ID
+		expiresAt = routeSessionExpiry(expiresAt, route, time.Now())
+	case rerr != nil && !errors.Is(rerr, pgx.ErrNoRows):
+		return nil, fmt.Errorf("read the route of the sign-in's host: %w", rerr)
 	}
 
 	_, err := s.db.Pool.Exec(orgctx.WithBypassRLS(c.Request.Context()),
@@ -3323,18 +3654,20 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 	// OpenIDX access token is not kept: nothing read it back, and a copy in
 	// Redis is a credential for OpenIDX's own APIs.
 	sessionData, _ := json.Marshal(map[string]interface{}{
-		"id":          id,
-		"user_id":     userID,
-		"email":       email,
-		"name":        name,
-		"roles":       roles,
-		"org_id":      orgID,
-		"sid":         loginSID,
-		"host":        sessionHost(s.browserHost(c)),
-		"expires":     expiresAt.Unix(),
-		"last_active": time.Now().Unix(),
+		"id":            id,
+		"user_id":       userID,
+		"email":         email,
+		"name":          name,
+		"roles":         roles,
+		"org_id":        orgID,
+		"sid":           loginSID,
+		"host":          sessionHost(s.browserHost(c)),
+		"expires":       expiresAt.Unix(),
+		"last_active":   time.Now().Unix(),
+		"iat":           since.Seconds,
+		"granted_at_us": since.GrantedMicros,
 	})
-	s.redis.Client.Set(c.Request.Context(), "proxy_session:"+tokenHash, sessionData, 12*time.Hour)
+	s.redis.Client.Set(c.Request.Context(), "proxy_session:"+tokenHash, sessionData, time.Until(expiresAt))
 
 	session := &ProxySession{
 		loginSessionID: loginSID,
@@ -3350,6 +3683,7 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 		LastActiveAt:   time.Now(),
 		ExpiresAt:      expiresAt,
 		orgID:          orgID,
+		since:          since,
 	}
 	if routeID != nil {
 		session.RouteID = *routeID
@@ -3361,9 +3695,10 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 // in on one organization's route carries that organization's roles, and is not
 // accepted on another organization's route, even on the same host -- a host
 // can pass from one organization to another once the first disables its
-// route. A bearer session carries its token's own organization binding.
+// route. A session that names no organization is not a session of any route:
+// sign-in writes it, so only an older release or a hand-written blob lacks it.
 func sessionOnRoute(session *ProxySession, route *ProxyRoute) *ProxySession {
-	if session == nil || route == nil || session.orgID == "" || session.orgID == route.OrgID {
+	if session == nil || route == nil || (session.orgID != "" && session.orgID == route.OrgID) {
 		return session
 	}
 	return nil
@@ -3376,6 +3711,12 @@ func (sess *ProxySession) AbsoluteTimeout() int {
 // getSessionFromRequest returns the proxy session the request's cookie names,
 // when it is live and was issued for host, the host the browser addressed.
 //
+// A nil session with a nil error means there is no live session for the cookie:
+// no cookie, no blob, a blob for another host, an expired blob, or a blob with no
+// user. An error means the session store could not be asked, and the caller must
+// not read that as "no session": a signed-in person would be sent to a sign-in
+// that cannot complete either (cookieSession).
+//
 // The session cookie is host-only, so a browser only ever sends it to the host
 // it was set on, and every proxied host gets a session of its own. The session
 // was nonetheless looked up by its token alone, and whoever held a copy of the
@@ -3383,21 +3724,27 @@ func (sess *ProxySession) AbsoluteTimeout() int {
 // application's logs -- could present it at any other route and be the user
 // there. A session is now good on the host it was issued for and refused on
 // every other, as is one issued before sessions carried their host.
-func (s *Service) getSessionFromRequest(c *gin.Context, host string) *ProxySession {
-	cookie, err := c.Cookie(proxySessionCookie)
+func (s *Service) getSessionFromRequest(c *gin.Context, host string) (*ProxySession, error) {
+	cookie, err := s.proxyCookie(c)
 	if err != nil || cookie == "" {
-		return nil
+		return nil, nil
+	}
+	if s.redis == nil || s.redis.Client == nil {
+		return nil, errors.New("the proxy session store is not configured")
 	}
 
 	tokenHash := hashToken(cookie)
 	data, err := s.redis.Client.Get(c.Request.Context(), "proxy_session:"+tokenHash).Bytes()
+	if errors.Is(err, goredis.Nil) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 
 	var sessionData map[string]interface{}
 	if err := json.Unmarshal(data, &sessionData); err != nil {
-		return nil
+		return nil, nil
 	}
 
 	issuedFor, _ := sessionData["host"].(string)
@@ -3407,13 +3754,13 @@ func (s *Service) getSessionFromRequest(c *gin.Context, host string) *ProxySessi
 				logsafe.String("session_id", fmt.Sprint(sessionData["id"])),
 				logsafe.String("issued_for", issuedFor), logsafe.String("host", sessionHost(host)))
 		}
-		return nil
+		return nil, nil
 	}
 
 	// Check expiry
 	expires, _ := sessionData["expires"].(float64)
 	if time.Now().Unix() > int64(expires) {
-		return nil
+		return nil, nil
 	}
 	// The absolute expiry has to survive the read, not just gate it. This
 	// function used to consume `expires` for the check above and drop it, while
@@ -3421,6 +3768,12 @@ func (s *Service) getSessionFromRequest(c *gin.Context, host string) *ProxySessi
 	// answered every live session with the zero time, and a consumer reading it
 	// to decide when to re-authenticate was told the session had already ended.
 	expiresAt := time.Unix(int64(expires), 0)
+
+	// A session with no user is not a session: it would name the user "<nil>".
+	userID, _ := sessionData["user_id"].(string)
+	if userID == "" {
+		return nil, nil
+	}
 
 	var roles []string
 	if r, ok := sessionData["roles"].([]interface{}); ok {
@@ -3434,19 +3787,25 @@ func (s *Service) getSessionFromRequest(c *gin.Context, host string) *ProxySessi
 		lastActive = time.Unix(int64(la), 0)
 	}
 
+	// The date the session dates from. A blob an earlier release wrote has none,
+	// and the mark check treats an undated session as older than every mark.
+	iat, _ := sessionData["iat"].(float64)
+	granted, _ := sessionData["granted_at_us"].(float64)
+
 	orgID, _ := sessionData["org_id"].(string)
 	loginSID, _ := sessionData["sid"].(string)
 	return &ProxySession{
 		loginSessionID: loginSID,
 		ID:             fmt.Sprint(sessionData["id"]),
-		UserID:         fmt.Sprint(sessionData["user_id"]),
+		UserID:         userID,
 		Email:          fmt.Sprint(sessionData["email"]),
 		Name:           fmt.Sprint(sessionData["name"]),
 		Roles:          roles,
 		LastActiveAt:   lastActive,
 		ExpiresAt:      expiresAt,
 		orgID:          orgID,
-	}
+		since:          revocation.IssuedAt{Seconds: int64(iat), GrantedMicros: int64(granted)},
+	}, nil
 }
 
 // isIdleExpired reports whether a cookie-backed proxy session has been idle
@@ -3460,72 +3819,6 @@ func isIdleExpired(route *ProxyRoute, session *ProxySession, now time.Time) bool
 	return now.Sub(session.LastActiveAt) > time.Duration(route.IdleTimeout)*time.Second
 }
 
-func (s *Service) getSessionFromBearer(c *gin.Context) *ProxySession {
-	authHeader := c.GetHeader("Authorization")
-	if !strings.HasPrefix(authHeader, "Bearer ") {
-		return nil
-	}
-	token := strings.TrimPrefix(authHeader, "Bearer ")
-
-	// SECURITY (P0-1): verify the bearer's signature + expiry against the OAuth
-	// JWKS before trusting any claim. A forged/unsigned token must yield no
-	// session — the request then falls through to unauthenticated handling,
-	// exactly as a missing cookie does. Never build a ProxySession from
-	// unverified claims. If JWKS is unconfigured, verification fails → no
-	// session (fail-closed: bearer auth is unavailable, never forgeable).
-	//
-	// The token must also name the organization it was minted in, which
-	// VerifyBearerToken enforces. It is not compared with the organization
-	// the tenant resolver chose for this request, as the API validators
-	// compare it: a proxied request is resolved by the route its host
-	// matched (findRouteByHost reads across organizations), not by
-	// X-Org-Slug, so the resolver's answer says nothing about which tenant's
-	// application is being reached.
-	claims, err := middleware.VerifyBearerToken(s.oauthJWKSURL, token)
-	if err != nil {
-		s.logger.Debug("bearer token rejected", zap.Error(err))
-		return nil
-	}
-
-	userID, _ := claims["sub"].(string)
-	// A proxy session is a person's. A machine token (client_credentials)
-	// names no subject, and a session built from it was a session of nobody:
-	// it passed a route that asks only for a signed-in caller, with an empty
-	// user id for every later check to look up.
-	if userID == "" {
-		s.logger.Debug("bearer token names no subject; not a proxy session")
-		return nil
-	}
-	// The organization the token was minted in, which VerifyBearerToken has
-	// already required. sessionOnRoute holds a session to its organization's
-	// routes and accepts one that names none; a bearer session used to name
-	// none, so a token from one organization passed another organization's
-	// route, its roles judged against that route's.
-	orgID, err := middleware.TokenOrgID(claims)
-	if err != nil || orgID == "" {
-		return nil
-	}
-	email, _ := claims["email"].(string)
-	name, _ := claims["name"].(string)
-	loginSID, _ := claims["sid"].(string)
-	var roles []string
-	if r, ok := claims["roles"].([]interface{}); ok {
-		for _, role := range r {
-			roles = append(roles, fmt.Sprint(role))
-		}
-	}
-
-	return &ProxySession{
-		loginSessionID: loginSID,
-		UserID:         userID,
-		Email:          email,
-		Name:           name,
-		Roles:          roles,
-		bearer:         authHeader,
-		orgID:          orgID,
-	}
-}
-
 func (s *Service) updateSessionActivity(c *gin.Context, session *ProxySession) {
 	ctx := c.Request.Context()
 
@@ -3534,7 +3827,7 @@ func (s *Service) updateSessionActivity(c *gin.Context, session *ProxySession) {
 	// last 30s. Keeps the hot path from doing an extra DB write + three Redis ops
 	// on every proxied request; the idle window still slides with <=30s lag.
 	// (session.LastActiveAt was just read from the blob by getSessionFromRequest;
-	// bearer sessions have it zero, so they skip the throttle and no-op below on
+	// service-token sessions have it zero, so they skip the throttle and no-op below on
 	// the empty id / absent cookie.)
 	if !session.LastActiveAt.IsZero() && time.Since(session.LastActiveAt) < 30*time.Second {
 		return
@@ -3544,12 +3837,13 @@ func (s *Service) updateSessionActivity(c *gin.Context, session *ProxySession) {
 	s.db.Pool.Exec(orgctx.WithBypassRLS(ctx),
 		//orgscope:ignore proxy data-plane activity heartbeat; updates the active session by its primary key on every proxied request
 		"UPDATE proxy_sessions SET last_active_at=NOW() WHERE id=$1", session.ID)
+	s.markLoginSessionUsed(ctx, session.loginSessionID)
 
 	// Slide the idle window: refresh the Redis blob's last_active, preserving the
 	// remaining absolute TTL so absolute expiry (the "expires" field) still applies
 	// independently. Best-effort — a failure just means the next request re-reads a
 	// slightly stale last_active.
-	cookie, err := c.Cookie("_openidx_proxy_session")
+	cookie, err := s.proxyCookie(c)
 	if err != nil || cookie == "" {
 		return
 	}
@@ -3579,9 +3873,10 @@ func (s *Service) updateSessionActivity(c *gin.Context, session *ProxySession) {
 // revokeIdleProxySession tears down an idle-expired cookie session: it deletes
 // the Redis blob and marks the proxy_sessions row revoked (both best-effort).
 func (s *Service) revokeIdleProxySession(c *gin.Context, session *ProxySession) {
-	if cookie, err := c.Cookie("_openidx_proxy_session"); err == nil && cookie != "" {
+	if cookie, err := s.proxyCookie(c); err == nil && cookie != "" {
 		s.redis.Client.Del(c.Request.Context(), "proxy_session:"+hashToken(cookie))
 	}
+	s.clearProxySessionCookie(c)
 	if session != nil && session.ID != "" {
 		if _, err := s.db.Pool.Exec(orgctx.WithBypassRLS(c.Request.Context()),
 			//orgscope:ignore data-plane revoke of the idle session by its primary key
@@ -3697,9 +3992,9 @@ type tokenResponse struct {
 // token endpoint (handleCallback), per OIDC Core §3.1.3.7. External IdPs are
 // never spoken to by the proxy (B1.5): their tokens are verified by the OAuth
 // service's federation callback. NEVER call it on a client-supplied bearer:
-// that is the P0-1 unsigned-JWT auth bypass. The bearer path
-// (getSessionFromBearer) uses middleware.VerifyBearerToken, which verifies the
-// signature + expiry against the OAuth JWKS — use that for any client token.
+// that is the P0-1 unsigned-JWT auth bypass. Any client token is verified with
+// middleware.VerifyBearerToken, which checks the signature + expiry against the
+// OAuth JWKS.
 func (s *Service) parseTokenClaims(tokenString string) (map[string]interface{}, error) {
 	parts := strings.Split(tokenString, ".")
 	if len(parts) != 3 {
@@ -3860,23 +4155,6 @@ func hasAnyRole(userRoles, requiredRoles []string) bool {
 	return false
 }
 
-// proxyOwnedHeaders are the headers these proxies assert *about* the caller.
-//
-// The standard library deletes Forwarded and the X-Forwarded-{For,Host,Proto}
-// trio from the outbound request on the Rewrite path, but it knows nothing
-// about these, and an upstream cannot tell a header the proxy vouched for
-// from one the caller typed. So every one of them is deleted before the
-// verified values are written — including on the paths that write none, which
-// is where the hole was: a route with require_auth false, or an overlay
-// connection whose Ziti identity did not resolve, forwarded the caller's own
-// X-Forwarded-User straight through to an upstream that has no reason to
-// doubt it.
-//
-// They are the identity headers (proxyIdentityHeaders, and the
-// X-Auth-Request-* family deleteProxyOwnedHeaders removes by prefix) and
-// X-Real-IP.
-var proxyOwnedHeaders = append(append([]string{}, proxyIdentityHeaders...), "X-Real-IP")
-
 // proxyRewrite builds the ReverseProxy.Rewrite hook for one proxied request.
 //
 // It replaces a Director, and the change is not only that Director is
@@ -3910,7 +4188,7 @@ var proxyOwnedHeaders = append(append([]string{}, proxyIdentityHeaders...), "X-R
 // that can only be exercised end to end does not get exercised.
 //
 // session may be nil, for a route that does not require auth.
-func proxyRewrite(target *url.URL, route *ProxyRoute, session *ProxySession, clientIP string) func(*httputil.ProxyRequest) {
+func proxyRewrite(target *url.URL, route *ProxyRoute, session *ProxySession, clientIP, scheme string) func(*httputil.ProxyRequest) {
 	return func(pr *httputil.ProxyRequest) {
 		pr.Out.URL.Scheme = target.Scheme
 		pr.Out.URL.Host = target.Host
@@ -3953,13 +4231,14 @@ func proxyRewrite(target *url.URL, route *ProxyRoute, session *ProxySession, cli
 		pr.Out.Header.Set("X-Forwarded-For", clientIP)
 		pr.Out.Header.Set("X-Real-IP", clientIP)
 		pr.Out.Header.Set("X-Forwarded-Host", pr.In.Host)
-		// The old code hardcoded "http" here, which was wrong for a direct-TLS
-		// deployment. Behind a TLS-terminating load balancer In.TLS is nil and
-		// the answer is still "http", exactly as before.
-		if pr.In.TLS != nil {
-			pr.Out.Header.Set("X-Forwarded-Proto", "https")
-		} else {
-			pr.Out.Header.Set("X-Forwarded-Proto", "http")
+		// The scheme the client used: the connection's own, or the one a trusted
+		// edge declared (clientScheme, computed by the caller).
+		pr.Out.Header.Set("X-Forwarded-Proto", scheme)
+		// Without the client's Accept-Encoding the transport would ask for gzip
+		// and decode it, so the application's body and its length would differ
+		// from a direct request. The client asked for nothing: nothing is asked.
+		if _, ok := pr.In.Header["Accept-Encoding"]; !ok {
+			pr.Out.Header.Set("Accept-Encoding", "identity")
 		}
 
 		// Operator-configured headers last, so a route can deliberately
@@ -4020,7 +4299,7 @@ func (s *Service) abacGateAllows(c *gin.Context, route *ProxyRoute, userID, orgI
 			logsafe.String("user_id", userID),
 			logsafe.String("application_id", appID),
 			logsafe.String("policy_id", res.PolicyID))
-		c.JSON(http.StatusForbidden, gin.H{"error": "denied by policy", "reason": res.Reason})
+		s.refuse(c, http.StatusForbidden, refusedAccess, gin.H{"error": "denied by policy", "reason": res.Reason})
 		return false
 	}
 	return true

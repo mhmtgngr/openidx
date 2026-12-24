@@ -102,4 +102,19 @@ describe('BrowZerManagementPage', () => {
     expect(screen.getByText('https://ztna.example.com:1408')).toBeInTheDocument()
     expect(screen.getByText('ztna.example.com')).toBeInTheDocument()
   })
+
+  it('carries the BrowZer note with the listed targets (ADR 0005), and none without targets', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      ...healthyStatus,
+      targets: [{ vhost: 'wiki.example.com', service: 'openidx-wiki' }],
+    })
+    const { unmount } = render(<BrowZerManagementPage />, { wrapper: createWrapper() })
+    expect(await screen.findByText('On this path OpenIDX does not decide per request; the kill switch removes only the Ziti sessions, and the Ziti identity when the account is closed.')).toBeInTheDocument()
+    unmount()
+
+    vi.mocked(api.get).mockResolvedValue(healthyStatus)
+    render(<BrowZerManagementPage />, { wrapper: createWrapper() })
+    await screen.findByText('BrowZer Bootstrapper Management')
+    expect(screen.queryByText('On this path OpenIDX does not decide per request; the kill switch removes only the Ziti sessions, and the Ziti identity when the account is closed.')).not.toBeInTheDocument()
+  })
 })

@@ -91,15 +91,23 @@ func main() {
 
 	// A package split across several entries by `run:` regexes is only
 	// covered if the regexes partition its tests; see shards.go.
-	entries, err := matrixEntries(filepath.Join(*root, workflowPath))
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "testmatrix: %v\n", err)
-		os.Exit(2)
-	}
-	shardChecked, shardFinds, err := shardFindings(*root, entries)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "testmatrix: %v\n", err)
-		os.Exit(2)
+	shardChecked := 0
+	var shardFinds []string
+	for _, job := range shardedJobs {
+		entries, err := matrixEntries(filepath.Join(*root, workflowPath), job)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "testmatrix: %v\n", err)
+			os.Exit(2)
+		}
+		checked, finds, err := shardFindings(*root, entries)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "testmatrix: %v\n", err)
+			os.Exit(2)
+		}
+		shardChecked += checked
+		for _, f := range finds {
+			shardFinds = append(shardFinds, job+": "+f)
+		}
 	}
 	if len(shardFinds) > 0 {
 		fmt.Printf("\ntestmatrix: the sharded matrix entries do not partition their tests (%d finding(s)):\n\n", len(shardFinds))

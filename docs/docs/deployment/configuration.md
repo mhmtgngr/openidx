@@ -100,7 +100,7 @@ the budget.
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `OAUTH_ISSUER` | url | - | Token issuer, and the base of the discovery document. It must be the install's own public URL: browsers, phones and emailed links are sent to it (the access proxy's sign-in page posts credentials there; magic links and push-MFA enrollment point there). The Helm chart has no default and requires `config.oauthIssuer`. |
+| `OAUTH_ISSUER` | url | - | Token issuer, and the base of the discovery document. It must be the install's own public URL: browsers, phones and emailed links are sent to it (the access proxy sends browsers there to sign in; magic links and push-MFA enrollment point there). The Helm chart has no default and requires `config.oauthIssuer`. |
 | `OAUTH_JWKS_URL` | url | `<OAUTH_ISSUER>/.well-known/jwks.json` | Where other services fetch the signing keys. |
 | `OAUTH_LOGIN_URL` | url | `<OAUTH_ISSUER>/login` | Where `/oauth/authorize` sends a browser to sign in. Set it when the console is served from a different origin than the issuer; the reference compose stack is exactly that case. Must be absolute. |
 | `DCR_ALLOW_OPEN_REGISTRATION` | bool | `false` | Allow unauthenticated dynamic client registration. |
@@ -150,9 +150,11 @@ with `POST /api/v1/admin/oauth/signing-keys/rotate`.
 |----------|------|---------|-------------|
 | `CORS_ALLOWED_ORIGINS` | strings | `*` | Comma-separated origins. Production refuses `*`. Methods and headers are fixed by the middleware and are not configurable. |
 | `AUDIT_STREAM_ALLOWED_ORIGINS` | strings | localhost | Origins allowed to open the audit-event WebSocket. Guards against cross-site WebSocket hijacking; production requires an explicit list. |
-| `CSRF_ENABLED` | bool | `false` | Enable CSRF protection. Production requires `true`. There is no separate CSRF secret — the token is derived. |
-| `CSRF_TRUSTED_DOMAIN` | string | - | Parent domain trusted for CSRF when the console and API differ by subdomain. |
-| `OIDX_TRUSTED_PROXIES` | strings | - | Proxies whose `X-Forwarded-For` is believed. Empty means trust none, so the client IP is the peer address. |
+| `CSRF_ENABLED` | bool | `true` | Enable CSRF protection on cookie-authenticated writes through the access proxy. Production requires `true`. |
+| `CSRF_TRUSTED_DOMAIN` | string | - | Empty (default): a cookie-authenticated write through the access proxy is accepted only from the host it is addressed to. Set to a host name to also accept that host and every host under it. A parent domain admits every application under it, so name one host. The compose files pass it to access-service; Helm value `config.csrfTrustedDomain`. |
+| `ACCESS_REQUEST_BARRIER` | string | `observe` | `observe` or `enforce` for the access proxy's [cross-application request barrier](#cross-application-request-barrier). There is no `off`; any other value stops startup. |
+| `PUBLISH_PLATFORM_HOSTS` | strings | - | Services of this install that must not be the target of a published application or route, in addition to what the access service dials itself: comma-separated host names, IP addresses and URLs. Each is refused as a publish target by name and by every address it resolves to. While a name has had no answer from the resolver (neither addresses nor "no such host"), publish targets are refused as unverifiable for up to 30 seconds after it is first needed; after that the name is refused by itself only, a warning names it, and its addresses are refused once a lookup succeeds (a name that answered before keeps its last addresses). Network resources refuse these names only as spelled, and listed IP addresses; they do not resolve the names. A network does not belong here (use `NETWORK_TARGET_DENY_CIDRS`). The compose files set it to their own services, and `PUBLISH_PLATFORM_HOSTS_EXTRA` adds to theirs; the Helm chart computes it from its Service names, and `config.publishPlatformHostsExtra` adds to those. A compose file or deployment written by hand has to set it. Read by access-service. |
+| `OIDX_TRUSTED_PROXIES` | strings | loopback | Proxies (comma-separated CIDRs or IP addresses) whose `X-Forwarded-For` is believed, and, at the access service, whose `X-Forwarded-Proto` decides the scheme a proxied application is told. Empty trusts loopback only (`127.0.0.1`, `::1`); a list replaces that default, and `OIDX_EDGE_TRUSTED_CIDRS` adds to it. From any other hop the client IP is the hop's own address, so everyone behind it shares the per-address limits. `*` believes `X-Forwarded-Proto` from any hop but not `X-Forwarded-For`, so the client IP stays the hop's own address; it is refused in production. Signing in to a proxied application does not depend on it. |
 | `OIDX_OUTBOUND_ALLOWLIST` | strings | - | Internal destinations that URLs an organization's administrator types in may reach anyway: comma-separated CIDRs, IP addresses and host names (`*.corp.example` matches its subdomains). Those URLs -- webhook subscriptions, audit-stream webhooks, outbound SCIM targets, SSF stream delivery endpoints, SAML metadata URLs and upstream OIDC identity providers' discovery documents -- are requested from inside your network, so they reach public addresses only: one that names or resolves to a loopback, private (RFC 1918, `fc00::/7`), link-local (the cloud metadata address `169.254.169.254` included), shared (`100.64.0.0/10`), unspecified, multicast or reserved address, in any spelling, is refused when it is saved (400) and again at every connection, and redirects are not followed. Empty, the default, allows nothing internal. It applies to every organization on the install, so name the receiver, never the network the services run on. An entry that does not parse is logged at startup, and the list then allows nothing. Read by admin-api, audit-service, provisioning-service and oauth-service; Helm value `config.outboundAllowlist`. |
 | `OIDCRP_ALLOW_LOOPBACK` | bool | `false` | Lets an upstream identity provider's issuer (and its discovery, token and JWKS URLs) be a plain-http loopback address. For tests and single-host development only. Without it, federated-sign-in discovery goes through the same outbound guard as `OIDX_OUTBOUND_ALLOWLIST`: internal addresses are refused at every connection, and redirects are followed only to https. Read by identity-service and oauth-service. |
 | `TLS_ENABLED` | bool | `false` | Serve HTTPS directly rather than behind a terminating proxy. |
@@ -195,7 +197,7 @@ gate without seeing which gates are open.
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `ACCESS_ASSIGNMENT_ENFORCE` | bool | `false`; fresh installs `true` | Deny an unassigned user at `/oauth/authorize`, at the access proxy and at the Ziti dial, rather than logging the decision. `scripts/generate-secrets.sh` and the Helm chart set it to `true` on a fresh install; an existing install keeps its value (see [Turning the gates on for an existing install](#turning-the-gates-on-for-an-existing-install)). |
+| `ACCESS_ASSIGNMENT_ENFORCE` | bool | `false`; fresh installs `true` | Deny an unassigned user at `/oauth/authorize`, at the access proxy and at the Ziti dial, rather than logging the decision. A published application is not covered by this setting: assignment always binds on it. `scripts/generate-secrets.sh` and the Helm chart set it to `true` on a fresh install; an existing install keeps its value (see [Turning the gates on for an existing install](#turning-the-gates-on-for-an-existing-install)). |
 | `ABAC_ENFORCE` | string | `off`; fresh installs `observe` | `off`, `observe` or `enforce` for attribute-based policies at `/oauth/authorize` and the access proxy. Fresh installs start in `observe`, which audits every would-be denial and refuses no one, and they stay there: no install is switched to `enforce` for you (decided in [#956](https://github.com/mhmtgngr/openidx/issues/956)). You turn it on after reviewing the `access.abac.would_deny` records (step 2 of [Turning the gates on for an existing install](#turning-the-gates-on-for-an-existing-install)). |
 | `ENABLE_OPA_AUTHZ` | bool | `false` | Put OPA in the request path. Fail-closed in production. Off by default; the policy parses, ships in the Helm chart and is tested in CI. Read the [OPA section](#opa) before turning it on: a caller whose roles are not in its role table is refused. |
 | `PAM_SESSION_RISK_GATE` | string | `off` | `off`, `observe` or `enforce` for the PAM session risk score. |
@@ -217,6 +219,27 @@ the error names the setting. Before this, most gates quietly read a typo such
 as `ABAC_ENFORCE=true` as `off`. An install that carries such a value stops at
 startup after the upgrade until the value is corrected.
 
+#### Cross-application request barrier
+
+Published applications are sibling hosts, so a page of one can make a browser
+send another's session cookie with a fetch, a form post, a frame or a
+WebSocket. The access proxy judges every request that carries its session
+cookie, before it reads the session:
+
+- `Sec-Fetch-Site: same-origin` or `none` passes.
+- `same-site` or `cross-site` passes only for a top-level `GET` navigation, or
+  when `Origin` is exactly one of the route's `cors_allowed_origins`.
+- Without `Sec-Fetch-Site`, a write or a WebSocket upgrade passes only when
+  `Origin` (or `Referer`) is the application's own origin or a listed one.
+
+`ACCESS_REQUEST_BARRIER=observe`, the default, refuses only the writes the
+origin check refused before it (`CSRF_ENABLED`, `CSRF_TRUSTED_DOMAIN`) and
+records the rest of what `enforce` would refuse. `enforce` answers those `403`;
+`CSRF_ENABLED` and `CSRF_TRUSTED_DOMAIN` then admit nothing on an application
+host. See the [rollout runbook](https://github.com/mhmtgngr/openidx/blob/main/docs/runbooks/enforce-rollout.md#the-request-barrier-access_request_barrier) for reading
+the records and switching. It does not stop a top-level `GET`, and it is not
+applied to forward-auth routes, where the edge carries the request.
+
 #### Turning the gates on for an existing install
 
 A fresh install gets assignment enforcement and ABAC in `observe` from its
@@ -234,8 +257,9 @@ gates on in this order, one at a time:
    `users_evaluated` above zero. Assign the missing users or groups. Then set
    `ACCESS_ASSIGNMENT_ENFORCE=true` for oauth-service and access-service, or
    `config.accessAssignmentEnforce: true` in Helm, and restart both services.
-   After this, an application published with App Publish is reachable only by
-   the people assigned to it, including the administrator who published it.
+   An application published with App Publish does not wait for this: it is
+   reachable only by the people assigned to it, the administrator who published it
+   included only if assigned, whatever the setting says.
 2. **ABAC.** Set `ABAC_ENFORCE=observe` for oauth-service, access-service and
    governance-service, or `config.abacEnforce: observe` in Helm. Read the
    `access.abac.would_deny` records on the Unified Audit page, or from
@@ -408,9 +432,9 @@ Archival, not here: they are per organization.
 | `APISIX_ADMIN_URL` | string | `http://localhost:9180` | APISIX admin API. |
 | `APISIX_ADMIN_KEY` | string | - | APISIX admin key. |
 | `APISIX_EDGE_ENABLED` | bool | `false` | Reconcile edge routes into APISIX. |
-| `APISIX_FORWARD_AUTH_URI` | url | - | The access service's forward-auth endpoint as APISIX reaches it, e.g. `http://access-service:8007/api/v1/access/auth/decide`. A pool-backed edge route that requires sign-in carries a `forward-auth` plugin asking it; with this empty such a route is not rendered. |
+| `APISIX_FORWARD_AUTH_URI` | url | - | The access service's forward-auth endpoint as APISIX reaches it, e.g. `http://access-service:8007/api/v1/access/auth/decide`. A pool-backed edge route that requires sign-in or has an inline policy carries a `forward-auth` plugin asking it; with this empty such a route is not rendered. With the APISIX edge on, its address is also where each application host without an upstream pool or BrowZer is routed, and its host counts as one of OpenIDX's own, never an application host. |
 | `APISIX_CONFIG_PATH` | path | - | APISIX config file the bootstrapper writes. |
-| `BROWZER_ENABLED` | bool | `false` | Manage a BrowZer bootstrapper for clientless access. |
+| `BROWZER_ENABLED` | bool | `false` | Manage a BrowZer bootstrapper for clientless access: create the BrowZer objects on the controller at start and accept requests that turn BrowZer on. Off on a new install; the reference compose files and env templates pass it on with the same `false` fallback. BrowZer is frozen (ADR 0005): with it off, every request that turns BrowZer on (quick create, the feature endpoint, the install-wide and per-service `/ziti/browzer` enable endpoints, app publish with `enable_browzer`) is refused with `400`. The flag does not change a route that already is a BrowZer route, and it does not stop the BrowZer containers of `docker-compose.yml`. An install that sets it keeps its value. An install with BrowZer routes that did not set it must set `BROWZER_ENABLED=true` before it upgrades. The bootstrapper image is pinned by digest. |
 | `BROWZER_CLIENT_ID` | string | `browzer-client` | OAuth client BrowZer uses. |
 | `ZITI_USER_SYNC_BATCH` | int | `100` | Users without an overlay identity the access service creates per sync tick, and stale identities it refreshes. Clamped to 1000. |
 | `ZITI_USER_SYNC_INTERVAL` | duration | `30s` | Sync tick. Minimum `5s`. A BrowZer sign-in also queues an on-demand sync of that user in Redis, drained every few seconds, so a first clientless visit does not wait for the tick. |
@@ -509,7 +533,7 @@ version of this page grow rows the product never had.
 | Setting | Where it lives |
 |---|---|
 | Password policy — minimum length, character classes, history, expiry | Admin console → Settings → Security. Stored per organization and enforced by `POST /api/v1/admin/validate-password`. |
-| Session idle timeout, absolute timeout, concurrent-session limit | The install's settings document (`system_settings`, key `system`): `security.idle_timeout` and `security.absolute_timeout` in seconds, and per application in `application_sso_settings`. Read by the session sweep, on every refresh, and by the console's idle-timeout dialog. `0` turns a timeout off; a value the document does not carry keeps the default, 30 minutes idle and 24 hours absolute. Admin console → Settings → Security shows them, but its Session Policies card does not save them yet. |
+| Session idle timeout, absolute timeout, concurrent-session limit | The install's settings document (`system_settings`, key `system`): `security.idle_timeout` and `security.absolute_timeout` in seconds, and per application in `application_sso_settings`. Read by the session sweep, on every refresh, and by the console's idle-timeout dialog. A request through the access proxy counts as use of the sign-in it came from. `0` turns a timeout off; a value the document does not carry keeps the default, 30 minutes idle and 24 hours absolute. Admin console → Settings → Security shows them, but its Session Policies card does not save them yet. |
 | Access, refresh and ID token lifetimes | Per OAuth client, on the application in Applications → the app. |
 | OTP code length, lifetime, attempt ceiling | Admin console → Settings → SMS. Applied without a restart by the identity service's config watcher. |
 | Certification campaign duration and reminders | Per campaign, when the campaign is created. |

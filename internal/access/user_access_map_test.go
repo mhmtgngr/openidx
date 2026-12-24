@@ -112,8 +112,12 @@ var crossPillarSchema = []string{
 		id UUID PRIMARY KEY, org_id UUID, secret_id UUID, principal_id UUID,
 		mode VARCHAR(16), leased_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 		expires_at TIMESTAMPTZ, returned_at TIMESTAMPTZ, status VARCHAR(16))`,
-	`CREATE TABLE IF NOT EXISTS proxy_routes (
+	`CREATE TABLE IF NOT EXISTS proxy_routes (target_pin TEXT NOT NULL DEFAULT '', 
 		id UUID PRIMARY KEY, name VARCHAR(255), ziti_enabled BOOLEAN DEFAULT false)`,
+	`CREATE TABLE IF NOT EXISTS proxy_sessions (
+		id UUID PRIMARY KEY DEFAULT gen_random_uuid(), org_id UUID, user_id UUID,
+		session_token VARCHAR(500) UNIQUE, started_at TIMESTAMPTZ DEFAULT NOW(), route_id UUID,
+		expires_at TIMESTAMPTZ, revoked BOOLEAN DEFAULT false)`,
 	`CREATE TABLE IF NOT EXISTS guacamole_connections (
 		id UUID PRIMARY KEY, route_id UUID, org_id UUID, protocol VARCHAR(20))`,
 	`CREATE TABLE IF NOT EXISTS guacamole_sessions (

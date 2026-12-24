@@ -45,6 +45,9 @@ func isRouterHosted(mode string) bool {
 
 // DesiredRoute is the reconciler's view of a ziti-enabled proxy_route.
 type DesiredRoute struct {
+	// TargetPin is proxy_routes.target_pin: the address to_url's host was
+	// judged at when it was saved (publish_target_pin.go).
+	TargetPin      string
 	ServiceName    string
 	ToURL          string
 	HostingMode    string
@@ -65,6 +68,10 @@ type DesiredRoute struct {
 	// AccessAssignmentEnforce is on; while it's off the marker is added beside the
 	// blanket grant instead of replacing it.
 	ApplicationID string
+	// RequiresApplication: the route was made by a publish path (migration 272).
+	// With enforcement on and no application, the route's dial policy admits
+	// nobody (desiredDialRoles).
+	RequiresApplication bool
 	// SiteSlug is the slug of the route's site (proxy_routes.site_id), "" for
 	// the default site. A router-hosted route is bound to that site's routers
 	// (#site-<slug>); the default site keeps #ziti-routers.
@@ -157,12 +164,15 @@ func ParseHopAddr(addr string) (string, int) {
 // coalescing trigger channel, and a periodic safety-net tick — so concurrent
 // mutation races cannot happen (the reconciler is the only mutator of Ziti).
 type ZitiReconciler struct {
-	db       *database.PostgresDB
-	logger   *zap.Logger
-	provider *ZitiProvider // source of the live ZitiManager
-	period   time.Duration
-	hopAddr  string // host:basePort of the shared hop nginx (parsed into hopHost + base)
-	hopHost  string // host portion of hopAddr; cached by reconcileOnce for ensureService
+	// unresolvedSince is, per service, when its target's name first failed to
+	// resolve (detachRefusedHost).
+	unresolvedSince sync.Map
+	db              *database.PostgresDB
+	logger          *zap.Logger
+	provider        *ZitiProvider // source of the live ZitiManager
+	period          time.Duration
+	hopAddr         string // host:basePort of the shared hop nginx (parsed into hopHost + base)
+	hopHost         string // host portion of hopAddr; cached by reconcileOnce for ensureService
 
 	trigger  chan struct{}         // coalescing: buffered size 1
 	runOnce  func(context.Context) // overridable in tests; defaults to reconcileOnce
@@ -390,8 +400,8 @@ func (rec *ZitiReconciler) loadDesiredRoutes(ctx context.Context) ([]DesiredRout
 		//orgscope:ignore install-wide Ziti reconcile; keyed by globally-unique ziti_service_name across all orgs
 		`SELECT ziti_service_name, to_url, COALESCE(hosting_mode,'identity'), COALESCE(browzer_enabled,false), COALESCE(org_id::text,''),
 		        COALESCE((SELECT id::text FROM applications WHERE route_id = proxy_routes.id AND enabled = true ORDER BY id LIMIT 1), ''),
-		        COALESCE(require_device_trust, false),
-		        COALESCE((SELECT slug FROM sites WHERE sites.id = proxy_routes.site_id), '')
+		        COALESCE(require_device_trust, false), COALESCE(requires_application, false),
+		        COALESCE((SELECT slug FROM sites WHERE sites.id = proxy_routes.site_id), ''), target_pin
 		 FROM proxy_routes
 		 WHERE ziti_enabled = true AND enabled = true
 		   AND ziti_service_name IS NOT NULL AND ziti_service_name != ''`)
@@ -402,7 +412,7 @@ func (rec *ZitiReconciler) loadDesiredRoutes(ctx context.Context) ([]DesiredRout
 	var out []DesiredRoute
 	for rows.Next() {
 		var d DesiredRoute
-		if err := rows.Scan(&d.ServiceName, &d.ToURL, &d.HostingMode, &d.BrowZerEnabled, &d.OrgID, &d.ApplicationID, &d.RequireDeviceTrust, &d.SiteSlug); err != nil {
+		if err := rows.Scan(&d.ServiceName, &d.ToURL, &d.HostingMode, &d.BrowZerEnabled, &d.OrgID, &d.ApplicationID, &d.RequireDeviceTrust, &d.RequiresApplication, &d.SiteSlug, &d.TargetPin); err != nil {
 			rec.logger.Warn("reconciler: scan route failed", zap.Error(err))
 			continue
 		}
@@ -427,7 +437,12 @@ func (rec *ZitiReconciler) loadDesiredRoutes(ctx context.Context) ([]DesiredRout
 // at. Direct mode targets the route's to_url; hop mode targets the shared hop
 // nginx at the route's per-app port (stamped in reconcileOnce via assignHopPorts),
 // falling back to the base hop addr if HopPort wasn't stamped.
-func (rec *ZitiReconciler) hostV1Target(d DesiredRoute) (string, int) {
+//
+// In direct mode the address is one the publish guard has judged, the pinned one
+// when the route has it: the router dials what it is given, so it is given no
+// name (publish_target_pin.go). A refused target is an error. Hop mode targets
+// the platform's own hop and is not judged here; the hop's configuration is.
+func (rec *ZitiReconciler) hostV1Target(ctx context.Context, d DesiredRoute) (string, int, error) {
 	if d.EffectiveMode() == HostingModeHop {
 		h, base := ParseHopAddr(rec.hopAddr)
 		if rec.hopHost != "" {
@@ -437,9 +452,38 @@ func (rec *ZitiReconciler) hostV1Target(d DesiredRoute) (string, int) {
 		if p == 0 {
 			p = base
 		}
-		return h, p
+		return h, p, nil
 	}
-	return parseHostPort(d.ToURL)
+	host, port := parseHostPort(d.ToURL)
+	addr, err := emitAddress(ctx, host, d.TargetPin)
+	if err != nil {
+		return "", 0, fmt.Errorf("target refused: %w", err)
+	}
+	return addr, port, nil
+}
+
+// detachRefusedHost takes the route's host.v1 config off an existing service
+// whose target is refused, so that what an earlier pass wrote does not stay
+// dialable. While the guard cannot judge, nothing is changed: what is there was
+// written from a judgement, and the next pass judges again. A name that cannot
+// be looked up is treated the same for as long as the guard keeps a platform
+// name's last answer (denylistMaxAge); after that the config is detached, since
+// what is there may hold a name that was never checked.
+func (rec *ZitiReconciler) detachRefusedHost(ctx context.Context, zm *ZitiManager, serviceID, serviceName string, cause error) error {
+	if publishUnverifiableRefusal(cause) {
+		return cause
+	}
+	if publishUnjudgedRefusal(cause) {
+		now := guardNow()
+		since, _ := rec.unresolvedSince.LoadOrStore(serviceName, now)
+		if now.Sub(since.(time.Time)) <= denylistMaxAge {
+			return fmt.Errorf("%w; its host config is left as it is for now", cause)
+		}
+	}
+	if err := zm.detachServiceConfig(ctx, serviceID, serviceName+"-host"); err != nil {
+		return fmt.Errorf("%w; and its old host config could not be detached: %v", cause, err)
+	}
+	return cause
 }
 
 // ensureService makes sure the Ziti service exists with its role attribute.
@@ -455,7 +499,11 @@ func (rec *ZitiReconciler) ensureService(ctx context.Context, zm *ZitiManager, d
 		// the target in place (same config id, still attached), so the route
 		// self-heals without manual deletion.
 		if isRouterHosted(d.EffectiveMode()) {
-			host, port := rec.hostV1Target(d)
+			host, port, herr := rec.hostV1Target(ctx, d)
+			if herr != nil {
+				return rec.detachRefusedHost(ctx, zm, existing.ID, d.ServiceName, herr)
+			}
+			rec.unresolvedSince.Delete(d.ServiceName)
 			cfgID, cerr := zm.CreateHostV1ConfigFixed(ctx, d.ServiceName+"-host", host, port)
 			if cerr != nil {
 				return cerr
@@ -477,7 +525,10 @@ func (rec *ZitiReconciler) ensureService(ctx context.Context, zm *ZitiManager, d
 	var err error
 	switch {
 	case isRouterHosted(d.EffectiveMode()):
-		host, port := rec.hostV1Target(d)
+		host, port, herr := rec.hostV1Target(ctx, d)
+		if herr != nil {
+			return herr
+		}
 		cfgID, cerr := zm.CreateHostV1ConfigFixed(ctx, d.ServiceName+"-host", host, port)
 		if cerr != nil {
 			return cerr
@@ -573,7 +624,8 @@ func (rec *ZitiReconciler) ensurePolicies(ctx context.Context, zm *ZitiManager, 
 	// Roles come from this branch's assignment work (a per-app marker beside, or
 	// under enforcement instead of, the blanket grant); the ForOrg variant is the
 	// mirror-writing path, so the row it upserts carries the route's org.
-	dialRoles, semantic := dialPolicyFor(dialIdentity, d.ApplicationID, rec.assignmentEnforce, d.RequireDeviceTrust)
+	binds := assignmentBindsFor(rec.assignmentEnforce, d.RequiresApplication)
+	dialRoles, semantic := desiredDialRoles(d, dialIdentity, rec.assignmentEnforce)
 	// Under enforcement an identity-mode app route's Dial policy no longer names
 	// #access-proxy-clients. That removes the unassigned tunnelers enrolled
 	// with it, and also the access proxy's own identity, which is created with
@@ -582,7 +634,7 @@ func (rec *ZitiReconciler) ensurePolicies(ctx context.Context, zm *ZitiManager, 
 	// tunnelers stay cut and the proxy keeps its dial (#984). If the identity
 	// cannot be found, the roles stay as they are, which cuts the proxy too;
 	// that is today's behaviour, and the warning says so.
-	if rec.assignmentEnforce && d.ApplicationID != "" && !isRouterHosted(d.EffectiveMode()) {
+	if binds && d.ApplicationID != "" && !isRouterHosted(d.EffectiveMode()) {
 		if proxyID := zm.FindIdentityIDByName(ctx, accessProxyIdentityName); proxyID != "" {
 			if semantic == "AllOf" {
 				// AllOf cannot say "@proxy OR (#app AND #device-trusted)"; the
@@ -595,7 +647,7 @@ func (rec *ZitiReconciler) ensurePolicies(ctx context.Context, zm *ZitiManager, 
 				dialRoles = append(dialRoles, "@"+proxyID)
 			}
 		} else {
-			rec.logger.Warn("access-proxy identity not found; it cannot dial this service while assignment is enforced",
+			rec.logger.Warn("access-proxy identity not found; it cannot dial this service while assignment binds",
 				zap.String("svc", d.ServiceName))
 		}
 	}
@@ -611,7 +663,14 @@ func (rec *ZitiReconciler) ensurePolicies(ctx context.Context, zm *ZitiManager, 
 	// the reconciler tags every synced identity of an org with the bare #org-<id>
 	// marker, so a tenant can dial only its OWN org's services. Inert when the flag
 	// is off — the install-wide Dial policy above is untouched.
-	if rec.perOrgAttributes && d.OrgID != "" {
+	// Not where the dial is narrowed to an application's people: the grant is
+	// to every identity of the organization. One left behind is removed.
+	if d.RequiresApplication || (binds && d.ApplicationID != "") {
+		if err := zm.deleteEdgeEntityByName(ctx, "service-policies", "openidx-orgdial-"+d.ServiceName); err != nil {
+			rec.logger.Warn("per-org dial policy removal failed",
+				zap.String("svc", d.ServiceName), zap.String("org", d.OrgID), zap.Error(err))
+		}
+	} else if rec.perOrgAttributes && d.OrgID != "" {
 		orgAttr := "#" + orgMarkerAttr(d.OrgID)
 		if _, err := zm.EnsureServicePolicyForOrg(ctx, d.OrgID, "openidx-orgdial-"+d.ServiceName, "Dial",
 			[]string{svcRole}, []string{orgAttr}); err != nil {
@@ -645,6 +704,23 @@ func dialPolicyFor(blanket, applicationID string, enforce, requireDeviceTrust bo
 		return []string{"#" + appMarkerAttr(applicationID), "#device-trusted"}, "AllOf"
 	}
 	return roles, "AnyOf"
+}
+
+// noApplicationAttr is a role attribute no identity carries. Application ids
+// are UUIDs, so no "app-<id>" marker equals it.
+const noApplicationAttr = "app-none"
+
+// desiredDialRoles is the role set of one route's dial policy. It is
+// dialPolicyFor where assignment binds (the flag, or a route a publish path
+// made), except that such a published route with no application is dialable by
+// no identity: the overlay must not keep a blanket grant the proxy and
+// forward-auth no longer honour.
+func desiredDialRoles(d DesiredRoute, blanket string, flag bool) ([]string, string) {
+	enforce := assignmentBindsFor(flag, d.RequiresApplication)
+	if d.RequiresApplication && d.ApplicationID == "" {
+		return []string{"#" + noApplicationAttr}, "AnyOf"
+	}
+	return dialPolicyFor(blanket, d.ApplicationID, enforce, d.RequireDeviceTrust)
 }
 
 func dialIdentityRoles(blanket, applicationID string, enforce bool) []string {

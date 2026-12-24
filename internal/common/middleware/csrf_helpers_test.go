@@ -28,38 +28,65 @@ func TestMatchesDomain(t *testing.T) {
 	}
 }
 
-func TestIsAllowedOrigin(t *testing.T) {
+// TestRequestHost: the host a request was addressed to, without port, brackets
+// or trailing dot, in lower case.
+func TestRequestHost(t *testing.T) {
 	cases := []struct {
-		origin, trusted string
-		want            bool
+		hostport, want string
 	}{
-		{"https://evil.com", "", true},                         // no trusted domain configured → allow
-		{"https://app.example.com", "example.com", true},       // matching subdomain
-		{"https://example.com:8443", "example.com", true},      // port ignored (Hostname())
-		{"https://evil.com", "example.com", false},             // cross-origin
-		{"https://example.com.evil.com", "example.com", false}, // look-alike
-		{"://malformed", "example.com", false},                 // unparseable → blocked
+		{"a.example.com:443", "a.example.com"},
+		{"[::1]:80", "::1"},
+		{"[::1]", "::1"},
+		{"A.Example.com.", "a.example.com"},
+		{"", ""},
 	}
 	for _, tc := range cases {
-		if got := isAllowedOrigin(tc.origin, tc.trusted); got != tc.want {
-			t.Errorf("isAllowedOrigin(%q,%q)=%v want %v", tc.origin, tc.trusted, got, tc.want)
+		if got := requestHost(tc.hostport); got != tc.want {
+			t.Errorf("requestHost(%q)=%q want %q", tc.hostport, got, tc.want)
+		}
+	}
+}
+
+func TestIsAllowedOrigin(t *testing.T) {
+	cases := []struct {
+		origin, ownHost, trusted string
+		want                     bool
+	}{
+		{"https://evil.com", "", "", false},                                         // nothing configured → refused
+		{"https://app.example.com", "app.example.com", "", true},                    // own host
+		{"https://app.example.com:8443", "app.example.com", "", true},               // own host, port dropped at the edge
+		{"https://evil.example.com", "app.example.com", "", false},                  // sibling
+		{"https://example.com", "app.example.com", "", false},                       // parent
+		{"null", "app.example.com", "", false},                                      // opaque origin names no host
+		{"https://app.example.com", "", "", false},                                  // no own host to match
+		{"https://app.example.com", "other.example.com", "example.com", true},       // matching subdomain via trusted domain
+		{"https://example.com:8443", "other.example.com", "example.com", true},      // port ignored (Hostname())
+		{"https://evil.com", "other.example.com", "example.com", false},             // cross-origin
+		{"https://example.com.evil.com", "other.example.com", "example.com", false}, // look-alike
+		{"://malformed", "app.example.com", "example.com", false},                   // unparseable → blocked
+	}
+	for _, tc := range cases {
+		if got := isAllowedOrigin(tc.origin, tc.ownHost, tc.trusted); got != tc.want {
+			t.Errorf("isAllowedOrigin(%q,%q,%q)=%v want %v", tc.origin, tc.ownHost, tc.trusted, got, tc.want)
 		}
 	}
 }
 
 func TestIsAllowedReferer(t *testing.T) {
 	cases := []struct {
-		referer, trusted string
-		want             bool
+		referer, ownHost, trusted string
+		want                      bool
 	}{
-		{"https://evil.com/x", "", true},
-		{"https://app.example.com/login", "example.com", true},
-		{"https://evil.com/x", "example.com", false},
-		{"https://example.com.evil.com/x", "example.com", false},
+		{"https://evil.com/x", "", "", false},
+		{"https://app.example.com/login", "app.example.com", "", true},
+		{"https://evil.example.com/x", "app.example.com", "", false},
+		{"https://app.example.com/login", "other.example.com", "example.com", true},
+		{"https://evil.com/x", "other.example.com", "example.com", false},
+		{"https://example.com.evil.com/x", "other.example.com", "example.com", false},
 	}
 	for _, tc := range cases {
-		if got := isAllowedReferer(tc.referer, tc.trusted); got != tc.want {
-			t.Errorf("isAllowedReferer(%q,%q)=%v want %v", tc.referer, tc.trusted, got, tc.want)
+		if got := isAllowedReferer(tc.referer, tc.ownHost, tc.trusted); got != tc.want {
+			t.Errorf("isAllowedReferer(%q,%q,%q)=%v want %v", tc.referer, tc.ownHost, tc.trusted, got, tc.want)
 		}
 	}
 }

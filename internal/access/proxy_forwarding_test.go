@@ -91,7 +91,7 @@ func TestProxyRewriteDropsClientForwardingClaims(t *testing.T) {
 
 	seen := runThrough(t,
 		func(target *url.URL) *httputil.ReverseProxy {
-			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, route, session, "203.0.113.7")}
+			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, route, session, "203.0.113.7", "http")}
 		},
 		func(frontendURL string) *http.Request { return spoofedRequest(t, frontendURL) },
 	)
@@ -137,7 +137,7 @@ func TestProxyRewriteStripsOverlayIdentityClaim(t *testing.T) {
 
 	seen := runThrough(t,
 		func(target *url.URL) *httputil.ReverseProxy {
-			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, route, session, "203.0.113.7")}
+			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, route, session, "203.0.113.7", "http")}
 		},
 		func(frontendURL string) *http.Request {
 			req := spoofedRequest(t, frontendURL)
@@ -159,7 +159,7 @@ func TestProxyRewriteInjectsVerifiedIdentity(t *testing.T) {
 
 	seen := runThrough(t,
 		func(target *url.URL) *httputil.ReverseProxy {
-			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, route, session, "203.0.113.7")}
+			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, route, session, "203.0.113.7", "http")}
 		},
 		func(frontendURL string) *http.Request {
 			// A caller that tries to name itself must not be believed either.
@@ -188,7 +188,7 @@ func TestProxyRewriteInjectsVerifiedIdentity(t *testing.T) {
 	// version through.
 	seenAnon := runThrough(t,
 		func(target *url.URL) *httputil.ReverseProxy {
-			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, route, nil, "203.0.113.7")}
+			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, route, nil, "203.0.113.7", "http")}
 		},
 		func(frontendURL string) *http.Request {
 			req := spoofedRequest(t, frontendURL)
@@ -210,7 +210,7 @@ func TestProxyRewritePreserveHost(t *testing.T) {
 	preserving := runThrough(t,
 		func(target *url.URL) *httputil.ReverseProxy {
 			route := &ProxyRoute{Name: "app", PreserveHost: true}
-			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, route, session, "203.0.113.7")}
+			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, route, session, "203.0.113.7", "http")}
 		},
 		func(frontendURL string) *http.Request { return spoofedRequest(t, frontendURL) },
 	)
@@ -221,7 +221,7 @@ func TestProxyRewritePreserveHost(t *testing.T) {
 	rewriting := runThrough(t,
 		func(target *url.URL) *httputil.ReverseProxy {
 			route := &ProxyRoute{Name: "app"}
-			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, route, session, "203.0.113.7")}
+			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, route, session, "203.0.113.7", "http")}
 		},
 		func(frontendURL string) *http.Request { return spoofedRequest(t, frontendURL) },
 	)
@@ -241,7 +241,7 @@ func TestProxyRewriteCustomHeadersWinLast(t *testing.T) {
 
 	seen := runThrough(t,
 		func(target *url.URL) *httputil.ReverseProxy {
-			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, route, nil, "203.0.113.7")}
+			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, route, nil, "203.0.113.7", "http")}
 		},
 		func(frontendURL string) *http.Request { return spoofedRequest(t, frontendURL) },
 	)
@@ -271,7 +271,7 @@ func TestProxyRewriteJoinsUpstreamPath(t *testing.T) {
 	}
 	route := &ProxyRoute{Name: "app"}
 	frontend := httptest.NewServer(&httputil.ReverseProxy{
-		Rewrite: proxyRewrite(target, route, nil, "203.0.113.7"),
+		Rewrite: proxyRewrite(target, route, nil, "203.0.113.7", "http"),
 	})
 	defer frontend.Close()
 
@@ -403,7 +403,7 @@ func TestBothProxiesKeepTheProxySessionCookieAndCallerIdentityFromTheUpstream(t 
 	session := &ProxySession{UserID: "u-1", bearer: "Bearer consumed-token"}
 	for name, newProxy := range map[string]func(*url.URL) *httputil.ReverseProxy{
 		"route": func(target *url.URL) *httputil.ReverseProxy {
-			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, &ProxyRoute{Name: "app"}, session, "203.0.113.7")}
+			return &httputil.ReverseProxy{Rewrite: proxyRewrite(target, &ProxyRoute{Name: "app"}, session, "203.0.113.7", "http")}
 		},
 		"overlay": func(target *url.URL) *httputil.ReverseProxy {
 			return &httputil.ReverseProxy{Rewrite: zitiProxyRewrite(target, "u-1", "", "", "")}

@@ -5696,7 +5696,6 @@ const tr: typeof en = {
         route: 'Rota',
       },
       authRequired: 'Zorunlu',
-      authPublic: 'Genel',
       statusPublished: 'Yayımlandı',
       statusPending: 'Bekliyor',
       noPaths: 'Henüz yol keşfedilmedi. Önce keşfi çalıştırın.',
@@ -5735,11 +5734,11 @@ const tr: typeof en = {
         title: 'Tek tıkla uygulama olarak yayımla',
         descriptionBefore: 'Şunu yayımlayın: ',
         descriptionAfter:
-          ' — kendi HTTPS adresinde, OpenIDX SSO arkasında yayımlanır ve her kullanıcının Uygulamalarım başlatıcısına eklenir.',
+          ' — kendi HTTPS adresinde, OpenIDX SSO arkasında yayımlanır. Ona kişi veya grup atayın: atama zorunlu olduğunda yalnızca atananlar açabilir.',
         publicHost: 'Genel adres',
-        publicHostHintBefore: 'Kullanıcıların açacağı sunucu adı. Yalnızca bir etiket girerseniz (örn. ',
+        publicHostHintBefore: 'Kullanıcıların açacağı sunucu adı. Adın tamamını yazın (örn. ',
         publicHostHintAfter:
-          ') sunucu, yapılandırılmış uygulama alan adını ekler. Bir DNS/hosts kaydını bu ağ geçidine yönlendirin; joker TLS sertifikası bunu kapsar.',
+          '). Boş bırakırsanız uygulama adı ile yapılandırılmış uygulama alan adından oluşturulur. Bir DNS/hosts kaydını bu ağ geçidine yönlendirin; joker TLS sertifikası bunu kapsar.',
         landingPath: 'Açılış yolu',
         landingHintBefore: 'Başlatıcı kutucuğunun açacağı yer. Uygulamanın arayüzü başka bir yerde değilse ',
         landingHintMiddle: ' kullanın (örn. ',
@@ -5761,7 +5760,7 @@ const tr: typeof en = {
         pathsPublishedDesc: '{{count}} yol proxy rotası olarak yayımlandı.',
         publishFailed: 'Yayımlama Başarısız',
         appPublished: 'Uygulama Yayımlandı',
-        appPublishedDesc: '{{url}} — artık Uygulamalarım’da mevcut.',
+        appPublishedDesc: '{{url}} — {{message}}',
       },
     },
     windowsApps: {
@@ -6759,6 +6758,26 @@ const tr: typeof en = {
         creating: 'Oluşturuluyor...',
         submit: 'Servis Oluştur',
       },
+      cors: {
+        title: 'Bu uygulamaya tarayıcıdan erişim',
+        mode: 'Oturumsuz CORS ön kontrolü',
+        modes: {
+          refuse: 'Reddet (varsayılan)',
+          proxy: 'Vekil yanıtlar',
+          forward: 'Uygulamaya ilet',
+        },
+        modeHints: {
+          refuse: 'Oturum açma gerektiren bir rotada, oturum taşımayan tarayıcı ön kontrolü reddedilir. Ön kontrol gerektirmeyen istekler bu ayardan etkilenmez; listelenen kökenler yine kabul edilir.',
+          proxy: 'Listelenen kökenden gelen ön kontrolü vekil, uygulamaya sormadan yanıtlar. Uygulama ön kontrolleri yanıtlayamıyorsa kullanın.',
+          forward: 'Listelenen kökenden gelen ön kontrol uygulamaya iletilir ve onu uygulama yanıtlar. CORS’u uygulama kendisi yanıtlıyorsa kullanın.',
+        },
+        origins: 'İzin verilen kökenler (virgülle ayrılmış)',
+        originsHelp: 'Bu köklerdeki sayfalar, örneğin https://app.example.test, bu uygulamaya tarayıcıdan erişebilir. Vekil ve ilet seçenekleri en az bir kök ister.',
+        frameAncestorsOff: 'frame-ancestors başlığını kapat',
+        frameAncestorsHelp: 'Varsayılan olarak, uygulama kendi çerçeveleme politikasını göndermiyorsa vekil, sayfalarını yalnızca uygulamanın kendisinin çerçevelemesine izin verir. Yalnızca başka bir sitenin uygulamayı gömmesi gerekiyorsa açın.',
+        nosniffOff: 'nosniff başlığını kapat',
+        nosniffHelp: 'Varsayılan olarak tarayıcılara yanıt türünü tahmin etmemeleri söylenir. Yalnızca uygulama tür tahminine bağlıysa açın.',
+      },
       form: {
         name: 'Ad',
         routeType: 'Rota Türü',
@@ -6792,6 +6811,7 @@ const tr: typeof en = {
         absTimeout: 'Mutlak Zaman Aşımı (sn)',
         priority: 'Öncelik',
         requireAuth: 'Kimlik Doğrulama Zorunlu',
+        requireAuthPublished: 'Yayınlanan bir uygulama her zaman oturum açılmasını ister.',
         requireDeviceTrust: 'Cihaz Güveni Zorunlu',
         preserveHost: 'Host Başlığını Koru',
         enabled: 'Etkin',
@@ -6817,6 +6837,7 @@ const tr: typeof en = {
         zitiDesc: 'Trafiği güvenli Ziti kaplama ağı üzerinden yönlendirin',
         browzer: 'BrowZer',
         browzerDesc: 'Tarayıcı yerel Ziti erişimini etkinleştirin (Ziti gerekir)',
+        browzerNote: 'Bu yolda OpenIDX istek başına karar vermez; acil kesme yalnızca Ziti oturumlarını, hesap kapatılırsa Ziti kimliğini siler.',
         guacamole: 'Guacamole Uzak Erişim',
         guacamoleDesc: 'Tarayıcı üzerinden istemcisiz {{protocol}} erişimi',
         health: {
@@ -8286,6 +8307,7 @@ const tr: typeof en = {
         partPrivSessions: '{{n}} ayrıcalıklı oturum',
         partPamGrants: '{{n}} PAM bağlantı yetkisi',
         partNetwork: '{{n}} ağ oturumu',
+        notReachedTitle: 'Kapandığı doğrulanamayan açık bağlantılar',
       },
     },
     oauthPlayground: {

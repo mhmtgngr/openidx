@@ -5,6 +5,8 @@ import (
 	"errors"
 
 	"go.uber.org/zap"
+
+	"github.com/openidx/openidx/internal/common/logsafe"
 )
 
 // Finding is one relation/integrity observation across the OpenIDX domains.
@@ -104,7 +106,7 @@ func (e *HealthEngine) HealRoute(ctx context.Context, routeID string) {
 		return
 	}
 	if err := e.svc.healRouteTile(ctx, routeID); err != nil {
-		e.logger.Debug("post-mutation tile heal", zap.String("route", routeID), zap.Error(err))
+		e.logger.Warn("post-mutation tile heal", logsafe.String("route", routeID), zap.Error(err))
 	}
 	e.svc.enqueueReconcile()
 }

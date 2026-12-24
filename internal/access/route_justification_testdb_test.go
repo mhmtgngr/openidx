@@ -81,7 +81,7 @@ func TestRouteJustificationAsksBeforeTheApplicationOpens(t *testing.T) {
 		t.Helper()
 		token := "cookie-" + name + "-" + suffix
 		blob, _ := json.Marshal(map[string]interface{}{
-			"id": "sess-" + name + "-" + suffix, "user_id": user, "email": name + "@example.test", "roles": []string{}, "host": host,
+			"id": "sess-" + name + "-" + suffix, "user_id": user, "email": name + "@example.test", "roles": []string{}, "host": host, "org_id": org,
 			"expires": time.Now().Add(time.Hour).Unix(), "last_active": time.Now().Unix(),
 		})
 		if err := rc.Set(ctx, "proxy_session:"+hashToken(token), blob, time.Hour).Err(); err != nil {
@@ -123,7 +123,7 @@ func TestRouteJustificationAsksBeforeTheApplicationOpens(t *testing.T) {
 		if accept != "" {
 			req.Header.Set("Accept", accept)
 		}
-		req.AddCookie(&http.Cookie{Name: proxySessionCookie, Value: cookie})
+		req.AddCookie(&http.Cookie{Name: plainSessionName, Value: cookie})
 		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -143,6 +143,9 @@ func TestRouteJustificationAsksBeforeTheApplicationOpens(t *testing.T) {
 		}
 		if csp := w.header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "form-action 'self'") {
 			t.Errorf("form served under %q", csp)
+		}
+		if rp := w.header.Get("Referrer-Policy"); rp != "same-origin" {
+			t.Errorf("form sent Referrer-Policy %q, want same-origin", rp)
 		}
 		return m[1]
 	}
@@ -217,7 +220,7 @@ func TestRouteJustificationAsksBeforeTheApplicationOpens(t *testing.T) {
 		req.Header.Set("X-Forwarded-Uri", "/salaries")
 		req.Header.Set("X-Forwarded-Method", http.MethodGet)
 		req.Header.Set("Accept", accept)
-		req.AddCookie(&http.Cookie{Name: proxySessionCookie, Value: cookie})
+		req.AddCookie(&http.Cookie{Name: plainSessionName, Value: cookie})
 		w := httptest.NewRecorder()
 		fr.ServeHTTP(w, req)
 		return w

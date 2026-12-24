@@ -65,8 +65,9 @@ controller confirms the kill (no fabricated terminations).
 access across all three pillars in a single action:
 
 1. **IAM** — revokes live sessions, publishes cross-service revocation
-   markers; with `disable_user=true` also disables the account and revokes
-   API keys.
+   markers, and ends the user's application sessions at the access proxy
+   (`proxy_sessions_revoked`); with `disable_user=true` also disables the
+   account and revokes API keys.
 2. **PAM** — revokes active vault checkouts, expires direct user vault
    grants, revokes JIT elevations, terminates live Guacamole sessions.
 3. **Ziti** — deletes the identity's edge sessions **and** API sessions on

@@ -4,6 +4,7 @@ import { Shield, Globe, Loader2 } from 'lucide-react'
 import { Switch } from './ui/switch'
 import { api } from '../lib/api'
 import { useToast } from '../hooks/use-toast'
+import { BrowZerNote } from './BrowZerNote'
 
 interface ServiceFeature {
   enabled: boolean
@@ -16,6 +17,8 @@ interface ServiceStatus {
 
 interface RouteFeatureTogglesProps {
   routeId: string
+  /** The route's own BrowZer flag (proxy_routes), which is the source of truth. */
+  browzerEnabled?: boolean
   onUpdate?: () => void
 }
 
@@ -28,7 +31,7 @@ interface RouteFeatureTogglesProps {
  * BrowZer requires Ziti, so its switch is disabled until Ziti is enabled —
  * matching the gating in ServiceFeaturePanel.
  */
-export function RouteFeatureToggles({ routeId, onUpdate }: RouteFeatureTogglesProps) {
+export function RouteFeatureToggles({ routeId, browzerEnabled, onUpdate }: RouteFeatureTogglesProps) {
   const queryClient = useQueryClient()
   const { toast } = useToast()
   const { t } = useTranslation()
@@ -67,6 +70,7 @@ export function RouteFeatureToggles({ routeId, onUpdate }: RouteFeatureTogglesPr
   const pending = toggle.isPending || isLoading
 
   return (
+    <div className="flex flex-col gap-1">
     <div className="flex items-center gap-4">
       <label
         className="flex items-center gap-1.5 text-xs cursor-pointer"
@@ -93,6 +97,8 @@ export function RouteFeatureToggles({ routeId, onUpdate }: RouteFeatureTogglesPr
         />
       </label>
       {pending && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+    </div>
+    <BrowZerNote show={browzerOn || Boolean(browzerEnabled)} className="text-xs text-amber-700 dark:text-amber-400" />
     </div>
   )
 }

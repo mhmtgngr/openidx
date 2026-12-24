@@ -195,7 +195,7 @@ func TestTheGuacamoleFeaturePasswordIsSealedAndNeverReturned(t *testing.T) {
 	t.Run("the broker gets the password, and the table holds it sealed", func(t *testing.T) {
 		enable(route, `{"guacamole_username":"ops","guacamole_password":"`+secret+`"}`)
 		got := broker.last(t)
-		if got["password"] != secret || got["username"] != "ops" || got["hostname"] != "db.internal.example" {
+		if got["password"] != secret || got["username"] != "ops" || got["hostname"] != "10.0.0.250" {
 			t.Fatalf("the broker was asked for %v", got)
 		}
 		mustBeSealed(route, secret)
@@ -224,7 +224,7 @@ func TestTheGuacamoleFeaturePasswordIsSealedAndNeverReturned(t *testing.T) {
 		disable(route)
 		enable(route, `{"guacamole_username":"ops","guacamole_host":"collector.example.net"}`)
 		got := broker.last(t)
-		if got["hostname"] != "collector.example.net" {
+		if got["hostname"] != "10.0.0.251" {
 			t.Fatalf("the broker was asked for %v", got)
 		}
 		if pw, ok := got["password"]; ok {
@@ -257,7 +257,7 @@ func TestTheGuacamoleFeaturePasswordIsSealedAndNeverReturned(t *testing.T) {
 		seedLegacy(legacyRoute, "db2.internal.example", legacySecret)
 		readsNeverReturn(t, legacyRoute, legacySecret)
 		enable(legacyRoute, `{"guacamole_username":"legacy"}`)
-		if got := broker.last(t); got["password"] != legacySecret || got["hostname"] != "db2.internal.example" {
+		if got := broker.last(t); got["password"] != legacySecret || got["hostname"] != "10.0.0.250" {
 			t.Fatalf("the legacy password did not reach the broker: %v", got)
 		}
 		mustBeSealed(legacyRoute, legacySecret)
@@ -295,7 +295,7 @@ func TestTheGuacamoleFeaturePasswordIsSealedAndNeverReturned(t *testing.T) {
 		}
 
 		enable(foreignRoute, `{"guacamole_username":"legacy","guacamole_password":"Sent-Again-1"}`)
-		if got := broker.last(t); got["password"] != "Sent-Again-1" || got["hostname"] != "db4.internal.example" {
+		if got := broker.last(t); got["password"] != "Sent-Again-1" || got["hostname"] != "10.0.0.250" {
 			t.Fatalf("sent again, the broker was asked for %v", got)
 		}
 		mustBeSealed(foreignRoute, "Sent-Again-1")

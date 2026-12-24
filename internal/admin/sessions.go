@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/common/sessionend"
+	"github.com/openidx/openidx/internal/revocation"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
 )
@@ -50,9 +52,39 @@ func (s *Service) publishSessionRevocations(ctx context.Context, sessionIDs []st
 			s.logger.Warn("failed to publish revoked-session marker",
 				zap.String("session_id", logsafe.Clean(id)), zap.Error(err))
 			warnings = append(warnings, "revocation marker not published for session "+id+"; its refresh tokens are revoked in the database")
+			continue
 		}
+		revocation.SignalSessionEnded(ctx, s.redis.RevocationDB(), id)
 	}
 	return warnings
+}
+
+// cutAllOfUser writes the per-user revocation mark for a user of orgID. It
+// stops the access tokens they hold, and ends their application sessions and
+// open connections, those that carry no login session id among them. A user of
+// another organization is not marked. Returns a warning when the mark could not
+// be written.
+func (s *Service) cutAllOfUser(ctx context.Context, orgID, userID string) []string {
+	const warning = "the user's revocation mark was not written, so access tokens and application sessions they hold may keep working; try again"
+	var member bool
+	err := s.db.Pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM users WHERE id::text = $1 AND org_id = $2)`, userID, orgID).Scan(&member)
+	if err == nil && !member {
+		return nil
+	}
+	if err == nil {
+		if s.redis == nil {
+			err = errors.New("no redis client")
+		} else {
+			err = revocation.RevokeUserTokens(ctx, s.redis.RevocationDB(), userID)
+		}
+	}
+	if err != nil {
+		s.logger.Error("the user's sessions are revoked, but their revocation mark was not written",
+			logsafe.String("user_id", userID), zap.Error(err))
+		return []string{warning}
+	}
+	return nil
 }
 
 // AdminSession represents an active or historical session for admin viewing
@@ -302,6 +334,7 @@ func (s *Service) handleAdminRevokeAllUserSessions(c *gin.Context) {
 	rows.Close()
 
 	warnings := s.publishSessionRevocations(ctx, sessionIDs)
+	warnings = append(warnings, s.cutAllOfUser(ctx, org.ID, userID)...)
 	if rowsErr != nil {
 		// The UPDATE itself committed; what failed is reading back the ids, so
 		// some markers may be missing. Say so rather than reporting clean.

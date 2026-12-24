@@ -25,7 +25,7 @@ import (
 
 const zitiTeardownSchema = `
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
-CREATE TABLE IF NOT EXISTS proxy_routes (
+CREATE TABLE IF NOT EXISTS proxy_routes (target_pin TEXT NOT NULL DEFAULT '', 
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name VARCHAR(255), from_url TEXT, to_url TEXT,
     ziti_enabled BOOLEAN DEFAULT false, ziti_service_name VARCHAR(255),

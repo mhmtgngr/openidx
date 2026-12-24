@@ -42,7 +42,12 @@ func shardTree(t *testing.T, include string, funcs ...string) string {
 
 func runShards(t *testing.T, root string) (int, []string) {
 	t.Helper()
-	entries, err := matrixEntries(filepath.Join(root, workflowPath))
+	return runJobShards(t, root, "test-unit")
+}
+
+func runJobShards(t *testing.T, root, job string) (int, []string) {
+	t.Helper()
+	entries, err := matrixEntries(filepath.Join(root, workflowPath), job)
 	if err != nil {
 		t.Fatalf("matrixEntries: %v", err)
 	}
@@ -104,7 +109,7 @@ func TestAnUnshardedEntryBesideShardsIsAFinding(t *testing.T) {
 // A step's `run:` must never be read as a matrix entry's.
 func TestAStepRunIsNotAnEntry(t *testing.T) {
 	root := shardTree(t, twoShards, "TestAlpha")
-	entries, err := matrixEntries(filepath.Join(root, workflowPath))
+	entries, err := matrixEntries(filepath.Join(root, workflowPath), "test-unit")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,14 +126,58 @@ func TestAStepRunIsNotAnEntry(t *testing.T) {
 	}
 }
 
-// The real workflow: its shards must partition the real tree. This is the same
-// check the testmatrix job runs, kept here so `go test ./tools/...` sees it.
-func TestTheRepositorysShardsPartitionItsTests(t *testing.T) {
-	n, f := runShards(t, "../..")
-	if len(f) != 0 {
-		t.Fatalf("ci.yml's sharded entries do not partition their tests:\n  %s", strings.Join(f, "\n  "))
+// Each job is read from its own list: a test the unit shards cover and the
+// race shards miss is a finding for the race job alone.
+func TestEachJobsShardsAreCheckedOnTheirOwnList(t *testing.T) {
+	root := shardTree(t, twoShards, "TestAlpha", "TestOmega")
+	wf := filepath.Join(root, workflowPath)
+	unit, err := os.ReadFile(wf)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if n == 0 {
-		t.Log("no sharded entries in ci.yml")
+	race := func(last string) string {
+		return "\n  test-race:\n    strategy:\n      matrix:\n        include:\n" +
+			"          - package: p (1/2)\n            paths: ./internal/p/\n            run: '^Test[A-M]'\n" +
+			"          - package: p (2/2)\n            paths: ./internal/p/\n            run: '" + last + "'\n" +
+			"          - package: rest\n    steps:\n      - run: go test -race\n"
+	}
+	for _, tc := range []struct {
+		name, last string
+		want       int
+	}{
+		{"covers every test", "^Test[N-Z]", 0},
+		{"misses one", "^Test[P-Z]", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(wf, []byte(string(unit)+race(tc.last)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, f := runShards(t, root); len(f) != 0 {
+				t.Errorf("test-unit findings = %v, want none", f)
+			}
+			// The path is not recursive, so sub's TestZed is not this list's.
+			n, f := runJobShards(t, root, "test-race")
+			if n != 2 || len(f) != tc.want {
+				t.Fatalf("test-race: %d tests, findings %v; want 2 tests and %d finding(s)", n, f, tc.want)
+			}
+			if tc.want == 1 && !strings.Contains(f[0], "TestOmega") {
+				t.Errorf("finding = %q, want TestOmega named", f[0])
+			}
+		})
+	}
+}
+
+// The real workflow: each job's shards must partition the real tree. This is
+// the same check the testmatrix job runs, kept here so `go test ./tools/...`
+// sees it.
+func TestTheRepositorysShardsPartitionItsTests(t *testing.T) {
+	for _, job := range shardedJobs {
+		n, f := runJobShards(t, "../..", job)
+		if len(f) != 0 {
+			t.Errorf("%s: ci.yml's sharded entries do not partition their tests:\n  %s", job, strings.Join(f, "\n  "))
+		}
+		if n == 0 {
+			t.Logf("%s: no sharded entries in ci.yml", job)
+		}
 	}
 }

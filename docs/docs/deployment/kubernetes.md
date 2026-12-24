@@ -85,6 +85,49 @@ your own names, with a `tls` entry for each, as below. The first API host is
 also the access proxy's host for vendor-access links unless
 `config.accessProxyDomain` is set; with no host, those links are refused.
 
+Applications published through the overlay are reached at their own names
+under an apps domain. Set `ingress.appHosts.enabled: true`, `domain` (the bare
+domain, for example `apps.example.com`; the rule is `*.apps.example.com`) and
+`tlsSecretName` (a Secret holding a certificate for that wildcard, which needs a
+DNS-01 issuer). The rule goes to the access service and nowhere else; a name
+outside the domain is not routed by it. The access service receives the domain
+as `ACCESS_APPS_DOMAIN`, so an application published by name with no host of its
+own gets `<name>.<domain>`. Sign-in needs no trust setting: the return address
+takes its scheme from the application's route. It is still recommended to set
+`config.trustedProxies` to the ingress controller's pod addresses and apply it
+with `helm upgrade`: without it the application is told
+`X-Forwarded-Proto: http`, and the per-address limits see the controller's
+address for every client. The chart
+also requires
+`accessService.ziti.identitySecret`, the Secret holding the overlay identity, so
+the proxy's identity survives a restart. The rule removes the `X-Org-Slug` and
+`X-Org-ID` headers a client sends, so a client's organization header does not
+reach the access service. On a name an enabled route serves, the access service
+forwards every path outside `/access/.auth/` to the application; its own
+management API, `/downloads`, `/mcp` and health probes are not answered there. On
+a name under the domain that no enabled route serves, the access service answers
+404 on every path, so none of its own endpoints is reachable there. The rule
+itself refuses no path: an application's `/metrics` and `/health` are the
+application's. Its annotations allow 1 GB uploads and 15-minute idle timeouts;
+change them under `ingress.appHosts.annotations`. It has an upstream of its own,
+so application requests are balanced across the access-service replicas; that
+is not yet measured on a controller.
+
+Application hosts need the organization's default-org fallback. The access
+service takes an application host's organization from the host's route, but
+signing in does not yet work on the OAuth side with the fallback off: the token
+exchange names no organization, and the `access-proxy` OAuth client belongs to
+one. So the chart refuses `ingress.appHosts.enabled` unless
+`config.defaultOrgFallback` is `true`. Set it only on a single-tenant install; a
+multi-tenant install (the production values file keeps the fallback off) cannot
+use application hosts yet.
+
+The controller needs snippet annotations enabled (`allow-snippet-annotations`),
+as the origin-verify check already does. ingress-nginx 1.12 and later also need
+its `annotations-risk-level` set to `Critical`, because the snippet is rated
+Critical; this is not verified on a live controller. The default is off, and
+with it off the chart renders what it did before.
+
 Or create a `values-production.yaml`:
 
 ```yaml
@@ -268,6 +311,21 @@ governanceService:
 provisioningService:
   enabled: false
 ```
+
+The access service reaches governance and audit at the chart's own Services.
+With either one disabled, set `config.governanceUrl` or `config.auditUrl` to the
+one you run. Without it, a route that carries a policy refuses its requests
+(governance), and access-proxy audit events are lost (audit).
+
+Policy routes have a further limit. The access service sends governance no
+organization with the question, so a policy decides only for a route of the
+default organization with `config.defaultOrgFallback: true`. Other policy
+routes, and all of them with the fallback off, refuse their requests.
+
+With `serviceTLS.enabled`, these calls and the verification tier's key fetch
+are https. The calling pod's system trust store must trust the certificate, and
+the certificate must carry the Service names. The chart does not add your CA to
+that store.
 
 ## Upgrade
 

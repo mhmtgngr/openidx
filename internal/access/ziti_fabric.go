@@ -491,6 +491,8 @@ func (zm *ZitiManager) Reconnect(ctx context.Context) error {
 		zm.zitiCtx = zitiCtx
 		zm.initialized = true
 		zm.mu.Unlock()
+		// The pooled overlay connections belong to the context just replaced.
+		zm.closeTransports()
 
 		zm.logger.Info("Reconnect: SDK context re-initialized", zap.String("file", identityFile))
 	} else {

@@ -11,7 +11,7 @@
 }}
 
 {{- range $name, $svc := $services }}
-{{- if and $svc.enabled (default true (dig "pdb" "enabled" true $svc)) }}
+{{- if and $svc.enabled (ne (toString (dig "pdb" "enabled" true $svc)) "false") }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

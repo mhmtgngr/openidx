@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/openidx/openidx/internal/common/gatecookie"
 	"github.com/openidx/openidx/internal/common/logsafe"
 )
 
@@ -15,20 +17,29 @@ import (
 type CSRFConfig struct {
 	// Enabled controls whether CSRF protection is active
 	Enabled bool
-	// TrustedDomain is the domain from which requests are allowed (e.g., "example.com")
+	// TrustedDomain is an additional domain, and every host under it, whose
+	// pages may send cookie-authenticated writes. Empty means the request's own
+	// host only.
 	TrustedDomain string
 	// SessionCookieNames is a list of cookie names that indicate a session-based request
 	// If any of these cookies are present, CSRF protection is enforced
 	SessionCookieNames []string
 }
 
-// CSRFProtection validates the Origin/Referer headers on state-changing requests
-// that include cookie-based session credentials. This prevents cross-site request
-// forgery attacks on the access proxy's cookie-authenticated endpoints.
+// CSRFProtection validates the origin of state-changing requests that include
+// cookie-based session credentials. This prevents cross-site request forgery
+// attacks on the access proxy's cookie-authenticated endpoints.
+//
+// A request is accepted when the browser reports Sec-Fetch-Site: same-origin,
+// or when the host name of its Origin (or, without Origin, its Referer) is the
+// host the request was addressed to, or is the configured TrustedDomain or a
+// host under it. Port and scheme are not compared: the session cookie is
+// host-only and the browser sends it to that host on every port.
 //
 // Requests with only Bearer token authentication (no cookies) are not affected,
 // as Bearer tokens are inherently CSRF-safe.
 func CSRFProtection(cfg CSRFConfig, logger *zap.Logger) gin.HandlerFunc {
+	trusted := strings.TrimSpace(cfg.TrustedDomain)
 	return func(c *gin.Context) {
 		if !cfg.Enabled {
 			c.Next()
@@ -46,7 +57,7 @@ func CSRFProtection(cfg CSRFConfig, logger *zap.Logger) gin.HandlerFunc {
 		sessionCookieNames := cfg.SessionCookieNames
 		if len(sessionCookieNames) == 0 {
 			// Default to the standard proxy session cookie
-			sessionCookieNames = []string{"_openidx_proxy_session"}
+			sessionCookieNames = gatecookie.ProxySessionNames()
 		}
 
 		// Only enforce when a session cookie is present (browser-based requests)
@@ -70,15 +81,28 @@ func CSRFProtection(cfg CSRFConfig, logger *zap.Logger) gin.HandlerFunc {
 		// If both session cookie AND Bearer token are present, we still need CSRF protection
 		// because the session cookie could be used for CSRF attacks
 
+		// The request's own host is the one its URL named. A browser takes it
+		// from the URL and a page cannot change it. X-Forwarded-Host and
+		// Forwarded are not read: any caller can send them.
+		ownHost := requestHost(c.Request.Host)
+
+		// A browser that sends Fetch Metadata says for itself whether the request
+		// came from the page's own origin. A page cannot set or change a Sec- header.
+		if c.GetHeader("Sec-Fetch-Site") == "same-origin" {
+			c.Next()
+			return
+		}
+
 		// Validate Origin header first (preferred)
 		origin := c.GetHeader("Origin")
 		if origin != "" {
-			if isAllowedOrigin(origin, cfg.TrustedDomain) {
+			if isAllowedOrigin(origin, ownHost, trusted) {
 				c.Next()
 				return
 			}
 			logger.Warn("CSRF: Origin header rejected",
 				logsafe.String("origin", origin),
+				logsafe.String("host", c.Request.Host),
 				zap.String("trusted_domain", cfg.TrustedDomain))
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 				"error": "cross-origin request blocked",
@@ -89,12 +113,13 @@ func CSRFProtection(cfg CSRFConfig, logger *zap.Logger) gin.HandlerFunc {
 		// Fall back to Referer header
 		referer := c.GetHeader("Referer")
 		if referer != "" {
-			if isAllowedReferer(referer, cfg.TrustedDomain) {
+			if isAllowedReferer(referer, ownHost, trusted) {
 				c.Next()
 				return
 			}
 			logger.Warn("CSRF: Referer header rejected",
 				logsafe.String("referer", referer),
+				logsafe.String("host", c.Request.Host),
 				zap.String("trusted_domain", cfg.TrustedDomain))
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 				"error": "cross-origin request blocked",
@@ -112,28 +137,50 @@ func CSRFProtection(cfg CSRFConfig, logger *zap.Logger) gin.HandlerFunc {
 	}
 }
 
-// isAllowedOrigin checks if the Origin header matches the trusted domain
-func isAllowedOrigin(origin, trustedDomain string) bool {
-	if trustedDomain == "" {
-		return true
-	}
-	parsed, err := url.Parse(origin)
-	if err != nil {
-		return false
-	}
-	return matchesDomain(parsed.Hostname(), trustedDomain)
+// isAllowedOrigin reports whether an Origin header names the request's own
+// host or, when one is configured, the trusted domain or a host under it.
+func isAllowedOrigin(origin, ownHost, trustedDomain string) bool {
+	return isAllowedSource(origin, ownHost, trustedDomain)
 }
 
-// isAllowedReferer checks if the Referer header matches the trusted domain
-func isAllowedReferer(referer, trustedDomain string) bool {
-	if trustedDomain == "" {
-		return true
-	}
-	parsed, err := url.Parse(referer)
+// isAllowedReferer is isAllowedOrigin for a Referer header.
+func isAllowedReferer(referer, ownHost, trustedDomain string) bool {
+	return isAllowedSource(referer, ownHost, trustedDomain)
+}
+
+// isAllowedSource compares the host name of an Origin or Referer value with the
+// request's own host and with the trusted domain. A value that names no host
+// ("null", or one that does not parse) is refused whatever is configured.
+func isAllowedSource(raw, ownHost, trustedDomain string) bool {
+	parsed, err := url.Parse(raw)
 	if err != nil {
 		return false
 	}
-	return matchesDomain(parsed.Hostname(), trustedDomain)
+	host := hostName(parsed.Hostname())
+	if host == "" {
+		return false
+	}
+	if ownHost != "" && host == ownHost {
+		return true
+	}
+	return trustedDomain != "" && matchesDomain(host, trustedDomain)
+}
+
+// requestHost is the host a request was addressed to: its Host header
+// (":authority" on HTTP/2) without the port, in lower case, without brackets
+// around an IPv6 literal. Same shape as access.sessionHost, which this package
+// cannot import.
+func requestHost(hostport string) string {
+	h := strings.TrimSpace(hostport)
+	if name, _, err := net.SplitHostPort(h); err == nil {
+		h = name
+	}
+	return hostName(strings.TrimSuffix(strings.TrimPrefix(h, "["), "]"))
+}
+
+// hostName normalizes a host name for comparison: lower case, no trailing dot.
+func hostName(h string) string {
+	return strings.ToLower(strings.TrimSuffix(h, "."))
 }
 
 // matchesDomain checks if host matches domain or is a subdomain of it
@@ -186,11 +233,8 @@ func SameSiteFromString(sameSite string) http.SameSite {
 // It includes the MFA session cookie in the list of cookies to check
 func MFACSRFConfig(trustedDomain string) CSRFConfig {
 	return CSRFConfig{
-		Enabled:       true,
-		TrustedDomain: trustedDomain,
-		SessionCookieNames: []string{
-			"_openidx_mfa_session",
-			"_openidx_proxy_session",
-		},
+		Enabled:            true,
+		TrustedDomain:      trustedDomain,
+		SessionCookieNames: append([]string{"_openidx_mfa_session"}, gatecookie.ProxySessionNames()...),
 	}
 }

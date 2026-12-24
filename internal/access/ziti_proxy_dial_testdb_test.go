@@ -172,6 +172,22 @@ func TestZitiDialKeepsTheAccessProxyOnIdentityModeRoutes(t *testing.T) {
 		}
 	})
 
+	t.Run("a published route binds with the flag off", func(t *testing.T) {
+		if _, err := db.Pool.Exec(ctx, `UPDATE proxy_routes SET requires_application = true WHERE id = $1::uuid`, routeID); err != nil {
+			t.Fatal(err)
+		}
+		converge(false)
+		if got, want := dialRoles(), sorted(marker, "@"+proxyZitiID); got != want {
+			t.Fatalf("Dial roles %s, want %s", got, want)
+		}
+		if !canDial(proxyZitiID, proxyAttrs) || !canDial("ziti-alice", tunneler(alice)) {
+			t.Fatal("the access proxy or the assigned user's tunneler cannot dial")
+		}
+		if canDial("ziti-bob", tunneler(bob)) {
+			t.Fatal("an unassigned user's tunneler can dial a published application")
+		}
+	})
+
 	t.Run("without the proxy identity nothing else is granted in its place", func(t *testing.T) {
 		f.mu.Lock()
 		f.identities = nil

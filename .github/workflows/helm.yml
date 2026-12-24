@@ -14,6 +14,9 @@ on:
       - 'cmd/backup/**'
       - 'internal/migrations/**'
       - 'scripts/check-chart-images*.sh'
+      - 'scripts/check-chart-app-hosts*.sh'
+      - 'scripts/check-chart-service-addresses*.sh'
+      - 'scripts/check-chart-platform-hosts*.sh'
       - 'scripts/ci-retry.sh'
       # kind-cell also builds identity-service and oauth-service from this
       # tree and runs them behind the pooler, the plane split and the cell
@@ -35,6 +38,9 @@ on:
       - 'cmd/backup/**'
       - 'internal/migrations/**'
       - 'scripts/check-chart-images*.sh'
+      - 'scripts/check-chart-app-hosts*.sh'
+      - 'scripts/check-chart-service-addresses*.sh'
+      - 'scripts/check-chart-platform-hosts*.sh'
       - 'scripts/ci-retry.sh'
       # kind-cell also builds identity-service and oauth-service from this
       # tree and runs them behind the pooler, the plane split and the cell
@@ -96,6 +102,24 @@ jobs:
 
       - name: Lint
         run: helm lint "$CHART"
+
+      # The application-host Ingress (ingress.appHosts): the wildcard rule and
+      # its TLS secret, no catch-all, the organization-header removal, the
+      # overlay identity as a Secret, and the refusals. Its off-by-default case
+      # is a byte-for-byte render against the default values.
+      - name: Application-host Ingress self-test
+        run: bash scripts/check-chart-app-hosts.test.sh
+
+      # The in-cluster addresses the chart writes by default (OAUTH_JWKS_URL
+      # among them) name a Service the same render creates.
+      - name: Service-address self-test
+        run: bash scripts/check-chart-service-addresses.test.sh
+
+      # Every Service the chart renders is one the access service refuses to
+      # publish (PUBLISH_PLATFORM_HOSTS), and every documented access setting
+      # reaches it.
+      - name: Platform hosts and access settings self-test
+        run: bash scripts/check-chart-platform-hosts.test.sh
 
       # The global-scale plan (line 22) has said since 2026-09-13 that
       # `make k8s-chaos` (static) runs on every PR. Nothing ran it, and when
@@ -872,8 +896,11 @@ jobs:
           # 2. Enabled with no issuer is refused, not rendered. A tier with no
           #    issuer comes up, passes its health check and answers every key
           #    fetch with a 503 -- healthy from outside, serving nothing.
+          # config.oauthJwksUrl is set so that the refusal under test is the
+          # verify tier's own, not the shared ConfigMap's.
           if render --set verifyService.enabled=true \
-                    --set oauthService.enabled=false >/dev/null 2>&1; then
+                    --set oauthService.enabled=false \
+                    --set config.oauthJwksUrl=https://auth.render-only.invalid/.well-known/jwks.json >/dev/null 2>&1; then
             echo "::error::the verify tier rendered with no issuer configured"; exit 1
           fi
 
@@ -1025,7 +1052,9 @@ jobs:
 
           # Off by default, and off means absent -- not a scaled-to-zero Deployment.
           # Here-string, not a pipe: see the note in the origin-cloaking step.
-          if grep -q 'openidx-pgcat' <<<"$(render)"; then
+          # An object's name, not any mention: PUBLISH_PLATFORM_HOSTS lists the
+          # Service names whether or not the chart renders them.
+          if grep -qE '^ *(- )?name: openidx-pgcat' <<<"$(render)"; then
             echo "the pooler rendered with pgcat.enabled unset"; exit 1
           fi
 
@@ -1320,7 +1349,8 @@ jobs:
 
           # Off by default, and off means one Deployment -- not two with one
           # scaled to zero. Here-string, not a pipe: see the origin-cloaking step.
-          if grep -q 'openidx-identity-auth' <<<"$(render)"; then
+          # An object's name, not any mention, as in the pooler step.
+          if grep -qE '^ *(- )?name: openidx-identity-auth' <<<"$(render)"; then
             echo "the split rendered with identityService.planeSplit unset"; exit 1
           fi
 

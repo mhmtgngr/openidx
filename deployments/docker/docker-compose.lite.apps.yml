@@ -1,0 +1,19 @@
+# docker-compose.lite.apps.yml: publishes the application port of the lite
+# install's console (application hosts, slice 4a). It is an override of
+# docker-compose.lite.yml, added only when OPENIDX_APPS_DOMAIN is set:
+#
+#   docker compose -f deployments/docker/docker-compose.lite.yml \
+#     -f deployments/docker/docker-compose.lite.apps.yml up -d admin-console access-service
+#
+# scripts/lite-up.sh adds this file by itself when .env (or the shell) sets
+# OPENIDX_APPS_DOMAIN. Without the domain this file is not used, so the host
+# port is neither bound nor taken from another program's use.
+#
+# The port is bound to 127.0.0.1 unless OPENIDX_APPS_BIND says otherwise. It is
+# 443 by default, the only browser port sign-in works on: the return address
+# carries the port the browser used. Set OPENIDX_APPS_PORT to another port only
+# when something in front listens on 443 and forwards to it.
+services:
+  admin-console:
+    ports:
+      - "${OPENIDX_APPS_BIND:-127.0.0.1}:${OPENIDX_APPS_PORT:-443}:8443"

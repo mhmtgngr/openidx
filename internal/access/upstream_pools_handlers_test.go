@@ -63,10 +63,11 @@ CREATE TABLE IF NOT EXISTS upstream_pool_members (
 CREATE TABLE IF NOT EXISTS proxy_routes (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id UUID, name TEXT NOT NULL, from_url TEXT, to_url TEXT,
-    enabled BOOLEAN DEFAULT true, priority INT DEFAULT 0, require_auth BOOLEAN DEFAULT true,
+    enabled BOOLEAN DEFAULT true, priority INT DEFAULT 0, require_auth BOOLEAN DEFAULT true, inline_policy TEXT, requires_application BOOLEAN NOT NULL DEFAULT false,
     browzer_enabled BOOLEAN DEFAULT false, ziti_enabled BOOLEAN DEFAULT false,
     ziti_service_name TEXT, landing_path TEXT DEFAULT '/',
     hosting_mode TEXT DEFAULT 'identity',
+    target_pin TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW(),
     upstream_pool_id UUID REFERENCES upstream_pools(id) ON DELETE SET NULL);`
 
@@ -560,6 +561,22 @@ func TestWhatTheHandlersWriteIsWhatTheEdgeRendererReads(t *testing.T) {
 	}
 	if obj.Upstream.Checks == nil {
 		t.Fatal("health checking defaults to on and must appear in the rendered upstream")
+	}
+
+	// A rule binds on a route with no sign-in, so the edge has to ask decide.
+	if _, err := db.Pool.Exec(ctx, `UPDATE proxy_routes SET inline_policy = 'request.method != "DELETE"' WHERE id = $1::uuid`, routeID); err != nil {
+		t.Fatalf("set a rule: %v", err)
+	}
+	ruled, err := BuildEdgeRoutesForPools(context.Background(), db, zap.NewNop(), decideURI)
+	if err != nil {
+		t.Fatalf("render with a rule: %v", err)
+	}
+	if len(ruled) != 1 || edgePlugins(t, ruled)["oidx-route-"+routeID]["forward-auth"] == nil {
+		t.Fatalf("a route with a rule and no sign-in must carry forward-auth and no sign-in flow: %d objects", len(ruled))
+	}
+
+	if _, err := db.Pool.Exec(ctx, `UPDATE proxy_routes SET inline_policy = NULL WHERE id = $1::uuid`, routeID); err != nil {
+		t.Fatalf("clear the rule: %v", err)
 	}
 
 	// Drain both members and the route falls back to its single target rather

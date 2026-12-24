@@ -146,6 +146,8 @@ nav:
               - OPENIDX-2026-003 — A sign-in link skipped the second factor: guides/security/advisories/OPENIDX-2026-003.md
               - OPENIDX-2026-004 — Refresh tokens survived password changes and other session ends: guides/security/advisories/OPENIDX-2026-004.md
               - OPENIDX-2026-005 — Force-login ended any session whose id it was sent: guides/security/advisories/OPENIDX-2026-005.md
+              - OPENIDX-2026-006 — Seven defects on the access proxy's application path: guides/security/advisories/OPENIDX-2026-006.md
+              - OPENIDX-2026-007 — Authorization answers sent to an address that is not the client's: guides/security/advisories/OPENIDX-2026-007.md
       - Identity:
           - OAuth 2.0 & OpenID Connect Provider - OpenIDX: guides/OAUTH-OIDC.md
           - Token Exchange (RFC 8693) & Dynamic Client Registration (RFC 7591/7592): guides/TOKEN_EXCHANGE_AND_DCR.md

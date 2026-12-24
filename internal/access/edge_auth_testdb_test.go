@@ -131,6 +131,13 @@ func TestAPoolBackedRouteThatRequiresSignInIsNotPublicAtTheEdge(t *testing.T) {
 	if !contains(fa.RequestHeaders, "Cookie") || !contains(fa.RequestHeaders, "Authorization") {
 		t.Errorf("forward-auth does not send decide the credentials: %v", fa.RequestHeaders)
 	}
+	// Without these decide cannot tell a page load from a fetch that asks for
+	// HTML: APISIX passes only the headers listed here.
+	for _, h := range []string{"Accept", "Sec-Fetch-Mode", "Sec-Fetch-Dest"} {
+		if !contains(fa.RequestHeaders, h) {
+			t.Errorf("forward-auth does not send decide %s: %v", h, fa.RequestHeaders)
+		}
+	}
 	if !contains(fa.ClientHeaders, "Location") || !contains(fa.ClientHeaders, "Set-Cookie") {
 		t.Errorf("a browser sent to sign in does not get decide's redirect: %v", fa.ClientHeaders)
 	}

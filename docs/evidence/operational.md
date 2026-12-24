@@ -32,7 +32,9 @@ TOTP factor **and** a hardware or backup factor.
 Revoke a test session in Console → **Sessions**, then try to refresh with that
 session's refresh token — it must fail. Then run the kill switch on a test
 user and confirm IAM, PAM and Ziti all report severed (the handler reports
-partial failures rather than claiming success; read what it says).
+partial failures rather than claiming success; read what it says). An
+application open through the access proxy in that user's browser must stop
+answering on its next request (`401`, then sign-in).
 
 | Date | Who | Refresh died | Kill switch: IAM / PAM / Ziti | Output |
 |---|---|---|---|---|

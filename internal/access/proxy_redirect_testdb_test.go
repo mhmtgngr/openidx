@@ -156,11 +156,15 @@ func TestTheProxySignOutRedirectsOnlyToItsOwnHosts(t *testing.T) {
 
 	logout := func(target, cookieHeader string) flowResponse {
 		t.Helper()
-		r := p.get(t, host, "/access/.auth/logout?redirect_url="+url.QueryEscape(target), cookieHeader, nil)
-		if r.status != http.StatusFound {
-			t.Fatalf("logout with redirect_url %q: %d %s", target, r.status, r.body)
+		header := http.Header{"Sec-Fetch-Site": {"same-origin"}}
+		if cookieHeader != "" {
+			header.Set("Cookie", cookieHeader)
 		}
-		return r
+		resp, body := p.send(t, http.MethodPost, host, "/access/.auth/logout?redirect_url="+url.QueryEscape(target), header, "")
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("logout with redirect_url %q: %d %s", target, resp.StatusCode, body)
+		}
+		return flowResponse{status: resp.StatusCode, location: resp.Header.Get("Location"), body: body}
 	}
 	for _, target := range cases.refused {
 		if r := logout(target, ""); r.location != "/access/.auth/login" {
@@ -192,8 +196,11 @@ func TestTheProxyCallbackChecksTheStoredTargetItFollows(t *testing.T) {
 	p.issuer.as(p.f.userA, "user-a@example.test")
 	ctx := context.Background()
 
+	const browser = "1111111111111111111111111111111111111111111111111111111111111111"
 	plant := func(state string, blob map[string]string) {
 		t.Helper()
+		blob["browser"] = browserDigest(browser)
+		p.keepPreLogin(state, []*http.Cookie{{Name: hostLoginName, Value: browser}})
 		raw, _ := json.Marshal(blob)
 		if err := p.svc.redis.Client.Set(ctx, "access_oauth_state:"+state, raw, time.Minute).Err(); err != nil {
 			t.Fatalf("plant a login state: %v", err)
@@ -220,6 +227,7 @@ func TestTheProxySendsTheBrowserToSignInWithAPathOnly(t *testing.T) {
 	h := p.srv.Config.Handler
 
 	req := httptest.NewRequest(http.MethodGet, "http://evil.example/payslips?month=9", nil)
+	asBrowser(req)
 	req.Host = host
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)

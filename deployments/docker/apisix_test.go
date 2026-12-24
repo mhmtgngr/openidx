@@ -218,6 +218,49 @@ func TestAPISIXCORSIsOneTenantRulePlusProtocolWildcards(t *testing.T) {
 	}
 }
 
+// TestAPISIXForwardAuthSendsDecideTheFetchMetadata: decide tells a page load
+// from a fetch that asks for HTML by Sec-Fetch-Mode and Sec-Fetch-Dest, and
+// APISIX passes it only the headers listed as request_headers.
+func TestAPISIXForwardAuthSendsDecideTheFetchMetadata(t *testing.T) {
+	raw, err := os.ReadFile("apisix/apisix.yaml")
+	if err != nil {
+		t.Fatalf("read apisix.yaml: %v", err)
+	}
+	var doc struct {
+		Routes []struct {
+			Name    string                 `yaml:"name"`
+			Plugins map[string]interface{} `yaml:"plugins"`
+		} `yaml:"routes"`
+	}
+	if err := yaml.Unmarshal([]byte(strings.ReplaceAll(string(raw), "#END", "")), &doc); err != nil {
+		t.Fatalf("parse apisix.yaml: %v", err)
+	}
+	guarded := 0
+	for _, r := range doc.Routes {
+		fa, ok := r.Plugins["forward-auth"].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		guarded++
+		sent := map[string]bool{}
+		if hs, ok := fa["request_headers"].([]interface{}); ok {
+			for _, h := range hs {
+				if s, ok := h.(string); ok {
+					sent[strings.ToLower(s)] = true
+				}
+			}
+		}
+		for _, want := range []string{"Accept", "Sec-Fetch-Mode", "Sec-Fetch-Dest"} {
+			if !sent[strings.ToLower(want)] {
+				t.Errorf("forward-auth route %q does not send decide %s", r.Name, want)
+			}
+		}
+	}
+	if guarded == 0 {
+		t.Fatal("no forward-auth route found")
+	}
+}
+
 // TestAPISIXForwardAuthReplacesTheCallersCredentials pins the edge half of the
 // forward-auth contract. APISIX copies onto the upstream request only the
 // headers a forward-auth route lists as upstream_headers, and passes the
