@@ -37,8 +37,8 @@ type edgeRoute struct {
 	priority int
 	// targetPin is proxy_routes.target_pin (publish_target_pin.go).
 	targetPin string
-	// requireAuth is the route's require_auth: its requests reach the pool
-	// only through forward-auth.
+	// requireAuth is whether the route asks for sign-in (routeAsksSignIn): its
+	// requests reach the pool only through forward-auth.
 	requireAuth bool
 	// hasRule is whether the route has an inline policy, which binds with no
 	// one signed in too (proxy_rule_anonymous.go).
@@ -294,7 +294,8 @@ func queryEdgeRoutes(ctx context.Context, db *database.PostgresDB) ([]edgeRoute,
 	rows, err := db.Pool.Query(ctx,
 		//orgscope:ignore install-wide reconciler pass: renders desired edge state for every org into the shared data plane, mirroring queryBrowZerRoutes
 		`SELECT id::text, name, host, to_url, COALESCE(upstream_pool_id::text, ''), COALESCE(priority, 0),
-		        COALESCE(require_auth, true), target_pin, COALESCE(inline_policy, '') <> ''
+		        COALESCE(require_auth, true), target_pin, COALESCE(inline_policy, '') <> '',
+		        COALESCE(requires_application, false)
 		 FROM proxy_routes
 		 WHERE enabled = true
 		   AND COALESCE(browzer_enabled, false) = false
@@ -310,9 +311,11 @@ func queryEdgeRoutes(ctx context.Context, db *database.PostgresDB) ([]edgeRoute,
 	var out []edgeRoute
 	for rows.Next() {
 		var r edgeRoute
-		if err := rows.Scan(&r.id, &r.name, &r.host, &r.toURL, &r.poolID, &r.priority, &r.requireAuth, &r.targetPin, &r.hasRule); err != nil {
+		var route ProxyRoute
+		if err := rows.Scan(&r.id, &r.name, &r.host, &r.toURL, &r.poolID, &r.priority, &route.RequireAuth, &r.targetPin, &r.hasRule, &route.RequiresApplication); err != nil {
 			return nil, fmt.Errorf("scan edge route: %w", err)
 		}
+		r.requireAuth = routeAsksSignIn(&route)
 		out = append(out, r)
 	}
 	return out, rows.Err()

@@ -1485,7 +1485,7 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 	p := hostPublish{orgID: orgID, appID: appID, appName: appName, appDesc: appDesc,
 		fromURL: fromURL, targetURL: targetURL, tileURL: fromURL + landingPath}
 	if keep != nil {
-		p.keepRouteID, p.requireSignIn = keep.id, consolidationRequiresSignIn(own, keep)
+		p.keepRouteID = keep.id
 	}
 	route, err := s.ensureHostRoute(ctx, p)
 	if err != nil {

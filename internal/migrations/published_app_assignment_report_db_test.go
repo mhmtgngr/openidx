@@ -55,6 +55,8 @@ func TestThePublishedAppAssignmentReportRunsBeforeTheUpgrade(t *testing.T) {
 	scalar(`INSERT INTO user_application_assignments (user_id, application_id, org_id)
 		VALUES ($1::uuid, $2::uuid, $3::uuid) RETURNING user_id::text`, user, app, org)
 	nobody := route("nobody", `Published app "nobody"`)
+	// A published route with sign-in switched off asks for it after the upgrade.
+	scalar(`UPDATE proxy_routes SET require_auth = false WHERE id = $1::uuid RETURNING id::text`, nobody)
 	handMade := route("handmade", "a generic route")
 	// A published route with no application whose own groups and roles the
 	// upgrade carries over.
@@ -75,13 +77,14 @@ func TestThePublishedAppAssignmentReportRunsBeforeTheUpgrade(t *testing.T) {
 		t.Fatalf("the report query: %v", err)
 	}
 	report := results[len(results)-1]
-	got := map[string]string{}
+	got, signIn := map[string]string{}, map[string]string{}
 	for _, row := range report.Rows {
 		col := map[string]string{}
 		for i, f := range report.FieldDescriptions {
 			col[f.Name] = string(row[i])
 		}
 		got[col["route_id"]] = col["application"] + "/" + col["people"] + "/" + col["groups"] + "/" + col["roles"]
+		signIn[col["route_id"]] = col["sign_in_today"]
 	}
 	for id, want := range map[string]string{
 		assigned: "linked/1/0/",
@@ -90,6 +93,11 @@ func TestThePublishedAppAssignmentReportRunsBeforeTheUpgrade(t *testing.T) {
 	} {
 		if got[id] != want {
 			t.Errorf("route %s: %q, want %q", id, got[id], want)
+		}
+	}
+	for id, want := range map[string]string{assigned: "required", nobody: "off"} {
+		if signIn[id] != want {
+			t.Errorf("route %s: sign_in_today %q, want %q", id, signIn[id], want)
 		}
 	}
 	if row, ok := got[handMade]; ok {

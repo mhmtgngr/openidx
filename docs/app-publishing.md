@@ -212,6 +212,9 @@ Options:
 }
 ```
 
+This is what discovery records for a path it classifies as public. Publishing does
+not serve the path without sign-in: a published application always asks for it.
+
 ## Custom-Domain TLS Edge (reverse-proxy deployment)
 
 When you front a published app with its own hostname and a real certificate
@@ -306,6 +309,12 @@ automatic for:
   matches it, with the port only where `from_url` names one other than the
   scheme's own.
 
+A published application always asks for sign-in: its route does so whatever its
+`require_auth` says, `PUT /api/v1/access/routes/{id}` with `require_auth: false`
+on it answers 400, and publishing it again writes `require_auth` on. To serve
+something without sign-in, unpublish the application, or make a separate route by
+hand for it. System Health names a published route still stored with sign-in off.
+
 Nothing is added for a route that is disabled or asks for no sign-in, or for a
 path route on one of OpenIDX's own hosts. If the address cannot be written, the
 route is still saved and the answer carries `warning` (`warnings` for bulk); a
@@ -385,8 +394,7 @@ host the same route moves there, and the old host is no longer served by it.
 serves the host and deletes the others, and answers 409, changing nothing, when
 a route it would delete has an assignment or a restriction (a justification
 requirement included) the kept one does not have. The kept route asks for
-sign-in when it was a per-path route or any of the merged routes asked for it,
-so a public path does not open the whole host.
+sign-in, as every published route does.
 
 Deleting a published app unpublishes it. The routes published for it are removed,
 each with its application, its assignments and its Ziti overlay service, so its

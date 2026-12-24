@@ -28,6 +28,9 @@
 --   groups        groups assigned to it, plus the groups the route's own
 --                 allowed_groups and allowed_roles name that the upgrade assigns
 --   roles         roles that will admit a person besides the assignments
+--   sign_in_today 'off' when the route is served to anyone today (require_auth
+--                 is false): after the upgrade a published application asks for
+--                 sign-in and admits only the assigned. 'required' otherwise
 --
 -- The application's access conditions (device trust, risk, country, fresh
 -- second factor), if it has any, bind as well.
@@ -37,7 +40,8 @@ SET app.bypass_rls = 'on';
 WITH published AS (
     SELECT r.id, r.org_id, r.name, r.from_url, r.enabled,
            COALESCE(r.allowed_groups, '[]'::jsonb) AS allowed_groups,
-           COALESCE(r.allowed_roles, '[]'::jsonb) AS allowed_roles
+           COALESCE(r.allowed_roles, '[]'::jsonb) AS allowed_roles,
+           CASE WHEN COALESCE(r.require_auth, false) THEN 'required' ELSE 'off' END AS sign_in_today
       FROM proxy_routes r
      WHERE r.org_id IS NOT NULL
        AND (r.description LIKE 'Published app "%'
@@ -72,7 +76,7 @@ deciding AS (
        AND tile.org_id = p.org_id
 ),
 counted AS (
-    SELECT d.org_id, d.id AS route_id, d.name AS route_name, d.from_url, d.enabled AS route_enabled, d.application,
+    SELECT d.org_id, d.id AS route_id, d.name AS route_name, d.from_url, d.enabled AS route_enabled, d.application, d.sign_in_today,
            CASE WHEN d.application = 'linked, disabled' THEN 0 ELSE (
                SELECT COUNT(*) FROM user_application_assignments u
                 WHERE u.application_id = d.app_id AND u.org_id = d.org_id
@@ -97,6 +101,6 @@ counted AS (
            END AS roles
       FROM deciding d
 )
-SELECT org_id, route_id, route_name, from_url, route_enabled, application, people, groups, roles
+SELECT org_id, route_id, route_name, from_url, route_enabled, application, people, groups, roles, sign_in_today
   FROM counted
  ORDER BY (people + groups = 0 AND roles = '') DESC, org_id, route_name, route_id;

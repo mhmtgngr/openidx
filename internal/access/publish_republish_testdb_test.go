@@ -402,14 +402,15 @@ func TestConsolidationDoesNotWidenAPublicPathToTheHost(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a public host route stays public", func(t *testing.T) {
+	// A published route asks for sign-in whatever its row said before.
+	t.Run("a host route with sign-in switched off asks again", func(t *testing.T) {
 		host := p.routeHost("public-host")
 		appID := seedPublishedApp(t, p, p.f.orgA, "public-host-"+p.f.suffix, upstream.srv.URL, host, "/")
 		consolidate(t, appID, host)
 		setPublic(t, routeOn(t, p, host))
 		consolidate(t, appID, host)
-		if got := requireAuth(t, host); got != "false" {
-			t.Errorf("require_auth = %s, want the operator's false", got)
+		if got := requireAuth(t, host); got != "true" {
+			t.Errorf("require_auth = %s, want true", got)
 		}
 	})
 }

@@ -1589,6 +1589,7 @@ func (s *Service) handleListRoutes(c *gin.Context) {
 		if r.AllowedCountries == nil {
 			r.AllowedCountries = []string{}
 		}
+		r.RequireAuth = routeAsksSignIn(&r) // what the proxy does (route_asks_sign_in.go)
 		routes = append(routes, r)
 	}
 
@@ -1897,6 +1898,12 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 	}
 	if req.RequireAuth != nil {
 		existing.RequireAuth = *req.RequireAuth
+	}
+	// getRouteByID reads a published route as asking for sign-in, so only a
+	// request that says false leaves it off here (route_asks_sign_in.go).
+	if existing.RequiresApplication && !existing.RequireAuth {
+		c.JSON(http.StatusBadRequest, gin.H{"error": publishedRouteSignInRefusal})
+		return
 	}
 	if req.AllowedRoles != nil {
 		existing.AllowedRoles = req.AllowedRoles
@@ -2615,7 +2622,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 	c.Request = c.Request.WithContext(orgCtx)
 	// The request limit of a route without sign-in counts by the client's address
 	// (apphost_ratelimit.go).
-	if !route.RequireAuth && s.refuseOverRequestLimit(c, "appip", c.ClientIP(), appSessionRequestLimit) {
+	if !routeAsksSignIn(route) && s.refuseOverRequestLimit(c, "appip", c.ClientIP(), appSessionRequestLimit) {
 		return
 	}
 
@@ -2627,14 +2634,14 @@ func (s *Service) handleProxy(c *gin.Context) {
 
 	// With no sign-in asked for, the route's rule is still judged
 	// (proxy_rule_anonymous.go).
-	if !route.RequireAuth && !s.admitWithoutSession(c, route) {
+	if !routeAsksSignIn(route) && !s.admitWithoutSession(c, route) {
 		return
 	}
 
 	// Check authentication
 	var session *ProxySession
 	machine := false
-	if route.RequireAuth {
+	if routeAsksSignIn(route) {
 		// A service token (route_service_tokens.go) is decided on its own
 		// path, before the person paths, and never becomes a person.
 		if id, handled, ok := s.serviceTokenReach(c, route); handled {
@@ -2647,7 +2654,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 			}
 		}
 	}
-	if route.RequireAuth && !machine {
+	if routeAsksSignIn(route) && !machine {
 		cookieSess, handled := s.cookieSession(c, host)
 		if handled {
 			return
@@ -2994,6 +3001,7 @@ func (s *Service) getRouteByID(ctx context.Context, id string) (*ProxyRoute, err
 	if r.AllowedCountries == nil {
 		r.AllowedCountries = []string{}
 	}
+	r.RequireAuth = routeAsksSignIn(&r) // what the proxy does (route_asks_sign_in.go)
 	return &r, nil
 }
 

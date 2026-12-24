@@ -209,7 +209,8 @@ sets no session and records `proxy_access_denied` in the route's organization.
   `cors_allowed_origins`; or `forward`, sent to the application for a listed
   origin, without identity. Origins are matched exactly and there is no
   wildcard. An `OPTIONS` that is not a preflight needs a session like any other
-  request. A route with `require_auth: false` forwards everything.
+  request. A route with `require_auth: false` forwards everything. A published
+  application's route asks for sign-in whatever its `require_auth` says.
 - Response headers on an application host. The proxy changes an application's
   answer only in these ways: it adds `Strict-Transport-Security:
   max-age=31536000` on an HTTPS request (it replaces the application's own

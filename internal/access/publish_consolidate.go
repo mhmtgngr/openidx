@@ -19,29 +19,12 @@ type consolidationRoute struct {
 	enabled, onHost   bool
 	ziti, browzer     bool
 	zitiService       string
-	requireAuth       bool
 	pathRoute         bool // from_url names a path, not the bare host
 	// restricted: the route or its application carries a restriction that is
 	// not the default. restrictions is all of them, for comparing two routes.
 	restricted   bool
 	restrictions string
 	assigned     []string
-}
-
-// consolidationRequiresSignIn reports whether the kept route has to ask for
-// sign-in: it now serves the whole host, so a public path route, or merging with
-// a route that asked, must not leave the application open. A host route that was
-// public and stands for no protected one keeps the operator's setting.
-func consolidationRequiresSignIn(own []*consolidationRoute, keep *consolidationRoute) bool {
-	if keep.pathRoute {
-		return true
-	}
-	for _, r := range own {
-		if r.requireAuth {
-			return true
-		}
-	}
-	return false
 }
 
 func (r *consolidationRoute) carries() bool { return r.restricted || len(r.assigned) > 0 }
@@ -96,7 +79,7 @@ func (s *Service) consolidationRoutes(ctx context.Context, orgID, appID, fromURL
 		       EXISTS (SELECT 1 FROM discovered_paths d WHERE d.route_id = r.id AND d.app_id = $2 AND d.org_id = $1),
 		       COALESCE(r.enabled, false), COALESCE(r.host = proxy_route_host($3), false),
 		       COALESCE(r.ziti_enabled, false), COALESCE(r.browzer_enabled, false), COALESCE(r.ziti_service_name, ''),
-		       COALESCE(r.require_auth, true), COALESCE(r.from_url !~* $4, true),
+		       COALESCE(r.from_url !~* $4, true),
 		       `+routeRestrictedSQL+`,
 		       jsonb_build_array(r.require_auth, r.allowed_roles, r.allowed_groups, r.policy_ids, r.posture_check_ids,
 		           r.allowed_countries, r.inline_policy, r.require_device_trust, r.max_risk_score,
@@ -126,7 +109,7 @@ func (s *Service) consolidationRoutes(ctx context.Context, orgID, appID, fromURL
 	for rows.Next() {
 		r := &consolidationRoute{}
 		if err := rows.Scan(&r.id, &r.name, &r.fromURL, &r.owner, &r.linked, &r.enabled, &r.onHost,
-			&r.ziti, &r.browzer, &r.zitiService, &r.requireAuth, &r.pathRoute, &r.restricted, &r.restrictions, &r.assigned); err != nil {
+			&r.ziti, &r.browzer, &r.zitiService, &r.pathRoute, &r.restricted, &r.restrictions, &r.assigned); err != nil {
 			return nil, nil, fmt.Errorf("read the application's routes: %w", err)
 		}
 		if r.owner == appID || (r.owner == "" && r.linked) {

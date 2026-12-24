@@ -947,6 +947,9 @@ paths:
         header the proxy writes from the signed-in session is refused with 400.
         A new `from_url`, or enabling the route, is held to the same rule: 409
         when another enabled route serves the host.
+        A published application's route (`requires_application`) always asks
+        for sign-in: `require_auth: false` on one is refused with 400, and
+        reading it answers `require_auth: true`.
         A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: updateRoute
       parameters:

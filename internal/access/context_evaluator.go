@@ -567,7 +567,7 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 	// If route doesn't require auth, allow. The identity headers are
 	// answered empty, so the edge replaces the caller's copies rather than
 	// passing them on.
-	if !route.RequireAuth {
+	if !routeAsksSignIn(route) {
 		// The route's rule still binds (proxy_rule_anonymous.go), on what the
 		// edge states about the request.
 		if route.InlinePolicy != "" {

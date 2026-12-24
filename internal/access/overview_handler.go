@@ -109,7 +109,8 @@ func (s *Service) handleAccessOverview(c *gin.Context) {
 		       COALESCE(pr.max_risk_score, 100),
 		       CASE WHEN jsonb_typeof(pr.allowed_countries) = 'array' THEN jsonb_array_length(pr.allowed_countries) ELSE 0 END,
 		       (pr.inline_policy IS NOT NULL AND pr.inline_policy <> '') AS has_inline,
-		       COALESCE(sess.cnt, 0) AS active_sessions
+		       COALESCE(sess.cnt, 0) AS active_sessions,
+		       COALESCE(pr.requires_application, false)
 		FROM proxy_routes pr
 		LEFT JOIN (
 			SELECT route_id, COUNT(*) AS cnt FROM proxy_sessions
@@ -129,14 +130,16 @@ func (s *Service) handleAccessOverview(c *gin.Context) {
 	index := map[string]int{}
 	for rows.Next() {
 		var r OverviewRoute
+		var published bool
 		if err := rows.Scan(&r.ID, &r.Name, &r.FromURL, &r.ToURL, &r.Enabled,
 			&r.RouteType, &r.ZitiEnabled, &r.ZitiServiceName, &r.BrowZerEnabled,
 			&r.GuacamoleEnabled, &r.RequireAuth, &r.AllowedRolesCount, &r.AllowedGroupsCount,
 			&r.RequireDeviceTrust, &r.PostureCheckCount, &r.MaxRiskScore,
-			&r.AllowedCountriesCount, &r.HasInlinePolicy, &r.ActiveSessions); err != nil {
+			&r.AllowedCountriesCount, &r.HasInlinePolicy, &r.ActiveSessions, &published); err != nil {
 			s.logger.Warn("overview: failed to scan route", zap.Error(err))
 			continue
 		}
+		r.RequireAuth = routeAsksSignIn(&ProxyRoute{RequireAuth: r.RequireAuth, RequiresApplication: published})
 		r.Features = []OverviewFeatureHealth{}
 		index[r.ID] = len(routes)
 		routes = append(routes, r)

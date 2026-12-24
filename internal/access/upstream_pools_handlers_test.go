@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS upstream_pool_members (
 CREATE TABLE IF NOT EXISTS proxy_routes (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id UUID, name TEXT NOT NULL, from_url TEXT, to_url TEXT,
-    enabled BOOLEAN DEFAULT true, priority INT DEFAULT 0, require_auth BOOLEAN DEFAULT true, inline_policy TEXT,
+    enabled BOOLEAN DEFAULT true, priority INT DEFAULT 0, require_auth BOOLEAN DEFAULT true, inline_policy TEXT, requires_application BOOLEAN NOT NULL DEFAULT false,
     browzer_enabled BOOLEAN DEFAULT false, ziti_enabled BOOLEAN DEFAULT false,
     ziti_service_name TEXT, landing_path TEXT DEFAULT '/',
     hosting_mode TEXT DEFAULT 'identity',

@@ -391,6 +391,7 @@ func (s *Service) detectRouteTileDrift(ctx context.Context) ([]Finding, error) {
 	}
 	rows.Close()
 	out = append(out, s.publishedRoutesNobodyIsAssignedTo(ctx)...)
+	out = append(out, s.publishedRoutesWithSignInOff(ctx)...)
 	//orgscope:ignore Relations & Integrity Doctor: published-app orphan scan across the whole install (all orgs by design)
 	orphan, err := s.db.Pool.Query(ctx, `
 		SELECT a.client_id FROM applications a

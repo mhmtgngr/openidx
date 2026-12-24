@@ -351,7 +351,7 @@ func (s *Service) serveCuttable(c *gin.Context, route *ProxyRoute, session *Prox
 	defer cancel(nil)
 
 	lc := &liveConn{
-		routeID: route.ID, host: c.Request.Host, orgID: route.OrgID, requireAuth: route.RequireAuth,
+		routeID: route.ID, host: c.Request.Host, orgID: route.OrgID, requireAuth: routeAsksSignIn(route),
 		cancel: cancel, controller: http.NewResponseController(c.Writer),
 	}
 	lc.idleSeconds.Store(int64(route.IdleTimeout))
@@ -533,7 +533,7 @@ func (s *Service) judgeLive(ctx context.Context, lc *liveConn) (string, error) {
 		return s.judgeLiveKey(ctx, lc)
 	case lc.userID == "":
 		// Anonymous: the route is all that admitted it.
-		if requireAuth && !lc.requireAuth {
+		if routeAsksSignIn(&ProxyRoute{RequireAuth: requireAuth, RequiresApplication: requiresApplication}) && !lc.requireAuth {
 			return cutRouteClosed, nil
 		}
 		return "", nil
