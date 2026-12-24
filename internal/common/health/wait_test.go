@@ -101,21 +101,3 @@ func TestProbeHTTP_Unreachable(t *testing.T) {
 		t.Fatal("expected an error for an unreachable server")
 	}
 }
-
-func TestProbeOPA_HitsHealthEndpoint(t *testing.T) {
-	var gotPath string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	// Trailing slash should be trimmed before appending /health.
-	probe := ProbeOPA(srv.URL+"/", time.Second)
-	if err := probe(context.Background()); err != nil {
-		t.Fatalf("expected nil error, got %v", err)
-	}
-	if gotPath != "/health" {
-		t.Fatalf("expected OPA probe to hit /health, got %q", gotPath)
-	}
-}

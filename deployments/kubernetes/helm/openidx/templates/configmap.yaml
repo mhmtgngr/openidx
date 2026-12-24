@@ -6,6 +6,9 @@ metadata:
     {{- include "openidx.labels" . | nindent 4 }}
 data:
   OPA_URL: {{ .Values.config.opaUrl | default "http://opa:8281" | quote }}
+  # OPA in the request path: off | observe | enforce.
+  ENABLE_OPA_AUTHZ: {{ ne (.Values.config.opaAuthz | default "off") "off" | quote }}
+  OPA_AUTHZ_MODE: {{ eq (.Values.config.opaAuthz | default "off") "observe" | ternary "observe" "enforce" | quote }}
   {{- /* An explicit config.elasticsearchUrl, else the bundled Elasticsearch's
          Service, else empty, which the services read as "no Elasticsearch". */}}
   {{- $elasticsearchUrl := .Values.config.elasticsearchUrl | default "" }}

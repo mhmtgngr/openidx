@@ -187,6 +187,9 @@ config:
   # and comes from another application's page: observe (record) or enforce
   # (refuse). See docs/runbooks/enforce-rollout.md.
   accessRequestBarrier: "observe"
+  # The OPA policy in front of admin-api, governance-service and
+  # provisioning-service: off, observe (log what it would refuse) or enforce.
+  opaAuthz: "off"
   # A host, besides the one it is addressed to, that the access proxy takes a
   # cookie-carrying write from (every host under it included). Empty, the
   # default, admits none. A parent domain admits every application under it.

@@ -62,9 +62,10 @@ func TestTriStateListCoversEveryTriStateDefault(t *testing.T) {
 		switch strings.ToLower(fmt.Sprint(v.Get(key))) {
 		case "off", "observe", "enforce":
 			found++
-			// observe|enforce with no off: validateRequestBarrier checks it
-			// (request_barrier_test.go).
-			if key == "access_request_barrier" {
+			// observe|enforce with no off: validateRequestBarrier and
+			// validateOPAAuthzMode check them (request_barrier_test.go,
+			// opa_mode_test.go).
+			if key == "access_request_barrier" || key == "opa_authz_mode" {
 				continue
 			}
 			if env := strings.ToUpper(key); !listed[env] {
