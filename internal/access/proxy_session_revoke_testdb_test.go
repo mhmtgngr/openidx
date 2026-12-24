@@ -230,6 +230,7 @@ func (f *adminGateFixture) seedLiveProxySession(t *testing.T, e *adminGateEngine
 		"name":        "Someone",
 		"roles":       []string{},
 		"host":        sessionHost(routeURL.Host),
+		"org_id":      org,
 		"expires":     time.Now().Add(time.Hour).Unix(),
 		"last_active": time.Now().Unix(),
 	})

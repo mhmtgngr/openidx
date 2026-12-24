@@ -82,7 +82,7 @@ func TestProxyJudgesTheResourcesConditions(t *testing.T) {
 	token := "cookie-" + suffix
 	blob, _ := json.Marshal(map[string]interface{}{
 		"id": "sess-" + suffix, "user_id": userID, "email": "clerk@example.test", "name": "Clerk",
-		"roles": []string{}, "host": host,
+		"roles": []string{}, "host": host, "org_id": org,
 		"expires": time.Now().Add(time.Hour).Unix(), "last_active": time.Now().Unix(),
 	})
 	if err := rc.Set(ctx, "proxy_session:"+hashToken(token), blob, time.Hour).Err(); err != nil {

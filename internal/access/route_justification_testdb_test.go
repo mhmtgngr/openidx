@@ -81,7 +81,7 @@ func TestRouteJustificationAsksBeforeTheApplicationOpens(t *testing.T) {
 		t.Helper()
 		token := "cookie-" + name + "-" + suffix
 		blob, _ := json.Marshal(map[string]interface{}{
-			"id": "sess-" + name + "-" + suffix, "user_id": user, "email": name + "@example.test", "roles": []string{}, "host": host,
+			"id": "sess-" + name + "-" + suffix, "user_id": user, "email": name + "@example.test", "roles": []string{}, "host": host, "org_id": org,
 			"expires": time.Now().Add(time.Hour).Unix(), "last_active": time.Now().Unix(),
 		})
 		if err := rc.Set(ctx, "proxy_session:"+hashToken(token), blob, time.Hour).Err(); err != nil {

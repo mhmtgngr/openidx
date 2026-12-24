@@ -3694,9 +3694,10 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 // in on one organization's route carries that organization's roles, and is not
 // accepted on another organization's route, even on the same host -- a host
 // can pass from one organization to another once the first disables its
-// route.
+// route. A session that names no organization is not a session of any route:
+// sign-in writes it, so only an older release or a hand-written blob lacks it.
 func sessionOnRoute(session *ProxySession, route *ProxyRoute) *ProxySession {
-	if session == nil || route == nil || session.orgID == "" || session.orgID == route.OrgID {
+	if session == nil || route == nil || (session.orgID != "" && session.orgID == route.OrgID) {
 		return session
 	}
 	return nil

@@ -78,7 +78,7 @@ func newRuleInputsFixture(t *testing.T, roles []string) *ruleInputsFixture {
 	t.Cleanup(func() { _ = rc.Close() })
 	f.cookie = "cookie-" + suffix
 	blob, _ := json.Marshal(map[string]interface{}{
-		"id": "sess-" + suffix, "user_id": userID, "email": "rep-" + suffix + "@example.test", "roles": roles, "host": f.host,
+		"id": "sess-" + suffix, "user_id": userID, "email": "rep-" + suffix + "@example.test", "roles": roles, "host": f.host, "org_id": org,
 		"expires": time.Now().Add(time.Hour).Unix(), "last_active": time.Now().Unix(),
 	})
 	if err := rc.Set(ctx, "proxy_session:"+hashToken(f.cookie), blob, time.Hour).Err(); err != nil {

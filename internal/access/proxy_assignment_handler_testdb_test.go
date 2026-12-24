@@ -102,6 +102,7 @@ func TestProxyEnforcesApplicationAssignment(t *testing.T) {
 			"name":        "Someone",
 			"roles":       []string{},
 			"host":        host,
+			"org_id":      org,
 			"expires":     time.Now().Add(time.Hour).Unix(),
 			"last_active": time.Now().Unix(),
 		})

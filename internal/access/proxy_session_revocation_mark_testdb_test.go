@@ -248,6 +248,7 @@ func (f *adminGateFixture) seedMarkSession(t *testing.T, e *adminGateEngine, m m
 		"name":        "Someone",
 		"roles":       []string{},
 		"host":        sessionHost(routeURL.Host),
+		"org_id":      m.org,
 		"expires":     m.expires.Unix(),
 		"last_active": m.lastActive.Unix(),
 	}
