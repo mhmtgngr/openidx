@@ -303,6 +303,8 @@ type platformName struct {
 	addrs  []netip.Addr  // the last good answer
 	goodAt time.Time     // when addrs was read; zero = never
 	busy   chan struct{} // closed when the lookup under way ends; nil = none
+	since  time.Time     // when the name was first needed
+	failed bool          // the last lookup gave no answer
 }
 
 const (
@@ -327,12 +329,14 @@ func resetPublishPlatformCache() {
 //
 // Names due for a lookup are looked up together. While another judgement is
 // looking a name up, the last good answer is used; only a name with none is
-// waited for.
+// waited for. A name that only PUBLISH_PLATFORM_HOSTS declares has its own
+// rules (publish_declared_hosts.go).
 func platformAddrs(names []string) ([]netip.Addr, string) {
 	c := &platformAddrCache
 	var due []*platformName
 	var dueNames []string
 	var wait []chan struct{}
+	var declared declaredLookups
 
 	c.mu.Lock()
 	if c.names == nil {
@@ -342,8 +346,12 @@ func platformAddrs(names []string) ([]netip.Addr, string) {
 	for _, name := range names {
 		e := c.names[name]
 		if e == nil {
-			e = &platformName{}
+			e = &platformName{since: now}
 			c.names[name] = e
+		}
+		if isDeclaredOnlyHost(name) {
+			declared.plan(name, e, now)
+			continue
 		}
 		usable := !e.goodAt.IsZero() && now.Sub(e.goodAt) <= denylistMaxAge
 		switch {
@@ -359,6 +367,7 @@ func platformAddrs(names []string) ([]netip.Addr, string) {
 	resolver := publishPlatformResolver
 	c.mu.Unlock()
 
+	declared.start(resolver)
 	slots := make(chan struct{}, platformLookupWorkers)
 	var wg sync.WaitGroup
 	for i := range due {
@@ -393,6 +402,7 @@ func platformAddrs(names []string) ([]netip.Addr, string) {
 	for _, ch := range wait {
 		<-ch
 	}
+	declared.await()
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -401,6 +411,9 @@ func platformAddrs(names []string) ([]netip.Addr, string) {
 	for _, name := range names {
 		e := c.names[name]
 		if e != nil && isDeclaredOnlyHost(name) {
+			if e.unanswered(now) {
+				return nil, "a declared platform name has not been looked up yet"
+			}
 			addrs = append(addrs, e.addrs...)
 			continue
 		}

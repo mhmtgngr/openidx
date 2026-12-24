@@ -1,12 +1,19 @@
 package access
 
 import (
+	"context"
+	"errors"
+	"net"
 	"net/netip"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"go.uber.org/zap"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // THE PLATFORM IS MORE THAN WHAT THE ACCESS SERVICE DIALS.
@@ -21,9 +28,123 @@ import (
 //
 // A declared service need not be running, and a lookup of one that is not can
 // fail instead of answering "no such host". For these names such a failure does
-// not make the platform's addresses unknown, which would refuse every target:
-// the name stays refused by itself and by the last addresses it had.
+// not make the platform's addresses unknown for good, which would refuse every
+// target: the name stays refused by itself and by the last addresses it had.
+// For declaredGrace after a name is first needed, while no lookup of it has
+// answered, targets are refused as unverifiable and the lookup is retried; after
+// that they are judged without its addresses.
+//
+// An install can declare many services that are not running, so a judgement
+// does not wait for a name whose last lookup gave no answer.
 var declaredOnlyHosts sync.Map
+
+const (
+	declaredGrace   = 30 * time.Second
+	declaredRetry   = 5 * time.Second
+	declaredWorkers = 32
+)
+
+var (
+	declaredSlots  = make(chan struct{}, declaredWorkers)
+	declaredLogger atomic.Pointer[zap.Logger]
+)
+
+// unanswered reports whether targets wait for this declared name's first answer.
+func (e *platformName) unanswered(now time.Time) bool {
+	return e.goodAt.IsZero() && now.Sub(e.since) < declaredGrace
+}
+
+// declaredLookups is one judgement's share of the declared names: the lookups it
+// starts, and those it waits for.
+type declaredLookups struct {
+	due   []func(netutil.Resolver)
+	waits []chan struct{}
+}
+
+// plan decides, with platformAddrCache.mu held, whether name is looked up now
+// and whether this judgement waits for it. It waits for a first lookup during
+// the grace period, and for the refresh of a name whose last lookup answered.
+func (d *declaredLookups) plan(name string, e *platformName, now time.Time) {
+	first := e.at.IsZero() && e.unanswered(now)
+	answers := !e.at.IsZero() && !e.failed
+	every := publishPlatformTTL
+	if e.unanswered(now) {
+		every = declaredRetry
+	}
+	switch {
+	case e.busy != nil:
+		if first || (answers && now.Sub(e.goodAt) > denylistMaxAge) {
+			d.waits = append(d.waits, e.busy)
+		}
+	case e.at.IsZero() || now.Sub(e.at) >= every:
+		busy := make(chan struct{})
+		e.busy = busy
+		if first || answers {
+			d.waits = append(d.waits, busy)
+		}
+		clock := guardNow
+		d.due = append(d.due, func(r netutil.Resolver) { lookupDeclared(r, clock, name, e) })
+	}
+}
+
+// start runs the lookups. None of them holds the judgement up.
+func (d *declaredLookups) start(r netutil.Resolver) {
+	for _, run := range d.due {
+		go run(r)
+	}
+}
+
+// await waits for the lookups this judgement needs, for one lookup's timeout in
+// all.
+func (d *declaredLookups) await() {
+	if len(d.waits) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), platformLookupTimeout)
+	defer cancel()
+	for _, ch := range d.waits {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// lookupDeclared looks one declared name up and records the answer. A lookup
+// that gives none is reported once until the name answers again.
+func lookupDeclared(r netutil.Resolver, clock func() time.Time, name string, e *platformName) {
+	declaredSlots <- struct{}{}
+	defer func() { <-declaredSlots }()
+	ctx, cancel := context.WithTimeout(context.Background(), platformLookupTimeout)
+	defer cancel()
+	ips, err := r.LookupNetIP(ctx, "ip", name)
+
+	c := &platformAddrCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	defer func() { close(e.busy); e.busy = nil }()
+	e.at = clock()
+	var dnsErr *net.DNSError
+	switch {
+	case err == nil:
+		e.addrs = make([]netip.Addr, 0, len(ips))
+		for _, ip := range ips {
+			e.addrs = append(e.addrs, ip.Unmap().WithZone(""))
+		}
+	case errors.As(err, &dnsErr) && dnsErr.IsNotFound:
+		e.addrs = nil
+	default:
+		if logger := declaredLogger.Load(); logger != nil && !e.failed {
+			logger.Warn("a host named in PUBLISH_PLATFORM_HOSTS could not be looked up; "+
+				"until it can, it is refused by its name and any address it had before",
+				zap.String("host", name), zap.Error(err))
+		}
+		e.failed = true
+		return
+	}
+	e.failed, e.goodAt = false, e.at
+}
 
 func isDeclaredOnlyHost(name string) bool {
 	_, ok := declaredOnlyHosts.Load(name)
@@ -32,6 +153,7 @@ func isDeclaredOnlyHost(name string) bool {
 
 // declarePlatformHosts registers the comma-separated PUBLISH_PLATFORM_HOSTS.
 func declarePlatformHosts(list string, logger *zap.Logger) {
+	declaredLogger.Store(logger)
 	for _, entry := range strings.Split(list, ",") {
 		if entry = strings.TrimSpace(entry); entry == "" {
 			continue

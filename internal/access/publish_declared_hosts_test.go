@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
@@ -90,6 +91,8 @@ func TestADeclaredHostWhoseLookupFailsDoesNotRefuseEveryTarget(t *testing.T) {
 	declarePublishHosts(t, "grafana,never-started", zap.NewNop())
 	ctx := context.Background()
 	g := publishOutbound()
+	mustRefuseDestination(t, g.CheckURL(ctx, "http://10.0.0.5/"), "unverifiable")
+	moveGuardClock(t, declaredGrace)
 	if err := g.CheckURL(ctx, "http://10.0.0.5/"); err != nil {
 		t.Fatalf("a declared name that was never resolved refused another target: %v", err)
 	}
@@ -102,6 +105,80 @@ func TestADeclaredHostWhoseLookupFailsDoesNotRefuseEveryTarget(t *testing.T) {
 		t.Fatalf("a declared service that stopped refused another target: %v", err)
 	}
 	mustRefuseDestination(t, g.CheckURL(ctx, "http://10.0.0.63/"), "platform's own addresses")
+}
+
+// Just after start a declared name whose lookup fails may be a running service:
+// targets are refused while the lookup is retried, the failure is logged once,
+// and the service's address is refused as soon as it is known.
+func TestADeclaredHostNotYetAnsweredRefusesTargetsForAWhile(t *testing.T) {
+	dns := newFakeDNS(map[string]string{"app.corp.example": "10.0.0.5"})
+	dns.fail("etcd")
+	pinPublishGuard(t, dns, &fakeNet{})
+	core, logs := observer.New(zap.WarnLevel)
+	declarePublishHosts(t, "etcd", zap.New(core))
+	ctx := context.Background()
+	g := publishOutbound()
+	mustRefuseDestination(t, g.CheckURL(ctx, "http://10.0.0.60:2379/"), "unverifiable")
+	moveGuardClock(t, declaredRetry)
+	mustRefuseDestination(t, g.CheckURL(ctx, "http://10.0.0.60:2379/"), "unverifiable")
+
+	dns.set("etcd", "10.0.0.60")
+	dns.recover("etcd")
+	moveGuardClock(t, declaredRetry)
+	deadline := time.Now().Add(5 * time.Second)
+	var err error
+	for {
+		// The retry is not waited for.
+		if err = g.CheckURL(ctx, "http://10.0.0.60:2379/"); err != nil && strings.Contains(err.Error(), "own addresses") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the address was not refused once the name answered: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := g.CheckURL(ctx, "http://10.0.0.5/"); err != nil {
+		t.Errorf("an ordinary target was refused after the name answered: %v", err)
+	}
+	if n := logs.FilterMessageSnippet("could not be looked up").Len(); n != 1 {
+		t.Errorf("the failed lookup was logged %d times, want once", n)
+	}
+}
+
+// Declared services that are not running, behind a resolver that does not answer
+// for them, do not hold judgements up.
+func TestDeclaredHostsThatDoNotAnswerDoNotHoldJudgementsUp(t *testing.T) {
+	pinPublishGuard(t, newFakeDNS(nil), &fakeNet{})
+	prevNow := guardNow
+	t.Cleanup(func() { guardNow = prevNow })
+	r := &slowResolver{block: make(chan struct{})}
+	publishPlatformResolver = r
+	names := make([]string, 80)
+	for i := range names {
+		names[i] = fmt.Sprintf("absent-%02d", i)
+	}
+	declarePublishHosts(t, strings.Join(names, ","), zap.NewNop())
+
+	// Just after start: refused, after at most one lookup's timeout.
+	start := time.Now()
+	if _, problem := platformAddrs(names); problem == "" {
+		t.Error("judged complete before any declared name answered")
+	}
+	if took := time.Since(start); took > platformLookupTimeout+time.Second {
+		t.Errorf("the first judgement took %v", took)
+	}
+	// Later: judged at once, again and again.
+	for i := 1; i <= 3; i++ {
+		moveGuardClock(t, declaredGrace+time.Duration(i)*publishPlatformTTL)
+		start = time.Now()
+		if _, problem := platformAddrs(names); problem != "" {
+			t.Errorf("judgement %d after the grace period: %q", i, problem)
+		}
+		if took := time.Since(start); took > 500*time.Millisecond {
+			t.Errorf("judgement %d took %v: it waited for names that do not answer", i, took)
+		}
+	}
+	close(r.block)
 }
 
 // A host the service is itself configured to dial keeps the stricter rule when
