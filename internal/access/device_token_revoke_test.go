@@ -350,3 +350,29 @@ func TestEnroll_NoDatabaseFallbackIsDevelopmentOnly(t *testing.T) {
 		})
 	}
 }
+
+// A refresh token revoked earlier leaves the login session it was issued on
+// open, with every application session signed in from it. The device's revoke
+// ends that session too, and none a token of another device was issued on.
+func TestDeviceRevoke_EndsASessionWhoseTokenWasRevokedEarlier(t *testing.T) {
+	s, db, mini, ctx := newDeviceRevokeService(t)
+	for _, seed := range []string{
+		`INSERT INTO sessions (id, user_id, client_id, org_id, expires_at) VALUES
+		   ('` + revSessMine + `','` + devUser + `','m','` + devOrg + `', NOW() + INTERVAL '1 hour'),
+		   ('` + revSessOther + `','` + devUser + `','m','` + devOrg + `', NOW() + INTERVAL '1 hour')`,
+		`INSERT INTO oauth_refresh_tokens (token, client_id, user_id, session_id, org_id, agent_id, expires_at, revoked_at) VALUES
+		   ('rt-old','m','` + devUser + `','` + revSessMine + `','` + devOrg + `','agent-phone', NOW() + INTERVAL '1 hour', NOW()),
+		   ('rt-far','m','` + devUser + `','` + revSessOther + `','` + devOrg + `','agent-laptop', NOW() + INTERVAL '1 hour', NOW())`,
+	} {
+		if _, err := db.Pool.Exec(ctx, seed); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	res := s.executeDeviceRevoke(ctx, devOrg, "agent-phone", "", "")
+	if !mini.Exists("revoked_session:"+revSessMine) || res.OAuthSessionsRevoked != 1 {
+		t.Errorf("the device's session is still open (%d ended)", res.OAuthSessionsRevoked)
+	}
+	if mini.Exists("revoked_session:" + revSessOther) {
+		t.Error("another device's session was ended")
+	}
+}

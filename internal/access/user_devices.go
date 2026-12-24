@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/orgctx"
@@ -460,6 +461,20 @@ func (s *Service) executeDeviceRevoke(ctx context.Context, orgID, agentID, zitiI
 	return res
 }
 
+// openSessionsOfDevice lists the login sessions, not yet revoked, that any
+// refresh token of the agent was issued on, whatever became of the token.
+func (s *Service) openSessionsOfDevice(ctx context.Context, orgID, agentID string) ([]string, error) {
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT DISTINCT se.id::text
+		  FROM oauth_refresh_tokens t JOIN sessions se ON se.id = t.session_id AND se.org_id = t.org_id
+		 WHERE t.agent_id = $1 AND t.org_id = $2 AND COALESCE(se.revoked, false) = false`,
+		agentID, orgID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // revokeDeviceTokens severs the OAuth half of a device revoke: every
 // refresh-token family bound to this agent (v185), and the login sessions those
 // families ran under.
@@ -513,6 +528,16 @@ func (s *Service) revokeDeviceTokens(ctx context.Context, orgID, agentID string,
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		warn("revoke_device_refresh_tokens", err)
+	}
+	// A login session outlives the refresh token that ties it to the device: a
+	// token revoked earlier leaves the session, and the application sessions
+	// signed in from it, open.
+	if open, err := s.openSessionsOfDevice(ctx, orgID, agentID); err != nil {
+		warn("device_sessions", err)
+	} else {
+		for _, sid := range open {
+			sessionIDs[sid] = struct{}{}
+		}
 	}
 	if len(sessionIDs) == 0 {
 		return
