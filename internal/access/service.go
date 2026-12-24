@@ -2400,6 +2400,11 @@ func (s *Service) handleCallback(c *gin.Context) {
 
 	// Create proxy session
 	session, err := s.createSession(c, claims)
+	var otherOrg *otherOrganizationError
+	if errors.As(err, &otherOrg) {
+		s.refuseOtherOrganization(c, otherOrg)
+		return
+	}
 	if err != nil {
 		s.logger.Error("Failed to create session", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create session"})
@@ -3602,8 +3607,17 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 		orgID = org.ID
 	}
 	var routeID *string
-	if route, rerr := s.findRouteByHost(c.Request.Context(), s.browserHost(c)); rerr == nil && route != nil && route.OrgID != "" {
+	route, rerr := s.findRouteByHost(c.Request.Context(), s.browserHost(c))
+	switch {
+	case rerr == nil && route != nil && route.OrgID != "":
+		// The session is the route's organization's, and so has to be the
+		// person whose roles it carries (sign_in_organization.go).
+		if err := tokenInOrganization(claims, route); err != nil {
+			return nil, err
+		}
 		orgID, routeID = route.OrgID, &route.ID
+	case rerr != nil && !errors.Is(rerr, pgx.ErrNoRows):
+		return nil, fmt.Errorf("read the route of the sign-in's host: %w", rerr)
 	}
 
 	_, err := s.db.Pool.Exec(orgctx.WithBypassRLS(c.Request.Context()),

@@ -122,6 +122,10 @@ The request is judged in the route's organization on every path, the
 `/access/.auth/` paths included; an `X-Org-Slug` header from the client changes
 nothing. A host whose route cannot be read is answered 503.
 
+A sign-in completes only for a person of the route's organization: the
+`org_id` of the access token must be the route's, or the callback answers 403,
+sets no session and records `proxy_access_denied` in the route's organization.
+
 - Every path outside `/access/.auth/` goes to the application, including
   `/api/...`, `/health`, `/metrics` and `/access/...`. The access service adds
   none of its security headers, no `Access-Control-Allow-Origin: *`, no blanket
