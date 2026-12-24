@@ -5,6 +5,10 @@
   internal name (a single label, an IP address, `*.svc`, `*.cluster.local`,
   `*.localhost`, `*.localdomain`, or the access service's own name). Such a
   route was saved and silently not treated as an application host.
+- **Publishing refuses the same hosts.** publish-app, publish and consolidate
+  answer the same 400 for such a public host, where they reported success for
+  an application nobody could open. The host an application is already
+  published on keeps publishing.
 
 ### Upgrade notes
 - Routes already stored keep working and can be edited while their host does

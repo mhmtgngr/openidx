@@ -54,6 +54,7 @@ const bareRoutePattern = `^https?://[^/]+/?$`
 type publishRefusedError struct {
 	status int
 	msg    string
+	code   string // the answer's "code", when it has one
 }
 
 func (e *publishRefusedError) Error() string { return e.msg }
@@ -237,7 +238,11 @@ func answerPublishRefused(c *gin.Context, err error) bool {
 	if status == 0 {
 		status = http.StatusConflict
 	}
-	c.JSON(status, gin.H{"error": refused.msg})
+	body := gin.H{"error": refused.msg}
+	if refused.code != "" {
+		body["code"] = refused.code
+	}
+	c.JSON(status, body)
 	return true
 }
 

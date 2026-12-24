@@ -593,6 +593,12 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": herr.Error()})
 		return
 	}
+	if err := s.refusePublishHost(ctx, publicHost, publicHostCol); err != nil {
+		if !answerPublishRefused(c, err) {
+			apperrors.HandleErrorWithLogger(c, apperrors.Internal("failed to check the public host", err), s.logger)
+		}
+		return
+	}
 	landingPath := landingPathCol
 	if landingPath == "" {
 		landingPath = "/"
@@ -777,6 +783,12 @@ func (s *Service) handlePublishApp(c *gin.Context) {
 	publicHost, herr := s.resolveAppPublicHost(explicit, appName)
 	if herr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": herr.Error()})
+		return
+	}
+	if err := s.refusePublishHost(ctx, publicHost, storedHost); err != nil {
+		if !answerPublishRefused(c, err) {
+			apperrors.HandleErrorWithLogger(c, apperrors.Internal("failed to check the public host", err), s.logger)
+		}
 		return
 	}
 
@@ -1441,6 +1453,9 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 	}
 	publicHost, err := s.resolveAppPublicHost(publicHostCol, appName)
 	if err != nil {
+		return none, 0, err
+	}
+	if err := s.refusePublishHost(ctx, publicHost, publicHostCol); err != nil {
 		return none, 0, err
 	}
 	fromURL := "https://" + publicHost

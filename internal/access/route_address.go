@@ -74,6 +74,33 @@ func (s *Service) answerRouteAddressRefused(c *gin.Context, storedFromURL, fromU
 	return true
 }
 
+// refusePublishHost is the publish paths' form of the route API's refusal: a
+// publishRefusedError when publicHost can never be an application host. The host
+// the application already holds (storedHost) keeps publishing.
+func (s *Service) refusePublishHost(ctx context.Context, publicHost, storedHost string) error {
+	reason, err := s.routeAddressRefusal(ctx, "https://"+publicHost)
+	if err != nil || reason == "" {
+		return err
+	}
+	if storedHost != "" {
+		held, err := s.resolveAppPublicHost(storedHost, "")
+		if err != nil {
+			return err
+		}
+		var stored, asked string
+		if stored, err = s.routeAddressHost(ctx, "https://"+held); err != nil {
+			return err
+		}
+		if asked, err = s.routeAddressHost(ctx, "https://"+publicHost); err != nil {
+			return err
+		}
+		if stored == asked {
+			return nil
+		}
+	}
+	return &publishRefusedError{status: http.StatusBadRequest, msg: reason, code: fromURLRefusedCode}
+}
+
 // answerBulkAddressRefused refuses a bulk list naming any address that cannot
 // be saved, as a whole, and reports whether it answered.
 func (s *Service) answerBulkAddressRefused(c *gin.Context, list []bulkRoute) bool {
