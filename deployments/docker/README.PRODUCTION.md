@@ -343,7 +343,9 @@ to every `docker compose` command.
 - access-service's `/metrics`, `/health`, `/access/health`, `/access/ready` and
   `/api/v1/access/` answer 404 on an application host.
 - **access-service sees the edge as the client** unless it trusts the edge's
-  address. Set `OIDX_TRUSTED_PROXIES` in `.env` to the edge's address on
+  address. Sign-in on an application host does not need this (the return
+  address takes its scheme from the application's route), but it is
+  recommended. Set `OIDX_TRUSTED_PROXIES` in `.env` to the edge's address on
   `openidx-network`, one address, not the subnet (the subnet includes the bridge
   gateway that published ports use). List the edge's addresses and take the one
   on the network whose name ends in `openidx-network`:
@@ -352,10 +354,15 @@ to every `docker compose` command.
   docker inspect -f '{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{$net.IPAddress}}{{"\n"}}{{end}}' openidx-nginx-proxy
   ```
 
-  Check it again after a restart of `nginx-proxy`, because the address can
-  change. Until it is set, sign-in on an application host is refused (the
-  return address is built with `http`, which is not registered), every
-  application request counts against one per-IP rate-limit bucket and the IP
+  Then apply it:
+
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d access-service
+  ```
+
+  Check the address again after a restart of `nginx-proxy`, because it can
+  change. Until it is set, the application is told `X-Forwarded-Proto: http`,
+  the per-address limits are one allowance shared by every client, and the IP
   rules see the edge's address.
 
 The rendered block is written when the edge starts

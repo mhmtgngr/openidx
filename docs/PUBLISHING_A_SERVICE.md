@@ -227,9 +227,13 @@ sets no session and records `proxy_access_denied` in the route's organization.
   `frame-ancestors` policy, which the proxy then leaves alone.
 - The proxy sends the application `X-Forwarded-Proto: https` when the browser
   connected over HTTPS, or when a trusted hop (`OIDX_TRUSTED_PROXIES`,
-  `OIDX_EDGE_TRUSTED_CIDRS`) declares it. The edge in front of the service must
-  be in one of those lists, or the application sees `http`, and the sign-in's
-  return address is built with `http` and refused as not registered.
+  `OIDX_EDGE_TRUSTED_CIDRS`) declares it. Recommended: put the edge in front of
+  the service in one of those lists (its address as the access service sees it,
+  in `OIDX_TRUSTED_PROXIES`; Helm: `config.trustedProxies`), then recreate the
+  access service (`docker compose up -d access-service` with your compose
+  files, or `helm upgrade`). Without it the application sees `http`. Sign-in
+  does not depend on it: on an application host the return address takes its
+  scheme from the route's `from_url`.
 - Overlay routes hosted by access-service do not yet get
   `X-Forwarded-Proto` or the header rules above on the hosting hop, a second
   proxy between the overlay and the application. It removes

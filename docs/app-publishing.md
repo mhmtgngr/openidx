@@ -255,12 +255,12 @@ server {
 
 ### Gotchas (each of these was a real bug)
 
-1. **`X-Forwarded-Proto https` is mandatory.** The access service builds its
-   OAuth callback (`/access/.auth/callback`) from this header — it falls back to
-   the request scheme only when the header is absent. Omit it behind TLS
-   termination and the emitted `redirect_uri` is `http://`, which won't match
-   the registered/public HTTPS URL and the browser callback lands on a non-TLS
-   port. (Code: `callbackScheme()` in `internal/access/service.go`.)
+1. **Keep `X-Forwarded-Proto https`, and trust the edge.** On a host an enabled
+   route serves, the OAuth callback (`/access/.auth/callback`) takes its scheme
+   from the route's `from_url` and reads no header. On OpenIDX's own host (path
+   routes) it is `https` when the connection is TLS or the header says `https`,
+   else `http`, which will not match a registered HTTPS address. (Code:
+   `callbackScheme()` in `internal/access/callback_scheme.go`.)
    The application itself receives the scheme the edge declared only when the
    edge's address is trusted: list it in `OIDX_TRUSTED_PROXIES` or
    `OIDX_EDGE_TRUSTED_CIDRS`. Otherwise the application sees `http`. (Code:

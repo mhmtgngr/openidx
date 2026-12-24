@@ -92,9 +92,12 @@ domain, for example `apps.example.com`; the rule is `*.apps.example.com`) and
 DNS-01 issuer). The rule goes to the access service and nowhere else; a name
 outside the domain is not routed by it. The access service receives the domain
 as `ACCESS_APPS_DOMAIN`, so an application published by name with no host of its
-own gets `<name>.<domain>`. It believes the `X-Forwarded-Proto` of the ingress
-controller only when `config.trustedProxies` covers the controller's pod
-addresses; without that, sign-in on an application host is refused. The chart
+own gets `<name>.<domain>`. Sign-in needs no trust setting: the return address
+takes its scheme from the application's route. It is still recommended to set
+`config.trustedProxies` to the ingress controller's pod addresses and apply it
+with `helm upgrade`: without it the application is told
+`X-Forwarded-Proto: http`, and the per-address limits see the controller's
+address for every client. The chart
 also requires
 `accessService.ziti.identitySecret`, the Secret holding the overlay identity, so
 the proxy's identity survives a restart. The rule removes the `X-Org-Slug` and

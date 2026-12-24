@@ -255,18 +255,23 @@ organization or scheme reaches the access decision. Who may open an application
 is decided by access-service, as on the console's own proxy routes (assignment).
 
 Sign-in returns to `https://<app>.<apps domain>/access/.auth/callback`. The
-access service builds that address from the scheme the edge reports
-(`X-Forwarded-Proto`, which is `https` on this port) and the Host it received.
-It believes that header only from a trusted hop, so set `OIDX_TRUSTED_PROXIES`
-in `.env` to the console container's address on the compose network, or the
-address is built with `http` and sign-in is refused:
+access service takes the scheme of that address from the application's route and
+the host from the Host it received, so sign-in needs no proxy setting.
+
+Recommended: set `OIDX_TRUSTED_PROXIES` in `.env` to the console container's
+address on the compose network. Until then the services do not believe the
+forwarded headers of the console's nginx: the application is told
+`X-Forwarded-Proto: http`, and every client has the console's address, so the
+per-address limits are one allowance shared by everyone. Read the address:
 
 ```bash
 docker inspect -f '{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{$net.IPAddress}}{{"\n"}}{{end}}' \
   "$(docker compose -f deployments/docker/docker-compose.lite.yml ps -q admin-console)"
 ```
 
-Check it again after the console container is recreated.
+Then apply it with `./scripts/lite-up.sh` or the `up -d` command above (a plain
+`docker compose restart` does not apply a changed `.env`). Check the address
+again after the console container is recreated.
 The publish step registers the same address with the `access-proxy` client
 (`https`). Both agree when the apps domain is set. The console's own address
 (`OPENIDX_PUBLIC_URL`) is unchanged; it stays the token issuer.

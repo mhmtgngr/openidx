@@ -2230,15 +2230,6 @@ func (s *Service) handleRevokeSession(c *gin.Context) {
 
 // ---- OAuth Login Flow ----
 
-// callbackScheme is the external scheme of the sign-in's return address. It is
-// the application path's rule for the client's scheme (clientScheme): the
-// connection's own TLS, else what a trusted hop declares. An edge that ends TLS
-// has to be a trusted hop, or the return address is http:// and /oauth/authorize
-// refuses it as not registered.
-func callbackScheme(c *gin.Context) string {
-	return clientScheme(c.Request, middleware.TrustedPeer(c.Request.RemoteAddr))
-}
-
 func (s *Service) handleLogin(c *gin.Context) {
 	// A specific identity provider is requested (?idp=, or a route's idp_id).
 	// It is not spoken to directly: OpenIDX's own /oauth/authorize is asked
@@ -2301,7 +2292,7 @@ func (s *Service) handleLogin(c *gin.Context) {
 	if callbackHost == "" {
 		callbackHost = fmt.Sprintf("%s:%d", s.config.AccessProxyDomain, s.config.Port)
 	}
-	callbackURL := fmt.Sprintf("%s://%s/access/.auth/callback", callbackScheme(c), callbackHost)
+	callbackURL := fmt.Sprintf("%s://%s/access/.auth/callback", s.callbackScheme(c), callbackHost)
 
 	authURL := fmt.Sprintf("%s/oauth/authorize?client_id=access-proxy&response_type=code&redirect_uri=%s&code_challenge=%s&code_challenge_method=S256&state=%s&scope=openid+profile+email",
 		s.oauthIssuer,
@@ -2377,7 +2368,7 @@ func (s *Service) handleCallback(c *gin.Context) {
 	if callbackHost == "" {
 		callbackHost = fmt.Sprintf("%s:%d", s.config.AccessProxyDomain, s.config.Port)
 	}
-	callbackURL := fmt.Sprintf("%s://%s/access/.auth/callback", callbackScheme(c), callbackHost)
+	callbackURL := fmt.Sprintf("%s://%s/access/.auth/callback", s.callbackScheme(c), callbackHost)
 
 	tokenResp, err := s.exchangeCode(c.Request.Context(), code, storedState.Verifier, callbackURL)
 	if err != nil {
