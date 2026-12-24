@@ -2858,7 +2858,8 @@ func (s *Service) forwardToApplication(c *gin.Context, route *ProxyRoute, sessio
 	proxy := &httputil.ReverseProxy{
 		Rewrite: proxyRewrite(target, route, session, clientIP, scheme),
 	}
-	proxy.ModifyResponse = applicationResponseHook(c.Writer, c.Request, sessionHost(c.Request.Host), route, scheme)
+	// The hook reads and sets headers only; the reverse proxy closes the body.
+	proxy.ModifyResponse = applicationResponseHook(c.Writer, c.Request, sessionHost(c.Request.Host), route, scheme) //nolint:bodyclose // no response is made here
 	// The upstream is an address an organization typed in: every connection is
 	// judged by the publish guard when it is made, so a target that names the
 	// platform's own address is not connected, whenever the route was stored
