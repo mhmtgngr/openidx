@@ -115,6 +115,14 @@ type TenantResolverConfig struct {
 	// moment someone tries to use the header.
 	Logger *zap.Logger
 
+	// InternalCall, when set, reports that the request is one another OpenIDX
+	// service made with the internal service token, on a route that token may
+	// reach. Such a caller holds the organization's record already and names it
+	// in X-Org-ID; there is no person behind it whose crossing would be audited.
+	// It reads the request alone, so it works where the resolver is mounted
+	// ahead of authentication.
+	InternalCall func(*gin.Context) bool
+
 	// OnPlatformCrossOrg, when set, is invoked exactly when a platform
 	// admin resolves a request to an org via the X-Org-ID header, or via an
 	// X-Org-Slug naming an org other than their credential's (a deliberate
@@ -140,6 +148,8 @@ type TenantResolverConfig struct {
 //     returns true. Lets ops/compliance tools cross org boundaries
 //     without ambiguity. Every consumer that respects the
 //     platform-admin marker is required to write an audit entry.
+//     InternalCall is the other way in: a call from another OpenIDX
+//     service, which needs no authentication middleware before it.
 //  4. Default org fallback, if configured.
 //
 // Steps 2 and 3 READ THE GIN CONTEXT, so they exist only where this
@@ -273,6 +283,21 @@ func resolveOrgFromRequest(c *gin.Context, lookup OrgLookup, cfg TenantResolverC
 			if err != nil {
 				if errors.Is(err, ErrOrgNotFound) {
 					return orgctx.Org{}, fmt.Errorf("unknown organization in JWT: %w", ErrOrgNotFound)
+				}
+				return orgctx.Org{}, err
+			}
+			return org, nil
+		}
+	}
+
+	// 3a. X-Org-ID from another OpenIDX service. An organization it names that
+	// does not exist is an error, never the default organization.
+	if cfg.InternalCall != nil && cfg.InternalCall(c) {
+		if id := strings.TrimSpace(c.GetHeader("X-Org-ID")); id != "" {
+			org, err := lookup.ByID(ctx, id)
+			if err != nil {
+				if errors.Is(err, ErrOrgNotFound) {
+					return orgctx.Org{}, fmt.Errorf("unknown organization in X-Org-ID header: %w", ErrOrgNotFound)
 				}
 				return orgctx.Org{}, err
 			}

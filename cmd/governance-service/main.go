@@ -231,6 +231,10 @@ func main() {
 		PlatformAdminPredicate: auth.SuperAdminPredicate,
 		OnPlatformCrossOrg:     audit.CrossOrgAuditor(db.Pool, log),
 		Logger:                 log,
+		// access-service's policy checks name the route's organization.
+		InternalCall: func(c *gin.Context) bool {
+			return governance.IsInternalEvaluate(c, cfg.InternalServiceToken)
+		},
 	}))
 
 	// Per-tenant request-cost budget (task 3.5). Mounted AFTER the tenant

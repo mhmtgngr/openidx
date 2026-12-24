@@ -3918,6 +3918,11 @@ func (s *Service) evaluatePolicies(c *gin.Context, route *ProxyRoute, session *P
 		if s.config.InternalServiceToken != "" {
 			req.Header.Set(middleware.InternalTokenHeader, s.config.InternalServiceToken)
 		}
+		// The policy is the route's organization's: without the name governance
+		// looks in the default organization, or refuses where there is none.
+		if route.OrgID != "" {
+			req.Header.Set("X-Org-ID", route.OrgID)
+		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			return false, fmt.Errorf("failed to evaluate policy %s: %w", policyID, err)

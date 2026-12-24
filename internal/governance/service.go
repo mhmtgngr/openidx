@@ -4,7 +4,6 @@ package governance
 import (
 	"context"
 	"crypto/rsa"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -174,6 +173,14 @@ func NewService(db *database.PostgresDB, redis *database.RedisClient, cfg *confi
 	}
 }
 
+// IsInternalEvaluate reports whether c is another OpenIDX service's call to an
+// evaluate endpoint: the matched route ends in /evaluate and the request
+// carries the internal service token.
+func IsInternalEvaluate(c *gin.Context, token string) bool {
+	return strings.HasSuffix(c.FullPath(), "/evaluate") &&
+		middleware.ValidInternalToken(c.GetHeader(middleware.InternalTokenHeader), token)
+}
+
 // openIDXAuthMiddleware validates OpenIDX OAuth JWT tokens for governance service
 func (s *Service) openIDXAuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -181,7 +188,8 @@ func (s *Service) openIDXAuthMiddleware() gin.HandlerFunc {
 		// policy /evaluate call with a shared secret instead of a user JWT.
 		// Scoped to the evaluate endpoints (constant-time compare) so a leaked
 		// token can't drive user-facing governance operations. The org is
-		// resolved by the global TenantResolver (X-Org-ID / default fallback).
+		// resolved by the global TenantResolver, which takes the X-Org-ID of
+		// such a call (InternalCall in cmd/governance-service).
 		//
 		// THE SCOPE IS THE ROUTE gin MATCHED, NOT THE PATH THE CALLER WROTE.
 		// This tested the suffix of c.Request.URL.Path, and gin backtracks from a
@@ -196,9 +204,7 @@ func (s *Service) openIDXAuthMiddleware() gin.HandlerFunc {
 		// can widen it; an unmatched route yields "" and fails closed.
 		// internal/governance/internal_token_scope_test.go derives that census
 		// from the route table on every run.
-		if tok := s.config.InternalServiceToken; tok != "" &&
-			strings.HasSuffix(c.FullPath(), "/evaluate") &&
-			subtle.ConstantTimeCompare([]byte(c.GetHeader("X-Internal-Token")), []byte(tok)) == 1 {
+		if IsInternalEvaluate(c, s.config.InternalServiceToken) {
 			c.Set("user_id", "svc:internal")
 			c.Next()
 			return
