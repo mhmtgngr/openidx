@@ -1,9 +1,15 @@
 package access
 
 import (
+	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
@@ -37,8 +43,14 @@ func TestABearerOfAnyOrganizationIsRefusedOnAnApplicationRoute(t *testing.T) {
 		t.Fatalf("seed org: %v", err)
 	}
 	host := "payroll-bearer.example.test"
+	var hits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = io.WriteString(w, "upstream-ok")
+	}))
+	t.Cleanup(upstream.Close)
 	if _, err := db.Pool.Exec(ctx, `INSERT INTO proxy_routes (org_id, name, from_url, to_url, require_auth, enabled)
-		VALUES ($1::uuid, 'payroll-bearer', $2, 'http://127.0.0.1:9', true, true)`, bearerOrgB, "https://"+host); err != nil {
+		VALUES ($1::uuid, 'payroll-bearer', $2, $3, true, true)`, bearerOrgB, "https://"+host, upstream.URL); err != nil {
 		t.Fatalf("seed route: %v", err)
 	}
 	mini := miniredis.RunT(t)
@@ -70,16 +82,55 @@ func TestABearerOfAnyOrganizationIsRefusedOnAnApplicationRoute(t *testing.T) {
 		t.Errorf("org B's own token answered %d, want 401", code)
 	}
 
-	// The built-in reverse proxy, the other enforcement point: org A's token
-	// is refused before anything is forwarded, and is not sent to sign in.
+	// The built-in reverse proxy, the other enforcement point. The request is a
+	// browser navigation, so without the refusal it would be sent to sign in
+	// (302 with a Location). Org B's own token, which the route's organization
+	// minted, is refused with the refusal's own code, not forwarded and not sent
+	// to sign in.
 	p := gin.New()
 	p.NoRoute(s.handleProxy)
-	req := httptest.NewRequest(http.MethodGet, "/salaries", nil)
-	req.Host = host
-	req.Header.Set("Authorization", "Bearer "+bearerFor(t, bearerOrgA))
-	w := httptest.NewRecorder()
-	p.ServeHTTP(w, req)
-	if w.Code != http.StatusUnauthorized || w.Header().Get("Location") != "" {
-		t.Errorf("the built-in proxy answered org A's token on org B's route with %d (Location %q), want 401", w.Code, w.Header().Get("Location"))
+	proxyGET := func(cookie, bearer string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/salaries", nil)
+		req.Host = host
+		req.Header.Set("Accept", "text/html,application/xhtml+xml")
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: plainSessionName, Value: cookie})
+		}
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, req)
+		return w
+	}
+	w := proxyGET("", bearerFor(t, bearerOrgB))
+	if w.Code != http.StatusUnauthorized || w.Header().Get("Location") != "" || !strings.Contains(w.Body.String(), "credential_not_for_route") {
+		t.Errorf("the built-in proxy answered org B's own token on org B's route with %d (Location %q, body %q), want the refusal's 401 credential_not_for_route",
+			w.Code, w.Header().Get("Location"), w.Body.String())
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("the application was reached %d times by a bearer, want none", hits.Load())
+	}
+
+	// The same person's session cookie on the same route is forwarded: the
+	// refusal is for the bearer, not for the person.
+	const cookie = "bearer-org-session"
+	blob, err := json.Marshal(map[string]interface{}{
+		"id": "sess-bearer-org", "user_id": bearerSubject, "email": "payroll@example.test", "roles": []string{},
+		"host": sessionHost(host), "org_id": bearerOrgB,
+		"expires": time.Now().Add(time.Hour).Unix(), "last_active": time.Now().Unix(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.redis.Client.Set(context.Background(), "proxy_session:"+hashToken(cookie), blob, time.Hour).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if w := proxyGET(cookie, ""); w.Code != http.StatusOK || w.Body.String() != "upstream-ok" {
+		t.Errorf("the person's session cookie on the same route answered %d %q, want 200 forwarded", w.Code, w.Body.String())
+	}
+	if hits.Load() != 1 {
+		t.Errorf("the application was reached %d times, want 1 (the session's request only)", hits.Load())
 	}
 }
