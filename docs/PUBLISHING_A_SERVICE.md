@@ -222,7 +222,8 @@ sets no session and records `proxy_access_denied` in the route's organization.
 - The proxy sends the application `X-Forwarded-Proto: https` when the browser
   connected over HTTPS, or when a trusted hop (`OIDX_TRUSTED_PROXIES`,
   `OIDX_EDGE_TRUSTED_CIDRS`) declares it. The edge in front of the service must
-  be in one of those lists, or the application sees `http`.
+  be in one of those lists, or the application sees `http`, and the sign-in's
+  return address is built with `http` and refused as not registered.
 - Overlay routes hosted by access-service do not yet get
   `X-Forwarded-Proto` or the header rules above on the hosting hop, a second
   proxy between the overlay and the application. It removes

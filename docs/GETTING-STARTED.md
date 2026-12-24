@@ -257,6 +257,16 @@ is decided by access-service, as on the console's own proxy routes (assignment).
 Sign-in returns to `https://<app>.<apps domain>/access/.auth/callback`. The
 access service builds that address from the scheme the edge reports
 (`X-Forwarded-Proto`, which is `https` on this port) and the Host it received.
+It believes that header only from a trusted hop, so set `OIDX_TRUSTED_PROXIES`
+in `.env` to the console container's address on the compose network, or the
+address is built with `http` and sign-in is refused:
+
+```bash
+docker inspect -f '{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{$net.IPAddress}}{{"\n"}}{{end}}' \
+  "$(docker compose -f deployments/docker/docker-compose.lite.yml ps -q admin-console)"
+```
+
+Check it again after the console container is recreated.
 The publish step registers the same address with the `access-proxy` client
 (`https`). Both agree when the apps domain is set. The console's own address
 (`OPENIDX_PUBLIC_URL`) is unchanged; it stays the token issuer.

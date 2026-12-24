@@ -353,8 +353,10 @@ to every `docker compose` command.
   ```
 
   Check it again after a restart of `nginx-proxy`, because the address can
-  change. Until it is set, every application request counts against one per-IP
-  rate-limit bucket and the IP rules see the edge's address.
+  change. Until it is set, sign-in on an application host is refused (the
+  return address is built with `http`, which is not registered), every
+  application request counts against one per-IP rate-limit bucket and the IP
+  rules see the edge's address.
 
 The rendered block is written when the edge starts
 (`nginx/apps-entrypoint.prod.sh`, from `nginx/apps.conf.template`). A value that is

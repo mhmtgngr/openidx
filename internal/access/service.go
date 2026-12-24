@@ -2223,24 +2223,13 @@ func (s *Service) handleRevokeSession(c *gin.Context) {
 
 // ---- OAuth Login Flow ----
 
-// callbackScheme returns the external URL scheme for building OAuth callback /
-// redirect URLs. Behind a TLS-terminating proxy (nginx/APISIX) the public
-// request is HTTPS but reaches this service as HTTP, so honor X-Forwarded-Proto
-// first; fall back to the request's own TLS state, then http. Without this the
-// emitted redirect_uri is http:// and won't match the public https:// URL.
+// callbackScheme is the external scheme of the sign-in's return address. It is
+// the application path's rule for the client's scheme (clientScheme): the
+// connection's own TLS, else what a trusted hop declares. An edge that ends TLS
+// has to be a trusted hop, or the return address is http:// and /oauth/authorize
+// refuses it as not registered.
 func callbackScheme(c *gin.Context) string {
-	if proto := c.GetHeader("X-Forwarded-Proto"); proto != "" {
-		if i := strings.IndexByte(proto, ','); i >= 0 { // may be a list; take the first
-			proto = proto[:i]
-		}
-		if p := strings.TrimSpace(proto); p != "" {
-			return p
-		}
-	}
-	if c.Request != nil && c.Request.TLS != nil {
-		return "https"
-	}
-	return "http"
+	return clientScheme(c.Request, middleware.TrustedPeer(c.Request.RemoteAddr))
 }
 
 func (s *Service) handleLogin(c *gin.Context) {
