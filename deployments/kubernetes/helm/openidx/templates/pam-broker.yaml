@@ -116,7 +116,7 @@ spec:
             - name: GUACD_HOSTNAME
               value: {{ include "openidx.fullname" . }}-pam-guacd
             - name: POSTGRESQL_HOSTNAME
-              value: {{ .Values.pamBroker.db.hostname | quote }}
+              value: {{ include "openidx.pamDbHost" . | quote }}
             - name: POSTGRESQL_DATABASE
               value: {{ .Values.pamBroker.db.directDatabase | default "guac_direct" | quote }}
             - name: POSTGRESQL_USER
@@ -254,7 +254,7 @@ spec:
             - name: GUACD_HOSTNAME
               value: {{ include "openidx.fullname" . }}-pam-guacd-ziti
             - name: POSTGRESQL_HOSTNAME
-              value: {{ .Values.pamBroker.db.hostname | quote }}
+              value: {{ include "openidx.pamDbHost" . | quote }}
             - name: POSTGRESQL_DATABASE
               value: {{ .Values.pamBroker.db.zitiDatabase | default "guac_ziti" | quote }}
             - name: POSTGRESQL_USER

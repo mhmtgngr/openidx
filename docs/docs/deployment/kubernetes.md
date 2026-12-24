@@ -312,6 +312,11 @@ provisioningService:
   enabled: false
 ```
 
+The access service reaches governance and audit at the chart's own Services.
+With either one disabled, set `config.governanceUrl` or `config.auditUrl` to the
+one you run. Without it, a route that carries a policy refuses its requests
+(governance), and access-proxy audit events are lost (audit).
+
 ## Upgrade
 
 ```bash

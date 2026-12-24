@@ -254,21 +254,51 @@ initContainers:
 {{- end }}
 
 {{/*
-The bundled PostgreSQL's PRIMARY, by Service name.
+The name a bundled dependency chart gives its objects. It is the subchart's own
+rule (common.names.fullname): its fullnameOverride, else <release>-<name> with
+<name> its nameOverride or chart name, or the release name alone when that
+contains <name>. It is not this chart's fullname: the two agree only for a
+release whose name contains "openidx" and no fullnameOverride on either side.
+Usage: include "openidx.dependencyFullname" (dict "ctx" . "chart" "redis")
+*/}}
+{{- define "openidx.dependencyFullname" -}}
+{{- $sub := index .ctx.Values .chart | default dict -}}
+{{- if $sub.fullnameOverride -}}
+{{- $sub.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $name := $sub.nameOverride | default .chart -}}
+{{- if contains $name .ctx.Release.Name -}}
+{{- .ctx.Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .ctx.Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 
-The Bitnami subchart names its Service `<release>-postgresql` in standalone
-mode and `<release>-postgresql-primary` once `postgresql.architecture` is
+{{/*
+The PostgreSQL PRIMARY, by Service name.
+
+The Bitnami subchart names its Service after its own fullname in standalone
+mode and adds `-<primary.name>` once `postgresql.architecture` is
 "replication" -- the same chart, a different name, and every DSN this chart
 builds used to spell the standalone one. Turning replication on therefore
 broke every connection string at once: the migration Job waited on a Service
 that did not exist and `helm --wait` burned its timeout. One helper, every
 template that names the host uses it, and the read replica has its own below.
+
+With postgresql.enabled=false there is no subchart to follow, and the name
+stays <fullname>-postgresql, which an operator may be answering for with a
+Service of their own.
 */}}
 {{- define "openidx.postgresHost" -}}
+{{- $base := printf "%s-postgresql" (include "openidx.fullname" .) -}}
+{{- if .Values.postgresql.enabled -}}
+{{- $base = include "openidx.dependencyFullname" (dict "ctx" . "chart" "postgresql") -}}
+{{- end -}}
 {{- if eq (.Values.postgresql.architecture | default "standalone") "replication" -}}
-{{- include "openidx.fullname" . }}-postgresql-primary
+{{- printf "%s-%s" $base (dig "primary" "name" "primary" .Values.postgresql) | trunc 63 | trimSuffix "-" -}}
 {{- else -}}
-{{- include "openidx.fullname" . }}-postgresql
+{{- $base -}}
 {{- end -}}
 {{- end }}
 
@@ -278,7 +308,67 @@ postgresql.architecture is "replication"; the subchart renders nothing under
 this name otherwise.
 */}}
 {{- define "openidx.postgresReadHost" -}}
-{{- include "openidx.fullname" . }}-postgresql-read
+{{- printf "%s-%s" (include "openidx.dependencyFullname" (dict "ctx" . "chart" "postgresql")) (dig "readReplicas" "name" "read" .Values.postgresql) | trunc 63 | trimSuffix "-" -}}
+{{- end }}
+
+{{/*
+The PostgreSQL the PAM brokers keep Guacamole's schema in: the operator's
+pamBroker.db.hostname, else the bundled primary.
+*/}}
+{{- define "openidx.pamDbHost" -}}
+{{- if .Values.pamBroker.db.hostname -}}
+{{- .Values.pamBroker.db.hostname -}}
+{{- else if .Values.postgresql.enabled -}}
+{{- include "openidx.postgresHost" . -}}
+{{- else -}}
+{{- fail "pamBroker.db.hostname is required when postgresql.enabled=false: set it to the PostgreSQL the Guacamole brokers use." -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The Redis master, by Service name: <the subchart's fullname>-master. With
+redis.enabled=false the name stays <fullname>-redis-master, as above.
+*/}}
+{{- define "openidx.redisHost" -}}
+{{- if .Values.redis.enabled -}}
+{{- printf "%s-master" (include "openidx.dependencyFullname" (dict "ctx" . "chart" "redis")) -}}
+{{- else -}}
+{{- printf "%s-redis-master" (include "openidx.fullname" .) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The bundled Elasticsearch's REST Service, by name: the subchart's
+elasticsearch.service.name rule, which follows global.elasticsearch.service.name
+instead of its fullname when global.kibanaEnabled is set.
+*/}}
+{{- define "openidx.elasticsearchHost" -}}
+{{- if dig "global" "kibanaEnabled" false .Values.elasticsearch -}}
+{{- $name := dig "global" "elasticsearch" "service" "name" "elasticsearch" .Values.elasticsearch -}}
+{{- if contains $name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- else -}}
+{{- include "openidx.dependencyFullname" (dict "ctx" . "chart" "elasticsearch") -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The scheme the chart's own services serve: https when serviceTLS is on, where
+they serve TLS only.
+*/}}
+{{- define "openidx.serviceScheme" -}}
+{{- ternary "https" "http" (.Values.serviceTLS.enabled | default false) -}}
+{{- end }}
+
+{{/*
+The key set of the OAuth Service this chart creates. Every address derived for
+it comes from here, so two of them cannot differ.
+*/}}
+{{- define "openidx.oauthServiceJwksUrl" -}}
+{{- printf "%s://%s-oauth-service:%v/.well-known/jwks.json" (include "openidx.serviceScheme" .) (include "openidx.fullname" .) (.Values.oauthService.service.port | default 8006) -}}
 {{- end }}
 
 {{/*

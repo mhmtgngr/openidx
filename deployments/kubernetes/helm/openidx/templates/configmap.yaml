@@ -6,7 +6,14 @@ metadata:
     {{- include "openidx.labels" . | nindent 4 }}
 data:
   OPA_URL: {{ .Values.config.opaUrl | default "http://opa:8281" | quote }}
-  ELASTICSEARCH_URL: {{ .Values.config.elasticsearchUrl | default "http://elasticsearch:9200" | quote }}
+  {{- /* An explicit config.elasticsearchUrl, else the bundled Elasticsearch's
+         Service, else empty, which the services read as "no Elasticsearch". */}}
+  {{- $elasticsearchUrl := .Values.config.elasticsearchUrl | default "" }}
+  {{- if and (not $elasticsearchUrl) .Values.elasticsearch.enabled }}
+  {{- $esScheme := ternary "https" "http" (and (dig "security" "enabled" false .Values.elasticsearch) (dig "security" "tls" "restEncryption" true .Values.elasticsearch)) }}
+  {{- $elasticsearchUrl = printf "%s://%s:%v" $esScheme (include "openidx.elasticsearchHost" .) (dig "service" "ports" "restAPI" 9200 .Values.elasticsearch) }}
+  {{- end }}
+  ELASTICSEARCH_URL: {{ $elasticsearchUrl | quote }}
   # No default: the issuer is where browsers, phones and emailed links are sent,
   # so a value that is not this install's own public URL hands them to whoever
   # holds that name. The chart shipped one on a domain the project does not own.
@@ -17,12 +24,29 @@ data:
   # https when serviceTLS is on.
   {{- $jwksUrl := .Values.config.oauthJwksUrl }}
   {{- if not $jwksUrl }}
-  {{- if not (dig "enabled" true (.Values.oauthService | default dict)) }}
+  {{- if not .Values.oauthService.enabled }}
   {{- fail "config.oauthJwksUrl is required when oauthService.enabled=false: set it to the JWKS endpoint of the OAuth service this install uses, for example https://auth.example.com/.well-known/jwks.json. With oauthService.enabled=false the chart does not derive it from its own OAuth Service." }}
   {{- end }}
-  {{- $jwksUrl = printf "%s://%s-oauth-service:%v/.well-known/jwks.json" (ternary "https" "http" (.Values.serviceTLS.enabled | default false)) (include "openidx.fullname" .) (.Values.oauthService.service.port | default 8006) }}
+  {{- $jwksUrl = include "openidx.oauthServiceJwksUrl" . }}
   {{- end }}
   OAUTH_JWKS_URL: {{ $jwksUrl | quote }}
+  {{- /* Where the access service asks governance for its policy checks and
+         writes its audit events. Left empty, the chart's own Service; with
+         that service off and no value, the key is not rendered. */}}
+  {{- $governanceUrl := .Values.config.governanceUrl }}
+  {{- if and (not $governanceUrl) .Values.governanceService.enabled }}
+  {{- $governanceUrl = printf "%s://%s-governance-service:%v" (include "openidx.serviceScheme" .) (include "openidx.fullname" .) .Values.governanceService.service.port }}
+  {{- end }}
+  {{- with $governanceUrl }}
+  GOVERNANCE_URL: {{ . | quote }}
+  {{- end }}
+  {{- $auditUrl := .Values.config.auditUrl }}
+  {{- if and (not $auditUrl) .Values.auditService.enabled }}
+  {{- $auditUrl = printf "%s://%s-audit-service:%v" (include "openidx.serviceScheme" .) (include "openidx.fullname" .) .Values.auditService.service.port }}
+  {{- end }}
+  {{- with $auditUrl }}
+  AUDIT_URL: {{ . | quote }}
+  {{- end }}
   VITE_API_URL: {{ .Values.config.viteApiUrl | default "" | quote }}
   VITE_OAUTH_URL: {{ .Values.config.viteOauthUrl | default "" | quote }}
   VITE_OAUTH_CLIENT_ID: {{ .Values.config.viteOauthClientId | default "admin-console" | quote }}
@@ -86,19 +110,20 @@ data:
   {{- range list "access-service" "access-service-apps" "admin-api" "admin-console" "audit-service" "event-relay" "gateway-service" "governance-service" "identity-service" "identity-auth" "identity-admin" "nats" "nats-headless" "oauth-service" "pam-guacd" "pam-guacamole" "pam-guacd-ziti" "pam-guacamole-ziti" "pgcat" "provisioning-service" "verify-service" "ziti-controller" "ziti-router" }}
   {{- $hosts = append $hosts (printf "%s-%s" $fullname .) }}
   {{- end }}
-  {{- $dependencies := dict
-        "postgresql" (list "" "-hl" "-primary" "-primary-hl" "-primary-metrics" "-read" "-read-hl" "-read-metrics" "-metrics")
-        "redis" (list "" "-master" "-replicas" "-headless" "-metrics")
-        "elasticsearch" (list "" "-hl" "-master" "-master-hl" "-data" "-data-hl" "-ingest" "-ingest-hl" "-coordinating" "-coordinating-hl" "-metrics") }}
-  {{- range $chart, $suffixes := $dependencies }}
-  {{- $sub := index $.Values $chart | default dict }}
-  {{- $name := $sub.nameOverride | default $chart }}
-  {{- $base := printf "%s-%s" $.Release.Name $name }}
-  {{- if contains $name $.Release.Name }}{{- $base = $.Release.Name }}{{- end }}
-  {{- $base = $sub.fullnameOverride | default $base | trunc 63 | trimSuffix "-" }}
-  {{- range $suffixes }}
-  {{- $hosts = append $hosts (printf "%s%s" $base .) }}
+  {{- $pg := include "openidx.dependencyFullname" (dict "ctx" . "chart" "postgresql") }}
+  {{- $pgPrimary := printf "%s-%s" $pg (dig "primary" "name" "primary" .Values.postgresql) | trunc 63 | trimSuffix "-" }}
+  {{- $pgRead := include "openidx.postgresReadHost" . }}
+  {{- range list $pg (printf "%s-hl" $pg) $pgPrimary (printf "%s-hl" $pgPrimary) (printf "%s-metrics" $pgPrimary) $pgRead (printf "%s-hl" $pgRead) (printf "%s-metrics" $pgRead) (printf "%s-metrics" $pg) }}
+  {{- $hosts = append $hosts . }}
   {{- end }}
+  {{- $redis := include "openidx.dependencyFullname" (dict "ctx" . "chart" "redis") }}
+  {{- range list "" "-master" "-replicas" "-headless" "-metrics" }}
+  {{- $hosts = append $hosts (printf "%s%s" $redis .) }}
+  {{- end }}
+  {{- $es := include "openidx.dependencyFullname" (dict "ctx" . "chart" "elasticsearch") }}
+  {{- $hosts = append $hosts (include "openidx.elasticsearchHost" .) }}
+  {{- range list "" "-hl" "-master" "-master-hl" "-data" "-data-hl" "-ingest" "-ingest-hl" "-coordinating" "-coordinating-hl" "-metrics" }}
+  {{- $hosts = append $hosts (printf "%s%s" $es .) }}
   {{- end }}
   {{- $hosts = concat $hosts (.Values.config.publishPlatformHostsExtra | default list) }}
   PUBLISH_PLATFORM_HOSTS: {{ $hosts | uniq | join "," | quote }}

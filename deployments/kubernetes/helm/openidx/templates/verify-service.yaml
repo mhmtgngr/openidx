@@ -31,7 +31,7 @@
 {{- $jwksURL := .Values.verifyService.jwksUrl }}
 {{- if not $jwksURL }}
 {{- if .Values.oauthService.enabled }}
-{{- $jwksURL = printf "http://%s-oauth-service:%v/.well-known/jwks.json" $fullname (.Values.oauthService.service.port | default 8006) }}
+{{- $jwksURL = include "openidx.oauthServiceJwksUrl" . }}
 {{- else }}
 {{- fail "verifyService.enabled=true needs an issuer: either set oauthService.enabled=true so the chart ships one, or point verifyService.jwksUrl at the JWKS endpoint of the issuer this install uses. The binary refuses to start without OAUTH_JWKS_URL -- a verify tier with no issuer comes up, passes its health check and answers every key fetch with a 503, which is the failure hardest to see from outside. Rendering it anyway would only move that refusal into a CrashLoopBackOff." }}
 {{- end }}

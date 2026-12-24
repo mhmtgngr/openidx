@@ -93,7 +93,13 @@ global:
 # ----- Service URLs (ConfigMap) -----
 config:
   opaUrl: "http://opa:8281"
-  elasticsearchUrl: "http://elasticsearch:9200"
+  # Empty, the default, means the bundled Elasticsearch's Service, or no
+  # Elasticsearch when elasticsearch.enabled is false.
+  elasticsearchUrl: ""
+  # Where the access service reaches governance and audit. Empty means the
+  # chart's own Services (https with serviceTLS).
+  governanceUrl: ""
+  auditUrl: ""
   # Required: the public URL of this install's OAuth service, for example
   # https://auth.example.com. It is the `iss` of every token and the base of the
   # discovery document, and browsers, phones and emailed links are sent to it:
@@ -552,7 +558,8 @@ pamBroker:
     # A Postgres reachable from the cluster with the Guacamole JDBC schema loaded
     # into directDatabase + zitiDatabase. Point at the bundled postgres or a
     # dedicated instance; password comes from secrets.pamGuacDbPassword.
-    hostname: openidx-postgresql
+    # hostname empty means the bundled PostgreSQL's primary Service.
+    hostname: ""
     user: guacamole
     directDatabase: guac_direct
     zitiDatabase: guac_ziti
