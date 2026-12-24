@@ -4125,23 +4125,6 @@ func hasAnyRole(userRoles, requiredRoles []string) bool {
 	return false
 }
 
-// proxyOwnedHeaders are the headers these proxies assert *about* the caller.
-//
-// The standard library deletes Forwarded and the X-Forwarded-{For,Host,Proto}
-// trio from the outbound request on the Rewrite path, but it knows nothing
-// about these, and an upstream cannot tell a header the proxy vouched for
-// from one the caller typed. So every one of them is deleted before the
-// verified values are written — including on the paths that write none, which
-// is where the hole was: a route with require_auth false, or an overlay
-// connection whose Ziti identity did not resolve, forwarded the caller's own
-// X-Forwarded-User straight through to an upstream that has no reason to
-// doubt it.
-//
-// They are the identity headers (proxyIdentityHeaders, and the
-// X-Auth-Request-* family deleteProxyOwnedHeaders removes by prefix) and
-// X-Real-IP.
-var proxyOwnedHeaders = append(append([]string{}, proxyIdentityHeaders...), "X-Real-IP")
-
 // proxyRewrite builds the ReverseProxy.Rewrite hook for one proxied request.
 //
 // It replaces a Director, and the change is not only that Director is

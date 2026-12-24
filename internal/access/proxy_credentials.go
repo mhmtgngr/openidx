@@ -56,16 +56,22 @@ func namedIdentityHeaders() []string {
 	return append(append([]string{}, proxyIdentityHeaders...), oauth2ProxyIdentityHeaders...)
 }
 
-// isProxyIdentityHeader reports whether name, in any case, is one of the
-// headers only the proxy may write.
+// foldedHeaderName is name as a CGI-style stack (PHP, WSGI, Rack) reads it:
+// to those, X_Forwarded_User and X-Forwarded-User are one variable.
+func foldedHeaderName(name string) string {
+	return http.CanonicalHeaderKey(strings.ReplaceAll(strings.TrimSpace(name), "_", "-"))
+}
+
+// isProxyIdentityHeader reports whether name, in any case and with hyphens or
+// underscores, is one of the headers only the proxy may write.
 func isProxyIdentityHeader(name string) bool {
-	canon := http.CanonicalHeaderKey(strings.TrimSpace(name))
+	folded := foldedHeaderName(name)
 	for _, h := range proxyIdentityHeaders {
-		if canon == h {
+		if folded == http.CanonicalHeaderKey(h) {
 			return true
 		}
 	}
-	return strings.HasPrefix(canon, proxyIdentityHeaderPrefix)
+	return strings.HasPrefix(folded, proxyIdentityHeaderPrefix)
 }
 
 // identityCustomHeader returns the first of a route's custom_headers that only
@@ -85,17 +91,34 @@ func identityCustomHeader(headers map[string]string) string {
 	return names[0]
 }
 
+// provenanceHeaders say where a request came from and what was asked for.
+// Applications believe them from a proxy, so a client's copy goes too. The
+// proxy writes some of them itself and invents no value for the others.
+var provenanceHeaders = []string{
+	"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP",
+	"X-Forwarded-Port", "X-Forwarded-Prefix", "X-Forwarded-Ssl", "X-Forwarded-Scheme",
+	"X-Original-URL", "X-Rewrite-URL", "X-Original-Host",
+}
+
 // deleteProxyOwnedHeaders removes from an outbound request every header the
-// proxy asserts about the caller: the identity headers and X-Real-IP.
+// proxy asserts about the caller and the request: the identity headers and the
+// provenance ones, in either spelling.
 func deleteProxyOwnedHeaders(h http.Header) {
-	for _, name := range proxyOwnedHeaders {
-		h.Del(name)
-	}
 	for name := range h {
-		if isProxyIdentityHeader(name) {
+		if isProxyIdentityHeader(name) || isProvenanceHeader(name) {
 			delete(h, name)
 		}
 	}
+}
+
+func isProvenanceHeader(name string) bool {
+	folded := foldedHeaderName(name)
+	for _, p := range provenanceHeaders {
+		if folded == http.CanonicalHeaderKey(p) {
+			return true
+		}
+	}
+	return false
 }
 
 // stripProxySessionCookie removes OpenIDX's sign-in cookies (gatecookie.IsGate:
