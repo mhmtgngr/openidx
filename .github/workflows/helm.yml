@@ -16,6 +16,7 @@ on:
       - 'scripts/check-chart-images*.sh'
       - 'scripts/check-chart-app-hosts*.sh'
       - 'scripts/check-chart-service-addresses*.sh'
+      - 'scripts/check-chart-platform-hosts*.sh'
       - 'scripts/ci-retry.sh'
       # kind-cell also builds identity-service and oauth-service from this
       # tree and runs them behind the pooler, the plane split and the cell
@@ -39,6 +40,7 @@ on:
       - 'scripts/check-chart-images*.sh'
       - 'scripts/check-chart-app-hosts*.sh'
       - 'scripts/check-chart-service-addresses*.sh'
+      - 'scripts/check-chart-platform-hosts*.sh'
       - 'scripts/ci-retry.sh'
       # kind-cell also builds identity-service and oauth-service from this
       # tree and runs them behind the pooler, the plane split and the cell
@@ -112,6 +114,12 @@ jobs:
       # among them) name a Service the same render creates.
       - name: Service-address self-test
         run: bash scripts/check-chart-service-addresses.test.sh
+
+      # Every Service the chart renders is one the access service refuses to
+      # publish (PUBLISH_PLATFORM_HOSTS), and every documented access setting
+      # reaches it.
+      - name: Platform hosts and access settings self-test
+        run: bash scripts/check-chart-platform-hosts.test.sh
 
       # The global-scale plan (line 22) has said since 2026-09-13 that
       # `make k8s-chaos` (static) runs on every PR. Nothing ran it, and when

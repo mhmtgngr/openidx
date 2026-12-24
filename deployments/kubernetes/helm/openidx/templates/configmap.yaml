@@ -71,6 +71,37 @@ data:
   ACCESS_ASSIGNMENT_ENFORCE: {{ include "openidx.installDefault" (dict "ctx" . "key" "ACCESS_ASSIGNMENT_ENFORCE" "value" .Values.config.accessAssignmentEnforce "install" "true" "upgrade" "false") | quote }}
   # The access proxy's cross-application request barrier: observe | enforce.
   ACCESS_REQUEST_BARRIER: {{ .Values.config.accessRequestBarrier | default "observe" | quote }}
+  # Another host the access proxy takes a cookie-carrying write from, besides
+  # the host it is addressed to. Empty admits none.
+  CSRF_TRUSTED_DOMAIN: {{ .Values.config.csrfTrustedDomain | default "" | quote }}
+  # BrowZer (clientless browser access) on the access service.
+  BROWZER_ENABLED: {{ .Values.config.browzerEnabled | default false | quote }}
+  # The Services of this install: none of them can be the target of a published
+  # application or route. The access service refuses each by name and address.
+  # This chart names its Services after its full name, the dependency charts
+  # after the release. A name the install does not render protects nothing.
+  {{- $fullname := include "openidx.fullname" . }}
+  {{- /* opa.yaml names its Service without a prefix. */}}
+  {{- $hosts := list "opa" }}
+  {{- range list "access-service" "access-service-apps" "admin-api" "admin-console" "audit-service" "event-relay" "gateway-service" "governance-service" "identity-service" "identity-auth" "identity-admin" "nats" "nats-headless" "oauth-service" "pam-guacd" "pam-guacamole" "pam-guacd-ziti" "pam-guacamole-ziti" "pgcat" "provisioning-service" "verify-service" "ziti-controller" "ziti-router" }}
+  {{- $hosts = append $hosts (printf "%s-%s" $fullname .) }}
+  {{- end }}
+  {{- $dependencies := dict
+        "postgresql" (list "" "-hl" "-primary" "-primary-hl" "-primary-metrics" "-read" "-read-hl" "-read-metrics" "-metrics")
+        "redis" (list "" "-master" "-replicas" "-headless" "-metrics")
+        "elasticsearch" (list "" "-hl" "-master" "-master-hl" "-data" "-data-hl" "-ingest" "-ingest-hl" "-coordinating" "-coordinating-hl" "-metrics") }}
+  {{- range $chart, $suffixes := $dependencies }}
+  {{- $sub := index $.Values $chart | default dict }}
+  {{- $name := $sub.nameOverride | default $chart }}
+  {{- $base := printf "%s-%s" $.Release.Name $name }}
+  {{- if contains $name $.Release.Name }}{{- $base = $.Release.Name }}{{- end }}
+  {{- $base = $sub.fullnameOverride | default $base | trunc 63 | trimSuffix "-" }}
+  {{- range $suffixes }}
+  {{- $hosts = append $hosts (printf "%s%s" $base .) }}
+  {{- end }}
+  {{- end }}
+  {{- $hosts = concat $hosts (.Values.config.publishPlatformHostsExtra | default list) }}
+  PUBLISH_PLATFORM_HOSTS: {{ $hosts | uniq | join "," | quote }}
   # Attribute-based policies (#956): off | observe | enforce. A fresh install
   # evaluates and audits in observe; an upgrade keeps its current mode.
   ABAC_ENFORCE: {{ include "openidx.installDefault" (dict "ctx" . "key" "ABAC_ENFORCE" "value" .Values.config.abacEnforce "install" "observe" "upgrade" "off") | quote }}

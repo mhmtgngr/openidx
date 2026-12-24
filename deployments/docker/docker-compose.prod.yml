@@ -482,6 +482,14 @@ services:
       - ACCESS_SESSION_SECRET=${ACCESS_SESSION_SECRET:?ACCESS_SESSION_SECRET required}
       - ACCESS_PROXY_DOMAIN=openidx.tdv.org
       - ACCESS_REQUEST_BARRIER=${ACCESS_REQUEST_BARRIER:-observe}
+      # A write through the access proxy from another host is refused unless
+      # this names that host (empty by default).
+      - CSRF_TRUSTED_DOMAIN=${CSRF_TRUSTED_DOMAIN:-}
+      - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-false}
+      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-}
+      # This install's services: none of them can be published. Add your own with
+      # PUBLISH_PLATFORM_HOSTS_EXTRA.
+      - PUBLISH_PLATFORM_HOSTS=postgres,openidx-postgres,migrate,openidx-migrate,seed,openidx-seed,redis,openidx-redis,redis-ratelimit,openidx-redis-ratelimit,redis-revocation,openidx-redis-revocation,elasticsearch,openidx-elasticsearch,apisix-config-init,openidx-apisix-config-init,apisix,openidx-apisix,etcd,openidx-etcd,opa,openidx-opa,identity-service,openidx-identity-service,governance-service,openidx-governance-service,provisioning-service,openidx-provisioning-service,audit-service,openidx-audit-service,admin-api,openidx-admin-api,gateway-service,openidx-gateway-service,oauth-service,openidx-oauth-service,tls-proxy,openidx-tls-proxy,ziti-controller,openidx-ziti-controller,ziti-router-init,openidx-ziti-router-init,ziti-router,openidx-ziti-router,browzer-cert-init,openidx-browzer-cert-init,browzer-bootstrapper,openidx-browzer-bootstrapper,browzer-router,openidx-browzer-router,guacd,openidx-guacd,guacamole,openidx-guacamole,guacamole-zbr-proxy,openidx-guacamole-zbr-proxy,access-service,openidx-access-service,admin-console,openidx-admin-console,mailpit,openidx-mailpit,alertmanager,openidx-alertmanager,prometheus,openidx-prometheus,grafana,openidx-grafana,loki,openidx-loki,promtail,openidx-promtail,jaeger,openidx-jaeger,ntfy,openidx-ntfy,openbao,openidx-openbao,pg-certgen,openidx-pg-certgen,nginx-proxy,openidx-nginx-proxy,certbot,openidx-certbot,backup-scheduler,openidx-backup-scheduler,pam-guac-postgres,openidx-pam-guac-postgres,pam-guacd,openidx-pam-guacd,pam-guacamole,openidx-pam-guacamole,pam-guacd-ziti,openidx-pam-guacd-ziti,pam-ziti-tunnel,openidx-pam-ziti-tunnel,pam-guacamole-ziti,openidx-pam-guacamole-ziti,ziti-router-2-init,openidx-ziti-router-2-init,ziti-router-2,openidx-ziti-router-2,${PUBLISH_PLATFORM_HOSTS_EXTRA:-}
       - ZITI_ENABLED=${ZITI_ENABLED:-true}
       - ZITI_CTRL_URL=https://ziti-controller.openidx.tdv.org:1280
       - ZITI_ADMIN_USER=${ZITI_ADMIN_USER:-admin}

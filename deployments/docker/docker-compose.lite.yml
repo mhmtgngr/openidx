@@ -578,6 +578,12 @@ services:
       - ACCESS_SESSION_SECRET=${ACCESS_SESSION_SECRET:?ACCESS_SESSION_SECRET required - run scripts/lite-up.sh}
       - ACCESS_PROXY_DOMAIN=localhost
       - ACCESS_REQUEST_BARRIER=${ACCESS_REQUEST_BARRIER:-observe}
+      # A write through the access proxy from another host is refused unless
+      # this names that host (empty by default).
+      - CSRF_TRUSTED_DOMAIN=${CSRF_TRUSTED_DOMAIN:-}
+      # This install's services: none of them can be published. Add your own with
+      # PUBLISH_PLATFORM_HOSTS_EXTRA.
+      - PUBLISH_PLATFORM_HOSTS=postgres,redis,redis-ratelimit,redis-revocation,migrate,seed,identity-service,governance-service,provisioning-service,audit-service,admin-api,oauth-service,access-service,admin-console,elasticsearch,guacamole-db-init,guacd,guacamole,ziti-controller,browzer-cert-init,ziti-router-init,ziti-router,ziti-trust-init,prometheus,alertmanager,grafana,loki,promtail,jaeger,${PUBLISH_PLATFORM_HOSTS_EXTRA:-}
       - OAUTH_ISSUER=${OPENIDX_PUBLIC_URL:-http://localhost:3000}
       - OAUTH_JWKS_URL=http://oauth-service:8006/.well-known/jwks.json
       - GOVERNANCE_URL=http://governance-service:8002
@@ -590,7 +596,7 @@ services:
       - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-true}
       - ABAC_ENFORCE=${ABAC_ENFORCE:-observe}
       - CONTINUOUS_VERIFY_ENABLED=false
-      - BROWZER_ENABLED=false
+      - BROWZER_ENABLED=${BROWZER_ENABLED:-false}
       # Off until the ziti profile turns it on (OPENIDX_ZITI_ENABLED=true).
       - ZITI_ENABLED=${OPENIDX_ZITI_ENABLED:-false}
       - ZITI_CTRL_URL=https://ziti-controller.localtest.me:1280

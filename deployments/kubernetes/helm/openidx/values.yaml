@@ -181,6 +181,17 @@ config:
   # and comes from another application's page: observe (record) or enforce
   # (refuse). See docs/runbooks/enforce-rollout.md.
   accessRequestBarrier: "observe"
+  # A host, besides the one it is addressed to, that the access proxy takes a
+  # cookie-carrying write from (every host under it included). Empty, the
+  # default, admits none. A parent domain admits every application under it.
+  csrfTrustedDomain: ""
+  # BrowZer (clientless browser access) on the access service.
+  browzerEnabled: false
+  # The chart tells the access service the names of its own and its dependency
+  # charts' Services, none of which can then be published as an application.
+  # Name here any other service in the cluster that must not be, as the access
+  # service would reach it: host names, addresses or URLs.
+  publishPlatformHostsExtra: []
   loginFailChallengeAfter: 5
   loginFailWindowSeconds: 900
   # How many device-enrolment tokens one tenant may mint in a rolling hour,
