@@ -450,7 +450,7 @@ func (s *Service) handleCallback(c *gin.Context) {
 		return
 	}
 
-	if !s.assignmentGateAllows(c, originalParams["client_id"], user.ID, originalParams["redirect_uri"]) {
+	if !s.assignmentGateAllows(c, originalParams["client_id"], user.ID, originalParams["redirect_uri"]) || !s.accessProxyReturnAllows(c, originalParams["client_id"], user.ID, originalParams["redirect_uri"]) {
 		return
 	}
 	// No OpenIDX session backs this code yet, so a request with acr_values

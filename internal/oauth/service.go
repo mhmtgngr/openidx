@@ -2908,7 +2908,7 @@ func (s *Service) assignmentGateAllows(c *gin.Context, clientID, userID string, 
 }
 
 func (s *Service) issueAuthorizationCode(c *gin.Context, oauthParams map[string]string, userID string) {
-	if !s.assignmentGateAllows(c, oauthParams["client_id"], userID, oauthParams["redirect_uri"]) {
+	if !s.assignmentGateAllows(c, oauthParams["client_id"], userID, oauthParams["redirect_uri"]) || !s.accessProxyReturnAllows(c, oauthParams["client_id"], userID, oauthParams["redirect_uri"]) {
 		return
 	}
 	// acr_values, and an application's require_step_up (acr.go): a session
@@ -3498,7 +3498,7 @@ func (s *Service) handleAuthorizeConsent(c *gin.Context) {
 		return
 	}
 
-	if !s.assignmentGateAllows(c, req.ClientID, userID, req.RedirectURI) {
+	if !s.assignmentGateAllows(c, req.ClientID, userID, req.RedirectURI) || !s.accessProxyReturnAllows(c, req.ClientID, userID, req.RedirectURI) {
 		return
 	}
 
@@ -3629,6 +3629,10 @@ func (s *Service) handleAuthorizeConsentV2(c *gin.Context) {
 		return
 	}
 
+	if !s.accessProxyConsentAllows(c, preReq, userID) {
+		return
+	}
+
 	// Issue authorization code using the handler
 	code, err := s.authorizeHandler.IssueAuthorizationCode(c.Request.Context(), req.AuthSession, userID, req.SessionID)
 	if err != nil {
@@ -3730,6 +3734,10 @@ func (s *Service) handleAuthorizationCodeGrant(c *gin.Context) {
 	// Verify redirect URI
 	if authCode.RedirectURI != redirectURI {
 		c.JSON(400, gin.H{"error": "invalid_grant"})
+		return
+	}
+
+	if !s.accessProxyExchangeAllows(c, authCode) {
 		return
 	}
 
