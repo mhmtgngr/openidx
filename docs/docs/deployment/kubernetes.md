@@ -317,6 +317,16 @@ With either one disabled, set `config.governanceUrl` or `config.auditUrl` to the
 one you run. Without it, a route that carries a policy refuses its requests
 (governance), and access-proxy audit events are lost (audit).
 
+Policy routes have a further limit. The access service sends governance no
+organization with the question, so a policy decides only for a route of the
+default organization with `config.defaultOrgFallback: true`. Other policy
+routes, and all of them with the fallback off, refuse their requests.
+
+With `serviceTLS.enabled`, these calls and the verification tier's key fetch
+are https. The calling pod's system trust store must trust the certificate, and
+the certificate must carry the Service names. The chart does not add your CA to
+that store.
+
 ## Upgrade
 
 ```bash
