@@ -154,6 +154,10 @@ func (s *Service) handleBulkRoutes(c *gin.Context) {
 		return
 	}
 
+	if s.answerBulkAddressRefused(c, list) {
+		return
+	}
+
 	// A host is served by one enabled route in the whole installation, and
 	// every route here is created enabled: a list naming a host another route
 	// already serves, or naming one host twice, is refused as a whole before

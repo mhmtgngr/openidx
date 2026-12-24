@@ -118,6 +118,12 @@ name), a name ending in `.svc`, `.cluster.local`, `.localhost` or
 there, a route on such a name is proxied only for the other paths, and no edge
 route is generated for it. Publish an application at a dotted name of its own.
 
+Creating or changing a route (`POST` and `PUT /api/v1/access/routes`, quick
+create, bulk) refuses such a `from_url`, one of OpenIDX's own hosts included,
+with 400 `from_url_refused`. A route already stored keeps working and can be
+edited while it keeps its host. The publish paths and the overlay service import
+do not run this check.
+
 The request is judged in the route's organization on every path, the
 `/access/.auth/` paths included; an `X-Org-Slug` header from the client changes
 nothing. A host whose route cannot be read is answered 503.

@@ -1713,6 +1713,10 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 		return
 	}
 
+	if s.answerRouteAddressRefused(c, "", req.FromURL) {
+		return
+	}
+
 	// A pool id is resolved inside the caller's org before it is stored: the FK
 	// alone would accept another tenant's pool and send this route's traffic to
 	// their backends.
@@ -1863,6 +1867,9 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 		existing.Description = *req.Description
 	}
 	if req.FromURL != nil {
+		if s.answerRouteAddressRefused(c, existing.FromURL, *req.FromURL) {
+			return
+		}
 		existing.FromURL = *req.FromURL
 	}
 	storedToURL, storedRemoteHost := existing.ToURL, existing.RemoteHost
@@ -3270,6 +3277,10 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 	org, err := orgctx.From(c.Request.Context())
 	if err != nil {
 		c.JSON(http.StatusForbidden, gin.H{"error": "organization context required"})
+		return
+	}
+
+	if s.answerRouteAddressRefused(c, "", fromURL) {
 		return
 	}
 
