@@ -1,5 +1,5 @@
 ### Added
-- **The route form sets a route's browser-facing settings.** The create and edit forms have an Advanced section with the CORS preflight mode (refuse, proxy or forward), the allowed origins, and the switches that turn off the frame-ancestors and nosniff headers the proxy adds. Edit shows the stored values.
+- **The route form sets a route's browser-facing settings.** The create and edit forms have a "Browser access to this application" section with the CORS preflight mode (refuse, proxy or forward), the allowed origins, and the switches that turn off the frame-ancestors and nosniff headers the proxy adds. Edit shows the stored values.
 - Saving a proxy or forward mode without an origin is refused by the server, and the form shows its sentence.
 
 ### Upgrade notes

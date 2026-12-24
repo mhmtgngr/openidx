@@ -166,7 +166,8 @@ The request is judged in the route's organization on every path; an
   general limit, and the 3000 of routes without sign-in, which all such routes
   share) are one allowance for everyone.
 - A CORS preflight carries no cookie. `cors_preflight_mode` on the route
-  (set under Advanced in the route form, or by the route API) says what
+  (set under "Browser access to this application" in the route form, or by
+  the route API) says what
   happens to one:
   `refuse` (default); `proxy`, answered by the proxy for an origin on
   `cors_allowed_origins`; or `forward`, sent to the application for a listed
@@ -194,8 +195,8 @@ The request is judged in the route's organization on every path; an
     session cookie.
 
   A route turns the two additions off with `frame_ancestors_off` and
-  `nosniff_off` (the route form's Advanced section or the route API; default
-  off). An
+  `nosniff_off` ("Browser access to this application" in the route form, or the route
+  API; default off). An
   application that serves a page to be framed by another site sets its own
   `frame-ancestors` policy, which the proxy then leaves alone.
 - The proxy sends the application `X-Forwarded-Proto: https` when the browser
