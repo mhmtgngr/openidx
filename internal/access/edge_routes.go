@@ -40,6 +40,9 @@ type edgeRoute struct {
 	// requireAuth is the route's require_auth: its requests reach the pool
 	// only through forward-auth.
 	requireAuth bool
+	// hasRule is whether the route has an inline policy, which binds with no
+	// one signed in too (proxy_rule_anonymous.go).
+	hasRule bool
 }
 
 // upstreamFromToURL renders the pre-pool behaviour: a single node taken from
@@ -88,9 +91,11 @@ func upstreamFromToURL(raw string) (map[string]interface{}, error) {
 // forward-auth plugin every protected edge route carries, asking the access
 // service's decide endpoint (forwardAuthURI) about each request, plus a route
 // for /access/.auth/* on its host to the access service, where decide sends a
-// browser to sign in. With no forward-auth endpoint configured such a route is
-// not rendered at all: its host is then left to whatever else serves it.
-// Every route, public or not, has every identity header removed from the
+// browser to sign in. A route with an inline policy and no sign-in carries the
+// plugin too, so that decide judges the rule, and no sign-in route: decide
+// never sends its callers to sign in. With no forward-auth endpoint configured
+// a route that needs either is not rendered at all: its host is then left to
+// whatever else serves it. Every route, public or not, has every identity header removed from the
 // caller's request before anything else runs; forward-auth then writes the
 // ones decide answers.
 func buildEdgeRoute(r edgeRoute, pools map[string]*UpstreamPool, forwardAuthURI string, logger *zap.Logger) ([]apisixRoute, error) {
@@ -99,10 +104,10 @@ func buildEdgeRoute(r edgeRoute, pools map[string]*UpstreamPool, forwardAuthURI 
 		return nil, fmt.Errorf("route %q has no host", r.name)
 	}
 	var auth *url.URL
-	if r.requireAuth {
+	if r.requireAuth || r.hasRule {
 		u, err := forwardAuthEndpoint(forwardAuthURI)
 		if err != nil {
-			return nil, fmt.Errorf("route %q requires sign-in and %w", r.name, err)
+			return nil, fmt.Errorf("route %q requires sign-in or has an inline policy and %w", r.name, err)
 		}
 		auth = u
 	}
@@ -168,7 +173,7 @@ func buildEdgeRoute(r edgeRoute, pools map[string]*UpstreamPool, forwardAuthURI 
 		return nil, err
 	}
 	out := []apisixRoute{{name: name, body: b}}
-	if auth == nil {
+	if !r.requireAuth {
 		return out, nil
 	}
 
@@ -289,7 +294,7 @@ func queryEdgeRoutes(ctx context.Context, db *database.PostgresDB) ([]edgeRoute,
 	rows, err := db.Pool.Query(ctx,
 		//orgscope:ignore install-wide reconciler pass: renders desired edge state for every org into the shared data plane, mirroring queryBrowZerRoutes
 		`SELECT id::text, name, host, to_url, COALESCE(upstream_pool_id::text, ''), COALESCE(priority, 0),
-		        COALESCE(require_auth, true), target_pin
+		        COALESCE(require_auth, true), target_pin, COALESCE(inline_policy, '') <> ''
 		 FROM proxy_routes
 		 WHERE enabled = true
 		   AND COALESCE(browzer_enabled, false) = false
@@ -305,7 +310,7 @@ func queryEdgeRoutes(ctx context.Context, db *database.PostgresDB) ([]edgeRoute,
 	var out []edgeRoute
 	for rows.Next() {
 		var r edgeRoute
-		if err := rows.Scan(&r.id, &r.name, &r.host, &r.toURL, &r.poolID, &r.priority, &r.requireAuth, &r.targetPin); err != nil {
+		if err := rows.Scan(&r.id, &r.name, &r.host, &r.toURL, &r.poolID, &r.priority, &r.requireAuth, &r.targetPin, &r.hasRule); err != nil {
 			return nil, fmt.Errorf("scan edge route: %w", err)
 		}
 		out = append(out, r)
@@ -321,8 +326,8 @@ func queryEdgeRoutes(ctx context.Context, db *database.PostgresDB) ([]edgeRoute,
 // pool once an operator has created one and linked it, an install that has
 // never used pools renders nothing here and sees no change at all.
 //
-// forwardAuthURI is the decide endpoint a route that requires sign-in is
-// rendered with; a route that requires sign-in is not rendered without one.
+// forwardAuthURI is the decide endpoint a route that requires sign-in or has an
+// inline policy is rendered with; neither is rendered without one.
 func BuildEdgeRoutesForPools(ctx context.Context, db *database.PostgresDB, logger *zap.Logger, forwardAuthURI string) ([]apisixRoute, error) {
 	pools, err := loadUpstreamPools(ctx, db)
 	if err != nil {

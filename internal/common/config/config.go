@@ -842,8 +842,9 @@ type Config struct {
 	// APISIXForwardAuthURI is the access service's forward-auth decide
 	// endpoint as APISIX reaches it, e.g.
 	// http://access-service:8007/api/v1/access/auth/decide. A pool-backed
-	// edge route that requires sign-in carries a forward-auth plugin that
-	// asks it; with it empty such a route is not rendered at all.
+	// edge route that requires sign-in or has an inline policy carries a
+	// forward-auth plugin that asks it; with it empty such a route is not
+	// rendered at all.
 	APISIXForwardAuthURI string `mapstructure:"apisix_forward_auth_uri"`
 
 	// RequireDeviceTrustForClientless gates clientless (BrowZer) OIDC logins on

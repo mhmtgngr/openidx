@@ -47,7 +47,10 @@ built-in proxy and under forward-auth, whether or not anyone is signed in. On a
 route with `require_auth` off, and on a CORS preflight forwarded without a
 session, the person's inputs are empty (no user, no roles), so a rule that needs
 a person refuses with 403; nobody is sent to sign in. A rule that only excludes
-a person (`user.email != "..."`) admits such a request. The built-in proxy
+a person (`user.email != "..."`) admits such a request. A pool-backed route,
+which APISIX serves from the pool, carries the `forward-auth` plugin when it has
+a rule, with or without sign-in; with no `APISIX_FORWARD_AUTH_URI` it is not
+rendered. The built-in proxy
 judges a forwarded preflight on the method it asks for
 (`Access-Control-Request-Method`) and forwards it with no body and no header of
 the page's own; under forward-auth the edge states only `OPTIONS`, and that is
