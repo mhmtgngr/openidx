@@ -95,15 +95,14 @@ func downSweepDB(t *testing.T) (*database.PostgresDB, func()) {
 // afterFullRollback is what the schema legitimately still holds once every
 // migration has been rolled back.
 //
-// The two schema_* tables are the migrator's own bookkeeping and are created
-// outside the chain. zt_policies and zt_policy_versions are there because v51
+// schema_migrations is the migrator's own bookkeeping and is created outside the
+// chain. zt_policies and zt_policy_versions are there because v51
 // DROPS them and its Down therefore RE-CREATES them: on an install that had
 // them, that is correct reversibility; on one that never did, rolling back past
 // v51 conjures two tables that were not there before. Recorded rather than
 // papered over, and this set is asserted exactly so a new leftover shows up as
 // a failure instead of as two more rows nobody counts.
 var afterFullRollback = []string{
-	"schema_migration_lock",
 	"schema_migrations",
 	"zt_policies",
 	"zt_policy_versions",
