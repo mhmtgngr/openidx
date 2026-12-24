@@ -146,7 +146,7 @@ func main() {
 	// X-Forwarded-For. Default trusts all proxies, making c.ClientIP() spoofable
 	// (bypasses device-trust known-IP auto-approve, geo-block, spoofs audit IPs).
 	middleware.ConfigureTrustedProxies(router, log)
-	router.Use(gin.Recovery())
+	middleware.UseRecovery(router)
 	// Both knobs are refused at startup rather than defaulted: a duration that
 	// does not parse, or a cost mode spelled "enfroce", must not look like a
 	// working configuration.

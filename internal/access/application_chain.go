@@ -61,24 +61,3 @@ func deferAbort(ctx context.Context) bool {
 	}
 	return ok
 }
-
-// ScrubRequestOnPanic returns scrubRequestOnPanic for a router built outside
-// this package: the access service's own (cmd/access-service). Mount it
-// directly inside the recovery.
-func ScrubRequestOnPanic() gin.HandlerFunc { return scrubRequestOnPanic }
-
-// scrubRequestOnPanic empties what a recovery's dump of a panicking request
-// would write of its credentials: the headers and the query. gin's recovery
-// masks Authorization alone, and dumps the request for a broken connection and
-// in debug mode. The panic goes on unchanged.
-func scrubRequestOnPanic(c *gin.Context) {
-	returned := false
-	defer func() {
-		if !returned {
-			clear(c.Request.Header)
-			c.Request.RequestURI, c.Request.URL.RawQuery = "", ""
-		}
-	}()
-	c.Next()
-	returned = true
-}

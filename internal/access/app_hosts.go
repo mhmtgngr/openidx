@@ -126,7 +126,7 @@ func (s *Service) newApplicationChain(log *zap.Logger, chain ...gin.HandlerFunc)
 	app.Use(chain...)
 	// Inside the given middleware, so that its recovery sees the request
 	// without its headers.
-	app.Use(scrubRequestOnPanic)
+	app.Use(middleware.ScrubRequestOnPanic)
 	app.Use(refuseForwardAuthQuestion)
 	app.NoRoute(s.handleProxy)
 	return app
