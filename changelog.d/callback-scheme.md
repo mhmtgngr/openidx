@@ -1,10 +1,11 @@
 ### Changed
-- **The sign-in return address takes its scheme from the route.** The proxy
+- **The sign-in return address of an HTTPS route is always HTTPS.** The proxy
   built `redirect_uri` from any `X-Forwarded-Proto`, including a client's. On a
-  host a route serves it now uses the scheme of the route's `from_url` and reads
-  no header. On other hosts (path routes on OpenIDX's own host) it uses the
-  connection's TLS, else `X-Forwarded-Proto` when it is `http` or `https`, else
-  `http`.
+  host served by a route whose `from_url` is `https://` it is now `https` and no
+  header is read. Elsewhere (path routes on OpenIDX's own host, and a route
+  stored as `http://`) it is the connection's TLS, else `X-Forwarded-Proto`,
+  else `http`, as before; a header value other than `http` or `https` is now
+  ignored.
 
 ### Upgrade notes
 - Signing in needs no new setting. Behind a reverse proxy it is still
@@ -12,9 +13,8 @@
   the proxy's address and recreate the services: without it the application is
   told `X-Forwarded-Proto: http` and the per-address limits see one address for
   every client.
-- A route served over HTTPS must have an `https://` `from_url`. A route stored
-  as `http://` (quick create makes these) now always gets an `http://` return
-  address, even when the browser came over HTTPS, and sign-in is refused if the
-  `access-proxy` client does not hold it. Edit the route's `from_url` to
-  `https://`, and make sure `https://<host>/access/.auth/callback` is among that
-  client's redirect URIs: editing a route does not add it.
+- Give a route that is served over HTTPS an `https://` `from_url`. A route
+  stored as `http://` (quick create makes these) keeps working as before, but
+  its return address still follows `X-Forwarded-Proto`. Either way
+  `https://<host>/access/.auth/callback` must be among the `access-proxy`
+  client's redirect URIs: publishing adds it, editing a route does not.
