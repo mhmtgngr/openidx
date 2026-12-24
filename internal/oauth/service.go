@@ -2808,6 +2808,7 @@ func (s *Service) assignmentGateAllows(c *gin.Context, clientID, userID string, 
 	// The clientless client serves every BrowZer route: the application this
 	// sign-in is for is the one behind the redirect's host, and assignment is
 	// required for it whatever the shared client says (browzer_gate.go).
+	published := false // the route behind the redirect was made by a publish path
 	if s.isBrowZerClient(clientID) {
 		// First clientless visit: ask the access service to create or
 		// refresh this user's Ziti identity now rather than on the next
@@ -2820,8 +2821,21 @@ func (s *Service) assignmentGateAllows(c *gin.Context, clientID, userID string, 
 		if redirect == "" {
 			redirect = c.Query("redirect_uri")
 		}
-		if routeApp := s.browzerRouteApp(ctx, org.ID, redirect); routeApp != "" {
-			appID, requiresAssignment = routeApp, true
+		routeApp, marked, rerr := s.browzerRouteApp(ctx, org.ID, redirect)
+		switch {
+		case rerr != nil:
+			// Whether assignment binds is unknown, so no code is issued.
+			c.JSON(503, gin.H{
+				"error":             "temporarily_unavailable",
+				"error_description": "access assignment could not be verified",
+			})
+			return false
+		case routeApp != "":
+			appID, requiresAssignment, published = routeApp, true, marked
+		case marked:
+			// A published route with no application admits nobody.
+			c.JSON(403, gin.H{"error": "access_denied", "error_description": "You are not assigned to this application."})
+			return false
 		}
 	}
 	if !s.abacGateAllows(c, userID, clientID, appID) {
@@ -2843,7 +2857,7 @@ func (s *Service) assignmentGateAllows(c *gin.Context, clientID, userID string, 
 		return true
 	}
 
-	enforce := s.config != nil && s.config.AccessAssignmentEnforce
+	enforce := published || (s.config != nil && s.config.AccessAssignmentEnforce)
 	d, derr := accessdecision.Evaluate(ctx, s.db, enforce, accessdecision.Subject{UserID: userID, OrgID: org.ID}, appID)
 	if derr != nil {
 		s.logger.Error("assignment gate: decision failed",

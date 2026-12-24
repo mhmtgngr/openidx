@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 )
 
 // fnCheck adapts plain functions to the Check interface so each rule is a small literal.
@@ -364,7 +365,7 @@ func (s *Service) apisixRouteNames(ctx context.Context) ([]string, error) {
 func (s *Service) detectRouteTileDrift(ctx context.Context) ([]Finding, error) {
 	var out []Finding
 	// A route a publish path made (requires_application) with no application
-	// is reported too: under enforcement nobody can open it until it has one.
+	// is reported too: nobody can open it until it has one.
 	//orgscope:ignore Relations & Integrity Doctor: route↔tile drift scan across the whole install (all orgs by design)
 	rows, err := s.db.Pool.Query(ctx, `
 		SELECT r.id, r.name, r.requires_application FROM proxy_routes r
@@ -380,7 +381,7 @@ func (s *Service) detectRouteTileDrift(ctx context.Context) ([]Finding, error) {
 		if rows.Scan(&id, &name, &published) == nil {
 			if published {
 				out = append(out, Finding{CheckID: "route-tile", Domain: "apps", Severity: "warn", Status: "drift",
-					Safe: true, Subject: id, Detail: "route " + name + " has no application, so nobody can open it while assignment is enforced",
+					Safe: true, Subject: id, Detail: "route " + name + " has no application, so nobody can open it",
 					Action: "link application"})
 				continue
 			}
@@ -389,6 +390,7 @@ func (s *Service) detectRouteTileDrift(ctx context.Context) ([]Finding, error) {
 		}
 	}
 	rows.Close()
+	out = append(out, s.publishedRoutesNobodyIsAssignedTo(ctx)...)
 	//orgscope:ignore Relations & Integrity Doctor: published-app orphan scan across the whole install (all orgs by design)
 	orphan, err := s.db.Pool.Query(ctx, `
 		SELECT a.client_id FROM applications a
@@ -517,4 +519,37 @@ func bytesContainsHost(jsonArr []byte, host string) bool {
 		}
 	}
 	return false
+}
+
+// publishedRoutesNobodyIsAssignedTo names the published routes whose
+// application admits no one: no person, no group and no carried-over role (a
+// disabled application included). Not something to repair: an administrator
+// chooses who is assigned.
+func (s *Service) publishedRoutesNobodyIsAssignedTo(ctx context.Context) []Finding {
+	//orgscope:ignore Relations & Integrity Doctor: published-route assignment scan across the whole install (all orgs by design)
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT r.id, r.name FROM proxy_routes r
+		 WHERE r.enabled AND r.requires_application
+		   AND EXISTS (SELECT 1 FROM applications a WHERE a.route_id = r.id)
+		   AND NOT EXISTS (
+		       SELECT 1 FROM applications a WHERE a.route_id = r.id AND a.enabled AND (
+		           EXISTS (SELECT 1 FROM user_application_assignments u
+		                    WHERE u.application_id = a.id AND u.org_id = a.org_id AND (u.expires_at IS NULL OR u.expires_at > NOW()))
+		        OR EXISTS (SELECT 1 FROM group_application_assignments g WHERE g.application_id = a.id AND g.org_id = a.org_id)
+		        OR EXISTS (SELECT 1 FROM resource_conditions c WHERE c.application_id = a.id AND cardinality(c.legacy_roles) > 0)))`)
+	if err != nil {
+		s.logger.Warn("doctor: could not read which published routes have nobody assigned", zap.Error(err))
+		return nil
+	}
+	defer rows.Close()
+	var out []Finding
+	for rows.Next() {
+		var id, name string
+		if rows.Scan(&id, &name) == nil {
+			out = append(out, Finding{CheckID: "route-tile", Domain: "apps", Severity: "warn", Status: "drift",
+				Subject: id, Detail: "route " + name + ": nobody is assigned to its application, so nobody can open it",
+				Action: "assign people or groups"})
+		}
+	}
+	return out
 }

@@ -246,14 +246,10 @@ func answerPublishRefused(c *gin.Context, err error) bool {
 	return true
 }
 
-// publishMessage says what a publish did and who can open the application.
+// publishMessage says what a publish did and who can open the application. A
+// published route is bound by assignment on every install (assignment_binds.go).
 func (s *Service) publishMessage(ctx context.Context, orgID string, route publishedRoute) string {
-	const open = " Assignment is not enforced on this install: every signed-in user of the organization can open it."
-	enforced := s.config != nil && s.config.AccessAssignmentEnforce
 	if route.Created {
-		if !enforced {
-			return "App published." + open
-		}
 		return "App published. Nobody is assigned yet: assign people or groups before anyone can open it."
 	}
 	msg := "App updated: the route and its settings were kept"
@@ -271,15 +267,10 @@ func (s *Service) publishMessage(ctx context.Context, orgID string, route publis
 	case err != nil:
 		s.logger.Warn("publish: could not count the assignments")
 		msg += ". Its assignments were kept; they could not be counted."
-	case people+groups == 0 && enforced:
-		msg += ". Nobody is assigned yet: assign people or groups before anyone can open it."
 	case people+groups == 0:
-		msg += "."
+		msg += ". Nobody is assigned yet: assign people or groups before anyone can open it."
 	default:
 		msg += ", and " + assignedCount(people, groups) + " assigned."
-	}
-	if !enforced {
-		msg += open
 	}
 	return msg
 }

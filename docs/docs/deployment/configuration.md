@@ -197,7 +197,7 @@ gate without seeing which gates are open.
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `ACCESS_ASSIGNMENT_ENFORCE` | bool | `false`; fresh installs `true` | Deny an unassigned user at `/oauth/authorize`, at the access proxy and at the Ziti dial, rather than logging the decision. `scripts/generate-secrets.sh` and the Helm chart set it to `true` on a fresh install; an existing install keeps its value (see [Turning the gates on for an existing install](#turning-the-gates-on-for-an-existing-install)). |
+| `ACCESS_ASSIGNMENT_ENFORCE` | bool | `false`; fresh installs `true` | Deny an unassigned user at `/oauth/authorize`, at the access proxy and at the Ziti dial, rather than logging the decision. A published application is not covered by this setting: assignment always binds on it. `scripts/generate-secrets.sh` and the Helm chart set it to `true` on a fresh install; an existing install keeps its value (see [Turning the gates on for an existing install](#turning-the-gates-on-for-an-existing-install)). |
 | `ABAC_ENFORCE` | string | `off`; fresh installs `observe` | `off`, `observe` or `enforce` for attribute-based policies at `/oauth/authorize` and the access proxy. Fresh installs start in `observe`, which audits every would-be denial and refuses no one, and they stay there: no install is switched to `enforce` for you (decided in [#956](https://github.com/mhmtgngr/openidx/issues/956)). You turn it on after reviewing the `access.abac.would_deny` records (step 2 of [Turning the gates on for an existing install](#turning-the-gates-on-for-an-existing-install)). |
 | `ENABLE_OPA_AUTHZ` | bool | `false` | Put OPA in the request path. Fail-closed in production. Off by default; the policy parses, ships in the Helm chart and is tested in CI. Read the [OPA section](#opa) before turning it on: a caller whose roles are not in its role table is refused. |
 | `PAM_SESSION_RISK_GATE` | string | `off` | `off`, `observe` or `enforce` for the PAM session risk score. |
@@ -257,8 +257,9 @@ gates on in this order, one at a time:
    `users_evaluated` above zero. Assign the missing users or groups. Then set
    `ACCESS_ASSIGNMENT_ENFORCE=true` for oauth-service and access-service, or
    `config.accessAssignmentEnforce: true` in Helm, and restart both services.
-   After this, an application published with App Publish is reachable only by
-   the people assigned to it, including the administrator who published it.
+   An application published with App Publish does not wait for this: it is
+   reachable only by the people assigned to it, the administrator who published it
+   included only if assigned, whatever the setting says.
 2. **ABAC.** Set `ABAC_ENFORCE=observe` for oauth-service, access-service and
    governance-service, or `config.abacEnforce: observe` in Helm. Read the
    `access.abac.would_deny` records on the Unified Audit page, or from

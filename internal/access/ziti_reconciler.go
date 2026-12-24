@@ -624,6 +624,7 @@ func (rec *ZitiReconciler) ensurePolicies(ctx context.Context, zm *ZitiManager, 
 	// Roles come from this branch's assignment work (a per-app marker beside, or
 	// under enforcement instead of, the blanket grant); the ForOrg variant is the
 	// mirror-writing path, so the row it upserts carries the route's org.
+	binds := assignmentBindsFor(rec.assignmentEnforce, d.RequiresApplication)
 	dialRoles, semantic := desiredDialRoles(d, dialIdentity, rec.assignmentEnforce)
 	// Under enforcement an identity-mode app route's Dial policy no longer names
 	// #access-proxy-clients. That removes the unassigned tunnelers enrolled
@@ -633,7 +634,7 @@ func (rec *ZitiReconciler) ensurePolicies(ctx context.Context, zm *ZitiManager, 
 	// tunnelers stay cut and the proxy keeps its dial (#984). If the identity
 	// cannot be found, the roles stay as they are, which cuts the proxy too;
 	// that is today's behaviour, and the warning says so.
-	if rec.assignmentEnforce && d.ApplicationID != "" && !isRouterHosted(d.EffectiveMode()) {
+	if binds && d.ApplicationID != "" && !isRouterHosted(d.EffectiveMode()) {
 		if proxyID := zm.FindIdentityIDByName(ctx, accessProxyIdentityName); proxyID != "" {
 			if semantic == "AllOf" {
 				// AllOf cannot say "@proxy OR (#app AND #device-trusted)"; the
@@ -646,7 +647,7 @@ func (rec *ZitiReconciler) ensurePolicies(ctx context.Context, zm *ZitiManager, 
 				dialRoles = append(dialRoles, "@"+proxyID)
 			}
 		} else {
-			rec.logger.Warn("access-proxy identity not found; it cannot dial this service while assignment is enforced",
+			rec.logger.Warn("access-proxy identity not found; it cannot dial this service while assignment binds",
 				zap.String("svc", d.ServiceName))
 		}
 	}
@@ -703,11 +704,13 @@ func dialPolicyFor(blanket, applicationID string, enforce, requireDeviceTrust bo
 const noApplicationAttr = "app-none"
 
 // desiredDialRoles is the role set of one route's dial policy. It is
-// dialPolicyFor, except that under enforcement a route a publish path made
-// with no application is dialable by no identity: the overlay must not keep a
-// blanket grant the proxy and forward-auth no longer honour.
-func desiredDialRoles(d DesiredRoute, blanket string, enforce bool) ([]string, string) {
-	if enforce && d.RequiresApplication && d.ApplicationID == "" {
+// dialPolicyFor where assignment binds (the flag, or a route a publish path
+// made), except that such a published route with no application is dialable by
+// no identity: the overlay must not keep a blanket grant the proxy and
+// forward-auth no longer honour.
+func desiredDialRoles(d DesiredRoute, blanket string, flag bool) ([]string, string) {
+	enforce := assignmentBindsFor(flag, d.RequiresApplication)
+	if d.RequiresApplication && d.ApplicationID == "" {
 		return []string{"#" + noApplicationAttr}, "AnyOf"
 	}
 	return dialPolicyFor(blanket, d.ApplicationID, enforce, d.RequireDeviceTrust)

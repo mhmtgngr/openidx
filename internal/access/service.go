@@ -2707,16 +2707,19 @@ func (s *Service) handleProxy(c *gin.Context) {
 		// their outcome after a denial has already fired. Cached (see
 		// proxy_assignment_cache.go): forward-auth fires on every request the
 		// proxy forwards, not once per page load.
-		appID, appOrgID := s.appForRoute(c.Request.Context(), route.ID)
+		appID, appOrgID, known := s.routeApplication(c, route)
+		if !known {
+			return
+		}
 
-		// Under enforcement, an app-backed route's verdict comes solely from
+		// Where assignment binds (assignment_binds.go), an app-backed route's verdict comes solely from
 		// assignment: the role/group check below is skipped entirely rather than
 		// intersected with the assignment predicate — checking both would be the
 		// intersect model this design rejected. Every other case — the route has
-		// no application, or the flag is off — runs the role/group check exactly
+		// no application, or assignment does not bind — runs the role/group check exactly
 		// as it always has, so both the verdict and its audit trail are
 		// byte-for-byte unchanged there.
-		assignmentReplacesLegacy := appID != "" && s.config.AccessAssignmentEnforce
+		assignmentReplacesLegacy := appID != "" && s.assignmentBinds(route)
 
 		if !assignmentReplacesLegacy {
 			// Check roles

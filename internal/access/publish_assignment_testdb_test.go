@@ -227,15 +227,13 @@ func TestAPublishedAppAdmitsOnlyThePeopleAssignedToIt(t *testing.T) {
 				t.Errorf("the refusal left no %s record", appaccess.EventTypeDenied)
 			}
 
-			// Report mode: the same user gets through, and the record says who
-			// would have been refused.
+			// The flag off changes nothing for a published app.
 			setEnforcement(p, false)
-			if r := p.get(t, host, "/", unassigned, nil); r.status != http.StatusOK {
-				t.Fatalf("observe mode, unassigned user: %d %s, want 200", r.status, r.body)
+			if r := p.get(t, host, "/", unassigned, nil); r.status != http.StatusForbidden {
+				t.Fatalf("flag off, unassigned user: %d %s, want 403", r.status, r.body)
 			}
-			if n := countOf(t, p, `SELECT COUNT(*) FROM unified_audit_events WHERE event_type = $1 AND details->>'application_id' = $2`,
-				appaccess.EventTypeWouldDeny, app); n < 1 {
-				t.Errorf("observe mode left no %s record", appaccess.EventTypeWouldDeny)
+			if r := p.get(t, host, "/", assigned, nil); r.status != http.StatusOK {
+				t.Fatalf("flag off, assigned user: %d %s, want 200", r.status, r.body)
 			}
 		})
 	}
@@ -376,10 +374,10 @@ func TestAPublishedRouteWithoutItsApplicationAdmitsNobodyUnderEnforcement(t *tes
 		t.Errorf("a role-gated route the user lacks: %d %s, want 403 insufficient permissions", r.status, r.body)
 	}
 
-	// Observe mode: nothing is refused, as before.
+	// The flag off: a published route with no application still admits nobody.
 	setEnforcement(p, false)
-	if r := p.get(t, deleted, "/", p.proxyCookieAs(t, p.f.operatorA, "operator-a@example.test", deleted), nil); r.status != http.StatusOK {
-		t.Errorf("observe mode, route with no application: %d %s, want 200", r.status, r.body)
+	if r := p.get(t, deleted, "/", p.proxyCookieAs(t, p.f.operatorA, "operator-a@example.test", deleted), nil); r.status != http.StatusForbidden {
+		t.Errorf("flag off, route with no application: %d %s, want 403", r.status, r.body)
 	}
 }
 

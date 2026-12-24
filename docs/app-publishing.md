@@ -338,8 +338,10 @@ App Publish page) does four things in one step:
    linked to it, with `base_url = https://<host><landing_path>`. The launcher
    reads it. Nobody is assigned: an administrator assigns people or groups to
    the application (Applications page, or Manage Access on the route) before
-   they can open it, and under enforcement a route with no assignee admits
-   nobody.
+   they can open it. A route with no assignee admits nobody, on every install:
+   `ACCESS_ASSIGNMENT_ENFORCE` does not apply to a published application. The
+   route's `allowed_roles` and `allowed_groups` do not narrow it either; its
+   assignments and access conditions decide.
 3. Appends `https://<host>/access/.auth/callback` to the `access-proxy` OAuth
    client's redirect URIs — so SSO round-trips without a manual OAuth edit.
 4. Records `public_host` + `landing_path` on `published_apps`.

@@ -155,7 +155,10 @@ func (s *Service) serviceTokenReach(c *gin.Context, route *ProxyRoute) (id *serv
 	case keyOrg != route.OrgID:
 		return refuse(http.StatusUnauthorized, "service_token_invalid", "invalid service token", nil)
 	}
-	appID, _ := s.appForRoute(ctx, route.ID)
+	appID, _, known := s.routeApplication(c, route)
+	if !known {
+		return nil, true, false
+	}
 	if why := routeNeedsAPerson(route, appID); why != "" {
 		return refuse(http.StatusForbidden, "service_token_route_needs_a_person",
 			"this application needs "+why+"; a service token cannot reach it", who)

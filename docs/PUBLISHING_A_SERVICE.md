@@ -139,6 +139,8 @@ sets no session and records `proxy_access_denied` in the route's organization.
   none of its security headers, no `Access-Control-Allow-Origin: *`, no blanket
   answer to `OPTIONS` and no per-address rate limit. The route's session,
   assignment, rules and audit apply, and so does the cross-origin write check.
+  A published application admits only the people assigned to it, whatever
+  `ACCESS_ASSIGNMENT_ENFORCE` says.
 - A name under `ACCESS_APPS_DOMAIN` that no enabled route serves answers 404 on
   every path, `/access/.auth/` included: none of the access service's own paths
   is served there. OpenIDX's own host names (those of `ACCESS_PROXY_DOMAIN`,

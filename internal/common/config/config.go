@@ -671,8 +671,9 @@ type Config struct {
 	// AccessAssignmentEnforce turns application assignment from a catalogue into
 	// a grant. When false (the default) every enforcement point computes the
 	// decision and records a would-be denial without acting on it, so the report
-	// can be reviewed before anyone loses reach. See
-	// docs/access-and-login-convergence-design.md.
+	// can be reviewed before anyone loses reach. A published application's route
+	// (requires_application) is not covered by the flag: assignment binds there
+	// on every install. See docs/access-and-login-convergence-design.md.
 	AccessAssignmentEnforce bool `mapstructure:"access_assignment_enforce"`
 
 	// EnforcementObserveUntil (ENFORCEMENT_OBSERVE_UNTIL, YYYY-MM-DD) is the one
@@ -2424,7 +2425,7 @@ func loopbackVendorHost(domain string) string {
 func (c *Config) ReportModeGates() []string {
 	var open []string
 	if !c.AccessAssignmentEnforce {
-		open = append(open, "ACCESS_ASSIGNMENT_ENFORCE=false — application assignment is a catalogue, not a grant")
+		open = append(open, "ACCESS_ASSIGNMENT_ENFORCE=false — application assignment is a catalogue, not a grant (a published application admits only the people assigned to it whatever this says)")
 	}
 	if !strings.EqualFold(strings.TrimSpace(c.ABACEnforce), "enforce") {
 		open = append(open, "ABAC_ENFORCE="+valueOrOff(c.ABACEnforce)+" — attribute policies do not refuse anything")

@@ -37,10 +37,22 @@ func TestAPublishedRouteWithoutApplicationIsDialableByNobodyUnderEnforcement(t *
 			wantNone: true,
 		},
 		{
-			name:    "published, no application, observe mode: as today",
-			route:   DesiredRoute{RequiresApplication: true},
+			name:     "published, no application, flag off: nobody",
+			route:    DesiredRoute{RequiresApplication: true},
+			enforce:  false,
+			wantNone: true,
+		},
+		{
+			name:    "published with its application, flag off: the application's assignees",
+			route:   DesiredRoute{RequiresApplication: true, ApplicationID: "app-1"},
 			enforce: false,
-			want:    []string{blanket},
+			want:    []string{"#app-app-1"},
+		},
+		{
+			name:    "generic route with an application, flag off: beside the blanket grant, as today",
+			route:   DesiredRoute{ApplicationID: "app-1"},
+			enforce: false,
+			want:    []string{blanket, "#app-app-1"},
 		},
 		{
 			name:    "published with its application, enforced: the application's assignees",

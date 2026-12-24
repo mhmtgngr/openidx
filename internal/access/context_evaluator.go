@@ -640,14 +640,17 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 		return
 	}
 
-	// Under enforcement an application-backed route is decided by its
+	// Where assignment binds, an application-backed route is decided by its
 	// application's principals and conditions; the route's roles and groups
 	// rule otherwise, exactly as handleProxy does. This path used to check
 	// roles and groups and never assignment, so a route the console showed as
 	// assigned to three people was open to every signed-in user behind the
 	// edge.
-	appID, appOrgID := s.appForRoute(c.Request.Context(), route.ID)
-	if !(appID != "" && s.config.AccessAssignmentEnforce) {
+	appID, appOrgID, known := s.routeApplication(c, route)
+	if !known {
+		return
+	}
+	if !(appID != "" && s.assignmentBinds(route)) {
 		// Role check
 		if len(route.AllowedRoles) > 0 && !hasAnyRole(session.Roles, route.AllowedRoles) {
 			s.logAuditEvent(c, "proxy_access_denied", route.ID, "proxy_route", map[string]interface{}{

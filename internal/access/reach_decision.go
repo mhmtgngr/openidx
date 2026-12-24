@@ -78,9 +78,10 @@ func (s *Service) loginSessionFreshness(ctx context.Context, session *ProxySessi
 // decisionTTL so forward-auth's per-request fan-out does not become a
 // per-request query, records the decision on both branches the way the
 // assignment gate always did, and answers the request when the verdict is a
-// refusal. The route's own roles and groups keep ruling in observe mode,
-// exactly as before; under enforcement the application's principals and
-// conditions are the verdict.
+// refusal. Where assignment binds (assignment_binds.go: a published route, or
+// ACCESS_ASSIGNMENT_ENFORCE) the application's principals and conditions are
+// the verdict; elsewhere the route's own roles and groups keep ruling and the
+// decision only reports.
 
 // situation is what the proxy knows about the request at hand, for the
 // resource's conditions: the device's trust, the country the address
@@ -115,17 +116,14 @@ func (sit situation) key() string {
 // reachDecision evaluates, records and, on a refusal, answers. ok is false
 // when the caller must return. conditionsRuled is true when the resource
 // declared its own conditions and this decision judged them under
-// enforcement, so the route's pre-229 copy of them must not be judged again.
+// a binding decision, so the route's pre-229 copy of them must not be judged again.
 func (s *Service) reachDecision(c *gin.Context, route *ProxyRoute, session *ProxySession, appID, appOrgID, point string, sit situation) (ok, conditionsRuled bool) {
 	if appID == "" {
 		if !route.RequiresApplication {
 			return true, false // not decided by an application: the route's own roles and groups ruled
 		}
 		// A published route is decided by its application. With none, there is
-		// nothing to admit anyone by, so the route admits nobody under enforcement.
-		if !s.config.AccessAssignmentEnforce {
-			return true, false // observe mode refuses nobody; System Health reports the route
-		}
+		// nothing to admit anyone by, so the route admits nobody.
 		s.logAuditEvent(c, "proxy_access_denied", route.ID, "proxy_route", map[string]interface{}{
 			"enforcement_point": point, "user_id": session.UserID, "route": route.Name,
 			"reason": "no_application", "path": c.Request.URL.Path,
@@ -137,7 +135,9 @@ func (s *Service) reachDecision(c *gin.Context, route *ProxyRoute, session *Prox
 	if sit.known && !sit.mfaKnown {
 		sit.mfaKnown, sit.freshMFA = s.loginSessionFreshness(ctx, session, appOrgID)
 	}
-	key := session.UserID + "|" + appID + "|" + sit.key()
+	binds := s.assignmentBinds(route)
+	// A decision taken where it only reports must not answer where it binds.
+	key := session.UserID + "|" + appID + "|" + strconv.FormatBool(binds) + "|" + sit.key()
 	fresh := true
 	var d accessdecision.Decision
 	var cached assignCacheEntry
@@ -153,7 +153,7 @@ func (s *Service) reachDecision(c *gin.Context, route *ProxyRoute, session *Prox
 		var err error
 		// The assignment tables are the tenant's; the lookup runs bypassed
 		// because the proxy session's context may not carry the org yet.
-		d, err = accessdecision.Evaluate(orgctx.WithBypassRLS(ctx), s.db, s.config.AccessAssignmentEnforce,
+		d, err = accessdecision.Evaluate(orgctx.WithBypassRLS(ctx), s.db, binds,
 			accessdecision.Subject{
 				UserID: session.UserID, OrgID: appOrgID, Roles: session.Roles,
 				KnowsSituation: sit.known, DeviceTrusted: sit.deviceTrusted, Country: sit.country, RiskScore: sit.risk,
@@ -161,7 +161,7 @@ func (s *Service) reachDecision(c *gin.Context, route *ProxyRoute, session *Prox
 			}, appID)
 		if err != nil {
 			s.logger.Error("reach decision failed", zap.String("application_id", appID), zap.Error(err))
-			if s.config.AccessAssignmentEnforce {
+			if binds {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "access could not be verified"})
 				return false, false
 			}
@@ -215,7 +215,7 @@ func (s *Service) reachDecision(c *gin.Context, route *ProxyRoute, session *Prox
 			s.logAuditEvent(c, "access.assignment.would_deny", appID, "application", details)
 		}
 	}
-	return true, d.ConditionsDeclared && s.config.AccessAssignmentEnforce
+	return true, d.ConditionsDeclared && binds
 }
 
 // explainReach answers GET /decisions/explain?user=&app= for an
@@ -252,7 +252,7 @@ func (s *Service) handleExplainReach(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": msg})
 		return
 	}
-	d, err := accessdecision.Evaluate(c.Request.Context(), s.db, s.config.AccessAssignmentEnforce, subject, appID)
+	d, err := accessdecision.Evaluate(c.Request.Context(), s.db, s.assignmentBindsApp(c.Request.Context(), appID, org.ID), subject, appID)
 	if err != nil {
 		s.logger.Error("explain: evaluate", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "evaluation failed"})

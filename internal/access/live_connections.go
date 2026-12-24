@@ -587,7 +587,7 @@ func (s *Service) judgeLivePerson(ctx context.Context, lc *liveConn, idle int, r
 		return cutIdle, nil
 	}
 
-	if !s.config.AccessAssignmentEnforce {
+	if !s.assignmentBinds(&ProxyRoute{RequiresApplication: requiresApplication}) {
 		return "", nil
 	}
 	return s.judgeLiveAssignment(ctx, lc, requiresApplication)
