@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -194,6 +195,64 @@ func TestAPersonsBrowserGetsAPageWhenAccessHasEnded(t *testing.T) {
 				t.Error("an ended session reached the application")
 			}
 		})
+	}
+}
+
+// The page's "Sign out" button ends where it was pressed. A browser applies the
+// page's form-action 'self' to every redirect that follows a form, and sign-in
+// leaves the application's origin, so the answer is a page and not a redirect.
+func TestSigningOutFromARefusalPageStaysOnThePagesOrigin(t *testing.T) {
+	r := newRefusalFlow(t)
+	host, _, ck := r.route(t, "signout", `allowed_roles = '["payroll-admin"]'::jsonb`)
+	navigate := []string{"Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "document"}
+	_, page := r.p.send(t, http.MethodGet, host, "/", cookieHeader(ck, navigate...), "")
+	found := regexp.MustCompile(`<form method="post" action="([^"]+)">`).FindStringSubmatch(page)
+	if found == nil {
+		t.Fatalf("the refusal page has no sign-out form: %s", page)
+	}
+	form := append([]string{"Sec-Fetch-Site", "same-origin", "Origin", "https://" + host,
+		"Content-Type", "application/x-www-form-urlencoded", "Accept-Language", "tr"}, navigate...)
+
+	// Another origin's form is still refused.
+	resp, body := r.p.send(t, http.MethodPost, host, found[1], cookieHeader(ck,
+		"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "navigate", "Origin", "https://other.example.test"), "")
+	if resp.StatusCode != http.StatusForbidden || strings.Contains(body, "<html") {
+		t.Errorf("a cross-site sign-out: %d %s, want the 403", resp.StatusCode, body)
+	}
+
+	resp, body = r.p.send(t, http.MethodPost, host, found[1], cookieHeader(ck, form...), "")
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Location") != "" ||
+		resp.Header.Get("Content-Type") != "text/html; charset=utf-8" || resp.Header.Get("Cache-Control") != "no-store" ||
+		resp.Header.Get("Content-Security-Policy") != refusalPageCSP {
+		t.Fatalf("the page's sign-out: %d %v %s, want a page and no redirect", resp.StatusCode, resp.Header, body)
+	}
+	for _, want := range []string{`<html lang="tr">`, "Bu uygulamadaki oturumunuzu kapattınız.",
+		"aynı hesapla", `href="/access/.auth/login?redirect_url=%2F"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the signed-out page lacks %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "<form") || !strings.Contains(resp.Header.Get("Set-Cookie"), "Max-Age=0") {
+		t.Errorf("the signed-out page: %q %s", resp.Header.Get("Set-Cookie"), body)
+	}
+	resp, _ = r.p.send(t, http.MethodGet, host, "/", cookieHeader(ck, navigate...), "")
+	if resp.StatusCode != http.StatusFound {
+		t.Errorf("the session after the sign-out: %d, want a redirect to sign in", resp.StatusCode)
+	}
+
+	// A route bound to an identity provider signs in through it again.
+	host, id, ck := r.route(t, "signout-idp", "")
+	idp := r.p.seedIDP(t, r.p.f.orgA)
+	if _, err := r.p.f.db.Pool.Exec(r.p.f.ctx, `UPDATE proxy_routes SET idp_id = $2::uuid WHERE id = $1::uuid`, id, idp); err != nil {
+		t.Fatalf("bind the route to a provider: %v", err)
+	}
+	form[3] = "https://" + host
+	_, body = r.p.send(t, http.MethodPost, host, found[1], cookieHeader(ck, form...), "")
+	if !strings.Contains(body, `href="/access/.auth/login?redirect_url=%2F&amp;idp=`+idp+`"`) {
+		t.Errorf("the sign-in link does not name the route's provider: %s", body)
+	}
+	if r.up.count() != 0 {
+		t.Error("a refused or signed-out request reached the application")
 	}
 }
 

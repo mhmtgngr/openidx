@@ -16,6 +16,7 @@ package access
 import (
 	"bytes"
 	"html/template"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -46,15 +47,19 @@ const refusalPageCSP = "default-src 'none'; style-src 'unsafe-inline'; form-acti
 type refusalWords struct {
 	ask, signOut, signIn string
 	stepUp               [2]string
+	signedOut            [2]string // title and sentence once signed out
+	stillSignedIn        string    // what that sign-out did not end
 	kinds                [refusalKinds][2]string
 }
 
 var refusalTexts = map[string]refusalWords{
 	"en": {
-		ask:     "Ask your administrator for access.",
-		signOut: "Sign out",
-		signIn:  "Sign in again",
-		stepUp:  [2]string{"Verification needed", "This application asks for further verification, such as a trusted device or a new second factor."},
+		ask:           "Ask your administrator for access.",
+		signOut:       "Sign out",
+		signIn:        "Sign in again",
+		signedOut:     [2]string{"Signed out", "You have signed out of this application."},
+		stillSignedIn: "Your OpenIDX sign-in may still be open, so signing in again can use the same account.",
+		stepUp:        [2]string{"Verification needed", "This application asks for further verification, such as a trusted device or a new second factor."},
 		kinds: [refusalKinds][2]string{
 			refusedNotAssigned:   {"No access", "You are not assigned to this application."},
 			refusedNoApplication: {"No access", "This application has no access rule, so nobody can open it."},
@@ -66,10 +71,12 @@ var refusalTexts = map[string]refusalWords{
 		},
 	},
 	"tr": {
-		ask:     "Erişim için yöneticinize başvurun.",
-		signOut: "Oturumu kapat",
-		signIn:  "Yeniden oturum aç",
-		stepUp:  [2]string{"Doğrulama gerekiyor", "Bu uygulama, güvenilen bir cihaz veya yeni bir ikinci faktör gibi ek doğrulama istiyor."},
+		ask:           "Erişim için yöneticinize başvurun.",
+		signOut:       "Oturumu kapat",
+		signIn:        "Yeniden oturum aç",
+		signedOut:     [2]string{"Oturum kapatıldı", "Bu uygulamadaki oturumunuzu kapattınız."},
+		stillSignedIn: "OpenIDX oturumunuz hâlâ açık olabilir; bu yüzden yeniden oturum açtığınızda aynı hesapla devam edebilirsiniz.",
+		stepUp:        [2]string{"Doğrulama gerekiyor", "Bu uygulama, güvenilen bir cihaz veya yeni bir ikinci faktör gibi ek doğrulama istiyor."},
 		kinds: [refusalKinds][2]string{
 			refusedNotAssigned:   {"Erişim yok", "Bu uygulamaya atanmamışsınız."},
 			refusedNoApplication: {"Erişim yok", "Bu uygulamanın erişim kuralı olmadığı için kimse açamıyor."},
@@ -83,7 +90,7 @@ var refusalTexts = map[string]refusalWords{
 }
 
 type refusalPageData struct {
-	Lang, Title, Sentence, Ask, Action, SignIn string
+	Lang, Title, Sentence, Note, Ask, Action, SignIn string
 }
 
 var refusalPageTemplate = template.Must(template.New("refusal").Parse(`<!DOCTYPE html>
@@ -103,13 +110,32 @@ a,button{display:inline-block;font:inherit;font-weight:600;padding:.6rem 1.2rem;
 <main>
 <h1>{{.Title}}</h1>
 <p>{{.Sentence}}</p>
-<p>{{.Ask}}</p>
+{{with .Note}}<p>{{.}}</p>
+{{end}}{{with .Ask}}<p>{{.}}</p>
+{{end -}}
 {{if .SignIn}}<p><a href="{{.SignIn}}">{{.Action}}</a></p>
-{{else}}<form method="post" action="/access/.auth/logout"><button type="submit">{{.Action}}</button></form>
+{{else}}<form method="post" action="/access/.auth/logout?signed_out=page"><button type="submit">{{.Action}}</button></form>
 {{end}}</main>
 </body>
 </html>
 `))
+
+// signedOutPage answers the sign-out the refusal page's button asked for
+// (?signed_out=page). It is a page and not a redirect: a browser holds every
+// redirect that follows a form to the page's form-action 'self', and sign-in
+// leaves the application's origin. A link is not held to it. The OpenIDX
+// sign-in is not ended here, and the page says so.
+func (s *Service) signedOutPage(c *gin.Context) {
+	route, err := s.routeForRequest(c)
+	if err != nil {
+		route = nil // the link then signs in without naming a provider
+	}
+	lang := refusalLanguage(c.Request.Header.Get("Accept-Language"))
+	words := refusalTexts[lang]
+	s.writeRefusalPage(c, http.StatusOK, refusalPageData{Lang: lang, Title: words.signedOut[0],
+		Sentence: words.signedOut[1], Note: words.stillSignedIn, Action: words.signIn,
+		SignIn: signInAddress(route, "/")}, gin.H{"signed_out": true})
+}
 
 // refuse answers a refusal: the page for a navigation, body as JSON for
 // everything else.
@@ -135,6 +161,12 @@ func (s *Service) refuse(c *gin.Context, status int, kind refusalKind, body gin.
 		route, _ := c.Request.Context().Value(applicationRouteKey{}).(*ProxyRoute)
 		data.SignIn, data.Action = signInAddress(route, target), words.signIn
 	}
+	s.writeRefusalPage(c, status, data, body)
+}
+
+// writeRefusalPage sends one of the proxy's own pages, or body as JSON if it
+// cannot be rendered.
+func (s *Service) writeRefusalPage(c *gin.Context, status int, data refusalPageData, body gin.H) {
 	var page bytes.Buffer
 	if err := refusalPageTemplate.Execute(&page, data); err != nil {
 		if s.logger != nil {

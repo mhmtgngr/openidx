@@ -175,7 +175,9 @@ paths:
         `/access/.auth/login` otherwise. Only a same-origin request is
         accepted: `Sec-Fetch-Site: same-origin`, or, from a browser that sends
         no Fetch Metadata, an `Origin` (else `Referer`) naming the host and
-        port the request is addressed to.
+        port the request is addressed to. With `signed_out=page`, which the
+        button on the proxy's refusal page sends, the answer is a signed-out
+        page on the same host instead of a redirect.
       operationId: logout
       x-openidx-handler: internal/access.(*Service).handleLogout
       security: []
@@ -184,7 +186,18 @@ paths:
           in: query
           schema:
             type: string
+        - name: signed_out
+          in: query
+          schema:
+            type: string
+            enum: [page]
       responses:
+        '200':
+          description: The signed-out page (`signed_out=page`)
+          content:
+            text/html:
+              schema:
+                type: string
         '303':
           description: Redirect after logout
         '403':

@@ -2480,6 +2480,12 @@ func (s *Service) handleLogout(c *gin.Context) {
 
 	s.clearProxySessionCookie(c)
 
+	// The refusal page's own button stays on this host (refusal_page.go).
+	if c.Query("signed_out") == "page" {
+		s.signedOutPage(c)
+		return
+	}
+
 	// Signing out needs no session, so this redirect is anybody's to write.
 	// 303, so the browser follows with a GET.
 	c.Redirect(http.StatusSeeOther, s.redirectTarget(c, c.Query("redirect_url"), "/access/.auth/login"))

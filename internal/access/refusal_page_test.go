@@ -48,7 +48,7 @@ func TestARefusalPageIsOnlyForANavigation(t *testing.T) {
 	}
 	body := w.Body.String()
 	for _, want := range []string{`<html lang="en">`, "<main", "You are not assigned to this application.",
-		"Ask your administrator for access.", `method="post" action="/access/.auth/logout"`, "Sign out"} {
+		"Ask your administrator for access.", `method="post" action="/access/.auth/logout?signed_out=page"`, "Sign out"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q: %s", want, body)
 		}
@@ -102,7 +102,8 @@ func TestEveryRefusalHasItsWords(t *testing.T) {
 	for kind := refusalKind(0); kind < refusalKinds; kind++ {
 		for _, lang := range []string{"en", "tr"} {
 			words := refusalTexts[lang]
-			if words.kinds[kind][0] == "" || words.kinds[kind][1] == "" || words.ask == "" || words.signOut == "" || words.signIn == "" {
+			if words.kinds[kind][0] == "" || words.kinds[kind][1] == "" || words.ask == "" || words.signOut == "" || words.signIn == "" ||
+				words.signedOut[0] == "" || words.signedOut[1] == "" || words.stillSignedIn == "" {
 				t.Errorf("%s: kind %d lacks words", lang, kind)
 			}
 		}

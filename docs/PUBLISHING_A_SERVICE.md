@@ -174,6 +174,9 @@ The request is judged in the route's organization on every path; an
   ended (401). The page for ended access links to sign in again and back to
   the path asked for; the others say to ask an administrator and have a
   "Sign out" button. The page names no upstream, policy, role or identifier.
+  That button ends the session on this application and answers a signed-out
+  page on the same host, with a link to sign in again. It does not end the
+  OpenIDX single sign-on, so signing in again can use the same account.
   Every other request (XHR, fetch, API clients) gets the JSON, as does
   forward-auth. Other errors, such as 503 `access could not be verified`, are
   JSON to everyone.
