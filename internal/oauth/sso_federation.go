@@ -105,12 +105,30 @@ func (s *Service) handleSSOAuthorize(c *gin.Context, q authorizeParams, idpID st
 		return
 	}
 
-	// PKCE, before the flow leaves for the external IdP. This path is reached
-	// from handleAuthorize with an idp_hint, BEFORE that handler fetches the
-	// client, so the rule is applied here against the client this request
-	// names. The refusal is a 400 and not a redirect: this handler has not
-	// validated redirect_uri against the client, and reporting an error to an
-	// unvalidated redirect_uri is an open redirect.
+	// A request that carries its own client and return address (no
+	// login_session) is judged here as /oauth/authorize judges one: this path
+	// is reached from handleAuthorize with an idp_hint, BEFORE that handler
+	// reads the client, and the callback sends the code to the address the
+	// state entry holds. A stored login carries the pair /oauth/authorize
+	// already judged. The refusal is a 400, never a redirect to the address
+	// being refused.
+	if loginSession == "" {
+		client, cerr := s.GetClient(ctx, orig["client_id"])
+		if cerr != nil {
+			c.JSON(400, gin.H{"error": "invalid_client"})
+			return
+		}
+		if !redirectRegistered(client, orig["redirect_uri"]) {
+			c.JSON(400, gin.H{"error": "invalid_request", "error_description": "redirect_uri not registered for client"})
+			return
+		}
+		if !s.accessProxyAddressAnswers(c, orig["client_id"], orig["redirect_uri"]) {
+			return
+		}
+	}
+
+	// PKCE, before the flow leaves for the external IdP, against the client
+	// this request names. The refusal is a 400 and not a redirect.
 	if ssoClient, cerr := s.GetClient(ctx, orig["client_id"]); cerr == nil {
 		if perr := validatePKCERequest(ssoClient, orig["code_challenge"], orig["code_challenge_method"], s.isProduction()); perr != nil {
 			c.JSON(400, gin.H{"error": "invalid_request", "error_description": perr.Error()})

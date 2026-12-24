@@ -221,6 +221,24 @@ func TestTheAccessProxySignInReturnsOnlyToAHostOfThePersonsOrganization(t *testi
 		for _, redirect := range []string{"https://theirs.example.test" + cb, "https://off.example.test" + cb, "https://never.example.test" + cb} {
 			refusedAs(t, authorize(redirect), http.StatusForbidden, redirect)
 		}
+
+		// /oauth/authorize/v2 answers the same request the same way.
+		v2 := func(redirect string) *httptest.ResponseRecorder {
+			c, w := request(http.MethodGet, "/oauth/authorize/v2?"+url.Values{
+				"client_id": {"access-proxy"}, "redirect_uri": {redirect}, "response_type": {"code"},
+				"scope": {"openid"}, "state": {"st-3"}, "prompt": {"none"}, "code_challenge_method": {"S256"},
+				"code_challenge": {"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"}}.Encode(), "", "")
+			f.svc.handleAuthorizeV2(c)
+			c.Writer.WriteHeaderNow()
+			return w
+		}
+		w = v2(mine)
+		if loc := w.Header().Get("Location"); w.Code != http.StatusFound || !strings.HasPrefix(loc, mine+"?") || !strings.Contains(loc, "error=login_required") {
+			t.Errorf("v2 %s: %d %s Location %q, want the error sent to the served address", mine, w.Code, w.Body.String(), loc)
+		}
+		for _, redirect := range []string{"https://theirs.example.test" + cb, "https://off.example.test" + cb, "https://never.example.test" + cb} {
+			refusedAs(t, v2(redirect), http.StatusForbidden, redirect)
+		}
 	})
 
 	// A code already stored for an address that does not qualify, as one issued

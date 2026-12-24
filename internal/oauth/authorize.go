@@ -68,9 +68,12 @@ func (h *AuthorizeHandler) HandleAuthorizeRequest(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Parse authorization request
+	// Until the redirect_uri is known to be the client's, a refusal is
+	// answered here and never sent to it (RFC 6749 section 4.1.2.1): passing a
+	// nil request to handleError is what keeps the answer on this response.
 	req, err := h.parseAuthorizeRequest(c)
 	if err != nil {
-		h.handleError(c, req, ErrInvalidRequest, err.Error())
+		h.handleError(c, nil, ErrInvalidRequest, err.Error())
 		return
 	}
 
@@ -78,7 +81,7 @@ func (h *AuthorizeHandler) HandleAuthorizeRequest(c *gin.Context) {
 	client, err := h.service.GetClient(ctx, req.ClientID)
 	if err != nil {
 		h.logger.Warn("Failed to get client", zap.String("client_id", req.ClientID), zap.Error(err))
-		h.handleError(c, req, ErrUnauthorizedClient, "Invalid client")
+		h.handleError(c, nil, ErrUnauthorizedClient, "Invalid client")
 		return
 	}
 
@@ -87,7 +90,11 @@ func (h *AuthorizeHandler) HandleAuthorizeRequest(c *gin.Context) {
 		h.logger.Warn("Invalid redirect URI",
 			zap.String("client_id", req.ClientID),
 			zap.String("redirect_uri", req.RedirectURI))
-		h.handleError(c, req, ErrInvalidRequest, "Invalid redirect_uri")
+		h.handleError(c, nil, ErrInvalidRequest, "Invalid redirect_uri")
+		return
+	}
+	// Every answer below, an error included, is sent to the address.
+	if !h.service.accessProxyAddressAnswers(c, req.ClientID, req.RedirectURI) {
 		return
 	}
 
@@ -226,6 +233,15 @@ func (h *AuthorizeHandler) parseAuthorizeRequest(c *gin.Context) (*AuthorizeRequ
 
 // validateRedirectURI validates that the redirect URI is registered for the client
 func (h *AuthorizeHandler) validateRedirectURI(client *OAuthClient, redirectURI string) bool {
+	return redirectRegistered(client, redirectURI)
+}
+
+// redirectRegistered reports whether redirectURI is, character for character,
+// one of the addresses registered for the client.
+func redirectRegistered(client *OAuthClient, redirectURI string) bool {
+	if client == nil || redirectURI == "" {
+		return false
+	}
 	for _, registeredURI := range client.RedirectURIs {
 		if registeredURI == redirectURI {
 			return true
