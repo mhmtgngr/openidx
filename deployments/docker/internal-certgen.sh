@@ -59,6 +59,7 @@ issue() {
   fi
 
   mkdir -p "$dir"
+  rm -f "$dir/tls.key" # read-only, so it cannot be written over
   printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=%s\n' \
     "$san" >"$CA_DIR/ext"
   openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \

@@ -278,10 +278,10 @@ func run(t *testing.T, env []string, name string, args ...string) (string, error
 
 func TestInternalCertificates(t *testing.T) {
 	ca, tls := t.TempDir(), t.TempDir()
-	id := func(flag string) string { return strings.TrimSpace(must(run(t, nil, "id", flag))) }
+	id := func(flag string) string { return strings.TrimSpace(mustRun(t, nil, "id", flag)) }
 	issue := func(domain string) string {
-		return must(run(t, []string{"CA_DIR=" + ca, "TLS_DIR=" + tls, "DOMAIN=" + domain,
-			"SERVICES_GID=" + id("-g"), "REDIS_UID=" + id("-u"), "EDGE_UID=" + id("-u")}, "sh", "internal-certgen.sh"))
+		return mustRun(t, []string{"CA_DIR=" + ca, "TLS_DIR=" + tls, "DOMAIN=" + domain,
+			"SERVICES_GID=" + id("-g"), "REDIS_UID=" + id("-u"), "EDGE_UID=" + id("-u")}, "sh", "internal-certgen.sh")
 	}
 	issue("a.example.com")
 	for name, host := range map[string]string{"services": "oauth-service", "redis": "redis-revocation", "edge": "a.example.com"} {
@@ -314,9 +314,11 @@ func TestInternalCertificates(t *testing.T) {
 	}
 }
 
-func must(out string, err error) string {
+func mustRun(t *testing.T, env []string, name string, args ...string) string {
+	t.Helper()
+	out, err := run(t, env, name, args...)
 	if err != nil {
-		panic(out + err.Error())
+		t.Fatalf("%s %v: %v\n%s", name, args, err, out)
 	}
 	return out
 }
@@ -522,7 +524,7 @@ func TestBackupScriptRuns(t *testing.T) {
 	if info, err := os.Stat(got[0]); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("the backup is readable by others: %v %v", info, err)
 	}
-	if out := must(run(t, nil, "gunzip", "-c", got[0])); out != "data\n-- PostgreSQL database dump complete\n" {
+	if out := mustRun(t, nil, "gunzip", "-c", got[0]); out != "data\n-- PostgreSQL database dump complete\n" {
 		t.Errorf("the backup holds %q", out)
 	}
 	args := readAppsFile(t, filepath.Join(bin, "args"))

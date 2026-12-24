@@ -296,7 +296,7 @@ services:
       - AUDIT_STREAM_ALLOWED_ORIGINS=https://${DOMAIN}
       - ACCESS_PROXY_DOMAIN=${DOMAIN}
       # The edge is on this network, so the client address it reports counts.
-      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.31.250.0/24}}
+      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}}
       # The access controls. To observe first, set the ones to relax and
       # ENFORCEMENT_OBSERVE_UNTIL (at most 30 days ahead).
       - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-true}
@@ -391,7 +391,7 @@ services:
       - AUDIT_STREAM_ALLOWED_ORIGINS=https://${DOMAIN}
       - ACCESS_PROXY_DOMAIN=${DOMAIN}
       # The edge is on this network, so the client address it reports counts.
-      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.31.250.0/24}}
+      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}}
       # The access controls. To observe first, set the ones to relax and
       # ENFORCEMENT_OBSERVE_UNTIL (at most 30 days ahead).
       - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-true}
@@ -477,7 +477,7 @@ services:
       - AUDIT_STREAM_ALLOWED_ORIGINS=https://${DOMAIN}
       - ACCESS_PROXY_DOMAIN=${DOMAIN}
       # The edge is on this network, so the client address it reports counts.
-      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.31.250.0/24}}
+      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}}
       # The access controls. To observe first, set the ones to relax and
       # ENFORCEMENT_OBSERVE_UNTIL (at most 30 days ahead).
       - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-true}
@@ -565,7 +565,7 @@ services:
       - AUDIT_STREAM_ALLOWED_ORIGINS=https://${DOMAIN}
       - ACCESS_PROXY_DOMAIN=${DOMAIN}
       # The edge is on this network, so the client address it reports counts.
-      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.31.250.0/24}}
+      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}}
       # The access controls. To observe first, set the ones to relax and
       # ENFORCEMENT_OBSERVE_UNTIL (at most 30 days ahead).
       - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-true}
@@ -656,7 +656,7 @@ services:
       - AUDIT_STREAM_ALLOWED_ORIGINS=https://${DOMAIN}
       - ACCESS_PROXY_DOMAIN=${DOMAIN}
       # The edge is on this network, so the client address it reports counts.
-      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.31.250.0/24}}
+      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}}
       # The access controls. To observe first, set the ones to relax and
       # ENFORCEMENT_OBSERVE_UNTIL (at most 30 days ahead).
       - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-true}
@@ -748,7 +748,7 @@ services:
       - AUDIT_STREAM_ALLOWED_ORIGINS=https://${DOMAIN}
       - ACCESS_PROXY_DOMAIN=${DOMAIN}
       # The edge is on this network, so the client address it reports counts.
-      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.31.250.0/24}}
+      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}}
       # The access controls. To observe first, set the ones to relax and
       # ENFORCEMENT_OBSERVE_UNTIL (at most 30 days ahead).
       - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-true}
@@ -842,7 +842,7 @@ services:
       - AUDIT_STREAM_ALLOWED_ORIGINS=https://${DOMAIN}
       - ACCESS_PROXY_DOMAIN=${DOMAIN}
       # The edge is on this network, so the client address it reports counts.
-      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.31.250.0/24}}
+      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}}
       # The access controls. To observe first, set the ones to relax and
       # ENFORCEMENT_OBSERVE_UNTIL (at most 30 days ahead).
       - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-true}
@@ -1321,7 +1321,7 @@ networks:
     # Fixed, because the services trust the edge's X-Forwarded-For by this range.
     ipam:
       config:
-        - subnet: ${OPENIDX_NETWORK_SUBNET:-172.31.250.0/24}
+        - subnet: ${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}
     driver_opts:
       com.docker.network.bridge.name: openidx-prod
       com.docker.network.bridge.enable_icc: "true"
