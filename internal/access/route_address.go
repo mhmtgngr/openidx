@@ -78,6 +78,12 @@ func (s *Service) answerRouteAddressRefused(c *gin.Context, storedFromURL, fromU
 // publishRefusedError when publicHost can never be an application host. The host
 // the application already holds (storedHost) keeps publishing.
 func (s *Service) refusePublishHost(ctx context.Context, publicHost, storedHost string) error {
+	// Anything but a host and a port would be stored as part of the route's
+	// address, and no sign-in return address is registered for it, so nobody
+	// could sign in. The host the application already holds is judged too.
+	if reason := publicHostSyntaxRefusal(publicHost); reason != "" {
+		return &publishRefusedError{status: http.StatusBadRequest, msg: reason, code: fromURLRefusedCode}
+	}
 	reason, err := s.routeAddressRefusal(ctx, "https://"+publicHost)
 	if err != nil || reason == "" {
 		return err

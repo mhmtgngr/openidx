@@ -8,8 +8,8 @@ import (
 )
 
 // The publish paths register the host's sign-in return address on the one
-// access-proxy client. Only a plain host name is written there: a value with
-// anything else in it adds no entry, and the answer says so.
+// access-proxy client. A public host is a plain host name with an optional
+// port: a publish of anything else is refused.
 func TestThePublishPathsRegisterOnlyAPlainHostName(t *testing.T) {
 	p := newProxyFlow(t)
 	upstream := newRecordingUpstream(t)
@@ -43,7 +43,7 @@ func TestThePublishPathsRegisterOnlyAPlainHostName(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return p.publishAs(t, kind, app, p.f.adminA, p.f.orgA, "", strings.Trim(string(sent), `"`), "/")
+		return p.publishAs(t, kind, app, p.f.adminA, p.f.orgA, "", strings.TrimSuffix(strings.TrimPrefix(string(sent), `"`), `"`), "/")
 	}
 
 	for _, kind := range []string{"publish-app", "publish", "consolidate"} {
@@ -58,14 +58,35 @@ func TestThePublishPathsRegisterOnlyAPlainHostName(t *testing.T) {
 				t.Fatalf("a plain host: the client holds %v", got)
 			}
 
+			// A port is part of a plain host.
 			before = len(addresses(t))
-			odd := p.routeHost("odd-"+kind) + `/x","https://unlisted.example.test`
-			status, body = publish(t, kind, odd)
-			if status != http.StatusOK || !strings.Contains(body, "was not registered") {
-				t.Errorf("a host that is not a host name: %d %s, want 200 saying the address was not registered", status, body)
+			ported := p.routeHost("port-"+kind) + ":8443"
+			status, body = publish(t, kind, ported)
+			if status != http.StatusOK || strings.Contains(body, "not registered") {
+				t.Fatalf("a host with a port: %d %s", status, body)
 			}
-			if got := addresses(t); len(got) != before {
-				t.Errorf("a host that is not a host name added %v", got[before:])
+			if got := addresses(t); len(got) != before+1 || got[len(got)-1] != "https://"+ported+"/access/.auth/callback" {
+				t.Fatalf("a host with a port: the client holds %v", got)
+			}
+
+			// Anything else in the value is refused, and nothing is stored.
+			stored := func() (int, int, int) {
+				return countOf(t, p, `SELECT count(*) FROM proxy_routes`),
+					countOf(t, p, `SELECT count(*) FROM applications`), len(addresses(t))
+			}
+			host := p.routeHost("odd-" + kind)
+			for _, odd := range []string{host + "/x", host + "?x=1", "user@" + host,
+				strings.Replace(host, ".", " ", 1), host + `"`} {
+				routes, apps, uris := stored()
+				status, body = publish(t, kind, odd)
+				if status != http.StatusBadRequest || !strings.Contains(body, fromURLRefusedCode) ||
+					!strings.Contains(body, "not a host name") {
+					t.Errorf("public host %q: %d %s, want 400 %s", odd, status, body, fromURLRefusedCode)
+				}
+				if r, a, u := stored(); r != routes || a != apps || u != uris {
+					t.Errorf("public host %q stored routes %d->%d, applications %d->%d, addresses %d->%d",
+						odd, routes, r, apps, a, uris, u)
+				}
 			}
 		})
 	}

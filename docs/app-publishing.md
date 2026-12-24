@@ -378,6 +378,9 @@ Request body (all optional):
 Without `public_host`, the server builds one from the application's name and
 `ACCESS_APPS_DOMAIN` (e.g. `apps.example.com` → `netgraph.apps.example.com`). A
 value you give is not completed: a bare label such as `netgraph` is refused.
+Every publish path takes a host name with an optional port and nothing else: a
+value with a path, a query, a user name or a space is refused with 400
+`from_url_refused`, and nothing is stored.
 
 ### Publishing again
 

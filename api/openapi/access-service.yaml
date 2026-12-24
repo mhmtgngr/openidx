@@ -11843,7 +11843,9 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
     PublicHostRefused:
       description: >-
-        Bad request. With `code: from_url_refused`, the public host is one of OpenIDX's own
+        Bad request. With `code: from_url_refused`, either the public host is not a plain host
+        name with an optional port (it holds a path, a query, a user, a space or another
+        character; nothing is published), or it is one of OpenIDX's own
         hosts or an internal name (a single label, an IP address or a cluster name), where a
         route is never served as an application, and the application is not already published on
         it; nothing is published.
