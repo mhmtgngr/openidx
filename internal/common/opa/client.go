@@ -235,7 +235,8 @@ func (c *Client) CheckPolicy(ctx context.Context) error {
 	}
 	var answer struct {
 		Result struct {
-			Allow *bool `json:"allow"`
+			Allow *bool    `json:"allow"`
+			Deny  []string `json:"deny"` // decoded so that a shape Authorize cannot read fails here
 		} `json:"result"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil {

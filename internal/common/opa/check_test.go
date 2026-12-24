@@ -20,6 +20,7 @@ func TestCheckPolicyNeedsADecision(t *testing.T) {
 		"no policy loaded":                       {200, `{}`, false},
 		"another package loaded":                 {200, `{"result":{}}`, false},
 		"a policy that allows everyone":          {200, `{"result":{"allow":true}}`, false},
+		"deny as an object, not a list":          {200, `{"result":{"allow":false,"deny":{}}}`, false},
 		"an error":                               {500, `{}`, false},
 	} {
 		t.Run(name, func(t *testing.T) {

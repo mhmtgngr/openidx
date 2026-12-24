@@ -172,3 +172,10 @@ test_the_reviewer_rule_needs_an_authenticated_caller if {
 test_the_reviewer_rule_reads_the_route_not_the_path if {
 	not authz.allow with input as on_route(["user"], "POST", "/api/v1/governance/reviews/v-1/items/i-1/decision", "/api/v1/governance/policies")
 }
+
+# The services decode deny as a list. count() works on an object too, so the
+# tests above would pass with one.
+test_deny_is_a_set_the_services_can_read if {
+	is_set(authz.deny) with input as caller(["admin"], "GET", "/api/v1/users", "user")
+	is_set(authz.deny) with input as caller(["approver", "requester"], "GET", "/api/v1/reviews", "review")
+}
