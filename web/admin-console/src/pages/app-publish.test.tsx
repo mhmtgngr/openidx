@@ -155,6 +155,31 @@ describe('AppPublishPage', () => {
     ).toBeInTheDocument()
   })
 
+  it('leaves the public host to the server unless one is already published or typed', async () => {
+    const published = { ...erroredApp, public_host: 'finance.apps.example.com' }
+    vi.mocked(api.get).mockImplementation((url: string) =>
+      (url.endsWith('/access/apps')
+        ? Promise.resolve({ apps: [discoveredApp, published], total: 2 })
+        : routeGet(url)) as ReturnType<typeof api.get>)
+    const user = userEvent.setup()
+    render(<AppPublishPage />, { wrapper: createWrapper() })
+
+    // A published application opens with its own host.
+    await user.click(await screen.findByRole('button', { name: /^published$/i }))
+    expect(await screen.findByLabelText(/public host/i)).toHaveValue('finance.apps.example.com')
+    await user.click(screen.getByRole('button', { name: /cancel/i }))
+
+    // A new one opens empty, and the request carries no host: the server
+    // refuses a bare label and builds the full name itself.
+    await user.click(screen.getAllByRole('button', { name: /^publish app$/i })[0])
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText(/public host/i)).toHaveValue('')
+    const buttons = within(dialog).getAllByRole('button', { name: /publish/i })
+    await user.click(buttons[buttons.length - 1])
+    await waitFor(() => expect(api.post).toHaveBeenCalled())
+    expect(vi.mocked(api.post).mock.calls[0][1]).toMatchObject({ public_host: undefined, landing_path: '/' })
+  })
+
   it('carries the BrowZer note in the publish dialog only while BrowZer is ticked (ADR 0005)', async () => {
     const user = userEvent.setup()
     const path = {
