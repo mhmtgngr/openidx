@@ -57,7 +57,7 @@ func TestARouteAddressThatCanNeverBeAnApplicationHostIsRefusedWhenSaved(t *testi
 		"Login.Example.test.:8443":  "one of OpenIDX's own hosts",
 		"proxy.example.test":        "one of OpenIDX's own hosts",
 		"intranet":                  "internal name",
-		"10.1.2.3":                  "internal name",
+		"10.0.0.3":                  "internal name",
 		"wiki.default.svc":          "internal name",
 		"x-access-service.openidx":  "internal name",
 		"user@console.example.test": "one of OpenIDX's own hosts",

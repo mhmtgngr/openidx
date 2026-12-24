@@ -45,7 +45,7 @@ func TestADeclaredPlatformHostIsRefusedByNameAndByAddress(t *testing.T) {
 	nw := &fakeNet{}
 	pinPublishGuard(t, dns, nw)
 	core, logs := observer.New(zap.WarnLevel)
-	declarePublishHosts(t, " etcd, http://Admin-API:8005/ , 10.0.0.61,later-service,,10.9.0.0/24", zap.New(core))
+	declarePublishHosts(t, " etcd, http://Admin-API:8005/ , 10.0.0.61,later-service,,198.51.100.0/24", zap.New(core))
 	ctx := context.Background()
 	g := publishOutbound()
 

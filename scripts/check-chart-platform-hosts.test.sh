@@ -87,7 +87,7 @@ if case == "every-service":
     missing = [s for s in services if s not in hosts()]
     assert not missing, f"Services not in PUBLISH_PLATFORM_HOSTS: {missing}"
 elif case == "extra":
-    for h in ("vault.example.test", "10.20.0.7"):
+    for h in ("vault.example.test", "10.0.0.7"):
         assert h in hosts(), (h, hosts())
 elif case == "settings":
     env = access_env()
@@ -133,7 +133,7 @@ expect_render "a fullname override is followed" every-service prod "${ALL[@]}" -
 expect_render "dependency overrides are followed" every-service prod "${ALL[@]}" \
   --set postgresql.fullnameOverride=store --set redis.nameOverride=cache
 expect_render "the operator's own hosts are added" extra openidx \
-  --set 'config.publishPlatformHostsExtra={vault.example.test,10.20.0.7}'
+  --set 'config.publishPlatformHostsExtra={vault.example.test,10.0.0.7}'
 expect_render "the access service is given every documented setting" settings openidx "${AH[@]}"
 expect_render "the new settings default to the code's defaults" defaults openidx
 expect_render "the new settings can be set" overrides openidx \
