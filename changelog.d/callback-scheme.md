@@ -12,3 +12,9 @@
   the proxy's address and recreate the services: without it the application is
   told `X-Forwarded-Proto: http` and the per-address limits see one address for
   every client.
+- A route served over HTTPS must have an `https://` `from_url`. A route stored
+  as `http://` (quick create makes these) now always gets an `http://` return
+  address, even when the browser came over HTTPS, and sign-in is refused if the
+  `access-proxy` client does not hold it. Edit the route's `from_url` to
+  `https://`, and make sure `https://<host>/access/.auth/callback` is among that
+  client's redirect URIs: editing a route does not add it.
