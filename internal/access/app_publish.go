@@ -495,14 +495,19 @@ func (s *Service) handleUpdatePathClassification(c *gin.Context) {
 }
 
 // resolveAppPublicHost picks the public host for an app: an explicit value
-// (scheme stripped) wins, else the slug of the app name + ACCESS_APPS_DOMAIN.
+// (scheme stripped) wins, else the label the app's name gives
+// (publicHostLabel) + ACCESS_APPS_DOMAIN.
 func (s *Service) resolveAppPublicHost(explicit, appName string) (string, error) {
 	h := strings.TrimSpace(explicit)
 	if h == "" {
 		if s.config == nil || s.config.AccessAppsDomain == "" {
 			return "", fmt.Errorf("no public host provided and ACCESS_APPS_DOMAIN is not configured")
 		}
-		h = sanitizeName(appName) + "." + strings.TrimPrefix(s.config.AccessAppsDomain, ".")
+		label := publicHostLabel(appName)
+		if label == "" {
+			return "", fmt.Errorf("public host: the application's name %q holds no letter or digit a host name can carry; give a public host", appName)
+		}
+		h = label + "." + strings.TrimPrefix(s.config.AccessAppsDomain, ".")
 	}
 	h = strings.TrimPrefix(strings.TrimPrefix(h, "https://"), "http://")
 	return strings.Trim(h, "/"), nil

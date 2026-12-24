@@ -376,7 +376,11 @@ Request body (all optional):
 ```
 
 Without `public_host`, the server builds one from the application's name and
-`ACCESS_APPS_DOMAIN` (e.g. `apps.example.com` → `netgraph.apps.example.com`). A
+`ACCESS_APPS_DOMAIN` (e.g. `apps.example.com` → `netgraph.apps.example.com`).
+The name gives one label: its letters and digits in lower case, common accented
+Latin letters spelled plainly, and every run of anything else as one hyphen
+(`Müşteri Portalı` → `musteri-portali`). A name with no such letter or digit
+builds no host, and the publish asks for one. A
 value you give is not completed: a bare label such as `netgraph` is refused.
 Every publish path takes a host name with an optional port and nothing else: a
 value with a path, a query, a user name or a space is refused with 400
