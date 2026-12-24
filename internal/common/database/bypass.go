@@ -44,6 +44,7 @@ func (db *PostgresDB) RefuseExemptRole(ctx context.Context) error {
 	}
 	for name, pool := range pools {
 		var exempt bool
+		//orgscope:ignore reads only the catalog pg_roles, no table of the schema; the question is about the pool's own role, before any tenant exists
 		if err := pool.Raw().QueryRow(ctx, bypassRoleCheckSQL).Scan(&exempt); err != nil {
 			return fmt.Errorf("%s: read the role's attributes: %w", name, err)
 		}
