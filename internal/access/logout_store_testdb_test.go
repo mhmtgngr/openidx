@@ -115,3 +115,52 @@ func TestSigningOutThatCannotEndTheSessionSaysSo(t *testing.T) {
 			w.Code, cookieCleared(w), f.blobStored(t, p.e, s), f.rowRevoked(t, s.id))
 	}
 }
+
+// On an application host the route is read before sign-out is served. With the
+// database down that read fails, and sign-out is served all the same; nothing
+// else on the host is.
+func TestSigningOutOnAnApplicationHostWithTheDatabaseDown(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	f := newAdminGateFixture(t)
+	e := f.serve(t, f.db)
+	p := newLiveProxy(t, f, e, newLiveUpstream(t))
+	route, host := p.route("logout-host-db")
+	s := p.session(f.userA, route)
+
+	gone, err := database.NewPostgres(f.db.Pool.Raw().Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone.Close()
+	h := NewService(gone, e.svc.redis, e.svc.config, e.svc.logger).HostHandler(e.r, nil, gin.Recovery())
+	send := func(method, path, site string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "http://"+host+path, nil)
+		req.AddCookie(&http.Cookie{Name: liveTestCookie, Value: s.token})
+		req.Header.Set("Sec-Fetch-Site", site)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+
+	for _, refused := range []struct {
+		method, path, site string
+		want               int
+	}{
+		{http.MethodGet, "/", "same-origin", http.StatusServiceUnavailable},
+		{http.MethodPost, "/", "same-origin", http.StatusServiceUnavailable},
+		{http.MethodGet, "/access/.auth/logout", "same-origin", http.StatusServiceUnavailable},
+		{http.MethodGet, "/access/.auth/session", "same-origin", http.StatusServiceUnavailable},
+		{http.MethodPost, "/access/.auth/logout", "cross-site", http.StatusForbidden},
+	} {
+		w := send(refused.method, refused.path, refused.site)
+		if w.Code != refused.want || cookieCleared(w) || !f.blobStored(t, e, s) {
+			t.Errorf("%s %s (%s): %d, cookie cleared %v, stored %v; want %d and the session kept",
+				refused.method, refused.path, refused.site, w.Code, cookieCleared(w), f.blobStored(t, e, s), refused.want)
+		}
+	}
+
+	w := send(http.MethodPost, "/access/.auth/logout", "same-origin")
+	if w.Code != http.StatusSeeOther || !cookieCleared(w) || f.blobStored(t, e, s) {
+		t.Errorf("sign out: %d, cookie cleared %v, stored %v", w.Code, cookieCleared(w), f.blobStored(t, e, s))
+	}
+}

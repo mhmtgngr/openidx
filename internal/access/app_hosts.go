@@ -68,6 +68,7 @@ type applicationRouteKey struct{}
 func (s *Service) HostHandler(service http.Handler, log *zap.Logger, chain ...gin.HandlerFunc) http.Handler {
 	app := abortAfter(s.newApplicationChain(log, chain...))
 	service = abortAfter(limitOwnRequestHeaders(service))
+	signOut := s.newSignOutChain(log, chain...)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		route, err := s.applicationRoute(r.Context(), r.Host)
 		if err == nil && route != nil && strings.HasPrefix(r.URL.Path, reservedPrefix) {
@@ -80,6 +81,8 @@ func (s *Service) HostHandler(service http.Handler, log *zap.Logger, chain ...gi
 			}
 		}
 		switch {
+		case err != nil && isSignOut(r):
+			signOut.ServeHTTP(w, r)
 		case err != nil:
 			// Whose host this is cannot be read. The service's handlers must not
 			// answer on what may be an application's host.
