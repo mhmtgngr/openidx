@@ -20,6 +20,9 @@ func TestTheHostBuiltFromAnApplicationsNameIsAHostName(t *testing.T) {
 		"İŞ ÇIKIŞ":        "is-cikis",
 		"Cafe\u0301 Olé":  "cafe-ole",
 		"app.v2":          "app-v2",
+		"Știri și Țară":   "stiri-si-tara",
+		"Þjónusta Ħal":    "thjonusta-hal",
+		"Kāpēc Őrség":     "kapec-orseg",
 		"  --Wiki!!  ":    "wiki",
 		"R&D  (internal)": "r-d-internal",
 		strings.Repeat("a", 62) + "-" + strings.Repeat("b", 9): strings.Repeat("a", 62),
@@ -43,6 +46,14 @@ func TestTheHostBuiltFromAnApplicationsNameIsAHostName(t *testing.T) {
 		if got, err := s.resolveAppPublicHost("", name); err == nil {
 			t.Errorf("%q gave the host %q, want a refusal asking for a public host", name, got)
 		}
+	}
+
+	// A single label the person gives is a name under the domain; it was refused.
+	if got, err := s.resolveAppPublicHost("wiki", "Bob's App"); err != nil || got != "wiki.apps.example.test" {
+		t.Errorf("a label gave %q, %v", got, err)
+	}
+	if got, _ := (&Service{config: &config.Config{}}).resolveAppPublicHost("wiki", ""); got != "wiki" {
+		t.Errorf("without a domain a label gave %q", got)
 	}
 
 	// A host the person gives is taken as given.
