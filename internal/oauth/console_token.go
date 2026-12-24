@@ -121,11 +121,15 @@ func (s *Service) presentedRefreshToken(c *gin.Context) string {
 }
 
 func (s *Service) consoleRefreshCookieName() string {
-	return gatecookie.ConsoleRefresh(s.issuerIsTLS())
+	return gatecookie.ConsoleRefresh(s.consoleCookieSecure())
 }
 
-func (s *Service) issuerIsTLS() bool {
-	return strings.HasPrefix(strings.ToLower(s.issuer), "https://")
+// consoleCookieSecure decides the cookie's Secure flag and its __Host- name. A
+// production install gets both even when its issuer is written with http://,
+// which nothing else refuses. The evaluation install serves no TLS, where a
+// browser could not keep a Secure cookie.
+func (s *Service) consoleCookieSecure() bool {
+	return strings.HasPrefix(strings.ToLower(s.issuer), "https://") || (s.config != nil && s.config.IsProduction())
 }
 
 func (s *Service) consoleRefreshCookie(c *gin.Context) string {
@@ -137,14 +141,14 @@ func (s *Service) consoleRefreshCookie(c *gin.Context) string {
 }
 
 func (s *Service) setConsoleRefreshCookie(c *gin.Context, token string, maxAge int) {
+	// The Secure flag is computed, not a literal, so the scanner cannot see it.
+	// nosemgrep: go.lang.security.audit.net.cookie-missing-secure.cookie-missing-secure
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:   s.consoleRefreshCookieName(),
-		Value:  token,
-		Path:   "/",
-		MaxAge: maxAge,
-		// An install without TLS (the evaluation install) could not keep a
-		// Secure cookie at all, and production refuses to start without TLS.
-		Secure:   s.issuerIsTLS(),
+		Name:     s.consoleRefreshCookieName(),
+		Value:    token,
+		Path:     "/",
+		MaxAge:   maxAge,
+		Secure:   s.consoleCookieSecure(),
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
 	})
