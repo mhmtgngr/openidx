@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -165,6 +166,40 @@ func TestTheAccessProxySignInReturnsOnlyToAHostOfThePersonsOrganization(t *testi
 			}
 		})
 	}
+
+	// The single sign-on fast path: a live browser session at /oauth/authorize
+	// is answered with a code, or refused, without any login step.
+	t.Run("browser session", func(t *testing.T) {
+		sid, token := uuid.NewString(), GenerateRandomToken(32)
+		exec(`INSERT INTO sessions (id, user_id, client_id, started_at, last_seen_at, expires_at, org_id)
+		      VALUES ($1::uuid, $2::uuid, 'access-proxy', NOW() - interval '1 minute', NOW(), NOW() + interval '1 hour', $3::uuid)`,
+			sid, user, sessionEndOrg)
+		if err := f.rc.Client.Set(ctx, ssoRedisPrefix+token, sid, time.Hour).Err(); err != nil {
+			t.Fatal(err)
+		}
+		authorize := func(redirect string) *httptest.ResponseRecorder {
+			c, w := request(http.MethodGet, "/oauth/authorize?"+url.Values{
+				"client_id": {"access-proxy"}, "redirect_uri": {redirect}, "response_type": {"code"},
+				"scope": {"openid"}, "state": {"st-1"}, "code_challenge_method": {"S256"},
+				"code_challenge": {"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"}}.Encode(), "", "")
+			c.Request.AddCookie(&http.Cookie{Name: f.svc.ssoCookieName(), Value: token})
+			f.svc.handleAuthorize(c)
+			c.Writer.WriteHeaderNow()
+			return w
+		}
+		before := codes()
+		mine := "https://mine.example.test" + cb
+		if w := authorize(mine); w.Code != http.StatusFound || !strings.HasPrefix(w.Header().Get("Location"), mine+"?") || codes() != before+1 {
+			t.Errorf("%s: %d %s Location %q, %d codes issued, want one", mine, w.Code, w.Body.String(), w.Header().Get("Location"), codes()-before)
+		}
+		for _, redirect := range []string{"https://theirs.example.test" + cb, "https://off.example.test" + cb, "https://never.example.test" + cb} {
+			before := codes()
+			refusedAs(t, authorize(redirect), http.StatusForbidden, redirect)
+			if got := codes() - before; got != 0 {
+				t.Errorf("%s: %d codes issued, want none", redirect, got)
+			}
+		}
+	})
 
 	// A code already stored for an address that does not qualify, as one issued
 	// before an upgrade or before the route was disabled, buys no token.
