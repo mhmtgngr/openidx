@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 
@@ -54,6 +55,58 @@ var oauth2ProxyIdentityHeaders = []string{
 // isProxyIdentityHeader's prefix cannot be written.
 func namedIdentityHeaders() []string {
 	return append(append([]string{}, proxyIdentityHeaders...), oauth2ProxyIdentityHeaders...)
+}
+
+// edgeHopHeaders are the provenance headers the edge writes itself on the way
+// to an upstream, so they stay in this spelling; another spelling of one is only
+// ever the client's.
+var edgeHopHeaders = []string{
+	"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port", "X-Real-IP",
+}
+
+// edgeRemovedHeaders is what an edge route removes from a caller's request:
+// the headers deleteProxyOwnedHeaders removes on the built-in proxy, by name,
+// except those the edge writes itself. The edge removes a header by its exact
+// name and passes one spelled with underscores on, while a CGI-style application
+// reads both as one, so every mix of the two is named. A family known only by
+// its prefix is named by the members known to be used.
+var edgeRemovedHeaders = sync.OnceValue(func() []string {
+	hop := map[string]bool{}
+	for _, h := range edgeHopHeaders {
+		hop[h] = true
+	}
+	names := namedIdentityHeaders()
+	names = append(names, clientAssertedHeaders...)
+	names = append(names, provenanceHeaders...)
+	names = append(names, "X-Forwarded-Uri", "X-Forwarded-Method")
+	seen := map[string]bool{}
+	var out []string
+	for _, name := range names {
+		for _, spelling := range headerSpellings(name) {
+			if !hop[spelling] && !seen[spelling] {
+				seen[spelling] = true
+				out = append(out, spelling)
+			}
+		}
+	}
+	return out
+})
+
+// headerSpellings is name with each of its hyphens as a hyphen or an
+// underscore, name itself first.
+func headerSpellings(name string) []string {
+	parts := strings.Split(name, "-")
+	out := []string{parts[0]}
+	for _, part := range parts[1:] {
+		next := make([]string, 0, 2*len(out))
+		for _, sep := range []string{"-", "_"} {
+			for _, head := range out {
+				next = append(next, head+sep+part)
+			}
+		}
+		out = next
+	}
+	return out
 }
 
 // foldedHeaderName is name as a CGI-style stack (PHP, WSGI, Rack) reads it:

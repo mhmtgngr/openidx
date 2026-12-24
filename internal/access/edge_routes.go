@@ -95,9 +95,9 @@ func upstreamFromToURL(raw string) (map[string]interface{}, error) {
 // plugin too, so that decide judges the rule, and no sign-in route: decide
 // never sends its callers to sign in. With no forward-auth endpoint configured
 // a route that needs either is not rendered at all: its host is then left to
-// whatever else serves it. Every route, public or not, has every identity header removed from the
-// caller's request before anything else runs; forward-auth then writes the
-// ones decide answers.
+// whatever else serves it. Every route, public or not, has the headers only a
+// proxy may assert (edgeRemovedHeaders) removed from the caller's request before
+// anything else runs; forward-auth then writes the ones decide answers.
 func buildEdgeRoute(r edgeRoute, pools map[string]*UpstreamPool, forwardAuthURI string, logger *zap.Logger) ([]apisixRoute, error) {
 	host := r.host
 	if host == "" {
@@ -138,7 +138,7 @@ func buildEdgeRoute(r edgeRoute, pools map[string]*UpstreamPool, forwardAuthURI 
 	}
 
 	stripIdentity := map[string]interface{}{
-		"headers": map[string]interface{}{"remove": namedIdentityHeaders()},
+		"headers": map[string]interface{}{"remove": edgeRemovedHeaders()},
 	}
 	plugins := map[string]interface{}{"proxy-rewrite": stripIdentity}
 	if auth != nil {
