@@ -27,7 +27,10 @@ func TestAnUnpublishedNameUnderTheAppsDomainAnswersNothing(t *testing.T) {
 		"/api/v1/access/routes", "/access/.auth/login"}
 	unknown := "nothing." + domain
 	for _, host := range []string{unknown, strings.ToUpper(unknown), unknown + ".", unknown + "..",
-		unknown + ":8443", strings.ToUpper(unknown) + ".:443", "a.b." + domain} {
+		unknown + ":8443", strings.ToUpper(unknown) + ".:443", "a.b." + domain,
+		// Port parts that are no port. An edge takes the name up to the first colon.
+		unknown + "::", unknown + ":1:2", unknown + ".::", unknown + ":.svc", unknown + ":.localhost",
+		published + "::", published + ":1:2"} {
 		for _, path := range paths {
 			resp, body := p.appRequest(t, http.MethodGet, host, path, nil)
 			if resp.StatusCode != http.StatusNotFound || body != `{"error":"no application is published on this host"}` ||
