@@ -1052,7 +1052,9 @@ jobs:
 
           # Off by default, and off means absent -- not a scaled-to-zero Deployment.
           # Here-string, not a pipe: see the note in the origin-cloaking step.
-          if grep -q 'openidx-pgcat' <<<"$(render)"; then
+          # An object's name, not any mention: PUBLISH_PLATFORM_HOSTS lists the
+          # Service names whether or not the chart renders them.
+          if grep -qE '^ *(- )?name: openidx-pgcat' <<<"$(render)"; then
             echo "the pooler rendered with pgcat.enabled unset"; exit 1
           fi
 
@@ -1347,7 +1349,8 @@ jobs:
 
           # Off by default, and off means one Deployment -- not two with one
           # scaled to zero. Here-string, not a pipe: see the origin-cloaking step.
-          if grep -q 'openidx-identity-auth' <<<"$(render)"; then
+          # An object's name, not any mention, as in the pooler step.
+          if grep -qE '^ *(- )?name: openidx-identity-auth' <<<"$(render)"; then
             echo "the split rendered with identityService.planeSplit unset"; exit 1
           fi
 
