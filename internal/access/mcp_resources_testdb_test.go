@@ -87,7 +87,10 @@ func TestMCPResourcesAndListening(t *testing.T) {
 	exec(`INSERT INTO ai_agents (org_id, name, agent_type, status, oauth_client_id) VALUES ($1, 'Desktop assistant', 'assistant', 'active', $2)`,
 		assistOrgA, mcpTestClient)
 	savedPoll, savedFor := mcpPollEvery, mcpListenFor
-	mcpPollEvery, mcpListenFor = 20*time.Millisecond, 400*time.Millisecond
+	// A round of a listen gets one interval to ask the database whether the
+	// caller may still listen, and a round that runs out ends the listen. The
+	// interval has to leave room for that under the race detector.
+	mcpPollEvery, mcpListenFor = 500*time.Millisecond, 3*time.Second
 	defer func() { mcpPollEvery, mcpListenFor = savedPoll, savedFor }()
 
 	bearer := mcpBearer(t, func(c jwt.MapClaims) {
@@ -156,7 +159,7 @@ func TestMCPResourcesAndListening(t *testing.T) {
 		id := out["result"].(map[string]any)["requestState"].(string)
 		uri := "openidx://my/cards/" + id
 		go func() {
-			time.Sleep(80 * time.Millisecond)
+			time.Sleep(700 * time.Millisecond)
 			_, _ = s.db.Pool.Exec(ctx, `UPDATE agentic_intents SET status = 'used', used_at = NOW() WHERE id = $1`, id)
 		}()
 		ctype, body := mcpStream(s, bearer, "subscriptions/listen", "", map[string]any{
@@ -186,15 +189,15 @@ func TestMCPResourcesAndListening(t *testing.T) {
 			c["scope"] = "openid " + mcpserver.ScopeAssistRead
 		})
 		mcpListenFor = 10 * time.Second
-		defer func() { mcpListenFor = 400 * time.Millisecond }()
+		defer func() { mcpListenFor = 3 * time.Second }()
 		go func() {
-			time.Sleep(60 * time.Millisecond)
+			time.Sleep(700 * time.Millisecond)
 			_ = revocation.RevokeUserTokens(context.Background(), s.redis.RevocationDB(), assistOther)
 		}()
 		start := time.Now()
 		_, body := mcpStream(s, tok, "subscriptions/listen", "", map[string]any{
 			"notifications": map[string]any{"resourceSubscriptions": []string{"openidx://my/map"}}})
-		if time.Since(start) > 3*time.Second {
+		if time.Since(start) > 6*time.Second {
 			t.Fatalf("the listen outlived the revocation")
 		}
 		msgs := streamMessages(t, body)
