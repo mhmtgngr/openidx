@@ -19,11 +19,29 @@ type consolidationRoute struct {
 	enabled, onHost   bool
 	ziti, browzer     bool
 	zitiService       string
+	requireAuth       bool
+	pathRoute         bool // from_url names a path, not the bare host
 	// restricted: the route or its application carries a restriction that is
 	// not the default. restrictions is all of them, for comparing two routes.
 	restricted   bool
 	restrictions string
 	assigned     []string
+}
+
+// consolidationRequiresSignIn reports whether the kept route has to ask for
+// sign-in: it now serves the whole host, so a public path route, or merging with
+// a route that asked, must not leave the application open. A host route that was
+// public and stands for no protected one keeps the operator's setting.
+func consolidationRequiresSignIn(own []*consolidationRoute, keep *consolidationRoute) bool {
+	if keep.pathRoute {
+		return true
+	}
+	for _, r := range own {
+		if r.requireAuth {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *consolidationRoute) carries() bool { return r.restricted || len(r.assigned) > 0 }
@@ -60,6 +78,7 @@ func (s *Service) consolidationRoutes(ctx context.Context, orgID, appID, fromURL
 		       EXISTS (SELECT 1 FROM discovered_paths d WHERE d.route_id = r.id AND d.app_id = $2 AND d.org_id = $1),
 		       COALESCE(r.enabled, false), COALESCE(r.host = proxy_route_host($3), false),
 		       COALESCE(r.ziti_enabled, false), COALESCE(r.browzer_enabled, false), COALESCE(r.ziti_service_name, ''),
+		       COALESCE(r.require_auth, true), COALESCE(r.from_url !~* $4, true),
 		       (COALESCE(r.allowed_roles, '[]'::jsonb) NOT IN ('[]'::jsonb, 'null'::jsonb)
 		         OR COALESCE(r.allowed_groups, '[]'::jsonb) NOT IN ('[]'::jsonb, 'null'::jsonb)
 		         OR COALESCE(r.policy_ids, '[]'::jsonb) NOT IN ('[]'::jsonb, 'null'::jsonb)
@@ -67,6 +86,7 @@ func (s *Service) consolidationRoutes(ctx context.Context, orgID, appID, fromURL
 		         OR COALESCE(r.allowed_countries, '[]'::jsonb) NOT IN ('[]'::jsonb, 'null'::jsonb)
 		         OR COALESCE(r.inline_policy, '') <> ''
 		         OR COALESCE(r.require_device_trust, false)
+		         OR COALESCE(r.require_justification, false)
 		         OR COALESCE(r.max_risk_score, 100) < 100
 		         OR COALESCE(r.idle_timeout, 900) NOT IN (0, 900)
 		         OR COALESCE(r.absolute_timeout, 43200) NOT IN (0, 43200)
@@ -76,7 +96,8 @@ func (s *Service) consolidationRoutes(ctx context.Context, orgID, appID, fromURL
 		                       AND cond.value NOT IN ('null'::jsonb, 'false'::jsonb, '[]'::jsonb))),
 		       jsonb_build_array(r.require_auth, r.allowed_roles, r.allowed_groups, r.policy_ids, r.posture_check_ids,
 		           r.allowed_countries, r.inline_policy, r.require_device_trust, r.max_risk_score,
-		           r.idle_timeout, r.absolute_timeout,
+		           r.idle_timeout, r.absolute_timeout, COALESCE(r.require_justification, false),
+		           CASE WHEN r.require_justification THEN r.justification_ttl_minutes END,
 		           (SELECT jsonb_agg(to_jsonb(c) - 'application_id' - 'updated_at' - 'updated_by')
 		              FROM applications a JOIN resource_conditions c ON c.application_id = a.id
 		             WHERE a.route_id = r.id AND a.org_id = $1))::text,
@@ -92,7 +113,7 @@ func (s *Service) consolidationRoutes(ctx context.Context, orgID, appID, fromURL
 		   AND (r.published_app_id = $2
 		        OR r.id IN (SELECT route_id FROM discovered_paths WHERE app_id = $2 AND org_id = $1 AND route_id IS NOT NULL)
 		        OR r.from_url = $3 OR starts_with(r.from_url, $3 || '/'))
-		 ORDER BY r.created_at, r.id`, orgID, appID, fromURL)
+		 ORDER BY r.created_at, r.id`, orgID, appID, fromURL, bareRoutePattern)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the application's routes: %w", err)
 	}
@@ -101,7 +122,7 @@ func (s *Service) consolidationRoutes(ctx context.Context, orgID, appID, fromURL
 	for rows.Next() {
 		r := &consolidationRoute{}
 		if err := rows.Scan(&r.id, &r.name, &r.fromURL, &r.owner, &r.linked, &r.enabled, &r.onHost,
-			&r.ziti, &r.browzer, &r.zitiService, &r.restricted, &r.restrictions, &r.assigned); err != nil {
+			&r.ziti, &r.browzer, &r.zitiService, &r.requireAuth, &r.pathRoute, &r.restricted, &r.restrictions, &r.assigned); err != nil {
 			return nil, nil, fmt.Errorf("read the application's routes: %w", err)
 		}
 		if r.owner == appID || (r.owner == "" && r.linked) {

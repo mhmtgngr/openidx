@@ -340,8 +340,10 @@ host the same route moves there, and the old host is no longer served by it.
 
 `consolidate` merges an app's per-path routes into one. It keeps the route that
 serves the host and deletes the others, and answers 409, changing nothing, when
-a route it would delete has an assignment or a restriction the kept one does
-not have.
+a route it would delete has an assignment or a restriction (a justification
+requirement included) the kept one does not have. The kept route asks for
+sign-in when it was a per-path route or any of the merged routes asked for it,
+so a public path does not open the whole host.
 
 Deleting a published app's record does not delete its route. A later app of the
 same name cannot publish onto that host until the route is deleted.

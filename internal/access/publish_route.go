@@ -33,8 +33,10 @@ type hostPublish struct {
 	// preserveHost is nil when the request does not say: the route keeps its
 	// setting, and a new route preserves the Host header.
 	preserveHost *bool
-	// keepRouteID is the route a consolidation keeps.
-	keepRouteID string
+	// keepRouteID is the route a consolidation keeps, and requireSignIn makes
+	// that route ask for sign-in (consolidationRequiresSignIn).
+	keepRouteID   string
+	requireSignIn bool
 }
 
 // publishedRoute is what a publish did.
@@ -141,9 +143,10 @@ func (s *Service) writePublishedRoute(ctx context.Context, p hostPublish, target
 		tag, err := tx.Exec(ctx, `
 			UPDATE proxy_routes SET name = $3, from_url = $4, to_url = $5, target_pin = $6,
 				preserve_host = COALESCE($7::boolean, preserve_host),
-				requires_application = true, published_app_id = $8, updated_at = NOW()
+				requires_application = true, published_app_id = $8,
+				require_auth = require_auth OR $9::boolean, updated_at = NOW()
 			 WHERE id = $1 AND org_id = $2`,
-			res.ID, p.orgID, p.appName, p.fromURL, toURL, targetPin, p.preserveHost, p.appID)
+			res.ID, p.orgID, p.appName, p.fromURL, toURL, targetPin, p.preserveHost, p.appID, p.requireSignIn)
 		if err != nil {
 			return none, fmt.Errorf("update the route of %s: %w", p.fromURL, err)
 		}

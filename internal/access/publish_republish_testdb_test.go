@@ -294,6 +294,19 @@ func TestConsolidationKeepsAssignmentsAndRestrictionsOrRefuses(t *testing.T) {
 			}
 		}, false},
 		{"second route has the same restrictions", func(t *testing.T, route, _ string) { restrictRoute(t, p, route) }, false},
+		{"second route requires a reason", func(t *testing.T, route, _ string) {
+			if _, err := p.f.db.Pool.Exec(p.f.ctx, `UPDATE proxy_routes SET require_justification = true WHERE id = $1::uuid`, route); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"both routes require the same reason", func(t *testing.T, route, _ string) {
+			restrictRoute(t, p, route)
+			if _, err := p.f.db.Pool.Exec(p.f.ctx, `
+				UPDATE proxy_routes SET require_justification = true
+				 WHERE from_url LIKE (SELECT regexp_replace(from_url, '/two$', '/%') FROM proxy_routes WHERE id = $1::uuid)`, route); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
 	}
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -341,6 +354,64 @@ func TestConsolidationKeepsAssignmentsAndRestrictionsOrRefuses(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A consolidated host route asks for sign-in when any route it replaces did, or
+// when it was a path route: a public path does not open the whole application.
+func TestConsolidationDoesNotWidenAPublicPathToTheHost(t *testing.T) {
+	p := newProxyFlow(t)
+	upstream := newRecordingUpstream(t)
+	setPublic := func(t *testing.T, route string) {
+		t.Helper()
+		if _, err := p.f.db.Pool.Exec(p.f.ctx, `UPDATE proxy_routes SET require_auth = false WHERE id = $1::uuid`, route); err != nil {
+			t.Fatal(err)
+		}
+	}
+	consolidate := func(t *testing.T, appID, host string) {
+		t.Helper()
+		if status, body := p.publishAs(t, "consolidate", appID, p.f.adminA, p.f.orgA, "", host, "/"); status != http.StatusOK {
+			t.Fatalf("consolidate: %d %s", status, body)
+		}
+	}
+	requireAuth := func(t *testing.T, host string) string {
+		t.Helper()
+		return scalarText(t, p, `SELECT require_auth::text FROM proxy_routes WHERE id = $1::uuid`, routeOn(t, p, host))
+	}
+	for _, tc := range []struct {
+		name      string
+		protected bool // a second, protected path route exists
+	}{{"public and protected path", true}, {"one public path", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			label := "public-one"
+			if tc.protected {
+				label = "public-two"
+			}
+			host := p.routeHost(label)
+			appID := seedPublishedApp(t, p, p.f.orgA, label+"-"+p.f.suffix, upstream.srv.URL, host, "/")
+			public, _ := seedPathRoute(t, p, appID, label+"-"+p.f.suffix+"/public", host, "/public", upstream.srv.URL, true)
+			setPublic(t, public)
+			if tc.protected {
+				seedPathRoute(t, p, appID, label+"-"+p.f.suffix+"/admin", host, "/admin", upstream.srv.URL, false)
+			}
+			consolidate(t, appID, host)
+			if got := requireAuth(t, host); got != "true" {
+				t.Errorf("require_auth of the consolidated route = %s, want true", got)
+			}
+			if r := p.get(t, host, "/admin", "", http.Header{"Accept": {"text/html"}}); r.status != http.StatusFound {
+				t.Errorf("anonymous /admin: %d %s, want the redirect to sign in", r.status, r.body)
+			}
+		})
+	}
+	t.Run("a public host route stays public", func(t *testing.T) {
+		host := p.routeHost("public-host")
+		appID := seedPublishedApp(t, p, p.f.orgA, "public-host-"+p.f.suffix, upstream.srv.URL, host, "/")
+		consolidate(t, appID, host)
+		setPublic(t, routeOn(t, p, host))
+		consolidate(t, appID, host)
+		if got := requireAuth(t, host); got != "false" {
+			t.Errorf("require_auth = %s, want the operator's false", got)
+		}
+	})
 }
 
 // Sign-in on a published application's host sends a return address the

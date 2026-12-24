@@ -6,6 +6,8 @@
   remain assigned.
 - **A publish no longer takes over a host another route serves.** It answers 409 and names the route. Consolidating
   an application answers 409 when it would delete a route with assignments or restrictions.
+- **Consolidating does not open an application through a public path.** The route that now serves the whole host
+  requires sign-in when it was a per-path route or any merged route did.
 
 ### Upgrade notes
 - Migration 276 (`published_app_route`) adds `proxy_routes.published_app_id` and links the routes already published
