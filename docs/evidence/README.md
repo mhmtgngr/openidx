@@ -16,7 +16,7 @@ automated half too. Its automated checks run on every release, and the release
 carries the report as an asset. Its Runs table is for runs against a
 deployment.
 
-Two files here are neither.
+Three files here are neither.
 
 [final-audit.md](final-audit.md) is the **last pass over the whole readiness
 programme**: what was re-run on one tree and what came back, the one defect the
@@ -32,6 +32,10 @@ of the alerts in that file had already been assessed and dismissed once, and
 came back for exactly that reason. A snapshot goes stale: re-read the analysis
 from the job log (`scripts/codeql-alert-summary.sh` prints it) before trusting
 the list.
+
+[2026-12-24-application-compatibility.md](2026-12-24-application-compatibility.md)
+is one trial of ten web applications published through the built-in proxy, and
+says what it did not cover.
 
 **Nothing in this directory is pre-filled.** An automated control's evidence
 is the CI run that just passed on the commit you are releasing; an

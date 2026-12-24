@@ -193,6 +193,9 @@ func main() {
 			// before failing closed (task 0.7).
 			LocalFallbackMax: time.Duration(cfg.RateLimitLocalFallbackMax) * time.Second,
 			ReplicaCountHint: cfg.RateLimitReplicaHint,
+			// Everybody's sign-in to a published application ends in a code
+			// exchange made by access-service, from its one address.
+			TrustedCaller: oauth.IsProxyCodeExchange(cfg.InternalServiceToken),
 		}, log))
 	}
 

@@ -513,6 +513,8 @@ services:
       - REDIS_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required - run scripts/lite-up.sh}@redis:6379
       - REDIS_RATELIMIT_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required - run scripts/lite-up.sh}@redis-ratelimit:6379
       - REDIS_REVOCATION_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required - run scripts/lite-up.sh}@redis-revocation:6379
+      # Tells access-service's code exchanges from one address's sign-ins.
+      - INTERNAL_SERVICE_TOKEN=${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN required - run scripts/lite-up.sh}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:?ENCRYPTION_KEY required - run scripts/lite-up.sh}
       # The console's origin is the issuer: the edge sends /oauth and
       # /.well-known here, and the login page is <issuer>/login.

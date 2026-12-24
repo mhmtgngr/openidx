@@ -146,6 +146,29 @@ func lookupDeclared(r netutil.Resolver, clock func() time.Time, name string, e *
 	e.failed, e.goodAt = false, e.at
 }
 
+// WarmPublishPlatform looks the platform's names up until every declared name
+// has answered or its grace period is over. Without it the grace period starts
+// with the first administrator who publishes something, and refuses them.
+func WarmPublishPlatform(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, declaredGrace+declaredRetry)
+	defer cancel()
+	t := time.NewTicker(declaredRetry)
+	defer t.Stop()
+	for {
+		platformHostsMu.Lock()
+		names := slices.Clone(platformHosts)
+		platformHostsMu.Unlock()
+		if _, problem := platformAddrs(names); problem == "" {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
 func isDeclaredOnlyHost(name string) bool {
 	_, ok := declaredOnlyHosts.Load(name)
 	return ok

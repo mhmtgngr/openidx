@@ -7,7 +7,8 @@ import (
 
 // InternalTokenHeader carries INTERNAL_SERVICE_TOKEN on a call one OpenIDX
 // service makes to another with no user behind it: access-service's policy
-// checks against governance, and the events it posts to the audit trail.
+// checks against governance, the events it posts to the audit trail, and the
+// code exchange that finishes a sign-in to a published application.
 const InternalTokenHeader = "X-Internal-Token"
 
 // ValidInternalToken reports whether presented is the configured internal

@@ -240,3 +240,19 @@ func TestSavingAndPublishingADeclaredPlatformHostIsRefused(t *testing.T) {
 	try("byaddr", "http://10.0.0.60:2379", true)
 	try("other", "http://app.corp.example:8080", false)
 }
+
+// The names are looked up when the service starts, so the first administrator
+// to publish something later is not refused while they are looked up.
+func TestWarmingLooksTheDeclaredNamesUpBeforeTheFirstPublish(t *testing.T) {
+	dns := newFakeDNS(map[string]string{"app.corp.example": "10.0.0.5"})
+	dns.fail("never-started")
+	pinPublishGuard(t, dns, &fakeNet{})
+	declarePublishHosts(t, "never-started", zap.NewNop())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	WarmPublishPlatform(ctx)
+	moveGuardClock(t, declaredGrace)
+	if err := publishOutbound().CheckURL(context.Background(), "http://10.0.0.5/"); err != nil {
+		t.Fatalf("the first publish after the grace period was refused: %v", err)
+	}
+}
