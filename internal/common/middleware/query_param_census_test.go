@@ -56,6 +56,10 @@ var publicQueryParams = map[string]string{
 	// not credentials, and the log line is the record of what was asked.
 	"device_trusted": "policy tester situation", "risk": "policy tester situation",
 	"country": "policy tester situation", "fresh_mfa": "policy tester situation",
+	// The sign-out form of the access proxy's refusal page (refusal_page.go):
+	// the fixed word "page", which asks for the signed-out page on the same
+	// host instead of a redirect. A mode, never a value about a person.
+	"signed_out": "request mode (answer with the signed-out page)",
 	// The network-resource CSV import's "validate only" switch: a boolean.
 	"dry_run":         "request mode (validate without writing)",
 	"version":         "list filter (agent build version string)",
