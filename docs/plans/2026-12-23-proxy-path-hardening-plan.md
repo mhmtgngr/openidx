@@ -101,6 +101,8 @@ to overturn.
 | Sign-in return address of the access proxy | An answer, a code or an error, goes only to the access proxy's callback on one of OpenIDX's own hosts or on the host of an enabled route of the person's organization | An address left on the client by a route that is disabled or gone signs nobody in |
 | A route without sign-in | Its inline rule is judged with no person; a rule that reads a person refuses | An anonymous route whose rule names a role refuses everyone until the rule is changed |
 | Deleting a published application | Unpublishes it: routes, tile and assignments go with it | The delete is no longer a way to keep the route |
+| Public host of a publish | A host name with an optional port and nothing else; with none given, one plain label built from the application's name | A stored value with a path or other characters must be corrected before the application is published again |
+| A session that names no organization | Not a session of any route | A person signed in to an application by an older release signs in once more |
 | Ending a session | Every way of ending a login session ends the application sessions made from it and their open connections; use through the proxy counts as use of the login session; the concurrent-session limit reaches application sessions | A sign-in ended by the idle or absolute timeout of the session policy takes its application sessions with it |
 | Unfinished answers | An answer the application does not finish breaks the client's connection | A client sees an error where it saw a truncated 200 |
 
