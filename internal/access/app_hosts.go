@@ -88,6 +88,8 @@ func (s *Service) HostHandler(service http.Handler, log *zap.Logger, chain ...gi
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`{"error":"access could not be verified"}`))
+		case route == nil && s.isUnpublishedAppHost(r.Host):
+			answerUnpublishedHost(w)
 		case route == nil:
 			service.ServeHTTP(w, r)
 		default:
