@@ -249,6 +249,11 @@ sets no session and records `proxy_access_denied` in the route's organization.
   which keep their own edge routes. With that setting empty, no such route is
   generated.
 
+One database test walks this path from publishing to the kill switch and the
+request barrier (`internal/access/zero_install_demonstration_testdb_test.go`);
+`OPENIDX_DB_SUITE_ADMIN_URL=<PostgreSQL URL that may create databases> scripts/db-suite.sh internal/access`
+runs it with the rest of the package.
+
 ## 3. Hosting mode: direct vs hop
 
 | Use **hop** when… | Use **direct** when… |
