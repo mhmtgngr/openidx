@@ -248,6 +248,65 @@ paths:
         '500':
           description: The verification could not run
 
+  /api/v1/audit/stream:
+    get:
+      tags: [Audit Events]
+      summary: Follow audit events live (WebSocket)
+      description: >
+        A WebSocket that carries each audit event as it is written. A browser
+        authenticates with a ticket from `/api/v1/audit/stream/ticket`, offered
+        as the subprotocol `ticket.<value>`; other clients send an
+        Authorization header.
+      operationId: streamEvents
+      responses:
+        '101':
+          description: Switching protocols
+        '401':
+          description: Not signed in, or a ticket that is used, expired or for another path
+        '403':
+          description: The caller may not read the audit trail
+
+  /api/v1/audit/stream/ticket:
+    post:
+      tags: [Audit Events]
+      summary: Get a ticket for the live stream
+      description: >
+        Issues a ticket that opens one WebSocket, at the path it was asked for,
+        within 30 seconds, with the authority of the caller's own token.
+      operationId: createStreamTicket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path:
+                  type: string
+                  example: /api/v1/audit/stream
+      responses:
+        '200':
+          description: The ticket
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket, expires_in]
+                properties:
+                  ticket:
+                    type: string
+                  expires_in:
+                    type: integer
+        '400':
+          description: No path, or one this service does not serve
+        '401':
+          description: Not signed in
+        '403':
+          description: The caller may not read the audit trail
+        '503':
+          description: Tickets cannot be stored right now
+
   /api/v1/audit/statistics:
     get:
       tags: [Statistics]
@@ -396,7 +455,7 @@ paths:
 
   /api/v1/audit/events/search:
     get:
-      tags: [Events]
+      tags: [Audit Events]
       summary: Search events
       operationId: searchEvents
       x-openidx-handler: internal/audit.(*Service).handleSearchEvents

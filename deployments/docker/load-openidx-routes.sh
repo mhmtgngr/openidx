@@ -162,6 +162,7 @@ create_route 'deny-audit-ingest' '{
 create_route 'audit-service' '{
     "uri": "/api/v1/audit/*",
     "name": "audit-service",
+    "enable_websocket": true,
     "plugins": {
         "limit-req": {
             "rate": 200,
@@ -232,6 +233,7 @@ create_route 'oidc-discovery' '{
 create_route 'access-service' '{
     "uri": "/api/v1/access/*",
     "name": "access-service",
+    "enable_websocket": true,
     "plugins": {
         "limit-req": {
             "rate": 100,

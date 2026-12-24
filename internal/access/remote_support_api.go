@@ -825,15 +825,7 @@ func (h *RemoteSupportHandler) HandleAdminWS(c *gin.Context) {
 	// the offered subprotocols in the handshake response; otherwise the browser
 	// rejects the upgrade and closes the socket immediately (observed as a
 	// ~30ms admin WS that dropped before it could answer the device's offer).
-	var respHeader http.Header
-	if proto := c.GetHeader("Sec-WebSocket-Protocol"); proto != "" {
-		// The client may offer a comma-separated list; select the first token.
-		sub := strings.TrimSpace(strings.Split(proto, ",")[0])
-		if sub != "" {
-			respHeader = http.Header{"Sec-WebSocket-Protocol": []string{sub}}
-		}
-	}
-	conn, err := h.upgrader.Upgrade(c.Writer, c.Request, respHeader)
+	conn, err := h.upgrader.Upgrade(c.Writer, c.Request, wsUpgradeHeader(c))
 	if err != nil {
 		h.logger.Warn("HandleAdminWS: upgrade failed", zap.Error(err))
 		return

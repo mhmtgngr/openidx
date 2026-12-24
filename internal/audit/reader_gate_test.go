@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
@@ -12,14 +13,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/cell"
 	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/database"
 	"github.com/openidx/openidx/internal/common/middleware"
+	"github.com/openidx/openidx/internal/wsticket"
 )
 
 // notAuditRead names the audit-service routes the reader gate does not decide:
@@ -95,6 +99,9 @@ func TestTheAuditTrailIsReadByTheRolesThatHoldAuditRead(t *testing.T) {
 	RegisterReportRoutes(r.Group("/api/v1/audit"), svc, auditAuth...)
 	streamer := NewEventStreamerWithConfig(zap.NewNop(), svc, nil)
 	streamer.SetJWKSURL(jwksSrv.URL)
+	tickets := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	defer tickets.Close()
+	streamer.SetTicketStore(tickets)
 	streamer.RegisterRoutes(r.Group("/api/v1/audit"))
 
 	gated := func(method, path, bearer string) (bool, int) {
@@ -131,13 +138,17 @@ func TestTheAuditTrailIsReadByTheRolesThatHoldAuditRead(t *testing.T) {
 		t.Errorf("the ingest route was decided by the reader gate (%d); it takes the internal service token", code)
 	}
 
-	// The WebSocket stream: its token arrives as a subprotocol and is checked
+	// The WebSocket stream: its token arrives by one-use ticket and is checked
 	// before the upgrade, so a refused caller gets the gate's 403 and an
 	// admitted one reaches the upgrade (which a plain request then fails).
 	stream := func(bearer string) (bool, int) {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/audit/stream", nil)
-		req.Header.Set("Sec-WebSocket-Protocol", "access_token_"+bearer)
+		ticket, err := wsticket.Issue(context.Background(), tickets, bearer, "/api/v1/audit/stream")
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Sec-WebSocket-Protocol", "ticket."+ticket)
 		r.ServeHTTP(w, req)
 		return w.Code == http.StatusForbidden && strings.Contains(w.Body.String(), `"audit_reader_required"`), w.Code
 	}
