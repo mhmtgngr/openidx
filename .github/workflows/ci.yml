@@ -2820,12 +2820,16 @@ jobs:
   # to 2200s, then 2316s, of the 45m (2700s) bound, and on run 46380371451 it
   # ran out with the test it was in two seconds old -- no hang, no race, just
   # the slowest package sharing four CPUs with every other package in ./...
-  # So internal/access runs on its own runner, and the rest of the module on
-  # another. Both shards are the one `test-race` job to Required Checks, so a
-  # red in either is a red Race Detector; nothing is dropped from ./... --
-  # the rest shard is ./... minus exactly that one package.
+  # So internal/access runs on its own runners, and the rest of the module on
+  # another. It outgrew one runner too: at 2700 s it hit the bound with the
+  # test it was in one second old, so it is split four ways, by the same
+  # regexes as its entries in test-unit's matrix. All of them are the one
+  # `test-race` job to Required Checks, so a red in any is a red Race
+  # Detector; nothing is dropped from ./... -- the rest shard is ./... minus
+  # exactly that one package, and tools/testmatrix checks that the four match
+  # every test in it exactly once.
   test-race:
-    name: Race Detector (${{ matrix.shard }})
+    name: Race Detector (${{ matrix.package }})
     runs-on: ubuntu-latest
     needs: detect-changes
     if: needs.detect-changes.outputs.go_changed == 'true'
@@ -2837,7 +2841,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [access, rest]
+        include:
+          - package: internal/access (1/4)
+            paths: ./internal/access/
+            run: '^Test(A[A-Za-m]|[B-D])'
+          - package: internal/access (2/4)
+            paths: ./internal/access/
+            run: '^Test(A([^A-Za-m]|$)|[E-L])'
+          - package: internal/access (3/4)
+            paths: ./internal/access/
+            run: '^Test[M-S]'
+          - package: internal/access (4/4)
+            paths: ./internal/access/
+            run: '^Test([T-Z]|[^A-Z]|$)|^Example|^Fuzz'
+          # No paths: it is every other package of the module, listed below.
+          - package: rest
     steps:
       - uses: actions/checkout@v7
 
@@ -2849,16 +2867,16 @@ jobs:
 
       - name: Run race detector
         env:
-          SHARD: ${{ matrix.shard }}
+          PATHS: ${{ matrix.paths }}
+          RUN_FILTER: ${{ matrix.run }}
         run: |
-          if [ "$SHARD" = access ]; then
-            pkgs=./internal/access/
-          else
+          pkgs=$PATHS
+          if [ -z "$pkgs" ]; then
             pkgs=$(go list ./... | grep -v '^github.com/openidx/openidx/internal/access$')
             [ -n "$pkgs" ] || { echo "no packages listed"; exit 1; }
           fi
           # shellcheck disable=SC2086 # pkgs is a word list on purpose
-          go test -race -timeout 45m $pkgs
+          go test -race -timeout 45m ${RUN_FILTER:+-run "$RUN_FILTER"} $pkgs
 
   # The Definition of Done's §6.1 exit test, which nothing had ever run.
   #

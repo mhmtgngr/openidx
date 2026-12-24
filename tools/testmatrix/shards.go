@@ -17,6 +17,9 @@ package main
 // what its author thought. Benchmarks are not selected by -run and are left
 // out. The regexes are compiled with Go's regexp package, the engine
 // `go test -run` uses, so this check and the test binary cannot disagree.
+//
+// The Race Detector job splits internal/access the same way, on a list of its
+// own, and is held to the same rule.
 
 import (
 	"fmt"
@@ -33,24 +36,27 @@ type matrixEntry struct {
 	run   string
 }
 
-// matrixEntries reads the test-unit matrix's include list. It reads only the
+// shardedJobs are the workflow jobs whose matrix may split a package's tests.
+var shardedJobs = []string{"test-unit", "test-race"}
+
+// matrixEntries reads the include list of a job's matrix. It reads only the
 // matrix block -- a step's `run:` must never be taken for an entry's -- and it
 // is strict in the same way matrixPrefixes is: an entry it cannot read is an
 // error, never a silent skip.
-func matrixEntries(path string) ([]matrixEntry, error) {
+func matrixEntries(path, jobName string) ([]matrixEntry, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read the workflow: %w", err)
 	}
 	text := string(src)
-	start := strings.Index(text, "\n  test-unit:\n")
+	start := strings.Index(text, "\n  "+jobName+":\n")
 	if start < 0 {
-		return nil, fmt.Errorf("%s has no test-unit job", path)
+		return nil, fmt.Errorf("%s has no %s job", path, jobName)
 	}
 	job := text[start+1:]
 	inc := regexp.MustCompile(`(?m)^ +include:\s*$`).FindStringIndex(job)
 	if inc == nil {
-		return nil, fmt.Errorf("the test-unit job in %s has no matrix include list", path)
+		return nil, fmt.Errorf("the %s job in %s has no matrix include list", jobName, path)
 	}
 	block := job[inc[1]:]
 	// The include list ends at the first line indented no deeper than the
@@ -62,7 +68,7 @@ func matrixEntries(path string) ([]matrixEntry, error) {
 	itemRE := regexp.MustCompile(`(?m)^\s+- package:\s*(.+)$`)
 	locs := itemRE.FindAllStringSubmatchIndex(block, -1)
 	if len(locs) == 0 {
-		return nil, fmt.Errorf("the test-unit include list in %s has no `- package:` entries", path)
+		return nil, fmt.Errorf("the %s include list in %s has no `- package:` entries", jobName, path)
 	}
 	keyRE := func(key string) *regexp.Regexp {
 		return regexp.MustCompile(`(?m)^\s+` + key + `:\s*(.+)$`)
@@ -199,7 +205,7 @@ func shardFindings(root string, entries []matrixEntry) (checked int, findings []
 			switch len(hits) {
 			case 1:
 			case 0:
-				findings = append(findings, fmt.Sprintf("%s: no shard's run: regex matches it, so no unit job runs it", t))
+				findings = append(findings, fmt.Sprintf("%s: no shard's run: regex matches it, so no job of the group runs it", t))
 			default:
 				findings = append(findings, fmt.Sprintf("%s: matched by %d shards (%s); the shards must partition the tests", t, len(hits), strings.Join(hits, ", ")))
 			}
