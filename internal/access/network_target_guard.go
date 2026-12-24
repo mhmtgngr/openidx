@@ -513,6 +513,10 @@ func embeddedV4(a netip.Addr) (netip.Addr, bool) {
 
 // checkAddr refuses an address the platform owns or that is never a target.
 func (g *networkTargetGuard) checkAddr(what string, a netip.Addr) error {
+	// A zoned address is inside no prefix, so it is refused before the prefixes.
+	if a.Zone() != "" {
+		return fmt.Errorf("%s %s carries a zone id", what, a)
+	}
 	if v4, ok := embeddedV4(a); ok {
 		if err := g.checkAddr(what, v4); err != nil {
 			return fmt.Errorf("%s %s embeds %s: %w", what, a, v4, err)
