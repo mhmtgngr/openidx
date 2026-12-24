@@ -867,7 +867,19 @@ paths:
     post:
       tags: [UserInfo]
       summary: Get user info (POST)
+      description: >-
+        Takes the access token in the Authorization header or, form-encoded, in
+        the body. A request that carries it both ways is refused with 400.
       operationId: getUserInfoPost
+      requestBody:
+        required: false
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                access_token:
+                  type: string
       responses:
         '200':
           description: User profile claims
