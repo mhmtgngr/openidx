@@ -346,6 +346,12 @@ func appTileClientID(routeID string) string { return "proxy-app-" + routeID }
 // page with working row actions — instead of needing a tile backfilled by hand.
 // Same upsert shape the one-click publish flow produces. Best-effort: a tile
 // failure must not fail the route mutation.
+//
+// For a route that requires an application, the tile is that application. It is
+// linked to the route when the route has none, so a deleted one is made again
+// with nobody assigned. A route without the mark is never linked: that would
+// move it from role and group checks to assignment. Whether an application is
+// enabled is the administrator's: an edit of the route leaves it.
 func (s *Service) upsertAppTile(ctx context.Context, routeID, name, description, fromURL, landingPath string, orgID string) {
 	baseURL := strings.TrimRight(fromURL, "/")
 	if landingPath == "" {
@@ -353,12 +359,17 @@ func (s *Service) upsertAppTile(ctx context.Context, routeID, name, description,
 	}
 	baseURL += landingPath
 	_, err := s.db.Pool.Exec(ctx, `
-		INSERT INTO applications (id, client_id, name, description, type, protocol, base_url, redirect_uris, enabled, org_id)
-		VALUES ($1, $2, $3, $4, 'proxy', 'proxy', $5, '{}', true, $6)
+		INSERT INTO applications (id, client_id, name, description, type, protocol, base_url, redirect_uris, enabled, org_id, route_id)
+		VALUES ($1, $2, $3, $4, 'proxy', 'proxy', $5, '{}', true, $6,
+			(SELECT r.id FROM proxy_routes r
+			  WHERE r.id = $7 AND r.org_id = $6 AND r.requires_application
+			    AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.route_id = r.id AND a.org_id = r.org_id)))
 		ON CONFLICT (client_id) DO UPDATE SET
 			name = EXCLUDED.name, description = EXCLUDED.description,
-			base_url = EXCLUDED.base_url, enabled = true, updated_at = NOW()`,
-		uuid.New().String(), appTileClientID(routeID), name, description, baseURL, orgID)
+			base_url = EXCLUDED.base_url, updated_at = NOW(),
+			route_id = COALESCE(applications.route_id,
+				CASE WHEN applications.org_id = EXCLUDED.org_id THEN EXCLUDED.route_id END)`,
+		uuid.New().String(), appTileClientID(routeID), name, description, baseURL, orgID, routeID)
 	if err != nil {
 		s.logger.Warn("upsert app tile failed", zap.String("route_id", routeID), zap.Error(err))
 	}
