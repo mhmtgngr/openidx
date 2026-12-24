@@ -23,8 +23,16 @@ BASE=(
   --set secrets.encryptionKey=render-only-not-a-credential32b
   --set config.oauthIssuer=https://auth.render-only.invalid
 )
+# Application hosts add the access-service-apps Service.
+AH=(
+  --set ingress.appHosts.enabled=true
+  --set ingress.appHosts.domain=apps.example.test
+  --set ingress.appHosts.tlsSecretName=apps-example-test-tls
+  --set accessService.ziti.identitySecret=openidx-ziti-identity
+)
 # Every switch that adds a Service.
 ALL=(
+  "${AH[@]}"
   --set identityService.planeSplit.enabled=true
   --set pamBroker.enabled=true
   --set zitiFabric.enabled=true
@@ -74,6 +82,8 @@ def hosts():
 if case == "every-service":
     services = sorted(d["metadata"]["name"] for d in of("Service"))
     assert len(services) > 10, services
+    if any(d["metadata"]["name"].endswith("-apps") for d in of("Ingress")):
+        assert any(s.endswith("-access-service-apps") for s in services), services
     missing = [s for s in services if s not in hosts()]
     assert not missing, f"Services not in PUBLISH_PLATFORM_HOSTS: {missing}"
 elif case == "extra":
@@ -124,12 +134,6 @@ expect_render "dependency overrides are followed" every-service prod "${ALL[@]}"
   --set postgresql.fullnameOverride=store --set redis.nameOverride=cache
 expect_render "the operator's own hosts are added" extra openidx \
   --set 'config.publishPlatformHostsExtra={vault.example.test,10.20.0.7}'
-AH=(
-  --set ingress.appHosts.enabled=true
-  --set ingress.appHosts.domain=apps.example.test
-  --set ingress.appHosts.tlsSecretName=apps-example-test-tls
-  --set accessService.ziti.identitySecret=openidx-ziti-identity
-)
 expect_render "the access service is given every documented setting" settings openidx "${AH[@]}"
 expect_render "the new settings default to the code's defaults" defaults openidx
 expect_render "the new settings can be set" overrides openidx \
