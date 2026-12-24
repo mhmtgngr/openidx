@@ -343,6 +343,8 @@ routes:
           - "Authorization"
           - "Cookie"
           - "Accept"
+          - "Sec-Fetch-Mode"
+          - "Sec-Fetch-Dest"
           - "X-Forwarded-For"
           - "X-Real-IP"
         # Each header listed here is taken from the decide answer and

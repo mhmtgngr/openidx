@@ -140,9 +140,10 @@ func buildEdgeRoute(r edgeRoute, pools map[string]*UpstreamPool, forwardAuthURI 
 		plugins["forward-auth"] = map[string]interface{}{
 			"uri":            auth.String(),
 			"request_method": "GET",
-			// Accept tells a browser navigation from an API call, for the
-			// routes that send a person to a page first (route_justification.go).
-			"request_headers": []string{"Authorization", "Cookie", "Accept"},
+			// Sec-Fetch-Mode and -Dest, else Accept, tell a browser navigation
+			// from an API call (isNavigation), for the routes that send a
+			// person to a page first (route_justification.go).
+			"request_headers": []string{"Authorization", "Cookie", "Accept", "Sec-Fetch-Mode", "Sec-Fetch-Dest"},
 			// Each header listed here is taken from decide's answer and
 			// replaces the caller's copy (see writeForwardAuthHeaders).
 			"upstream_headers": []string{
