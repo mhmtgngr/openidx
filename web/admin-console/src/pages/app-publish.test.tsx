@@ -216,6 +216,54 @@ describe('AppPublishPage', () => {
       await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: sentence })))
     })
 
+    it('a 409 from publishing the whole app shows its message', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      const sentence = 'this application is already published'
+      vi.mocked(api.post).mockRejectedValueOnce({
+        message: 'Request failed with status code 409',
+        response: { status: 409, data: { error: sentence, code: 'already_published' } },
+      })
+      render(<AppPublishPage />, { wrapper: createWrapper() })
+      await screen.findByText('HR Portal')
+      await user.click(screen.getAllByRole('button', { name: /publish app/i })[0])
+      const dialog = await screen.findByRole('dialog')
+      await user.click(within(dialog).getByRole('button', { name: /^publish/i }))
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: sentence, variant: 'destructive' })))
+      expect(api.post).toHaveBeenCalledWith('/api/v1/access/apps/app-1/publish-app', expect.anything())
+    })
+
+    it('a 409 from publishing selected paths shows its message', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      const sentence = 'a route for this path already exists'
+      const path = {
+        id: 'p-1', app_id: 'app-1', path: '/reports', http_methods: ['GET'], classification: 'protected',
+        classification_source: 'auto', discovery_strategy: 'openapi', suggested_policy: '', require_auth: true,
+        allowed_roles: [], require_device_trust: false, published: false, route_id: null, metadata: {},
+        created_at: '2026-06-09T10:00:00Z', updated_at: '2026-06-09T10:00:00Z',
+      }
+      vi.mocked(api.get).mockImplementation((url: string) => {
+        if (url.includes('/paths')) return Promise.resolve({ paths: [path], total: 1 }) as ReturnType<typeof api.get>
+        return routeGet(url) as ReturnType<typeof api.get>
+      })
+      vi.mocked(api.post).mockRejectedValueOnce({
+        message: 'Request failed with status code 409',
+        response: { status: 409, data: { error: sentence } },
+      })
+      render(<AppPublishPage />, { wrapper: createWrapper() })
+      await screen.findByText('HR Portal')
+      const open = screen.getAllByRole('button', { name: /^paths/i }).find((b) => !b.hasAttribute('disabled'))!
+      await user.click(open)
+      const row = (await screen.findByText('/reports')).closest('tr')!
+      await user.click(within(row).getByRole('checkbox'))
+      await user.click(screen.getByRole('button', { name: /publish selected/i }))
+      const dialog = await screen.findByRole('dialog')
+      await user.click(within(dialog).getByRole('button', { name: /^publish/i }))
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ description: sentence, variant: 'destructive' })))
+      expect(api.post).toHaveBeenCalledWith('/api/v1/access/apps/app-1/publish', expect.anything())
+    })
+
     it('an answer with no readable body keeps the error message of the request', async () => {
       const user = userEvent.setup({ pointerEventsCheck: 0 })
       vi.mocked(api.post).mockRejectedValueOnce({ message: 'Request failed with status code 502', response: { status: 502, data: '<html>bad gateway</html>' } })
