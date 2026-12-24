@@ -362,8 +362,8 @@ func (s *Service) writeBrowZerRoutes(ctx context.Context, orgID string, routes [
 
 	for _, r := range routes {
 		if _, err := tx.Exec(ctx, r.deleteSQL, r.deleteKey, orgID); err != nil {
-			s.logger.Error("could not clear the existing BrowZer "+r.label+" route; not inserting a second one",
-				logsafe.String("service", r.serviceName), zap.Error(err))
+			s.logger.Error("could not clear an existing BrowZer route; not inserting a second one",
+				zap.String("route", r.label), logsafe.String("service", r.serviceName), zap.Error(err))
 			return &browzerRouteFailure{msg: "BrowZer was not enabled on the service: its " + r.label + " route could not be replaced", err: err}
 		}
 		_, err := tx.Exec(ctx,
