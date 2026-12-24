@@ -85,6 +85,12 @@ type barrierRequest struct {
 	header             []string
 }
 
+// barrierRefusal reports whether body is the barrier's refusal: the JSON naming
+// message, or the page a navigation gets (refusal_page.go).
+func barrierRefusal(body, message string) bool {
+	return strings.Contains(body, message) || strings.Contains(body, "This request came from another site")
+}
+
 // ordinary are the requests that must work in either mode.
 func (b barrierFlow) ordinary() []barrierRequest {
 	own := "https://" + b.host
@@ -182,7 +188,7 @@ func TestTheBarrierRefusesAnotherSitesRequestsWhenEnforcing(t *testing.T) {
 	foreign := append(b.foreign(), b.formPost())
 	for _, r := range foreign {
 		code, body, got := b.do(t, r)
-		if code != http.StatusForbidden || !strings.Contains(body, "cross-application request blocked") || got != 0 {
+		if code != http.StatusForbidden || !barrierRefusal(body, "cross-application request blocked") || got != 0 {
 			t.Errorf("%s from a sibling: %d %q, %d reached; want 403 and 0", r.name, code, body, got)
 		}
 	}
@@ -237,7 +243,7 @@ func TestTheBarrierOnlyRecordsWhenObserving(t *testing.T) {
 	}
 
 	code, body, got := b.do(t, b.formPost())
-	if code != http.StatusForbidden || !strings.Contains(body, "cross-origin request blocked") || got != 0 {
+	if code != http.StatusForbidden || !barrierRefusal(body, "cross-origin request blocked") || got != 0 {
 		t.Errorf("a sibling's form POST: %d %q, %d reached; the origin check's refusal stays", code, body, got)
 	}
 	if n := b.records(t, "proxy_access_denied"); n != 1 {

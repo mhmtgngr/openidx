@@ -198,7 +198,7 @@ func (s *Service) requestBarrier(c *gin.Context, ctx context.Context, route *Pro
 	if refusal == "" {
 		return true
 	}
-	c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": refusal})
+	s.refuse(c, http.StatusForbidden, refusedOtherSite, gin.H{"error": refusal})
 	return false
 }
 

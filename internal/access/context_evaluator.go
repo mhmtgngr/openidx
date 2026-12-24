@@ -350,7 +350,7 @@ func (s *Service) refuseOnContext(c *gin.Context, route *ProxyRoute, session *Pr
 	if d.StepUpRequired {
 		c.Header("X-Step-Up-Required", "true")
 	}
-	c.JSON(http.StatusForbidden, gin.H{"error": d.Reason})
+	s.refuse(c, http.StatusForbidden, refusedAccess, gin.H{"error": d.Reason})
 }
 
 // lookupIPGeo returns the country code and city for an IP address, using cache
@@ -699,7 +699,7 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 	// Last, once everything else admitted the person: a route that asks why
 	// sends a browser navigation to the question before the edge forwards.
 	// The edge passes the caller's Accept (edge_routes.go).
-	navigation := (originalMethod == "" || originalMethod == http.MethodGet) && strings.Contains(c.GetHeader("Accept"), "text/html")
+	navigation := (originalMethod == "" || originalMethod == http.MethodGet) && isNavigation(c.Request)
 	if !s.justificationGate(c, route, session, originalURI, navigation) {
 		return
 	}

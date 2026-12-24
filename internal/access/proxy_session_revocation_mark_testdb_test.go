@@ -348,7 +348,9 @@ func TestAProxySessionEndsAtTheUsersRevocationMark(t *testing.T) {
 	seen := upstream.count()
 	cut := func(name string, a probeAnswer, s liveProxySession) {
 		t.Helper()
-		if a.code != http.StatusUnauthorized || !strings.Contains(a.body, "access revoked") {
+		// The proxy answers a browser loading a page with the refusal page
+		// (refusal_page.go) and everything else with the JSON.
+		if a.code != http.StatusUnauthorized || (!strings.Contains(a.body, "access revoked") && !strings.Contains(a.body, "Your access has ended")) {
 			t.Errorf("%s: %d %q, want 401 access revoked", name, a.code, a.body)
 		}
 		if !clearsProxyCookie(a.header) {

@@ -267,13 +267,7 @@ func (s *Service) askToSignIn(c *gin.Context, route *ProxyRoute) {
 	// Redirect to login, back to this path on this host afterwards. RequestURI
 	// and not URL.String(): a request line in absolute form names a scheme and
 	// host of its own, and they are not this one.
-	loginURL := "/access/.auth/login?redirect_url=" + url.QueryEscape(c.Request.URL.RequestURI())
-	// A route bound to an identity provider signs in through it: handleLogin
-	// turns idp into OpenIDX's idp_hint (B1.5).
-	if route.IDPId != "" {
-		loginURL += "&idp=" + url.QueryEscape(route.IDPId)
-	}
-	c.Redirect(http.StatusFound, loginURL)
+	c.Redirect(http.StatusFound, signInAddress(route, c.Request.URL.RequestURI()))
 }
 
 // preflightOriginListed reports whether the preflight's one Origin is on the

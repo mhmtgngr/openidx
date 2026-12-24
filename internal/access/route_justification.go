@@ -54,12 +54,6 @@ func justifiedKey(sessionID, routeID string) string {
 
 func justifyFormKey(token string) string { return "proxy_justify_form:" + token }
 
-// wantsHTML reports whether the request is a browser navigation: a GET that
-// accepts HTML.
-func wantsHTML(c *gin.Context) bool {
-	return c.Request.Method == http.MethodGet && strings.Contains(c.GetHeader("Accept"), "text/html")
-}
-
 // justificationGate answers a request the decision admitted on a route that
 // requires a justification and has none on record for this session. ok is
 // false when it has answered (a redirect to the form or a 403).
@@ -79,7 +73,7 @@ func (s *Service) justificationGate(c *gin.Context, route *ProxyRoute, session *
 		c.Redirect(http.StatusFound, justifyPath+"?redirect_url="+url.QueryEscape(originalURI))
 		return false
 	}
-	c.JSON(http.StatusForbidden, gin.H{"error": "this application asks why you are opening it; open it in a browser", "code": "justification_required"})
+	s.refuse(c, http.StatusForbidden, refusedNeedsReason, gin.H{"error": "this application asks why you are opening it; open it in a browser", "code": "justification_required"})
 	return false
 }
 

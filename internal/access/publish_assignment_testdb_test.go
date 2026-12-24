@@ -327,7 +327,7 @@ func TestAPublishedRouteWithoutItsApplicationAdmitsNobodyUnderEnforcement(t *tes
 	refusedWithoutApplication := func(what, host string) {
 		t.Helper()
 		for _, user := range []struct{ id, email string }{{p.f.userA, "user-a@example.test"}, {p.f.operatorA, "operator-a@example.test"}} {
-			r := p.get(t, host, "/", p.proxyCookieAs(t, user.id, user.email, host), nil)
+			r := p.get(t, host, "/", p.proxyCookieAs(t, user.id, user.email, host), http.Header{"Accept": {"application/json"}})
 			if r.status != http.StatusForbidden || !strings.Contains(r.body, "no_application") {
 				t.Errorf("%s, %s: %d %s, want 403 no_application", what, user.email, r.status, r.body)
 			}
@@ -372,7 +372,7 @@ func TestAPublishedRouteWithoutItsApplicationAdmitsNobodyUnderEnforcement(t *tes
 		`{"name":"generic-roles-`+p.f.suffix+`","from_url":"https://`+gated+`","to_url":"`+upstream.srv.URL+`","require_auth":true,"allowed_roles":["ops-only"]}`); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create the role-gated route: %d %s", resp.StatusCode, body)
 	}
-	if r := p.get(t, gated, "/", p.proxyCookieAs(t, p.f.operatorA, "operator-a@example.test", gated), nil); r.status != http.StatusForbidden || !strings.Contains(r.body, "insufficient permissions") {
+	if r := p.get(t, gated, "/", p.proxyCookieAs(t, p.f.operatorA, "operator-a@example.test", gated), http.Header{"Accept": {"application/json"}}); r.status != http.StatusForbidden || !strings.Contains(r.body, "insufficient permissions") {
 		t.Errorf("a role-gated route the user lacks: %d %s, want 403 insufficient permissions", r.status, r.body)
 	}
 

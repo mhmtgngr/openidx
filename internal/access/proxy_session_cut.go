@@ -48,7 +48,7 @@ func (s *Service) cookieSession(c *gin.Context, host string) (session *ProxySess
 	}
 	if cut {
 		s.cutProxySession(c, session, cookie)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "access revoked"})
+		s.refuse(c, http.StatusUnauthorized, refusedSessionEnded, gin.H{"error": "access revoked"})
 		return nil, true
 	}
 	return session, false
@@ -91,7 +91,7 @@ func (s *Service) refuseDeadCookie(c *gin.Context, cookie string) (handled bool)
 	}
 	s.clearProxySessionCookie(c)
 	if cut {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "access revoked"})
+		s.refuse(c, http.StatusUnauthorized, refusedSessionEnded, gin.H{"error": "access revoked"})
 		return true
 	}
 	return false

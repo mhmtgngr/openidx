@@ -2703,7 +2703,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 					"user_id": session.UserID,
 					"path":    c.Request.URL.Path,
 				})
-				c.JSON(http.StatusForbidden, gin.H{"error": "insufficient permissions"})
+				s.refuse(c, http.StatusForbidden, refusedAccess, gin.H{"error": "insufficient permissions"})
 				return
 			}
 
@@ -2716,7 +2716,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 					"user_id": session.UserID,
 					"path":    c.Request.URL.Path,
 				})
-				c.JSON(http.StatusForbidden, gin.H{"error": "insufficient permissions"})
+				s.refuse(c, http.StatusForbidden, refusedAccess, gin.H{"error": "insufficient permissions"})
 				return
 			}
 		}
@@ -2737,7 +2737,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 		accessCtx, ctxErr := s.buildAccessContext(c, route, session, c.Request.Method, c.Request.URL.RequestURI())
 		if ctxErr != nil {
 			s.logger.Error("Failed to build access context", zap.Error(ctxErr))
-			c.JSON(http.StatusForbidden, gin.H{"error": "context evaluation failed"})
+			s.refuse(c, http.StatusForbidden, refusedUnchecked, gin.H{"error": "context evaluation failed"})
 			return
 		}
 		risk, early := s.scoreAccessContext(accessCtx)
@@ -2779,7 +2779,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 			if err != nil {
 				s.logger.Error("Policy evaluation failed", zap.Error(err))
 				// Fail closed
-				c.JSON(http.StatusForbidden, gin.H{"error": "policy evaluation failed"})
+				s.refuse(c, http.StatusForbidden, refusedUnchecked, gin.H{"error": "policy evaluation failed"})
 				return
 			}
 			if !allowed {
@@ -2788,14 +2788,14 @@ func (s *Service) handleProxy(c *gin.Context) {
 					"user_id": session.UserID,
 					"path":    c.Request.URL.Path,
 				})
-				c.JSON(http.StatusForbidden, gin.H{"error": "access denied by policy"})
+				s.refuse(c, http.StatusForbidden, refusedAccess, gin.H{"error": "access denied by policy"})
 				return
 			}
 		}
 
 		// Last, once everything else admitted the person: a route that asks
 		// why sends them to the question before anything is forwarded.
-		if !s.justificationGate(c, route, session, c.Request.URL.RequestURI(), wantsHTML(c)) {
+		if !s.justificationGate(c, route, session, c.Request.URL.RequestURI(), c.Request.Method == http.MethodGet && isNavigation(c.Request)) {
 			return
 		}
 
@@ -4275,7 +4275,7 @@ func (s *Service) abacGateAllows(c *gin.Context, route *ProxyRoute, userID, orgI
 			logsafe.String("user_id", userID),
 			logsafe.String("application_id", appID),
 			logsafe.String("policy_id", res.PolicyID))
-		c.JSON(http.StatusForbidden, gin.H{"error": "denied by policy", "reason": res.Reason})
+		s.refuse(c, http.StatusForbidden, refusedAccess, gin.H{"error": "denied by policy", "reason": res.Reason})
 		return false
 	}
 	return true

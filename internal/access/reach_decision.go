@@ -130,7 +130,7 @@ func (s *Service) reachDecision(c *gin.Context, route *ProxyRoute, session *Prox
 			"enforcement_point": point, "user_id": session.UserID, "route": route.Name,
 			"reason": "no_application", "path": c.Request.URL.Path,
 		})
-		c.JSON(http.StatusForbidden, gin.H{"error": "this application has no access rule; ask an administrator", "code": "no_application"})
+		s.refuse(c, http.StatusForbidden, refusedNoApplication, gin.H{"error": "this application has no access rule; ask an administrator", "code": "no_application"})
 		return false, false
 	}
 	ctx := c.Request.Context()
@@ -206,9 +206,9 @@ func (s *Service) reachDecision(c *gin.Context, route *ProxyRoute, session *Prox
 				}
 			}
 			if len(d.Reasons) == 1 && d.Reasons[0] == accessdecision.ReasonNotAssigned {
-				c.JSON(http.StatusForbidden, gin.H{"error": "not assigned to this application"})
+				s.refuse(c, http.StatusForbidden, refusedNotAssigned, gin.H{"error": "not assigned to this application"})
 			} else {
-				c.JSON(http.StatusForbidden, gin.H{"error": "access denied: " + strings.Join(d.Reasons, ", ")})
+				s.refuse(c, http.StatusForbidden, refusedAccess, gin.H{"error": "access denied: " + strings.Join(d.Reasons, ", ")})
 			}
 			return false, false
 		} else if fresh {
