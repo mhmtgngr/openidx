@@ -32,6 +32,29 @@ were granted*.
    sessions are deleted on the controller: live circuits die, not just
    future ones.
 
+## Cutting someone's access to published applications
+
+An application session on the access proxy lasts 12 hours, or the route's
+`absolute_timeout` when that is shorter, unless something ends it first. When it
+ends, its open connections (WebSockets, event streams, downloads) close within 5
+seconds.
+
+| Action | What ends |
+|---|---|
+| **Kill switch** on the user | Every application session and connection of the user, with their other access |
+| Disabling or deleting the user, or removing one of their roles or groups | Every application session and connection of the user |
+| **Revoke all sessions** of a user (Sessions page) | Every application session and connection of the user, and the access tokens they hold |
+| Revoking or terminating one session (Sessions page, user profile) | The application sessions signed in from that session, and their connections. Sessions from the user's other sign-ins stay |
+| Revoking a device | The application sessions signed in from a sign-in whose refresh token belongs to that device. A browser sign-in on the same machine is not one: revoke the user's sessions as well |
+| Revoking an application session (`DELETE /api/v1/access/sessions/{id}`) | That application session |
+| The user signs out of the application | That application session. The OpenIDX sign-in stays open |
+| The user signs out of OpenIDX, or the sign-in is ended by a session timeout or the concurrent-session limit | The application sessions signed in from the sign-ins that ended |
+
+The proxy reads the revocation state on every signed-in request: while that
+store cannot be read, such requests are answered `503` and open connections
+close. Connections on a pool-backed route, whose data path is the APISIX edge,
+are not closed by the proxy.
+
 ## Publishing a service (admin)
 
 Console → **App Publish**: register the internal app, tick "expose over the
