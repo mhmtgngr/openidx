@@ -92,31 +92,24 @@ an administrator's route edit left), and assigns nobody. The route's own allowed
 groups and roles carry over to that application, so the people the route already
 named keep access. Each link is noted in `migration_notes` (migration 272).
 
-On an installation that enforces assignment, a published app that had no
-assignment to anyone is refused from the upgrade until someone assigns it. A
-route whose application is disabled stays closed too: the migration does not
-re-enable it. Before upgrading, list the affected routes (read only):
+Assignment binds on these routes on every installation, with
+`ACCESS_ASSIGNMENT_ENFORCE` off too. A published app that had no assignment to
+anyone is refused from the upgrade until someone assigns it, and a route whose
+application is disabled stays closed (the migration does not re-enable it).
+The observe window the rest of this runbook describes does not keep them open.
 
-```sql
-SELECT r.org_id, r.id AS route_id, r.name, r.from_url
-  FROM proxy_routes r
- WHERE r.enabled
-   AND ( r.description LIKE 'Published app "%'
-      OR EXISTS (SELECT 1 FROM published_apps pa WHERE pa.org_id = r.org_id
-                  AND COALESCE(pa.public_host, '') <> '' AND r.from_url = 'https://' || pa.public_host)
-      OR EXISTS (SELECT 1 FROM discovered_paths dp WHERE dp.route_id = r.id) )
-   AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.route_id = r.id AND a.enabled);
+Before upgrading, list every published route with who is assigned to it (read
+only, works on the schema before the migration):
+
+```bash
+psql "$DATABASE_URL" -f scripts/sql/published-app-assignment-report.sql
 ```
 
-Assign the people or groups who should open each route (Applications page, or
-Manage Access on the route) before the upgrade, or run the observe window below.
-After the upgrade the same routes are listed by System Health as "no application".
-
-An installation that cannot take the interruption can use the observe window
-the rest of this runbook describes: set `ENFORCEMENT_OBSERVE_UNTIL` and
-`ACCESS_ASSIGNMENT_ENFORCE=false`, upgrade, read the would-deny report, assign,
-then flip back. This puts every application in observe mode for that window, not
-only the repaired ones.
+The file's header says which role to run it as and what each column means. Rows
+nobody will be able to open come first. Assign the people or groups who should
+open each of them (Applications page, or Manage Access on the route) before the
+upgrade. After the upgrade, System Health names the published routes with no
+application or with nobody assigned.
 
 Publishing an app again keeps its route and who is assigned to it.
 
