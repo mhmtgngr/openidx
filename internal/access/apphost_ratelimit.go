@@ -83,6 +83,11 @@ func (s *Service) refuseOverRequestLimit(c *gin.Context, kind, id string, limit 
 	return true
 }
 
+// OwnLimitPrefixes are the paths limitAuthRequests counts. The service router's
+// general limit leaves them alone: it is lower and shared with the API, so it
+// refused a sign-in before the limit written for signing in was reached.
+func OwnLimitPrefixes() []string { return []string{"/access/.auth/"} }
+
 // limitAuthRequests is the rate limit of the /access/.auth/ endpoints: per client
 // address, before any of their handlers runs.
 func (s *Service) limitAuthRequests(c *gin.Context) {

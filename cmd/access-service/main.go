@@ -217,6 +217,8 @@ func main() {
 			// before failing closed (task 0.7).
 			LocalFallbackMax: time.Duration(cfg.RateLimitLocalFallbackMax) * time.Second,
 			ReplicaCountHint: cfg.RateLimitReplicaHint,
+			// The sign-in endpoints have a limit of their own.
+			SkipPrefixes: access.OwnLimitPrefixes(),
 		}, log))
 	}
 

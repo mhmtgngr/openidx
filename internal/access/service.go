@@ -167,9 +167,8 @@ type ProxySession struct {
 	// loginSessionID is the OpenIDX login session (the token's sid) this
 	// proxy session was signed in from: the fresh-factor condition reads
 	// sessions.mfa_verified_at through it (reach_decision.go). Kept in the
-	// Redis record only, so no column is needed; a session signed in before
-	// this field existed has none and its fresh-factor condition stays
-	// unjudged, as before.
+	// Redis record only, so no column is needed; a session without one has no
+	// fresh factor to show.
 	loginSessionID string
 	// since is the date the session dates from: the grant time and issue time
 	// of the token it was signed in with, or the sign-in's own time when the

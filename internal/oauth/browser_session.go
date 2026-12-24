@@ -399,13 +399,18 @@ func (s *Service) authorizeFromBrowserSession(c *gin.Context, oauthParams map[st
 	// challenge, so it is answered with interaction_required (OIDC Core
 	// §3.1.2.6); otherwise the browser goes to the login page's second-factor
 	// step, without retyping the password the session already proved.
-	if required := s.requiredACR(ctx, oauthParams); len(required) > 0 {
+	demand, derr := s.requiredACR(ctx, oauthParams)
+	if derr != nil {
+		writeServerOrUnavailable(c, derr)
+		return true
+	}
+	if !demand.empty() {
 		a, aerr := s.loadSessionAssurance(ctx, sess.ID)
 		if aerr != nil {
 			writeServerOrUnavailable(c, aerr)
 			return true
 		}
-		if !a.requirementMet(required, time.Now(), s.stepUpWindow(ctx)) {
+		if !demand.metBy(a, time.Now(), s.stepUpWindow(ctx)) {
 			if prompt.None {
 				s.redirectAuthorizeError(c, redirectURI, state, ErrorInteractionRequired, "the session does not satisfy the requested acr_values")
 				return true

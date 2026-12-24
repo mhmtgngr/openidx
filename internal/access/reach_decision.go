@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -10,9 +11,11 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/accessdecision"
+	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/stepup"
 )
@@ -42,19 +45,24 @@ func stepUpReturnTarget(c *gin.Context) (string, bool) {
 }
 
 // loginSessionFreshness reads whether the OpenIDX login session behind a
-// proxy session proved a second factor within the step-up window. known is
-// false when the proxy session names no login session or the row cannot be
-// read: the condition is then left unjudged rather than guessed.
+// proxy session proved a second factor within the step-up window. A session
+// that cannot show it has not: one that names no login session, one whose login
+// session is gone, and one whose record cannot be read are all stale, and the
+// person is asked for a factor. known is false only without a database.
 func (s *Service) loginSessionFreshness(ctx context.Context, session *ProxySession, orgID string) (known, fresh bool) {
-	if session == nil || session.loginSessionID == "" || orgID == "" || s.db == nil {
+	if s.db == nil || s.db.Pool == nil {
 		return false, false
+	}
+	if session == nil || session.loginSessionID == "" || orgID == "" {
+		return true, false
 	}
 	bypass := orgctx.WithBypassRLS(ctx)
 	at, ok, err := stepup.Freshness(bypass, s.db, orgID, session.loginSessionID)
-	if err != nil {
-		return false, false
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		s.logger.Warn("the login session behind a proxy session could not be read; its second factor counts as stale",
+			logsafe.String("session_id", session.ID), zap.Error(err))
 	}
-	if !ok {
+	if err != nil || !ok {
 		return true, false
 	}
 	var def time.Duration

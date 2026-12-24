@@ -35,6 +35,11 @@ func TestMain(m *testing.M) {
 		}
 		return net.DefaultResolver.LookupNetIP(ctx, network, host)
 	})
+	// The platform's own names (this host's, a made-up router's) resolve to
+	// nothing unless a test says otherwise.
+	publishPlatformResolver = netutil.ResolverFunc(func(_ context.Context, _, host string) ([]netip.Addr, error) {
+		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+	})
 	g := netutil.NewOutboundGuard(allow).WithProxy(nil).WithResolver(made)
 	publishOutbound = func() *netutil.OutboundGuard { return g }
 	os.Exit(m.Run())

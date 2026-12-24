@@ -6,8 +6,11 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/accessdecision"
+	"github.com/openidx/openidx/internal/common/database"
 )
 
 func TestOnlyStepUp(t *testing.T) {
@@ -57,9 +60,25 @@ func TestSituationKeySeparatesFreshness(t *testing.T) {
 	}
 }
 
-func TestLoginSessionFreshnessUnknownWithoutSID(t *testing.T) {
-	s := &Service{}
-	if known, _ := s.loginSessionFreshness(nil, &ProxySession{}, "org"); known {
-		t.Fatal("a proxy session that names no login session leaves the condition unjudged")
+// The fresh-factor condition was left unjudged, which admits, for a session that
+// could not show a factor at all. Only a service without a database cannot say.
+func TestASessionThatCannotShowAFreshFactorIsStale(t *testing.T) {
+	if known, _ := (&Service{}).loginSessionFreshness(t.Context(), &ProxySession{}, "org"); known {
+		t.Fatal("judged without a database")
+	}
+	// The pool connects on first use, and nothing listens there: every read fails.
+	pool, err := pgxpool.New(t.Context(), "postgres://nobody@127.0.0.1:1/none?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	s := &Service{db: &database.PostgresDB{Pool: database.NewScopedPool(pool)}, logger: zap.NewNop()}
+	for name, session := range map[string]*ProxySession{
+		"names no login session":       {},
+		"login session cannot be read": {loginSessionID: "33333333-0000-0000-0000-0000000000a1"},
+	} {
+		if known, fresh := s.loginSessionFreshness(t.Context(), session, "00000000-0000-0000-0000-000000000010"); !known || fresh {
+			t.Errorf("%s: known=%v fresh=%v, want a stale factor", name, known, fresh)
+		}
 	}
 }

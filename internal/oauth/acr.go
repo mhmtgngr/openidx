@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,7 +38,7 @@ import (
 // for the phishing-resistant class.
 //
 // An application whose resource conditions say require_step_up asks for
-// urn:openidx:mfa:fresh on every sign-in, whatever the client sent.
+// urn:openidx:mfa:fresh on every sign-in, on top of what the client sent.
 const (
 	ACRPassword           = "urn:openidx:pwd"
 	ACRMFA                = "urn:openidx:mfa"
@@ -191,42 +192,65 @@ func (s *Service) sessionACR(ctx context.Context, sessionID ...string) string {
 	return a.highest(time.Now(), s.stepUpWindow(ctx))
 }
 
-// requiredACR is what this pending request demands: the client's acr_values,
-// plus urn:openidx:mfa:fresh when the application behind the client declares
-// require_step_up. The application's demand is not an alternative the client
-// can talk down: when it applies, it is the requirement.
-func (s *Service) requiredACR(ctx context.Context, oauthParams map[string]string) []string {
-	requested := parseACRValues(oauthParams[paramACRValues])
-	if s.applicationRequiresStepUp(ctx, oauthParams["client_id"]) {
-		// The client's stronger alternatives still count (phishing-resistant
-		// is only ever stronger here if it is also fresh, so it is not kept).
-		return []string{ACRMFAFresh}
+// acrDemand is what a pending request must prove: any one of the classes the
+// client asked for, and, when the application behind the client declares
+// require_step_up, a fresh second factor as well. The application's demand is
+// not an alternative the client can talk down, and it does not replace a class
+// the client asked for: a request for a passkey still needs the passkey.
+type acrDemand struct {
+	requested []string
+	fresh     bool
+}
+
+func (d acrDemand) empty() bool { return len(d.requested) == 0 && !d.fresh }
+
+// metBy answers whether the session satisfies the whole demand.
+func (d acrDemand) metBy(a sessionAssurance, now time.Time, window time.Duration) bool {
+	return a.requirementMet(d.requested, now, window) && (!d.fresh || a.satisfies(ACRMFAFresh, now, window))
+}
+
+// classes names the demand for an answer or an audit record.
+func (d acrDemand) classes() []string {
+	out := append([]string{}, d.requested...)
+	if d.fresh && !slices.Contains(out, ACRMFAFresh) {
+		out = append(out, ACRMFAFresh)
 	}
-	return requested
+	return out
+}
+
+// requiredACR is what this pending request demands. An error means the
+// application's own demand could not be read; the caller refuses.
+func (s *Service) requiredACR(ctx context.Context, oauthParams map[string]string) (acrDemand, error) {
+	fresh, err := s.applicationRequiresStepUp(ctx, oauthParams["client_id"])
+	if err != nil {
+		return acrDemand{}, err
+	}
+	return acrDemand{requested: parseACRValues(oauthParams[paramACRValues]), fresh: fresh}, nil
 }
 
 // applicationRequiresStepUp reads resource_conditions.require_step_up for the
-// application behind clientID. A lookup that fails reads as false: the
-// assignment gate, which runs first, already refuses on a failed lookup when
-// enforcement is on.
-func (s *Service) applicationRequiresStepUp(ctx context.Context, clientID string) bool {
+// application behind clientID. A client with no application has none.
+func (s *Service) applicationRequiresStepUp(ctx context.Context, clientID string) (bool, error) {
 	if clientID == "" || s.db == nil {
-		return false
+		return false, nil
 	}
 	org, err := orgctx.From(ctx)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	var appID string
 	if err := s.db.Pool.QueryRow(ctx,
 		`SELECT id FROM applications WHERE client_id = $1 AND org_id = $2`, clientID, org.ID).Scan(&appID); err != nil {
-		return false
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
 	}
 	res, err := accessdecision.LoadResource(ctx, s.db, appID, org.ID)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return res.Conditions.RequireStepUp
+	return res.Conditions.RequireStepUp, nil
 }
 
 // acrGateAllows is the mint-time check. It returns true when the code may be
@@ -240,21 +264,26 @@ func (s *Service) applicationRequiresStepUp(ctx context.Context, clientID string
 // or to the client with the OIDC error, instead of a JSON body.
 func (s *Service) acrGateAllows(c *gin.Context, oauthParams map[string]string, userID string, redirect bool) bool {
 	ctx := c.Request.Context()
-	required := s.requiredACR(ctx, oauthParams)
-	if len(required) == 0 {
+	demand, err := s.requiredACR(ctx, oauthParams)
+	if err != nil {
+		writeServerOrUnavailable(c, err)
+		return false
+	}
+	if demand.empty() {
 		return true
 	}
+	required := demand.classes()
 	a, err := s.loadSessionAssurance(ctx, oauthParams["session_id"])
 	if err != nil {
 		writeServerOrUnavailable(c, err)
 		return false
 	}
 	now := time.Now()
-	if a.requirementMet(required, now, s.stepUpWindow(ctx)) {
+	if demand.metBy(a, now, s.stepUpWindow(ctx)) {
 		return true
 	}
 
-	methods := s.acrChallengeMethods(ctx, userID, required)
+	methods := s.acrChallengeMethods(ctx, userID, demand.requested)
 	if len(methods) == 0 {
 		s.logAuditEvent(ctx, "authentication", "security", "acr_unmet", "failure",
 			userID, c.ClientIP(), oauthParams["client_id"], "client",

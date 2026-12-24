@@ -199,7 +199,7 @@ func (s *Service) publishDarkApp(ctx context.Context, orgID, actorID string, req
 		return nil, err
 	}
 	target.Site = strings.TrimSpace(req.Site)
-	norm, verr := normalizeNetworkTarget(target)
+	norm, verr := normalizeNewNetworkTarget(ctx, target)
 	if verr != nil {
 		return nil, fmt.Errorf("%w: %v", errPublishTarget, verr)
 	}

@@ -49,3 +49,26 @@ func TestSignInHasAnAllowanceOfItsOwn(t *testing.T) {
 		t.Errorf("/oauth/token after the allowance: %d, want 429", got)
 	}
 }
+
+// An endpoint with a limit of its own is not counted here, and does not spend
+// the allowance of the rest.
+func TestASkippedPrefixIsNotCounted(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	client := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	defer client.Close()
+	r := gin.New()
+	r.Use(DistributedRateLimit(client, RateLimitConfig{
+		Requests: 2, Window: time.Hour, AuthRequests: 1, AuthWindow: time.Hour, SkipPrefixes: []string{"/own/"},
+	}, zap.NewNop()))
+	r.NoRoute(func(c *gin.Context) { c.Status(http.StatusOK) })
+	for i, want := range []struct {
+		path string
+		code int
+	}{{"/own/a", 200}, {"/own/a", 200}, {"/own/b", 200}, {"/owner", 200}, {"/other", 200}, {"/other", 429}, {"/own/a", 200}} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, want.path, nil))
+		if w.Code != want.code {
+			t.Errorf("request %d, %s: %d, want %d", i+1, want.path, w.Code, want.code)
+		}
+	}
+}
