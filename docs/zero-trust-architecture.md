@@ -42,6 +42,18 @@ trust and posture. Order, each step short-circuits to DENY or adds risk:
 6. **Risk cap** — accumulated `risk_score` > `max_risk_score` → DENY (step-up).
 7. **Inline policy DSL** — `inline_policy` evaluated against the request context → DENY if false. A rule reads `user.email`, `user.roles`, `request.ip`, `device.trusted`, `device.posture_score`, `time.hour`, `geo.country`, `session.risk_score`, `request.method` and `request.path`. The last two are the method and request-target of the request being decided, query string included, as sent: on the built-in proxy they are the request the proxy carries, and under forward-auth they are the edge's `X-Forwarded-Method` and `X-Forwarded-Uri`. A live request that does not state them is refused by a rule that reads them. The target is not normalised: a rule is judged on it as sent, so write a path rule as an anchored pattern, and see *Path rules and spellings* below for what is refused before the rule is read.
 
+The inline policy is judged on every request the proxy would forward, on the
+built-in proxy and under forward-auth, whether or not anyone is signed in. On a
+route with `require_auth` off, and on a CORS preflight forwarded without a
+session, the person's inputs are empty (no user, no roles), so a rule that needs
+a person refuses with 403; nobody is sent to sign in. A rule that only excludes
+a person (`user.email != "..."`) admits such a request. The built-in proxy
+judges a forwarded preflight on the method it asks for
+(`Access-Control-Request-Method`) and forwards it with no body and no header of
+the page's own; under forward-auth the edge states only `OPTIONS`, and that is
+what is judged. The other controls of this list, and the role and group gate,
+are not applied where there is no session.
+
 ### Path rules and spellings
 
 An application decodes and normalises the path it receives, and the rule is

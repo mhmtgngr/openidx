@@ -568,6 +568,14 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 	// answered empty, so the edge replaces the caller's copies rather than
 	// passing them on.
 	if !route.RequireAuth {
+		// The route's rule still binds (proxy_rule_anonymous.go), on what the
+		// edge states about the request.
+		if route.InlinePolicy != "" {
+			if d := s.judgeRuleWithoutSession(c, route, c.GetHeader("X-Forwarded-Method"), originalURI, ""); !d.Allowed {
+				s.refuseOnContext(c, route, &ProxySession{}, d, originalURI, originalMethod)
+				return
+			}
+		}
 		writeForwardAuthHeaders(c, nil, route.Name, "", forwardAuthConsumedAuthorization(c, nil))
 		c.Status(http.StatusOK)
 		return

@@ -139,6 +139,18 @@ func TestBothProxyPathsStateTheRequestTheyDecide(t *testing.T) {
 		t.Error("handleAuthDecide must state the edge's method and target to buildAccessContext, with no fallback")
 	}
 
+	// With no session the rule is still judged (proxy_rule_anonymous.go): the
+	// request is stated there too, and forward-auth's as the edge states it.
+	anonymous := readSource(t, "proxy_rule_anonymous.go", "func (s *Service) judgeRuleWithoutSession(")
+	for _, want := range []string{"OriginalMethod: strings.ToUpper(method)", "OriginalURI:    target", "forRequest:     true"} {
+		if !strings.Contains(anonymous, want) {
+			t.Errorf("judgeRuleWithoutSession must set %q", want)
+		}
+	}
+	if !strings.Contains(decide, `s.judgeRuleWithoutSession(c, route, c.GetHeader("X-Forwarded-Method"), originalURI, "")`) {
+		t.Error("handleAuthDecide must state the edge's method and target for a route with no sign-in")
+	}
+
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +167,7 @@ func TestBothProxyPathsStateTheRequestTheyDecide(t *testing.T) {
 		}
 		contexts += strings.Count(string(src), "&AccessContext{")
 	}
-	if contexts != 2 {
-		t.Errorf("the package builds %d AccessContext values outside tests, want 2 (buildAccessContext and continuous verification); a new one must state the request it decides", contexts)
+	if contexts != 3 {
+		t.Errorf("the package builds %d AccessContext values outside tests, want 3 (buildAccessContext, judgeRuleWithoutSession and continuous verification); a new one must state the request it decides", contexts)
 	}
 }

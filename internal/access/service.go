@@ -2633,6 +2633,12 @@ func (s *Service) handleProxy(c *gin.Context) {
 		return
 	}
 
+	// With no sign-in asked for, the route's rule is still judged
+	// (proxy_rule_anonymous.go).
+	if !route.RequireAuth && !s.admitWithoutSession(c, route) {
+		return
+	}
+
 	// Check authentication
 	var session *ProxySession
 	machine := false
@@ -2678,7 +2684,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 			// it; every other request is asked to sign in (app_hosts.go).
 			if isPreflight(c.Request) {
 				clientIP := c.ClientIP()
-				if s.preflightWithoutSession(c, route) {
+				if s.preflightWithoutSession(c, route) && s.admitWithoutSession(c, route) {
 					s.forwardToApplication(c, route, nil, clientIP)
 				}
 				return
