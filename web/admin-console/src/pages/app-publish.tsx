@@ -984,7 +984,7 @@ export function AppPublishPage() {
               />
               <p className="text-xs text-muted-foreground">
                 {t('pages.appPublish.publishAppDialog.publicHostHintBefore')}
-                <code>netgraph</code>
+                <code>netgraph.apps.example.com</code>
                 {t('pages.appPublish.publishAppDialog.publicHostHintAfter')}
               </p>
             </div>

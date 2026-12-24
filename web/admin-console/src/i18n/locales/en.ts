@@ -5744,9 +5744,9 @@ const en = {
         descriptionAfter:
           " at its own HTTPS host behind OpenIDX SSO. Assign people or groups to it: once assignment is enforced, only they can open it.",
         publicHost: 'Public host',
-        publicHostHintBefore: 'The hostname users will open. If you enter just a label (e.g. ',
+        publicHostHintBefore: 'The hostname users will open, written in full (e.g. ',
         publicHostHintAfter:
-          ') the server appends the configured apps domain. Point a DNS/hosts entry at this gateway; the wildcard TLS cert covers it.',
+          '). Leave it empty to build it from the application name and the configured apps domain. Point a DNS/hosts entry at this gateway; the wildcard TLS cert covers it.',
         landingPath: 'Landing path',
         landingHintBefore: 'Where the launcher tile opens. Use ',
         landingHintMiddle: " unless the app's UI lives elsewhere (e.g. ",

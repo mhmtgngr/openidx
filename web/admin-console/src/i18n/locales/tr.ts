@@ -5737,9 +5737,9 @@ const tr: typeof en = {
         descriptionAfter:
           ' — kendi HTTPS adresinde, OpenIDX SSO arkasında yayımlanır. Ona kişi veya grup atayın: atama zorunlu olduğunda yalnızca atananlar açabilir.',
         publicHost: 'Genel adres',
-        publicHostHintBefore: 'Kullanıcıların açacağı sunucu adı. Yalnızca bir etiket girerseniz (örn. ',
+        publicHostHintBefore: 'Kullanıcıların açacağı sunucu adı. Adın tamamını yazın (örn. ',
         publicHostHintAfter:
-          ') sunucu, yapılandırılmış uygulama alan adını ekler. Bir DNS/hosts kaydını bu ağ geçidine yönlendirin; joker TLS sertifikası bunu kapsar.',
+          '). Boş bırakırsanız uygulama adı ile yapılandırılmış uygulama alan adından oluşturulur. Bir DNS/hosts kaydını bu ağ geçidine yönlendirin; joker TLS sertifikası bunu kapsar.',
         landingPath: 'Açılış yolu',
         landingHintBefore: 'Başlatıcı kutucuğunun açacağı yer. Uygulamanın arayüzü başka bir yerde değilse ',
         landingHintMiddle: ' kullanın (örn. ',

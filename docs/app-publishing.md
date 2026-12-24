@@ -318,14 +318,15 @@ Request body (all optional):
 
 ```json
 {
-  "public_host": "netgraph",          // bare label → <label>.<ACCESS_APPS_DOMAIN>; or a full host
+  "public_host": "netgraph.apps.example.com", // the full host name, used as given
   "landing_path": "/ui/",             // where the tile opens (default "/")
   "preserve_host": true               // default true
 }
 ```
 
-If `public_host` is a bare label, the server appends `ACCESS_APPS_DOMAIN`
-(e.g. `apps.tdv.org` → `netgraph.apps.tdv.org`).
+Without `public_host`, the server builds one from the application's name and
+`ACCESS_APPS_DOMAIN` (e.g. `apps.example.com` → `netgraph.apps.example.com`). A
+value you give is not completed: a bare label such as `netgraph` is refused.
 
 ### Publishing again
 
