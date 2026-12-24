@@ -187,6 +187,18 @@ func (gc *GuacamoleClient) authenticate(username, password string) error {
 	return nil
 }
 
+// withoutQuery removes the query string from the address in a request's error.
+// Guacamole takes its session token there, and these errors are logged, stored
+// with the feature and shown to the caller.
+func withoutQuery(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	address, _, _ := strings.Cut(ue.URL, "?")
+	return &url.Error{Op: ue.Op, URL: address, Err: ue.Err}
+}
+
 // apiRequest makes an authenticated request to the Guacamole API
 func (gc *GuacamoleClient) apiRequest(method, path string, body interface{}) ([]byte, int, error) {
 	var reqBody io.Reader
@@ -203,13 +215,13 @@ func (gc *GuacamoleClient) apiRequest(method, path string, body interface{}) ([]
 
 	req, err := http.NewRequest(method, apiURL, reqBody)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, withoutQuery(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := gc.httpClient.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("guacamole API request failed: %w", err)
+		return nil, 0, fmt.Errorf("guacamole API request failed: %w", withoutQuery(err))
 	}
 	defer resp.Body.Close()
 
@@ -235,7 +247,7 @@ func (gc *GuacamoleClient) apiRequest(method, path string, body interface{}) ([]
 
 		resp, err = gc.httpClient.Do(req)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, withoutQuery(err)
 		}
 		defer resp.Body.Close()
 		respBody, _ = io.ReadAll(resp.Body)
@@ -1154,11 +1166,11 @@ func (gc *GuacamoleClient) mintShareKeyAsOwner(ctx context.Context, ownerToken, 
 		gc.baseURL, gc.dataSource, url.PathEscape(activeConnID), url.PathEscape(profileID), url.QueryEscape(ownerToken))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
-		return "", err
+		return "", withoutQuery(err)
 	}
 	resp, err := gc.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("guacamole mintShareKeyAsOwner: request failed: %w", err)
+		return "", fmt.Errorf("guacamole mintShareKeyAsOwner: request failed: %w", withoutQuery(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
