@@ -2750,6 +2750,10 @@ jobs:
         working-directory: web/admin-console
         run: npm run type-check
 
+      - name: Build
+        working-directory: web/admin-console
+        run: npm run build
+
       - name: Run tests
         working-directory: web/admin-console
         run: npm test -- run --coverage
