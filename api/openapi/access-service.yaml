@@ -895,6 +895,7 @@ paths:
         A host is served by one enabled route in the whole installation: a
         `from_url` whose host another enabled route serves is refused with 409.
         A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
+        On a route that asks for no sign-in (`require_auth: false`) only the inline policy is enforced; when other access settings are given, the answer's `warning` names them.
       operationId: createRoute
       requestBody:
         required: true
@@ -951,6 +952,7 @@ paths:
         for sign-in: `require_auth: false` on one is refused with 400, and
         reading it answers `require_auth: true`.
         A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
+        On a route that asks for no sign-in (`require_auth: false`) only the inline policy is enforced; when other access settings are given, the answer's `warning` names them.
       operationId: updateRoute
       parameters:
         - $ref: '#/components/parameters/IdPath'

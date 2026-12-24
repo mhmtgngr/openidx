@@ -6812,6 +6812,8 @@ const tr: typeof en = {
         priority: 'Öncelik',
         requireAuth: 'Kimlik Doğrulama Zorunlu',
         requireAuthPublished: 'Yayınlanan bir uygulama her zaman oturum açılmasını ister.',
+        requireAuthOff:
+          'Oturum açma kapalıyken yalnızca satır içi politika uygulanır. Rol, grup, politika, cihaz, ülke ve risk ayarları oturum açmış bir kişi gerektirir.',
         requireDeviceTrust: 'Cihaz Güveni Zorunlu',
         preserveHost: 'Host Başlığını Koru',
         enabled: 'Etkin',

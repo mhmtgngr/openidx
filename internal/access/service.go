@@ -1796,7 +1796,10 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 	})
 
 	answer := gin.H{"id": id, "message": "route created"}
-	if warning := s.registerRouteCallback(c.Request.Context(), req.FromURL, requireAuth, enabled); warning != "" {
+	saved := &ProxyRoute{RequireAuth: requireAuth, AllowedRoles: req.AllowedRoles, AllowedGroups: req.AllowedGroups,
+		PolicyIDs: req.PolicyIDs, PostureCheckIDs: req.PostureCheckIDs, RequireDeviceTrust: req.RequireDeviceTrust,
+		AllowedCountries: req.AllowedCountries, MaxRiskScore: req.MaxRiskScore}
+	if warning := routeWarning(s.registerRouteCallback(c.Request.Context(), req.FromURL, requireAuth, enabled), saved); warning != "" {
 		answer["warning"] = warning
 	}
 	c.JSON(http.StatusCreated, answer)
@@ -2095,7 +2098,7 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 	s.upsertAppTile(c.Request.Context(), id, existing.Name, existing.Description, existing.FromURL, existing.LandingPath, org.ID)
 
 	answer := gin.H{"message": "route updated"}
-	if warning := s.registerRouteCallback(c.Request.Context(), existing.FromURL, existing.RequireAuth, existing.Enabled); warning != "" {
+	if warning := routeWarning(s.registerRouteCallback(c.Request.Context(), existing.FromURL, existing.RequireAuth, existing.Enabled), existing); warning != "" {
 		answer["warning"] = warning
 	}
 	c.JSON(http.StatusOK, answer)
