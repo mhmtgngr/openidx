@@ -247,6 +247,8 @@ type proxyIssuer struct {
 	srv *httptest.Server
 	mu  sync.Mutex
 	sub map[string]interface{}
+	// exchanged holds the redirect_uri of each /oauth/token request.
+	exchanged []string
 }
 
 func newProxyIssuer(t *testing.T) *proxyIssuer {
@@ -264,6 +266,9 @@ func newProxyIssuer(t *testing.T) *proxyIssuer {
 		case "/.well-known/jwks.json":
 			_ = json.NewEncoder(w).Encode(jwks)
 		case "/oauth/token":
+			i.mu.Lock()
+			i.exchanged = append(i.exchanged, r.FormValue("redirect_uri"))
+			i.mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": i.unsigned(), "id_token": i.unsigned(), "token_type": "Bearer"})
 		case "/token":
 			// An external provider's token endpoint. The proxy must never
@@ -276,6 +281,16 @@ func newProxyIssuer(t *testing.T) *proxyIssuer {
 	}))
 	t.Cleanup(i.srv.Close)
 	return i
+}
+
+// lastExchanged is the redirect_uri of the newest /oauth/token request.
+func (i *proxyIssuer) lastExchanged() string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if len(i.exchanged) == 0 {
+		return ""
+	}
+	return i.exchanged[len(i.exchanged)-1]
 }
 
 // as makes user the subject of the next tokens the issuer hands out.

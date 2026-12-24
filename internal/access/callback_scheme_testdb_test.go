@@ -9,7 +9,8 @@ import (
 // A default install has an edge that ends TLS and is not a trusted hop. A
 // sign-in started on a published application's host behind it sends
 // /oauth/authorize a return address the access-proxy client holds, whether the
-// edge declares https or says nothing.
+// edge declares https or says nothing. The callback exchanges the code with the
+// same address: the OAuth service refuses the code otherwise.
 func TestSignInBehindAnUntrustedEdgeReturnsToARegisteredAddress(t *testing.T) {
 	p := newProxyFlow(t)
 	// No hop this test connects from is trusted.
@@ -40,6 +41,18 @@ func TestSignInBehindAnUntrustedEdgeReturnsToARegisteredAddress(t *testing.T) {
 		}
 		if countOf(t, p, `SELECT COUNT(*) FROM oauth_clients WHERE client_id = 'access-proxy' AND redirect_uris @> to_jsonb($1::text)`, uri) == 0 {
 			t.Errorf("%s: the access-proxy client does not hold %q", tc.name, uri)
+		}
+
+		state := to.Query().Get("state")
+		p.keepPreLogin(state, login.cookies)
+		p.issuer.as(p.f.adminA, "admin@example.test")
+		p.issuer.inOrg(p.f.orgA)
+		done := p.get(t, host, "/access/.auth/callback?code=code-"+state+"&state="+url.QueryEscape(state), p.preLogin[state], h)
+		if done.status != http.StatusFound {
+			t.Fatalf("%s: callback: %d %s", tc.name, done.status, done.body)
+		}
+		if got := p.issuer.lastExchanged(); got != uri {
+			t.Errorf("%s: the code exchange sent redirect_uri %q, the authorize request %q", tc.name, got, uri)
 		}
 	}
 }
