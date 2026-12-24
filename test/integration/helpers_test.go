@@ -537,7 +537,7 @@ func consoleToken(t *testing.T, refresh string, data url.Values) (int, map[strin
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Origin", strings.TrimSuffix(redirectURI, "/login"))
+	req.Header.Set("Origin", strings.TrimSuffix(redirectURI, "/callback"))
 	// Secure or not follows the issuer; the server reads only the one it sets.
 	for _, name := range []string{"openidx_console_refresh", "__Host-openidx_console_refresh"} {
 		if refresh != "" {
