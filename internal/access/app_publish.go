@@ -303,25 +303,6 @@ func (s *Service) handleGetApp(c *gin.Context) {
 	c.JSON(http.StatusOK, a)
 }
 
-func (s *Service) handleDeleteApp(c *gin.Context) {
-	appID := c.Param("appId")
-	ctx := c.Request.Context()
-	org, err := orgctx.From(ctx)
-	if err != nil {
-		c.JSON(http.StatusForbidden, gin.H{"error": "organization context required"})
-		return
-	}
-
-	tag, err := s.db.Pool.Exec(ctx, `DELETE FROM published_apps WHERE id=$1 AND org_id=$2`, appID, org.ID)
-	if err != nil || tag.RowsAffected() == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "app not found"})
-		return
-	}
-
-	s.logAuditEvent(c, "app_deleted", appID, "published_app", nil)
-	c.JSON(http.StatusOK, gin.H{"message": "app deleted"})
-}
-
 func (s *Service) handleStartDiscovery(c *gin.Context) {
 	appID := c.Param("appId")
 	ctx := c.Request.Context()
