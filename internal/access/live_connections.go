@@ -516,7 +516,7 @@ func (s *Service) judgeLive(ctx context.Context, lc *liveConn) (string, error) {
 	var idle int
 	err := s.db.Pool.QueryRow(ctx,
 		//orgscope:ignore proxy data-plane recheck of the route a connection was admitted on, by its primary key; the organization read is compared with the one it was admitted in
-		`SELECT require_auth, COALESCE(requires_application, false), COALESCE(idle_timeout, 900)
+		`SELECT COALESCE(require_auth, true), COALESCE(requires_application, false), COALESCE(idle_timeout, 900)
 		   FROM proxy_routes
 		  WHERE id = $1::uuid AND enabled = true AND host = proxy_route_host($2) AND org_id = $3::uuid`,
 		lc.routeID, lc.host, lc.orgID).Scan(&requireAuth, &requiresApplication, &idle)

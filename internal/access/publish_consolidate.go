@@ -81,7 +81,7 @@ func (s *Service) consolidationRoutes(ctx context.Context, orgID, appID, fromURL
 		       COALESCE(r.ziti_enabled, false), COALESCE(r.browzer_enabled, false), COALESCE(r.ziti_service_name, ''),
 		       COALESCE(r.from_url !~* $4, true),
 		       `+routeRestrictedSQL+`,
-		       jsonb_build_array(r.require_auth, r.allowed_roles, r.allowed_groups, r.policy_ids, r.posture_check_ids,
+		       jsonb_build_array(COALESCE(r.require_auth, true), r.allowed_roles, r.allowed_groups, r.policy_ids, r.posture_check_ids,
 		           r.allowed_countries, r.inline_policy, r.require_device_trust, r.max_risk_score,
 		           r.idle_timeout, r.absolute_timeout, COALESCE(r.require_justification, false),
 		           CASE WHEN r.require_justification THEN r.justification_ttl_minutes END,

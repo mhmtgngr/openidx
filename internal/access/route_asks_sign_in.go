@@ -34,7 +34,7 @@ func (s *Service) publishedRoutesWithSignInOff(ctx context.Context) []Finding {
 	//orgscope:ignore Relations & Integrity Doctor: published-route sign-in scan across the whole install (all orgs by design)
 	rows, err := s.db.Pool.Query(ctx, `
 		SELECT r.id::text, r.name, COALESCE(r.host, r.from_url) FROM proxy_routes r
-		 WHERE r.enabled AND r.requires_application AND NOT COALESCE(r.require_auth, false)
+		 WHERE r.enabled AND r.requires_application AND NOT COALESCE(r.require_auth, true)
 		 ORDER BY r.name, r.id`)
 	if err != nil {
 		s.logger.Warn("doctor: could not read which published routes have sign-in off", zap.Error(err))

@@ -1474,10 +1474,10 @@ func (s *Service) handleListRoutes(c *gin.Context) {
 	}
 
 	rows, err := s.db.Pool.Query(c.Request.Context(),
-		`SELECT id, name, description, from_url, to_url, preserve_host, require_auth,
+		`SELECT id, name, description, from_url, to_url, COALESCE(preserve_host, false), COALESCE(require_auth, true),
 		        allowed_roles, allowed_groups, policy_ids,
 		        COALESCE(idle_timeout, 900), COALESCE(absolute_timeout, 43200),
-		        cors_allowed_origins, custom_headers, enabled, priority,
+		        cors_allowed_origins, custom_headers, COALESCE(enabled, false), COALESCE(priority, 0),
 		        COALESCE(ziti_enabled, false), ziti_service_name,
 		        idp_id, COALESCE(route_type, 'http'), remote_host, remote_port,
 		        COALESCE(reverify_interval, 0), posture_check_ids, inline_policy,
@@ -1489,7 +1489,7 @@ func (s *Service) handleListRoutes(c *gin.Context) {
 		        COALESCE(require_justification, false), COALESCE(justification_ttl_minutes, 480),
 		        COALESCE(requires_application, false), cors_preflight_mode,
 		        frame_ancestors_off, nosniff_off,
-		        created_at, updated_at,
+		        COALESCE(created_at, NOW()), COALESCE(updated_at, NOW()),
 		        -- ORDER BY id LIMIT 1 mirrors appForRoute + ziti_reconciler's pick when
 		        -- more than one application links to the same route (Ruling 13: the
 		        -- route<->application link is a convention, not a DB-enforced 1:1).
@@ -2906,10 +2906,10 @@ func (s *Service) getRouteByID(ctx context.Context, id string) (*ProxyRoute, err
 	var allowedRoles, allowedGroups, policyIDs, corsOrigins, customHeaders, postureCheckIDs, allowedCountries []byte
 
 	err := s.db.Pool.QueryRow(ctx,
-		`SELECT id, name, description, from_url, to_url, preserve_host, require_auth,
+		`SELECT id, name, description, from_url, to_url, COALESCE(preserve_host, false), COALESCE(require_auth, true),
 		        allowed_roles, allowed_groups, policy_ids,
 		        COALESCE(idle_timeout, 900), COALESCE(absolute_timeout, 43200),
-		        cors_allowed_origins, custom_headers, enabled, priority,
+		        cors_allowed_origins, custom_headers, COALESCE(enabled, false), COALESCE(priority, 0),
 		        COALESCE(ziti_enabled, false), ziti_service_name,
 		        idp_id, COALESCE(route_type, 'http'), remote_host, remote_port,
 		        COALESCE(reverify_interval, 0), posture_check_ids, inline_policy,
@@ -2921,7 +2921,7 @@ func (s *Service) getRouteByID(ctx context.Context, id string) (*ProxyRoute, err
 		        COALESCE(require_justification, false), COALESCE(justification_ttl_minutes, 480),
 		        COALESCE(requires_application, false), cors_preflight_mode,
 		        frame_ancestors_off, nosniff_off,
-		        created_at, updated_at
+		        COALESCE(created_at, NOW()), COALESCE(updated_at, NOW())
 		 FROM proxy_routes WHERE id=$1`+orgFilter, args...).Scan(
 		&r.ID, &r.Name, &desc, &r.FromURL, &r.ToURL, &r.PreserveHost,
 		&r.RequireAuth, &allowedRoles, &allowedGroups, &policyIDs,
@@ -3486,10 +3486,10 @@ func (s *Service) findRouteByHost(ctx context.Context, host string) (*ProxyRoute
 	// what resolves the tenant.
 	err := s.db.Pool.QueryRow(orgctx.WithBypassRLS(ctx),
 		//orgscope:ignore proxy data-plane route resolution; the reverse proxy matches an inbound request to its route by host before any user/org is resolved
-		`SELECT id, name, description, from_url, to_url, preserve_host, require_auth,
+		`SELECT id, name, description, from_url, to_url, COALESCE(preserve_host, false), COALESCE(require_auth, true),
 		        allowed_roles, allowed_groups, policy_ids,
 		        COALESCE(idle_timeout, 900), COALESCE(absolute_timeout, 43200),
-		        cors_allowed_origins, custom_headers, enabled, priority,
+		        cors_allowed_origins, custom_headers, COALESCE(enabled, false), COALESCE(priority, 0),
 		        COALESCE(ziti_enabled, false), ziti_service_name,
 		        idp_id, COALESCE(route_type, 'http'), remote_host, remote_port,
 		        COALESCE(reverify_interval, 0), posture_check_ids, inline_policy,
@@ -3498,7 +3498,7 @@ func (s *Service) findRouteByHost(ctx context.Context, host string) (*ProxyRoute
 		        COALESCE(require_justification, false), COALESCE(justification_ttl_minutes, 480),
 		        COALESCE(requires_application, false), cors_preflight_mode,
 		        frame_ancestors_off, nosniff_off,
-		        created_at, updated_at, org_id::text
+		        COALESCE(created_at, NOW()), COALESCE(updated_at, NOW()), org_id::text
 		 FROM proxy_routes WHERE host = proxy_route_host($1) AND enabled = true
 		 LIMIT 1`, host).Scan(
 		&r.ID, &r.Name, &desc, &r.FromURL, &r.ToURL, &r.PreserveHost,

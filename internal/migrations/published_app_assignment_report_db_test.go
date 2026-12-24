@@ -66,6 +66,10 @@ func TestThePublishedAppAssignmentReportRunsBeforeTheUpgrade(t *testing.T) {
 	scalar(`UPDATE proxy_routes SET allowed_groups = $2::jsonb, allowed_roles = '["auditor"]'::jsonb WHERE id = $1::uuid RETURNING id::text`,
 		carried, `["`+group+`"]`)
 
+	// A row with no require_auth value asks for sign-in, so it is not 'off'.
+	empty := route("zempty", `Published app "zempty"`)
+	scalar(`UPDATE proxy_routes SET require_auth = NULL, enabled = NULL WHERE id = $1::uuid RETURNING id::text`, empty)
+
 	// The file holds more than one statement; the last one is the report.
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
@@ -84,6 +88,9 @@ func TestThePublishedAppAssignmentReportRunsBeforeTheUpgrade(t *testing.T) {
 			col[f.Name] = string(row[i])
 		}
 		got[col["route_id"]] = col["application"] + "/" + col["people"] + "/" + col["groups"] + "/" + col["roles"]
+		if col["route_enabled"] == "" {
+			t.Errorf("route %s: route_enabled is empty", col["route_id"])
+		}
 		signIn[col["route_id"]] = col["sign_in_today"]
 	}
 	for id, want := range map[string]string{
@@ -95,7 +102,7 @@ func TestThePublishedAppAssignmentReportRunsBeforeTheUpgrade(t *testing.T) {
 			t.Errorf("route %s: %q, want %q", id, got[id], want)
 		}
 	}
-	for id, want := range map[string]string{assigned: "required", nobody: "off"} {
+	for id, want := range map[string]string{assigned: "required", nobody: "off", empty: "required"} {
 		if signIn[id] != want {
 			t.Errorf("route %s: sign_in_today %q, want %q", id, signIn[id], want)
 		}

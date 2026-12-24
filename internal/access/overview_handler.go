@@ -96,12 +96,12 @@ func (s *Service) handleAccessOverview(c *gin.Context) {
 	// Resource spine: routes + a cheap active-session count per route. JSONB
 	// count columns are guarded against NULL/non-array legacy rows.
 	rows, err := s.db.Pool.Query(ctx, `
-		SELECT pr.id, pr.name, pr.from_url, pr.to_url, pr.enabled,
+		SELECT pr.id, pr.name, pr.from_url, pr.to_url, COALESCE(pr.enabled, false),
 		       COALESCE(pr.route_type, 'http'),
 		       COALESCE(pr.ziti_enabled, false), COALESCE(pr.ziti_service_name, ''),
 		       COALESCE(pr.browzer_enabled, false),
 		       (pr.guacamole_connection_id IS NOT NULL AND pr.guacamole_connection_id <> '') AS guac_enabled,
-		       pr.require_auth,
+		       COALESCE(pr.require_auth, true),
 		       CASE WHEN jsonb_typeof(pr.allowed_roles) = 'array' THEN jsonb_array_length(pr.allowed_roles) ELSE 0 END,
 		       CASE WHEN jsonb_typeof(pr.allowed_groups) = 'array' THEN jsonb_array_length(pr.allowed_groups) ELSE 0 END,
 		       COALESCE(pr.require_device_trust, false),

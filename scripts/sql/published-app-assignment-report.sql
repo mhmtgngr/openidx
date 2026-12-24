@@ -38,10 +38,10 @@
 SET app.bypass_rls = 'on';
 
 WITH published AS (
-    SELECT r.id, r.org_id, r.name, r.from_url, r.enabled,
+    SELECT r.id, r.org_id, r.name, r.from_url, COALESCE(r.enabled, false) AS enabled,
            COALESCE(r.allowed_groups, '[]'::jsonb) AS allowed_groups,
            COALESCE(r.allowed_roles, '[]'::jsonb) AS allowed_roles,
-           CASE WHEN COALESCE(r.require_auth, false) THEN 'required' ELSE 'off' END AS sign_in_today
+           CASE WHEN COALESCE(r.require_auth, true) THEN 'required' ELSE 'off' END AS sign_in_today
       FROM proxy_routes r
      WHERE r.org_id IS NOT NULL
        AND (r.description LIKE 'Published app "%'
