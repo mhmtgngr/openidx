@@ -11,7 +11,18 @@ data:
   # so a value that is not this install's own public URL hands them to whoever
   # holds that name. The chart shipped one on a domain the project does not own.
   OAUTH_ISSUER: {{ required "config.oauthIssuer is required: set it to the public URL of this install's OAuth service, for example https://auth.example.com. It is the issuer of every token and the base of the discovery document." .Values.config.oauthIssuer | quote }}
-  OAUTH_JWKS_URL: {{ .Values.config.oauthJwksUrl | default "http://oauth-service:8006/.well-known/jwks.json" | quote }}
+  # Where the token verifiers fetch the signing keys; the access service takes
+  # its token-exchange address from it too. Left empty, it is derived from the
+  # OAuth Service this chart creates: <fullname>-oauth-service, its port, and
+  # https when serviceTLS is on.
+  {{- $jwksUrl := .Values.config.oauthJwksUrl }}
+  {{- if not $jwksUrl }}
+  {{- if not (dig "enabled" true (.Values.oauthService | default dict)) }}
+  {{- fail "config.oauthJwksUrl is required when oauthService.enabled=false: set it to the JWKS endpoint of the OAuth service this install uses, for example https://auth.example.com/.well-known/jwks.json. The chart has no OAuth Service of its own to derive it from." }}
+  {{- end }}
+  {{- $jwksUrl = printf "%s://%s-oauth-service:%v/.well-known/jwks.json" (ternary "https" "http" (.Values.serviceTLS.enabled | default false)) (include "openidx.fullname" .) (.Values.oauthService.service.port | default 8006) }}
+  {{- end }}
+  OAUTH_JWKS_URL: {{ $jwksUrl | quote }}
   VITE_API_URL: {{ .Values.config.viteApiUrl | default "" | quote }}
   VITE_OAUTH_URL: {{ .Values.config.viteOauthUrl | default "" | quote }}
   VITE_OAUTH_CLIENT_ID: {{ .Values.config.viteOauthClientId | default "admin-console" | quote }}

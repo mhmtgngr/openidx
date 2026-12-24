@@ -101,7 +101,14 @@ config:
   # push-MFA enrollment point there. The chart refuses to render without it.
   # It used to default to a domain this project does not own.
   oauthIssuer: ""
-  oauthJwksUrl: "http://oauth-service:8006/.well-known/jwks.json"
+  # Where the services fetch the token signing keys from. The access service
+  # also takes the scheme and host of its token exchange from it. Empty, the
+  # default, means the OAuth Service this chart creates:
+  # http://<fullname>-oauth-service:<oauthService.service.port>/.well-known/jwks.json,
+  # https when serviceTLS.enabled (the certificate must then cover that name).
+  # A value set here is used as it is. It is required when
+  # oauthService.enabled=false.
+  oauthJwksUrl: ""
   # Build-time settings of the console image. The published image calls the
   # origin it is served from and does not read these at runtime; they are
   # passed through for an image built with them. Empty means same origin.
