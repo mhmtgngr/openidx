@@ -292,7 +292,13 @@ server {
 
 Sign-in on a published host returns to `https://<host>/access/.auth/callback`,
 and `/oauth/authorize` accepts it only if the `access-proxy` OAuth client holds
-it. That is automatic for:
+it **and** the host is served: one of OpenIDX's own hosts, or the host of an
+enabled proxy route of the signing-in person's organization. An address works
+only while an enabled route serves its host; after the route is disabled,
+deleted or moved, the entry may stay on the client but no code is issued to it
+and none is exchanged. An `http` address needs a route whose `from_url` is
+`http`. (Code: `internal/oauth/access_proxy_return.go`.) Registration is
+automatic for:
 
 - the publish actions (App Publish), and
 - a route saved through the route API (create, update, quick create, bulk) that
@@ -303,11 +309,12 @@ it. That is automatic for:
 Nothing is added for a route that is disabled or asks for no sign-in, or for a
 path route on one of OpenIDX's own hosts. If the address cannot be written, the
 route is still saved and the answer carries `warning` (`warnings` for bulk); a
-publish action only logs it.
+publish action says so in its `message`. Only a plain host name (letters,
+digits, hyphens, dots, an optional port) is written.
 
 Deleting a route, or moving it to another host, leaves the old address on the
-client. Remove it from the client's redirect URIs if the host should no longer
-receive sign-ins.
+client. It no longer receives sign-ins unless an enabled route serves the host
+again.
 
 By hand:
 
