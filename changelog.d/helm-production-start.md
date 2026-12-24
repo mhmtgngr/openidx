@@ -32,6 +32,7 @@
   own host. Its address is now registered with the OAuth service.
 - The gateway's health probes asked for paths it does not serve, so its pods
   never became ready.
+- The service monitor scrapes over HTTPS when service TLS is on.
 - The install failed in a cluster without the Prometheus Operator, because of the
   alert rules. They are left out there.
 - The verification tier could not fetch the signing keys over service TLS.

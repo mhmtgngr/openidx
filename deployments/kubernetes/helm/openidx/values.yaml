@@ -1050,6 +1050,11 @@ monitoring:
     enabled: false
     interval: 30s
     scrapeTimeout: 10s
+    # With service TLS on, how Prometheus checks the services' certificate. Empty
+    # suits the certificate the chart makes, and one of yours that names the
+    # identity Service and comes with ca.crt. Otherwise set the ServiceMonitor's
+    # tlsConfig here, for example {serverName: ..., ca: {...}}.
+    tlsConfig: {}
     # Extra labels for Prometheus instance selection (e.g. release: kube-prometheus-stack)
     labels: {}
 

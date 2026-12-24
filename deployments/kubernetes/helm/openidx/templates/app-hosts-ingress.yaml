@@ -119,6 +119,7 @@ metadata:
   labels:
     {{- include "openidx.labels" . | nindent 4 }}
     app.kubernetes.io/component: access-service
+    openidx.io/upstream-only: "true"
 spec:
   type: ClusterIP
   ports:

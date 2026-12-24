@@ -195,6 +195,33 @@ jobs:
           fi
           grep -q STEPUP_GATE /tmp/off.txt
 
+      # Services that answer over TLS only are down to a monitor that asks over
+      # HTTP, and a pod behind two selected Services is counted twice.
+      - name: The service monitor asks the way the services answer
+        run: |
+          set -euo pipefail
+          fake=(--set secrets.postgresPassword=render-only-not-a-credential
+                --set secrets.redisPassword=render-only-not-a-credential
+                --set secrets.encryptionKey=render-only-not-a-credential32b
+                --set config.oauthIssuer=https://auth.render-only.invalid
+                --set monitoring.serviceMonitor.enabled=true)
+          helm template openidx "$CHART" "${fake[@]}" > /tmp/monitor-tls.yaml
+          helm template openidx "$CHART" "${fake[@]}" --set serviceTLS.enabled=false > /tmp/monitor-plain.yaml
+          python3 - <<'PYEOF'
+          import yaml
+          def load(p): return [d for d in yaml.safe_load_all(open(p)) if d]
+          def endpoint(docs): return next(d for d in docs if d["kind"] == "ServiceMonitor")["spec"]["endpoints"][0]
+          tls = load("/tmp/monitor-tls.yaml")
+          e = endpoint(tls)
+          assert e["scheme"] == "https", e
+          assert e["tlsConfig"]["ca"]["secret"]["name"] == "openidx-service-tls", e
+          assert "scheme" not in endpoint(load("/tmp/monitor-plain.yaml"))
+          seen = [d["metadata"]["name"] for d in tls if d["kind"] == "Service"
+                  and d["metadata"].get("labels", {}).get("app.kubernetes.io/component") == "access-service"
+                  and "openidx.io/upstream-only" not in d["metadata"]["labels"]]
+          assert seen == ["openidx-access-service"], seen
+          PYEOF
+
       # No service connects as the database owner. Compose runs the services as
       # openidx_app and background work as openidx_bypass; the chart used to
       # hand every service the owner's DSN, which is the role FORCE RLS is
