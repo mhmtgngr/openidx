@@ -209,8 +209,9 @@ func nextTag() string {
 	return fmt.Sprintf("t%d-%d", liveTag.n, time.Now().UnixNano())
 }
 
-// liveTestCookie is the session cookie's name on these plain-HTTP test hosts.
-var liveTestCookie = gatecookie.ProxySession(false)
+// liveTestCookie is the session cookie's name here: the fixture's services run as
+// production, where the cookie is host-bound whatever the transport.
+var liveTestCookie = gatecookie.ProxySession(true)
 
 // websocket opens a WebSocket. With chatty set the client sends a data frame
 // four times a second; without it the client only answers the server's pings.
