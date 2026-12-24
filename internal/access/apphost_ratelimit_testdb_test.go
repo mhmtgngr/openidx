@@ -1,6 +1,9 @@
 package access
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -228,5 +231,82 @@ func TestARouteWithoutSignInLimitsEachClientAddressOnItsOwn(t *testing.T) {
 	}
 	if n := hits.Load(); n != 3 {
 		t.Fatalf("the application saw %d requests, want 3", n)
+	}
+}
+
+// seedRouteServiceKey makes an active service account linked to the route, with
+// one active key, and returns the key's raw value.
+func (p *proxyFlow) seedRouteServiceKey(t *testing.T, routeID, name string) string {
+	t.Helper()
+	f := p.f
+	var account string
+	if err := f.db.Pool.QueryRow(f.ctx, `INSERT INTO service_accounts (name, org_id, status) VALUES ($1, $2::uuid, 'active') RETURNING id::text`,
+		name+"-"+f.suffix, f.orgA).Scan(&account); err != nil {
+		t.Fatalf("seed service account: %v", err)
+	}
+	f.liveExec(t, `INSERT INTO proxy_route_service_accounts (route_id, service_account_id, org_id) VALUES ($1::uuid, $2::uuid, $3::uuid)`, routeID, account, f.orgA)
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	raw := serviceTokenPrefix + hex.EncodeToString(b)
+	sum := sha256.Sum256([]byte(raw))
+	f.liveExec(t, `INSERT INTO api_keys (name, key_prefix, key_hash, service_account_id, scopes, status, org_id)
+		VALUES ('k', $1, $2, $3::uuid, '{}', 'active', $4::uuid)`, raw[:12], hex.EncodeToString(sum[:]), account, f.orgA)
+	return raw
+}
+
+// M1, the service-account request limit: a service account's requests on an
+// application host are counted under that account, so the one over the limit
+// gets 429 with Retry-After and is not forwarded, while another account's key on
+// the same route still answers 200.
+func TestAServiceAccountOverTheApplicationLimitGets429AndAnotherIsUnaffected(t *testing.T) {
+	p := newProxyFlow(t)
+	p.svc.config.EnableRateLimit = true
+	var hits atomic.Int64
+	up := scriptedUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		fmt.Fprint(w, "ok")
+	})
+	host := p.routeHost("machine")
+	routeID := p.f.seedProxyRoute(t, p.f.orgA, host, up)
+	keyA := p.seedRouteServiceKey(t, routeID, "machine-a")
+	keyB := p.seedRouteServiceKey(t, routeID, "machine-b")
+	lowerRateLimits(t, 2, 120)
+	get := func(token string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, p.srv.URL+"/page", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Accept", "text/html")
+		resp, err := p.client.Do(req)
+		if err != nil {
+			t.Fatalf("GET /page: %v", err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+
+	for i := 1; i <= 2; i++ {
+		if resp := get(keyA); resp.StatusCode != http.StatusOK {
+			t.Fatalf("request %d of account A answered %d under the limit, want 200", i, resp.StatusCode)
+		}
+	}
+	over := get(keyA)
+	if over.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("the request of account A over the limit answered %d, want 429", over.StatusCode)
+	}
+	secs, err := strconv.Atoi(over.Header.Get("Retry-After"))
+	if err != nil || secs < 1 || secs > 120 {
+		t.Fatalf("Retry-After = %q, want a whole number of seconds within the window", over.Header.Get("Retry-After"))
+	}
+	if n := hits.Load(); n != 2 {
+		t.Fatalf("the application saw %d requests, want 2: the refused one must not be forwarded", n)
+	}
+	if resp := get(keyB); resp.StatusCode != http.StatusOK {
+		t.Fatalf("account B on the same route answered %d, want 200: its count is its own", resp.StatusCode)
 	}
 }
