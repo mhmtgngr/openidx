@@ -1205,13 +1205,19 @@ Expected to raise a warning:
 - The `profile` scope returns `name`, `given_name`, `family_name` and
   `preferred_username`, not the other standard profile claims
   (`oidcc-scope-profile`).
-- The `claims` request parameter is ignored (`oidcc-claims-essential`), and no
-  `acr` claim is returned when `acr_values` is sent
+- The `claims` request parameter is ignored (`oidcc-claims-essential`).
+
+Used to raise a warning, and fixed (#1013):
+
+- **`acr` is returned when `acr_values` is sent**
   (`oidcc-ensure-request-with-acr-values-succeeds`).
-- UserInfo accepts the access token only in the `Authorization` header
-  (`oidcc-userinfo-post-body`).
-- An access token issued for a code is not revoked when the code is replayed
-  (`oidcc-codereuse-30seconds`; RFC 6749 says SHOULD).
+- **UserInfo takes the access token in a form-encoded POST body** as well as in
+  the `Authorization` header (`oidcc-userinfo-post-body`). A request that sends
+  it both ways gets 400.
+- **An authorization code used twice ends the tokens it bought**: the access
+  token and the refresh tokens (`oidcc-codereuse-30seconds`). This happens for
+  the client the code was issued to, with its secret or the code's PKCE
+  verifier. Any other caller gets `invalid_grant` and changes nothing.
 
 Found by the first rehearsal and fixed in #1006: a logout that names the user
 (an `id_token_hint`) revoked every access token of that user minted up to and
