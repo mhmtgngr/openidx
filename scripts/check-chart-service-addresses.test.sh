@@ -120,6 +120,14 @@ elif grep -qF "config.oauthJwksUrl is required when oauthService.enabled=false" 
 else
   bad "the OAuth service off and no config.oauthJwksUrl is refused: wrong error: $(head -c 400 "$WORK/err")"
 fi
+# The chart renders its OAuth Service even with oauthService.enabled=false, so
+# the refusal must not tell the operator that there is none.
+if grep -qF "does not derive it from its own OAuth Service" "$WORK/err" &&
+  ! grep -qF "has no OAuth Service" "$WORK/err"; then
+  ok "the refusal does not claim the chart deploys no OAuth Service"
+else
+  bad "the refusal does not claim the chart deploys no OAuth Service: $(head -c 400 "$WORK/err")"
+fi
 
 if [ "$fails" -gt 0 ]; then
   echo "$fails check(s) failed"

@@ -18,7 +18,7 @@ data:
   {{- $jwksUrl := .Values.config.oauthJwksUrl }}
   {{- if not $jwksUrl }}
   {{- if not (dig "enabled" true (.Values.oauthService | default dict)) }}
-  {{- fail "config.oauthJwksUrl is required when oauthService.enabled=false: set it to the JWKS endpoint of the OAuth service this install uses, for example https://auth.example.com/.well-known/jwks.json. The chart has no OAuth Service of its own to derive it from." }}
+  {{- fail "config.oauthJwksUrl is required when oauthService.enabled=false: set it to the JWKS endpoint of the OAuth service this install uses, for example https://auth.example.com/.well-known/jwks.json. With oauthService.enabled=false the chart does not derive it from its own OAuth Service." }}
   {{- end }}
   {{- $jwksUrl = printf "%s://%s-oauth-service:%v/.well-known/jwks.json" (ternary "https" "http" (.Values.serviceTLS.enabled | default false)) (include "openidx.fullname" .) (.Values.oauthService.service.port | default 8006) }}
   {{- end }}
