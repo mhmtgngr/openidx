@@ -1,6 +1,7 @@
 package access
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -765,4 +766,50 @@ func TestAServiceTokensStreamEndsWithItsKey(t *testing.T) {
 	f.liveExec(t, `DELETE FROM proxy_route_service_accounts WHERE route_id = $1::uuid AND service_account_id = $2::uuid`, route, removed)
 	expectCut(t, a, b)
 	kept.flowing()
+}
+
+// A CUT WRITES NO CREDENTIAL TO THE LOG. ReverseProxy aborts a cut answer by
+// panicking, and gin.Recovery dumps the request's headers when it recovers,
+// masking Authorization alone.
+func TestACutDoesNotLogTheRequestsCredentials(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	f := newAdminGateFixture(t)
+	var logged bytes.Buffer
+	before := gin.DefaultErrorWriter
+	gin.DefaultErrorWriter = &logged // read by gin.Recovery when the chain is built
+	t.Cleanup(func() { gin.DefaultErrorWriter = before })
+	p := newLiveProxy(t, f, f.serve(t, f.db), newLiveUpstream(t))
+	route, host := p.route("logged")
+	session := p.session(f.userA, route)
+
+	const apiKey = "application-key-not-for-logs"
+	req, _ := http.NewRequest(http.MethodGet, "http://"+host+"/events", nil)
+	req.AddCookie(&http.Cookie{Name: proxySessionCookie, Value: session.token})
+	req.Header.Set("X-Api-Key", apiKey)
+	client := &http.Client{Transport: &http.Transport{DialContext: p.dial}}
+	resp, err := client.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("open the stream: %v", err)
+	}
+	defer resp.Body.Close()
+
+	f.liveExec(t, `UPDATE proxy_routes SET enabled = false WHERE id = $1::uuid`, route)
+	over := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, resp.Body); close(over) }()
+	select {
+	case <-over:
+	case <-time.After(cutDeadline):
+		t.Fatalf("the stream was still open %s after the route was disabled", cutDeadline)
+	}
+	p.srv.Close() // the handler has returned, so its recovery has logged
+
+	out := logged.String()
+	if !strings.Contains(out, "GET /events") {
+		t.Fatalf("the recovery did not log the aborted request, so this test proves nothing:\n%s", out)
+	}
+	for _, secret := range []string{session.token, apiKey} {
+		if strings.Contains(out, secret) {
+			t.Errorf("the log holds a credential of the cut request:\n%s", out)
+		}
+	}
 }

@@ -363,6 +363,7 @@ func (s *Service) serveCuttable(c *gin.Context, route *ProxyRoute, session *Prox
 	s.live.add(lc)
 	s.armRecheck(lc, liveRecheckEvery)
 	// Deferred: ReverseProxy aborts a body it cannot finish by panicking.
+	returned := false
 	defer func() {
 		lc.finish()
 		s.live.remove(lc)
@@ -371,8 +372,16 @@ func (s *Service) serveCuttable(c *gin.Context, route *ProxyRoute, session *Prox
 				"reason": reason, "user_id": lc.userID, "session_id": lc.sessionID,
 			})
 		}
+		// Still panicking. gin.Recovery dumps the request's headers when it
+		// recovers, and masks Authorization alone: the session cookie and the
+		// application's own keys would be logged. Emptied in place, because
+		// the request it dumps is a copy that shares this map.
+		if !returned {
+			clear(c.Request.Header)
+		}
 	}()
 	proxy.ServeHTTP(w, c.Request.WithContext(ctx))
+	returned = true
 }
 
 // answerCut writes the refusal in place of an application's answer that a cut
