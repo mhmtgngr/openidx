@@ -5707,9 +5707,8 @@ const en = {
       statusPending: 'Pending',
       noPaths: 'No paths discovered yet. Run discovery first.',
       noMatches: 'No paths match your filter.',
-      authPolicy: 'Auth: {{roles}}',
-      anyUser: 'any user',
-      plusDeviceTrust: ' + Device Trust',
+      suggestedOnly: 'Suggested, not enforced: {{what}}',
+      deviceTrust: 'device trust',
       viewRoute: 'View Route',
       noPublished: 'No paths published yet. Go to Discovered Paths and publish some.',
       registerDialog: {

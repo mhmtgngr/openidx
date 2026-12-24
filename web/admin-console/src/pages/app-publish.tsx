@@ -127,6 +127,20 @@ const statusColors: Record<string, string> = {
 
 // ---- Component ----
 
+// The roles and device trust discovery suggests for a path. A published
+// application is decided as a whole, so they are shown as suggestions only.
+function PathSuggestion({ path }: { path: DiscoveredPath }) {
+  const { t } = useTranslation()
+  const parts = [...path.allowed_roles]
+  if (path.require_device_trust) parts.push(t('pages.appPublish.deviceTrust'))
+  if (parts.length === 0) return null
+  return (
+    <span className="block text-xs text-muted-foreground">
+      {t('pages.appPublish.suggestedOnly', { what: parts.join(', ') })}
+    </span>
+  )
+}
+
 export function AppPublishPage() {
   const { t } = useTranslation()
   // The connector wizard links here with ?site=<slug> so publishing starts
@@ -699,12 +713,8 @@ export function AppPublishPage() {
                                   {/* A published application always asks for sign-in. */}
                                   <span className="flex items-center gap-1 text-amber-600">
                                     <Lock className="h-3 w-3" /> {t('pages.appPublish.authRequired')}
-                                    {path.allowed_roles.length > 0 && (
-                                      <span className="text-xs text-muted-foreground ml-1">
-                                        ({path.allowed_roles.join(', ')})
-                                      </span>
-                                    )}
                                   </span>
+                                  <PathSuggestion path={path} />
                                 </TableCell>
                                 <TableCell className="p-4">
                                   <Badge variant="outline" className="text-xs">
@@ -785,12 +795,8 @@ export function AppPublishPage() {
                                 </Badge>
                               </TableCell>
                               <TableCell className="p-4 text-sm">
-                                {t('pages.appPublish.authPolicy', {
-                                  roles: path.allowed_roles.length > 0
-                                    ? path.allowed_roles.join(', ')
-                                    : t('pages.appPublish.anyUser'),
-                                })}
-                                {path.require_device_trust && t('pages.appPublish.plusDeviceTrust')}
+                                {t('pages.appPublish.authRequired')}
+                                <PathSuggestion path={path} />
                               </TableCell>
                               <TableCell className="p-4">
                                 {path.route_id && (

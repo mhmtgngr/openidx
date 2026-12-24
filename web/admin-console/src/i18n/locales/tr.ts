@@ -5700,9 +5700,8 @@ const tr: typeof en = {
       statusPending: 'Bekliyor',
       noPaths: 'Henüz yol keşfedilmedi. Önce keşfi çalıştırın.',
       noMatches: 'Filtrenizle eşleşen yol yok.',
-      authPolicy: 'Doğrulama: {{roles}}',
-      anyUser: 'herhangi bir kullanıcı',
-      plusDeviceTrust: ' + Cihaz Güveni',
+      suggestedOnly: 'Öneri, uygulanmaz: {{what}}',
+      deviceTrust: 'cihaz güveni',
       viewRoute: 'Rotayı Görüntüle',
       noPublished: 'Henüz yayımlanmış yol yok. Keşfedilen Yollar sekmesine gidip birkaçını yayımlayın.',
       registerDialog: {
