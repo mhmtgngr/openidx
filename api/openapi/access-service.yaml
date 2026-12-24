@@ -1270,6 +1270,9 @@ paths:
     delete:
       tags: [Ziti Services]
       summary: Delete Ziti service
+      description: >-
+        Answers 409, changing nothing, when the BrowZer route it would delete
+        is a published application's or carries assignments or restrictions.
       operationId: deleteZitiService
       parameters:
         - $ref: '#/components/parameters/IdPath'
@@ -2049,7 +2052,9 @@ paths:
       description: >-
         Admin role. The service is one of the organization's, or any for
         an install administrator; 404 otherwise, before the controller is
-        touched.
+        touched. It also answers 409, changing nothing, when a route it would
+        delete is a published application's or carries assignments or
+        restrictions.
       operationId: disableBrowzerOnService
       parameters:
         - $ref: '#/components/parameters/IdPath'

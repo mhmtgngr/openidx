@@ -114,15 +114,21 @@ func (s *Service) unpublishApp(ctx context.Context, orgID, appID string) ([]unpu
 		appID, orgID).Scan(&locked); err != nil {
 		return nil, err
 	}
-	// The application of a route goes with it (ON DELETE CASCADE); the tile is
-	// also removed by its client id, for one that was never linked.
-	rows, err := tx.Query(ctx, `DELETE FROM proxy_routes WHERE published_app_id = $1 AND org_id = $2 RETURNING id::text`,
+	rows, err := tx.Query(ctx, `SELECT id::text FROM proxy_routes WHERE published_app_id = $1 AND org_id = $2 FOR UPDATE`,
 		appID, orgID)
 	if err != nil {
-		return nil, fmt.Errorf("remove the application's routes: %w", err)
+		return nil, fmt.Errorf("lock the application's routes: %w", err)
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
+		return nil, fmt.Errorf("lock the application's routes: %w", err)
+	}
+	if err := deleteRouteAssignments(ctx, tx, orgID, ids); err != nil {
+		return nil, err
+	}
+	// The application of a route goes with it (ON DELETE CASCADE); the tile is
+	// also removed by its client id, for one that was never linked.
+	if _, err := tx.Exec(ctx, `DELETE FROM proxy_routes WHERE id::text = ANY($1) AND org_id = $2`, ids, orgID); err != nil {
 		return nil, fmt.Errorf("remove the application's routes: %w", err)
 	}
 	for _, id := range ids {
@@ -146,6 +152,27 @@ func (s *Service) unpublishApp(ctx context.Context, orgID, appID string) ([]unpu
 	s.refreshBrowZerEdge(ctx)
 	s.reconcileApplicationHosts(ctx)
 	return routes, nil
+}
+
+// deleteRouteAssignments removes who is assigned to the applications of the
+// routes. The assignment tables have no foreign key to applications, so deleting
+// an application leaves its rows: this runs before the applications go.
+func deleteRouteAssignments(ctx context.Context, tx pgx.Tx, orgID string, routeIDs []string) error {
+	tiles := make([]string, len(routeIDs))
+	for i, id := range routeIDs {
+		tiles[i] = appTileClientID(id)
+	}
+	for _, q := range []string{
+		`DELETE FROM user_application_assignments WHERE org_id = $1 AND application_id IN
+			(SELECT id FROM applications WHERE org_id = $1 AND (route_id::text = ANY($2) OR client_id = ANY($3)))`,
+		`DELETE FROM group_application_assignments WHERE org_id = $1 AND application_id IN
+			(SELECT id FROM applications WHERE org_id = $1 AND (route_id::text = ANY($2) OR client_id = ANY($3)))`,
+	} {
+		if _, err := tx.Exec(ctx, q, orgID, routeIDs, tiles); err != nil {
+			return fmt.Errorf("remove the application's assignments: %w", err)
+		}
+	}
+	return nil
 }
 
 // discardUnusedZitiServices removes by name what the teardown by route id does

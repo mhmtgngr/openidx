@@ -235,7 +235,7 @@ func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
 		return
 	}
 	if kept != nil {
-		respondBrowZerRouteKept(c, kept, "")
+		respondBrowZerRouteKept(c, kept, "BrowZer was not enabled on the service", "")
 		return
 	}
 
@@ -273,7 +273,7 @@ func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
 			msg += "; the service's role attributes could not be restored and may still carry browzer-enabled"
 		}
 		if failure.kept != nil {
-			respondBrowZerRouteKept(c, failure.kept, strings.TrimPrefix(msg, failure.msg))
+			respondBrowZerRouteKept(c, failure.kept, "BrowZer was not enabled on the service", strings.TrimPrefix(msg, failure.msg))
 			return
 		}
 		if failure.hostTaken {
@@ -420,6 +420,30 @@ func (s *Service) handleDisableBrowZerOnService(c *gin.Context) {
 		return
 	}
 
+	// A route that would be deleted and may not be refuses the request before
+	// the controller is touched; deleteServiceBrowZerRoutes looks again.
+	var serviceName string
+	err = s.db.Pool.QueryRow(c.Request.Context(),
+		`SELECT name FROM ziti_services WHERE ziti_id = $1 AND org_id = $2`, zitiServiceID, org.ID,
+	).Scan(&serviceName)
+	recorded := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		apperrors.HandleErrorWithLogger(c, apperrors.Internal("Failed to read the service", err), s.logger)
+		return
+	}
+	const refused = "BrowZer was not disabled on the service"
+	if recorded {
+		kept, err := keptBrowZerRoute(c.Request.Context(), s.db.Pool, org.ID, serviceBrowZerRoutes(serviceName), false)
+		if err != nil {
+			apperrors.HandleErrorWithLogger(c, apperrors.Internal("Failed to check the service's BrowZer routes", err), s.logger)
+			return
+		}
+		if kept != nil {
+			respondBrowZerRouteKept(c, kept, refused, "")
+			return
+		}
+	}
+
 	// Remove browzer-enabled
 	filtered := make([]string, 0, len(attrs))
 	for _, a := range attrs {
@@ -434,19 +458,23 @@ func (s *Service) handleDisableBrowZerOnService(c *gin.Context) {
 	}
 
 	// Clean up any BrowZer proxy_route for this service
-	var serviceName string
-	if err := s.db.Pool.QueryRow(c.Request.Context(),
-		`SELECT name FROM ziti_services WHERE ziti_id = $1 AND org_id = $2`, zitiServiceID, org.ID,
-	).Scan(&serviceName); err == nil {
+	if recorded {
 		// BrowZer has already been taken off the service on the controller.
 		// This route row is what RegenerateConfigs (immediately below) reads to
 		// build the BrowZer target list, so a discarded error here republishes
 		// the service in the BrowZer config after the API said BrowZer was
 		// disabled on it -- the network changed, the record did not, and the
 		// generated config follows the record.
-		if _, delErr := s.db.Pool.Exec(c.Request.Context(),
-			`DELETE FROM proxy_routes WHERE ziti_service_name = $1 AND browzer_enabled = true AND org_id = $2`,
-			serviceName, org.ID); delErr != nil {
+		kept, delErr := s.deleteServiceBrowZerRoutes(c.Request.Context(), org.ID, serviceName)
+		if kept != nil {
+			note := ""
+			if !s.restoreBrowZerAttributes(c.Request.Context(), zitiServiceID, attrs) {
+				note = " The service's role attributes could not be restored and may lack browzer-enabled."
+			}
+			respondBrowZerRouteKept(c, kept, refused, note)
+			return
+		}
+		if delErr != nil {
 			s.logger.Error("BrowZer was disabled on the service but its route row was not removed; "+
 				"the regenerated BrowZer config will still publish it",
 				logsafe.String("service", serviceName), zap.Error(delErr))

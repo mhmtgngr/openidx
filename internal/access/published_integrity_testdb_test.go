@@ -168,6 +168,87 @@ func TestEnablingBrowZerStillReplacesAPlainRoute(t *testing.T) {
 	}
 }
 
+// ---- disabling BrowZer on a service, deleting a Ziti service ----
+
+// browzerRemovals are the two other actions that delete a service's BrowZer
+// routes.
+func browzerRemovals(p *proxyFlow) []struct {
+	name string
+	run  func(t *testing.T, service string) (int, string)
+} {
+	ctx := orgctx.With(context.Background(), orgctx.Org{ID: p.f.orgA})
+	return []struct {
+		name string
+		run  func(t *testing.T, service string) (int, string)
+	}{
+		{"disable", func(t *testing.T, service string) (int, string) {
+			w := call(t, p.svc, ctx, http.MethodPost, integrityZitiID+service, nil, p.svc.handleDisableBrowZerOnService)
+			return w.Code, w.Body.String()
+		}},
+		{"delete", func(t *testing.T, service string) (int, string) {
+			id := scalarText(t, p, `SELECT id::text FROM ziti_services WHERE name = $1`, service)
+			w := call(t, p.svc, ctx, http.MethodDelete, id, nil, p.svc.handleDeleteZitiService)
+			return w.Code, w.Body.String()
+		}},
+	}
+}
+
+func TestRemovingBrowZerRefusesToDeleteAPublishedApplicationsRoute(t *testing.T) {
+	p := newProxyFlow(t)
+	upstream := newRecordingUpstream(t)
+	for _, tc := range browzerRemovals(p) {
+		t.Run(tc.name, func(t *testing.T) {
+			service := "svc-rm-" + tc.name + "-" + p.f.suffix
+			_, route, app, _ := integrityPublish(t, p, "rm-"+tc.name, upstream.srv.URL)
+			assignGroup(t, p, app)
+			stub := integrityBrowZer(t, p, service)
+			browzerise(t, p, route, "published "+service, service)
+			beforeRoute, beforeApp, beforeAssigned := rowsOf(t, p, route)
+
+			status, body := tc.run(t, service)
+			if status != http.StatusConflict {
+				t.Fatalf("answered %d: %s, want 409", status, body)
+			}
+			if !strings.Contains(body, "published "+service) || !strings.Contains(body, route) {
+				t.Errorf("answer %s does not name the route", body)
+			}
+			afterRoute, afterApp, afterAssigned := rowsOf(t, p, route)
+			if afterRoute != beforeRoute || afterApp != beforeApp || afterAssigned != beforeAssigned {
+				t.Errorf("a refused request changed something:\n %s\n %s %q\n %s\n %s %q",
+					beforeRoute, beforeApp, beforeAssigned, afterRoute, afterApp, afterAssigned)
+			}
+			for _, c := range stub.received() {
+				if strings.HasPrefix(c, "PATCH ") || strings.HasPrefix(c, "DELETE ") {
+					t.Errorf("the controller was changed: %s", c)
+				}
+			}
+			if n := scalarText(t, p, `SELECT COUNT(*)::text FROM ziti_services WHERE name = $1`, service); n != "1" {
+				t.Errorf("%s service records, want 1", n)
+			}
+		})
+	}
+}
+
+func TestRemovingBrowZerStillDeletesAPlainRoute(t *testing.T) {
+	p := newProxyFlow(t)
+	for _, tc := range browzerRemovals(p) {
+		t.Run(tc.name, func(t *testing.T) {
+			service := "svc-rmplain-" + tc.name + "-" + p.f.suffix
+			stub := integrityBrowZer(t, p, service)
+			stub.on("DELETE /edge/management/v1/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+			if status, out := enableBrowZer(t, p, service, map[string]any{"path": "/" + tc.name}); status != http.StatusOK {
+				t.Fatalf("enable: %d %s", status, out)
+			}
+			if status, body := tc.run(t, service); status != http.StatusOK {
+				t.Fatalf("answered %d: %s, want 200", status, body)
+			}
+			if n := scalarText(t, p, `SELECT COUNT(*)::text FROM proxy_routes WHERE ziti_service_name = $1`, service); n != "0" {
+				t.Errorf("%s BrowZer routes left, want 0", n)
+			}
+		})
+	}
+}
+
 // ---- editing a route ----
 
 func TestEditingARouteDoesNotEnableADisabledApplication(t *testing.T) {
@@ -282,6 +363,10 @@ func TestDeletingAPublishedApplicationUnpublishesIt(t *testing.T) {
 		t.Fatalf("create route: %d %s", resp.StatusCode, out)
 	}
 	handRoute := routeOn(t, p, handHost)
+	assignGroup(t, p, app)
+	// Another published application keeps what it is assigned.
+	_, otherRoute, _, _ := integrityPublish(t, p, "unpub-other", upstream.srv.URL)
+	_, _, otherAssigned := rowsOf(t, p, otherRoute)
 	handBefore := scalarText(t, p, `SELECT to_jsonb(r)::text FROM proxy_routes r WHERE id = $1::uuid`, handRoute)
 
 	// The overlay the publish made.
@@ -313,6 +398,14 @@ func TestDeletingAPublishedApplicationUnpublishesIt(t *testing.T) {
 		(SELECT COUNT(*) FROM ziti_services WHERE name = $5))`, route, app, appTileClientID(route), appID, service)
 	if left != "0 0 0 0" {
 		t.Errorf("routes, applications, published apps, ziti services left: %s", left)
+	}
+	if n := scalarText(t, p, `SELECT concat_ws(' ',
+		(SELECT COUNT(*) FROM user_application_assignments WHERE application_id = $1::uuid),
+		(SELECT COUNT(*) FROM group_application_assignments WHERE application_id = $1::uuid))`, app); n != "0 0" {
+		t.Errorf("user and group assignments left: %s", n)
+	}
+	if _, _, got := rowsOf(t, p, otherRoute); got != otherAssigned || got == "" {
+		t.Errorf("another application's assignments: %q, want %q", got, otherAssigned)
 	}
 	if !stub.saw("DELETE /edge/management/v1/services/" + integrityZitiID + service) {
 		t.Errorf("the overlay service was not removed: %v", stub.received())

@@ -359,6 +359,9 @@ Enabling BrowZer on a Ziti service (`POST /api/v1/access/ziti/browzer/services/:
 with a path or a domain replaces the service's BrowZer route. It answers 409,
 changing nothing, when a route it would delete is a published application's or
 carries assignments or restrictions; change that route through publishing.
+Disabling BrowZer on the service, and deleting the Ziti service
+(`DELETE /api/v1/access/ziti/services/:id`), delete the same routes and are
+refused the same way.
 
 A host is served by one enabled route in the whole installation. Publishing
 onto a host that another enabled route serves -- another organization's, or a

@@ -337,6 +337,21 @@ func (s *Service) handleDeleteZitiService(c *gin.Context) {
 		return
 	}
 
+	// A BrowZer route that may not be deleted refuses the request before the
+	// controller is touched.
+	const refused = "The service was not deleted"
+	if serviceName != "" {
+		kept, err := keptBrowZerRoute(c.Request.Context(), s.db.Pool, org.ID, serviceBrowZerRoutes(serviceName), false)
+		if err != nil {
+			apperrors.HandleErrorWithLogger(c, apperrors.Internal("Failed to check the service's BrowZer routes", err), s.logger)
+			return
+		}
+		if kept != nil {
+			respondBrowZerRouteKept(c, kept, refused, "")
+			return
+		}
+	}
+
 	// Tear down the FULL object graph the create path provisions (host.v1 +
 	// intercept.v1 configs, Bind/Dial/service-edge-router policies, and the
 	// service). Deleting only the service would orphan its configs/policies and a
@@ -356,9 +371,12 @@ func (s *Service) handleDeleteZitiService(c *gin.Context) {
 	// pointing at it. The response has to say that rather than report a
 	// deletion it only half made.
 	if serviceName != "" {
-		if _, err := s.db.Pool.Exec(c.Request.Context(),
-			`DELETE FROM proxy_routes WHERE ziti_service_name = $1 AND browzer_enabled = true AND org_id = $2`,
-			serviceName, org.ID); err != nil {
+		kept, err := s.deleteServiceBrowZerRoutes(c.Request.Context(), org.ID, serviceName)
+		if kept != nil {
+			respondBrowZerRouteKept(c, kept, refused, " It was already removed from the network.")
+			return
+		}
+		if err != nil {
 			s.logger.Error("ziti service removed from the controller; its BrowZer route could not be deleted",
 				logsafe.String("service", serviceName), zap.Error(err))
 			c.JSON(http.StatusInternalServerError, gin.H{

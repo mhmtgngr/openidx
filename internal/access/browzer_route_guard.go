@@ -1,10 +1,10 @@
 package access
 
 // Enabling BrowZer on a service replaces that service's BrowZer routes: it
-// deletes them and inserts bare ones. A route that is a published
-// application's, or that carries something an operator set, is not replaced:
-// deleting it takes its application and assignments with it, and the new route
-// has neither.
+// deletes them and inserts bare ones. Disabling it, and deleting the Ziti
+// service, delete them too. A route that is a published application's, or that
+// carries something an operator set, is not deleted: its application goes with
+// it, and with that who is assigned.
 
 import (
 	"context"
@@ -16,7 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// browzerKeptRoute is a route an enable request would delete and may not.
+// browzerKeptRoute is a route a request would delete and may not.
 type browzerKeptRoute struct {
 	ID, Name, FromURL string
 }
@@ -64,12 +64,39 @@ func keptBrowZerRoute(ctx context.Context, q routeQuerier, orgID string, writes 
 	return nil, nil
 }
 
-// respondBrowZerRouteKept answers 409 naming the route that stays.
-func respondBrowZerRouteKept(c *gin.Context, kept *browzerKeptRoute, note string) {
+// serviceBrowZerRoutes is every BrowZer route of a service, as the disable and
+// delete actions remove them.
+func serviceBrowZerRoutes(serviceName string) []browzerRouteWrite {
+	return []browzerRouteWrite{{matches: `r.ziti_service_name = $2`, deleteKey: serviceName}}
+}
+
+// deleteServiceBrowZerRoutes removes the service's BrowZer routes, or none of
+// them when one must be kept, which it returns.
+func (s *Service) deleteServiceBrowZerRoutes(ctx context.Context, orgID, serviceName string) (*browzerKeptRoute, error) {
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	kept, err := keptBrowZerRoute(ctx, tx, orgID, serviceBrowZerRoutes(serviceName), true)
+	if err != nil || kept != nil {
+		return kept, err
+	}
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM proxy_routes WHERE ziti_service_name = $1 AND browzer_enabled = true AND org_id = $2`,
+		serviceName, orgID); err != nil {
+		return nil, fmt.Errorf("delete the routes: %w", err)
+	}
+	return nil, tx.Commit(ctx)
+}
+
+// respondBrowZerRouteKept answers 409 naming the route that stays. refused says
+// what was not done.
+func respondBrowZerRouteKept(c *gin.Context, kept *browzerKeptRoute, refused, note string) {
 	c.JSON(http.StatusConflict, gin.H{
-		"error": fmt.Sprintf("BrowZer was not enabled on the service: it would delete route %q (%s), which is a "+
+		"error": fmt.Sprintf("%s: it would delete route %q (%s), which is a "+
 			"published application's or carries assignments or restrictions. Change that route through publishing.",
-			kept.Name, kept.FromURL) + note,
+			refused, kept.Name, kept.FromURL) + note,
 		"route_id":   kept.ID,
 		"route_name": kept.Name,
 	})
