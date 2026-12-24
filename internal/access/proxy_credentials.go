@@ -100,12 +100,38 @@ var provenanceHeaders = []string{
 	"X-Original-URL", "X-Rewrite-URL", "X-Original-Host",
 }
 
+// clientAssertedHeaders are further names applications trust from a proxy in
+// front of them, for identity or a client certificate. Toward the application
+// the proxy is the only hop that speaks for the client, so a client's copy of
+// one, and of any X-Forwarded-* header (forwardedHeaderPrefix), goes too. The
+// proxy writes none of them; a route's custom_headers may (they are written
+// after the removal, and are not identity headers to isProxyIdentityHeader).
+var clientAssertedHeaders = []string{
+	"Remote-User", "Remote-Groups", "Remote-Name", "Remote-Email",
+	"X-Remote-User", "X-WEBAUTH-USER", "X-Authenticated-User", "X-Authenticated-Groups",
+	"X-Client-Cert", "X-Client-DN",
+	"X-SSL-Client-Cert", "X-SSL-Client-DN", "X-SSL-Client-Verify",
+	"SSL-Client-Cert", "SSL-Client-Verify", "SSL-Client-Subject-DN", "SSL-Client-Issuer-DN",
+}
+
+const forwardedHeaderPrefix = "X-Forwarded-"
+
+func isClientAssertedHeader(name string) bool {
+	folded := foldedHeaderName(name)
+	for _, h := range clientAssertedHeaders {
+		if folded == http.CanonicalHeaderKey(h) {
+			return true
+		}
+	}
+	return strings.HasPrefix(folded, forwardedHeaderPrefix)
+}
+
 // deleteProxyOwnedHeaders removes from an outbound request every header the
-// proxy asserts about the caller and the request: the identity headers and the
-// provenance ones, in either spelling.
+// proxy alone may assert about the caller and the request: the identity headers,
+// the provenance ones and the client-asserted ones, in either spelling.
 func deleteProxyOwnedHeaders(h http.Header) {
 	for name := range h {
-		if isProxyIdentityHeader(name) || isProvenanceHeader(name) {
+		if isProxyIdentityHeader(name) || isProvenanceHeader(name) || isClientAssertedHeader(name) {
 			delete(h, name)
 		}
 	}

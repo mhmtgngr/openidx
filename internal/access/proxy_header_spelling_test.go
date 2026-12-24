@@ -33,7 +33,7 @@ func TestAClientsSpellingOfAProxyHeaderDoesNotReachTheApplication(t *testing.T) 
 		}
 		req.Header["x_forwarded-user"] = []string{lie}
 		req.Header["X_Custom_Thing"] = []string{"kept"}
-		req.Header["X-Forwarded-Userland"] = []string{"kept"}
+		req.Header["X-Forwardedness"] = []string{"kept"}
 		return req
 	}
 	route := &ProxyRoute{CustomHeaders: map[string]string{
@@ -63,7 +63,7 @@ func TestAClientsSpellingOfAProxyHeaderDoesNotReachTheApplication(t *testing.T) 
 			"X-Forwarded-User": "u-1", "X-Forwarded-Email": "u@example.test", "X-Forwarded-Name": "U",
 			"X-Forwarded-Roles": "staff", "X-Forwarded-For": "192.0.2.1", "X-Real-IP": "192.0.2.1",
 			"X-Forwarded-Proto": "https", "X-Forwarded-Prefix": "/configured", "X_Original_URL": "configured",
-			"X_Custom_Thing": "kept", "X-Forwarded-Userland": "kept",
+			"X_Custom_Thing": "kept", "X-Forwardedness": "kept",
 		})
 	})
 	t.Run("overlay path", func(t *testing.T) {
@@ -71,7 +71,7 @@ func TestAClientsSpellingOfAProxyHeaderDoesNotReachTheApplication(t *testing.T) 
 			return &httputil.ReverseProxy{Rewrite: zitiProxyRewrite(target, "u-1", "u@example.test", "U", "staff")}
 		}, request)
 		check(t, seen.header, map[string]string{
-			"X-Forwarded-User": "u-1", "X-Ziti-Identity": "u-1", "X_Custom_Thing": "kept", "X-Forwarded-Userland": "kept",
+			"X-Forwarded-User": "u-1", "X-Ziti-Identity": "u-1", "X_Custom_Thing": "kept", "X-Forwardedness": "kept",
 		})
 	})
 }
