@@ -67,6 +67,12 @@ spec:
                 configMapKeyRef:
                   name: {{ include "openidx.fullname" . }}-config
                   key: OAUTH_ISSUER
+            {{- $ah := default dict .Values.ingress.appHosts }}
+            {{- if and .Values.ingress.enabled $ah.enabled }}
+            # The domain publishing by name builds <app>.<domain> from.
+            - name: ACCESS_APPS_DOMAIN
+              value: {{ $ah.domain | quote }}
+            {{- end }}
             - name: ZITI_ENABLED
               value: {{ .Values.accessService.ziti.enabled | default true | quote }}
             {{- if .Values.accessService.ziti.enabled }}

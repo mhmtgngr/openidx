@@ -1455,7 +1455,9 @@ ingress:
   appHosts:
     enabled: false
     # The bare apps domain, e.g. apps.example.com. The rule is *.<domain>; a
-    # wildcard here is refused. Set it to a name you own.
+    # wildcard here is refused. Set it to a name you own. The access service
+    # receives it as ACCESS_APPS_DOMAIN, so publishing an application by name
+    # gives it <name>.<domain>.
     domain: ""
     # The Secret holding the certificate for *.<domain>. A wildcard certificate
     # needs a DNS-01 issuer, so it is the operator's or cert-manager's to create.

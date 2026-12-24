@@ -138,6 +138,11 @@ elif case == "identity-secret":
     vols = access_deployment()["spec"]["template"]["spec"]["volumes"]
     v = next(x for x in vols if x["name"] == "ziti-identity")
     assert v == {"name": "ziti-identity", "secret": {"secretName": "openidx-ziti-identity"}}, v
+elif case in ("apps-domain", "no-apps-domain"):
+    env = access_deployment()["spec"]["template"]["spec"]["containers"][0]["env"]
+    got = [e for e in env if e["name"] == "ACCESS_APPS_DOMAIN"]
+    want = [{"name": "ACCESS_APPS_DOMAIN", "value": "apps.example.test"}] if case == "apps-domain" else []
+    assert got == want, got
 elif case == "no-app-hosts-no-clear":
     # Off means off: the API Ingress carries no org-header removal either.
     for d in ingresses():
@@ -207,6 +212,9 @@ expect_render "network policy admits ingress-nginx to the access service with ap
 expect_render "network policy stays closed to ingress-nginx with neither rule on" netpol-no-ingress-nginx \
   --set networkPolicy.enabled=true --set accessService.remoteSupport.stickyIngress.enabled=false
 expect_render "overlay identity is the operator's Secret" identity-secret "${AH[@]}"
+expect_render "the access service is told the apps domain" apps-domain "${AH[@]}"
+expect_render "with application hosts off the access service gets no apps domain" no-apps-domain
+expect_render "without the API Ingress the access service gets no apps domain" no-apps-domain --set ingress.enabled=false "${AH[@]}"
 
 # 3. Refusals: a value that would widen the rule, or a missing one, stops the render.
 expect_refused "a wildcard in the domain value is refused" "must be the bare apps domain" \

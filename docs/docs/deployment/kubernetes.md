@@ -90,7 +90,12 @@ under an apps domain. Set `ingress.appHosts.enabled: true`, `domain` (the bare
 domain, for example `apps.example.com`; the rule is `*.apps.example.com`) and
 `tlsSecretName` (a Secret holding a certificate for that wildcard, which needs a
 DNS-01 issuer). The rule goes to the access service and nowhere else; a name
-outside the domain is not routed by it. The chart also requires
+outside the domain is not routed by it. The access service receives the domain
+as `ACCESS_APPS_DOMAIN`, so an application published by name with no host of its
+own gets `<name>.<domain>`. It believes the `X-Forwarded-Proto` of the ingress
+controller only when `config.trustedProxies` covers the controller's pod
+addresses; without that, sign-in on an application host is refused. The chart
+also requires
 `accessService.ziti.identitySecret`, the Secret holding the overlay identity, so
 the proxy's identity survives a restart. The rule removes the `X-Org-Slug` and
 `X-Org-ID` headers a client sends, so a client's organization header does not
