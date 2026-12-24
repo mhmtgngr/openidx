@@ -103,6 +103,9 @@ func emitAddress(ctx context.Context, host, pin string) (string, error) {
 		return a.Unmap().String(), nil
 	}
 	if name, pinned, ok := strings.Cut(pin, " "); ok && name == normalizeTargetHost(host) {
+		if r := publishClassifyHost(host); r != "" {
+			return "", &netutil.DestinationError{Host: host, Reason: "is " + r}
+		}
 		a, err := netip.ParseAddr(pinned)
 		if err != nil {
 			return "", &netutil.DestinationError{Host: host, Reason: "has an unreadable pinned address"}

@@ -142,7 +142,8 @@ func pinPublishGuard(t *testing.T, dns *fakeDNS, nw *fakeNet) {
 	prevResolver := publishPlatformResolver
 	prevOff := publishZitiOff.Load()
 	g := netutil.NewOutboundGuard(netutil.Allowlist{}).WithProxy(nil).
-		WithResolver(dns).WithDialer(nw.dial).WithClassifier(publishClassify)
+		WithResolver(dns).WithDialer(nw.dial).WithClassifier(publishClassify).
+		WithHostClassifier(publishClassifyHost)
 	publishOutbound = func() *netutil.OutboundGuard { return g }
 	publishPlatformResolver = dns
 	publishZitiOff.Store(true)

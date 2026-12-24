@@ -59,7 +59,8 @@ const publishPlatformTTL = 30 * time.Second
 // published target goes through. It is built once, because its transport pools
 // connections; a variable so the tests can pin it.
 var publishOutbound = sync.OnceValue(func() *netutil.OutboundGuard {
-	return netutil.NewOutboundGuard(netutil.Allowlist{}).WithClassifier(publishClassify)
+	return netutil.NewOutboundGuard(netutil.Allowlist{}).WithClassifier(publishClassify).
+		WithHostClassifier(publishClassifyHost)
 })
 
 // publishPlatformResolver looks the platform's own names up. Tests pin it.
@@ -176,6 +177,8 @@ func setPublishPlatform(cfg *config.Config, logger *zap.Logger) {
 	SetNetworkTargetPlatformHosts(cfg.GetRedisSentinelAddresses()...)
 	registerDatabaseHosts("DATABASE_URL", cfg.DatabaseURL, logger)
 	registerDatabaseHosts("DATABASE_BYPASS_URL", cfg.DatabaseBypassURL, logger)
+	// Last, so that a host the service dials itself keeps the stricter rule.
+	declarePlatformHosts(cfg.PublishPlatformHosts, logger)
 }
 
 // publishDSNUnread records the settings already reported as not understood.
@@ -257,6 +260,9 @@ func publishReserved(addr netip.Addr) bool {
 // rebuilt on each call so that a change of the interfaces, the routers or the
 // Ziti setting is seen at once.
 func publishClassify(addr netip.Addr) string {
+	if addr.Zone() != "" {
+		return publishReasonReserved
+	}
 	addr = addr.Unmap()
 	refreshPublishRouterHosts()
 	g := buildTargetGuard(publishRoutersRequired())
@@ -372,7 +378,7 @@ func platformAddrs(names []string) ([]netip.Addr, string) {
 			case err == nil:
 				e.addrs = make([]netip.Addr, 0, len(ips))
 				for _, ip := range ips {
-					e.addrs = append(e.addrs, ip.Unmap())
+					e.addrs = append(e.addrs, ip.Unmap().WithZone(""))
 				}
 				e.goodAt = e.at
 			case errors.As(err, &dnsErr) && dnsErr.IsNotFound:
@@ -394,6 +400,10 @@ func platformAddrs(names []string) ([]netip.Addr, string) {
 	var addrs []netip.Addr
 	for _, name := range names {
 		e := c.names[name]
+		if e != nil && isDeclaredOnlyHost(name) {
+			addrs = append(addrs, e.addrs...)
+			continue
+		}
 		if e == nil || e.goodAt.IsZero() || now.Sub(e.goodAt) > denylistMaxAge {
 			return nil, "a platform name could not be looked up"
 		}

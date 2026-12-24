@@ -58,7 +58,14 @@ POST /api/v1/access/apps
 The target and the specification URL are checked when they are saved: a loopback,
 link-local or reserved address, or one of the platform's own addresses, is refused
 with `400 target_refused`, and so is a name the access service cannot resolve. A
-private address is accepted. See the publish row in
+private address is accepted. An IPv6 address with a zone id is refused.
+
+The platform's own addresses are those of the services the access service is
+configured to dial, this host, the routers and controller, and the hosts named in
+`PUBLISH_PLATFORM_HOSTS`. That last list covers the rest of the install's
+services: the compose files and the Helm chart set it. The demonstration
+applications (`demo-app`, `simple-web`) are left off it, so they can be
+published. See the publish row in
 [THREAT-MODEL.md](THREAT-MODEL.md).
 
 ### 2. Run Discovery

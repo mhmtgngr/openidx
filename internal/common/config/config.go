@@ -267,6 +267,13 @@ type Config struct {
 	// Empty disables the slug default (a public_host must be given explicitly).
 	AccessAppsDomain string `mapstructure:"access_apps_domain"`
 
+	// PublishPlatformHosts names the services of this install that the access
+	// service does not dial itself and that must not be the target of a
+	// published application or route: a comma-separated list of host names,
+	// addresses or URLs. Empty, the default, declares none. The compose files
+	// and the Helm chart set it to their own services.
+	PublishPlatformHosts string `mapstructure:"publish_platform_hosts"`
+
 	// Multi-tenancy: the wildcard domain tenants live under
 	// (e.g. "example.com" for acme.example.com). When set, the gateway
 	// derives the X-Org-Slug header from the request's subdomain.
@@ -1363,6 +1370,7 @@ func setDefaults(v *viper.Viper, serviceName string) {
 	v.SetDefault("audit_url", "http://localhost:8004")
 	v.SetDefault("access_session_secret", "change-me-in-production-32bytes!")
 	v.SetDefault("access_proxy_domain", "localhost")
+	v.SetDefault("publish_platform_hosts", "")
 
 	// Multi-tenancy: empty disables subdomain-based tenant resolution.
 	v.SetDefault("tenant_base_domain", "")
@@ -1831,6 +1839,7 @@ func bindEnvVars(v *viper.Viper) {
 		"audit_chain_secret":                "AUDIT_CHAIN_SECRET",
 		"audit_chain_interval":              "AUDIT_CHAIN_INTERVAL",
 		"audit_edge_addr":                   "AUDIT_EDGE_ADDR",
+		"publish_platform_hosts":            "PUBLISH_PLATFORM_HOSTS",
 	}
 
 	for key, env := range envMappings {
