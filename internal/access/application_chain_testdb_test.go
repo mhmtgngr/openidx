@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -45,6 +46,8 @@ func TestTheBuiltApplicationChain(t *testing.T) {
 		return w
 	}
 
+	countedBefore := accessServiceRequestsCounted(t)
+	sent := 0
 	for peer, want := range map[string]string{
 		"127.0.0.1:4444":   "198.51.100.7", // a trusted hop's word is taken
 		"203.0.113.9:4444": "203.0.113.9",  // a client's own is not
@@ -52,6 +55,7 @@ func TestTheBuiltApplicationChain(t *testing.T) {
 		if w := send(peer, "/"); w.Code != http.StatusOK || w.Body.String() != "upstream-ok" {
 			t.Fatalf("from %s: %d %q, want the application", peer, w.Code, w.Body.String())
 		}
+		sent++
 		if got := up.last(t).Header.Get("X-Forwarded-For"); got != want && !strings.HasPrefix(got, want+",") {
 			t.Errorf("from %s the application was told the client is %q, want %s", peer, got, want)
 		}
@@ -61,6 +65,11 @@ func TestTheBuiltApplicationChain(t *testing.T) {
 	}
 	if admitted != 2 {
 		t.Errorf("admission saw %d requests, want 2", admitted)
+	}
+	// The request-metrics middleware counts every request the chain forwards:
+	// the counter for the access service grew by the number sent.
+	if grown := accessServiceRequestsCounted(t) - countedBefore; grown != float64(sent) {
+		t.Errorf("the access service's request counter grew by %v, want %d (the requests sent)", grown, sent)
 	}
 	if n := logs.FilterMessage("Request completed").Len(); n != 2 {
 		t.Errorf("the access log holds %d requests, want 2: %v", n, logs.All())
@@ -104,4 +113,29 @@ func TestARecoveredPanicOnAnApplicationHostIsLoggedWithoutCredentials(t *testing
 			}
 		}
 	}
+}
+
+// accessServiceRequestsCounted is openidx_http_requests_total for the access
+// service, summed over its method, path and status labels, from the default
+// Prometheus gatherer that /metrics serves.
+func accessServiceRequestsCounted(t *testing.T) float64 {
+	t.Helper()
+	families, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		t.Fatalf("gather the metrics: %v", err)
+	}
+	var total float64
+	for _, mf := range families {
+		if mf.GetName() != "openidx_http_requests_total" {
+			continue
+		}
+		for _, m := range mf.GetMetric() {
+			for _, lp := range m.GetLabel() {
+				if lp.GetName() == "service" && lp.GetValue() == "access-service" {
+					total += m.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	return total
 }
