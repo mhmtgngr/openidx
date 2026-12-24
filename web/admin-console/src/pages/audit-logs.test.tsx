@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -9,8 +9,12 @@ vi.mock('../lib/api', () => ({
     get: vi.fn(() => Promise.resolve({})),
     getWithHeaders: vi.fn(() => Promise.resolve({ data: [], headers: {} })),
     post: vi.fn(() => Promise.resolve({})),
+    postForFile: vi.fn(),
   },
 }))
+
+const { toast } = vi.hoisted(() => ({ toast: vi.fn() }))
+vi.mock('../hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
 
 // Import after mocks
 import { AuditLogsPage } from '../pages/audit-logs'
@@ -183,5 +187,24 @@ describe('AuditLogsPage', () => {
         screen.getAllByText(/authentication/i).length,
       ).toBeGreaterThan(0)
     })
+  })
+
+  it.each([
+    ['100000', 'Export is not complete'],
+    ['250000', 'Export Complete'],
+  ])('says whether the file with %s of 250000 events is the whole answer', async (exported, title) => {
+    const file = new Blob(['ID\n'], { type: 'text/csv' })
+    vi.mocked(api.postForFile).mockResolvedValue({
+      blob: file,
+      headers: { 'x-exported-count': exported, 'x-total-count': '250000' },
+    })
+    const saved = vi.fn((_: Blob) => 'blob:x')
+    window.URL.createObjectURL = saved as typeof window.URL.createObjectURL
+    window.URL.revokeObjectURL = vi.fn()
+    render(<AuditLogsPage />, { wrapper: createWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: /export csv/i }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title })))
+    // The file is saved as the server sent it.
+    expect(saved).toHaveBeenCalledWith(file)
   })
 })

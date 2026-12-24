@@ -83,15 +83,15 @@ func disableUser(t *testing.T, userID string) {
 func loginForTokenPair(t *testing.T, username, password string) (accessToken, refreshToken string) {
 	t.Helper()
 
-	loginSession, verifier := beginAuthorizeForLogin(t, "openid profile email offline_access", nil)
+	loginSession, verifier := beginAuthorizeForLogin(t, "openid profile email", nil)
 	code := submitLoginForCode(t, username, password, loginSession)
 	require.NotEmpty(t, code, "login returned no authorization code")
 
-	status, tokenBody := exchangeCodeWithPKCE(t, code, verifier)
+	status, tokenBody, refreshToken := exchangeConsoleCode(t, code, verifier)
 	require.Equal(t, 200, status, "token exchange failed: %v", tokenBody)
+	require.NotEmpty(t, refreshToken, "the console's sign-in set no refresh cookie")
 
 	accessToken, _ = tokenBody["access_token"].(string)
-	refreshToken, _ = tokenBody["refresh_token"].(string)
 	require.NotEmpty(t, accessToken, "no access_token: %v", tokenBody)
 	return accessToken, refreshToken
 }
@@ -124,14 +124,7 @@ func TestLeaverLosesEveryFormOfAccess(t *testing.T) {
 	})
 
 	t.Run("no fresh token from the refresh grant", func(t *testing.T) {
-		if refreshToken == "" {
-			t.Skip("no refresh token issued for this client; the refresh half is covered by internal/oauth's handler tests")
-		}
-		status, body := formRequest(t, oauthURL+"/oauth/token", url.Values{
-			"grant_type":    {"refresh_token"},
-			"refresh_token": {refreshToken},
-			"client_id":     {clientID},
-		})
+		status, body, _ := consoleToken(t, refreshToken, url.Values{"grant_type": {"refresh_token"}})
 		assert.NotEqual(t, 200, status,
 			"a disabled user's refresh token minted a fresh access token: %v", body)
 		if errStr, ok := body["error"].(string); ok {

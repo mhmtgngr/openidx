@@ -96,3 +96,36 @@ func TestIsOAuthProtocolPath(t *testing.T) {
 		assert.Equal(t, want, IsOAuthProtocolPath(p), p)
 	}
 }
+
+// The console's cookie crosses to another origin only when that origin is in
+// the configured list, and only on the paths that read it.
+func TestOnlyAListedOriginMaySendTheConsoleCookie(t *testing.T) {
+	const listed, ownConsole = "https://console.example.com", "http://localhost:3000"
+	for _, tc := range []struct {
+		path, origin, want string
+		origins            []string
+	}{
+		{"/oauth/console/token", listed, "true", []string{listed}},
+		{"/oauth/logout", listed, "true", []string{listed}},
+		{"/oauth/console/token", "https://evil.test", "", []string{listed}},
+		{"/oauth/console/token", listed, "", []string{"*"}},
+		{"/oauth/console/token", listed, "", nil},
+		{"/oauth/console/token", ownConsole, "true", []string{"*"}},
+		{"/oauth/login", ownConsole, "", []string{"*"}},
+		{"/oauth/token", listed, "", []string{listed}},
+		{"/oauth/login", listed, "", []string{listed}},
+	} {
+		for _, method := range []string{http.MethodOptions, http.MethodPost} {
+			r := gin.New()
+			r.Use(OAuthCORSWithConsole(ownConsole, true, tc.origins...))
+			r.NoRoute(func(c *gin.Context) { c.Status(http.StatusOK) })
+			req := httptest.NewRequest(method, tc.path, nil)
+			req.Header.Set("Origin", tc.origin)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if got := w.Header().Get("Access-Control-Allow-Credentials"); got != tc.want {
+				t.Errorf("%s %s from %s, list %v: %q, want %q", method, tc.path, tc.origin, tc.origins, got, tc.want)
+			}
+		}
+	}
+}

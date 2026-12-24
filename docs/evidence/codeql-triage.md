@@ -377,6 +377,10 @@ be.
 
 ## `go/log-injection` — 6.1 × 759 — **not a defect**, and pinned
 
+> **2026-12-24:** the scan of #1328 reports none. `internal/common/logsafe`
+> now removes line breaks in the form the query recognises as a sanitiser. The
+> verdict below is kept for the reasoning.
+
 Below the failing threshold, but it is 759 of the 794 Go results: the reason
 nobody could see the 27 that matter. It deserves a verdict rather than a
 shrug.

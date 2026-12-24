@@ -174,13 +174,12 @@ export function AuditLogsPage() {
 
   const exportMutation = useMutation({
     mutationFn: async () => {
-      const data = await api.post<Blob>('/api/v1/audit/export', {
+      const { blob, headers } = await api.postForFile('/api/v1/audit/export', {
         start_time: new Date(startDate).toISOString(),
         end_time: new Date(endDate + 'T23:59:59').toISOString(),
         event_type: eventTypeFilter || undefined,
         outcome: outcomeFilter || undefined,
       })
-      const blob = data instanceof Blob ? data : new Blob([JSON.stringify(data)], { type: 'text/csv' })
       const url = window.URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
@@ -189,8 +188,17 @@ export function AuditLogsPage() {
       a.click()
       window.URL.revokeObjectURL(url)
       document.body.removeChild(a)
+      return { exported: Number(headers['x-exported-count']), total: Number(headers['x-total-count']) }
     },
-    onSuccess: () => {
+    onSuccess: ({ exported, total }) => {
+      if (exported < total) {
+        toast({
+          title: t('pages.auditLogs.toast.exportPartial'),
+          description: t('pages.auditLogs.toast.exportPartialDesc', { exported, total }),
+          variant: 'destructive',
+        })
+        return
+      }
       toast({
         title: t('pages.auditLogs.toast.exportComplete'),
         description: t('pages.auditLogs.toast.exportCompleteDesc'),

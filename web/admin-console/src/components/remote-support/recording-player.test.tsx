@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import { RecordingPlayer } from './recording-player'
+import { setAccessToken } from '@/lib/access-token'
 
 // The console's player for a remote-support recording: fetched with the
 // bearer (a <video src> cannot send it), played from an object URL, and
@@ -9,7 +10,7 @@ import { RecordingPlayer } from './recording-player'
 describe('RecordingPlayer', () => {
   const fetchMock = vi.fn()
   beforeEach(() => {
-    localStorage.setItem('token', 'tok-1')
+    setAccessToken('tok-1')
     vi.stubGlobal('fetch', fetchMock)
     URL.createObjectURL = vi.fn(() => 'blob:recording-1')
     URL.revokeObjectURL = vi.fn()
@@ -17,7 +18,7 @@ describe('RecordingPlayer', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     fetchMock.mockReset()
-    localStorage.removeItem('token')
+    setAccessToken(null)
   })
 
   it('fetches the recording with the bearer and plays it from an object URL', async () => {

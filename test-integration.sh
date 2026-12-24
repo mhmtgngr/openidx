@@ -322,7 +322,7 @@ print(base64.urlsafe_b64encode(digest).rstrip(b'=').decode())
         if [ -n "$REFRESH_TOKEN" ]; then
             pass "Refresh token received"
         else
-            info "No refresh token (offline_access may not be granted)"
+            info "No refresh token (the console gets its own in a cookie, at /oauth/console/token)"
         fi
     else
         fail "Token exchange failed" "Status: $HTTP_STATUS Body: $HTTP_BODY"

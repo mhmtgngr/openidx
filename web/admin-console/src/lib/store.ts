@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { ViewMode } from '@/config/navigation'
+import { setAccessToken } from './access-token'
 
 const VIEW_MODE_KEY = 'nav_view_mode'
 const COLLAPSED_KEY = 'nav_collapsed_domains'
@@ -75,8 +76,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   user: null,
   setUser: (user) => set({ user }),
   logout: () => {
-    localStorage.removeItem('token')
-    localStorage.removeItem('refresh_token')
+    setAccessToken(null)
     localStorage.removeItem('selected_org_slug')
     set({ user: null })
   },

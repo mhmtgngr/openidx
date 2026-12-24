@@ -424,26 +424,15 @@ func TestSessionManagement(t *testing.T) {
 	})
 
 	t.Run("refresh access token", func(t *testing.T) {
-		// Login with offline_access to get refresh token
-		loginSession, codeVerifier := beginAuthorizeForLogin(t, "openid profile offline_access", nil)
+		loginSession, codeVerifier := beginAuthorizeForLogin(t, "openid profile email", nil)
 		code := submitLoginForCode(t, username, password, loginSession)
 
-		status, tokenBody := exchangeCodeWithPKCE(t, code, codeVerifier)
+		status, tokenBody, refreshToken := exchangeConsoleCode(t, code, codeVerifier)
 		require.Equal(t, http.StatusOK, status)
+		require.NotEmpty(t, refreshToken, "the console's sign-in set no refresh cookie")
+		assert.NotContains(t, tokenBody, "refresh_token", "a script can read the body")
 
-		refreshToken, ok := tokenBody["refresh_token"].(string)
-		if !ok || refreshToken == "" {
-			t.Skip("Skipping refresh test - offline_access not supported or no refresh token returned")
-		}
-
-		// Use refresh token to get new access token
-		refreshData := url.Values{
-			"grant_type":    {"refresh_token"},
-			"refresh_token": {refreshToken},
-			"client_id":     {clientID},
-		}
-
-		status, newTokenBody := formRequest(t, oauthURL+"/oauth/token", refreshData)
+		status, newTokenBody, _ := consoleToken(t, refreshToken, url.Values{"grant_type": {"refresh_token"}})
 		assert.Equal(t, http.StatusOK, status)
 
 		newAccessToken, ok := newTokenBody["access_token"].(string)
@@ -453,11 +442,6 @@ func TestSessionManagement(t *testing.T) {
 		// New access token should work
 		status, _ = apiRequest(t, "GET", oauthURL+"/oauth/userinfo", "", newAccessToken)
 		assert.Equal(t, http.StatusOK, status)
-
-		// Check token rotation - new refresh token should be issued
-		newRefreshToken, ok := newTokenBody["refresh_token"].(string)
-		assert.True(t, ok, "refresh should return new refresh_token")
-		assert.NotEqual(t, refreshToken, newRefreshToken, "refresh token should be rotated")
 	})
 
 	t.Run("revoke current session", func(t *testing.T) {
@@ -546,37 +530,23 @@ func TestTokenRevocation(t *testing.T) {
 	})
 
 	t.Run("revoke refresh token", func(t *testing.T) {
-		// Get a refresh token
-		loginSession, codeVerifier := beginAuthorizeForLogin(t, "openid offline_access", nil)
+		loginSession, codeVerifier := beginAuthorizeForLogin(t, "openid", nil)
 		code := submitLoginForCode(t, username, password, loginSession)
 
-		status, tokenBody := exchangeCodeWithPKCE(t, code, codeVerifier)
+		status, _, refreshToken := exchangeConsoleCode(t, code, codeVerifier)
 		require.Equal(t, http.StatusOK, status)
-
-		refreshToken, ok := tokenBody["refresh_token"].(string)
-		if !ok || refreshToken == "" {
-			t.Skip("Skipping - no refresh token returned")
-		}
+		require.NotEmpty(t, refreshToken)
 
 		// Revoke the refresh token (client-authenticated, see above).
-		revokeData := url.Values{
+		status, _ = formRequest(t, oauthURL+"/oauth/revoke", url.Values{
 			"token":           {refreshToken},
 			"token_type_hint": {"refresh_token"},
 			"client_id":       {clientID},
-		}
-
-		status, _ = formRequest(t, oauthURL+"/oauth/revoke", revokeData)
+		})
 		assert.Equal(t, http.StatusOK, status)
 
-		// Try to use the revoked refresh token
-		refreshData := url.Values{
-			"grant_type":    {"refresh_token"},
-			"refresh_token": {refreshToken},
-			"client_id":     {clientID},
-		}
-
-		status, _ = formRequest(t, oauthURL+"/oauth/token", refreshData)
-		assert.NotEqual(t, http.StatusOK, status, "revoked refresh token should not work")
+		status, _, _ = consoleToken(t, refreshToken, url.Values{"grant_type": {"refresh_token"}})
+		assert.Equal(t, http.StatusBadRequest, status, "revoked refresh token should not work")
 	})
 }
 

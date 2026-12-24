@@ -208,7 +208,7 @@ func main() {
 	// party's origin must reach them and "*" can never carry cookies. The
 	// session-carrying UI paths (login, MFA, consent, step-up) follow the
 	// configured origin list like every other service.
-	router.Use(middleware.OAuthCORS(cfg.OAuthProtocolCORSWildcard, cfg.GetCORSOrigins()...))
+	router.Use(middleware.OAuthCORSWithConsole(oauth.ConsoleOrigin(cfg.OAuthLoginURL), cfg.OAuthProtocolCORSWildcard, cfg.GetCORSOrigins()...))
 	router.Use(middleware.PrometheusMetrics("oauth-service"))
 	router.Use(api.StandardVersionMiddleware())
 

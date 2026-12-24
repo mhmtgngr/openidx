@@ -598,8 +598,36 @@ func (s *Service) QueryEvents(ctx context.Context, query *AuditQuery) ([]Service
 		}
 		events = append(events, e)
 	}
+	// A read cut short must not look like the end of the log.
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
 
 	return events, total, nil
+}
+
+// An export reads the log in pages and stops at exportMaxEvents, which bounds
+// the memory one request takes.
+const (
+	exportPageSize  = 5000
+	exportMaxEvents = 100000
+)
+
+// exportEvents returns the events query matches, newest first, up to limit, and
+// how many match in all.
+func (s *Service) exportEvents(ctx context.Context, query AuditQuery, page, limit int) ([]ServiceAuditEvent, int, error) {
+	query.Offset, query.Cursor, query.Limit = 0, nil, min(page, limit)
+	events, total, err := s.QueryEvents(ctx, &query)
+	for got := len(events); err == nil && got == query.Limit && len(events) < limit; {
+		last := events[len(events)-1]
+		query.Cursor = &EventCursor{Timestamp: last.Timestamp, ID: last.ID}
+		query.Limit = min(page, limit-len(events))
+		var more []ServiceAuditEvent
+		more, _, err = s.QueryEvents(ctx, &query)
+		got = len(more)
+		events = append(events, more...)
+	}
+	return events, total, err
 }
 
 // GenerateComplianceReport generates a compliance report
@@ -1732,17 +1760,13 @@ func (s *Service) handleExportEvents(c *gin.Context) {
 		req.Format = c.Query("format")
 	}
 
-	query := &AuditQuery{
+	events, total, err := s.exportEvents(c.Request.Context(), AuditQuery{
 		StartTime: req.StartTime,
 		EndTime:   req.EndTime,
 		EventType: req.EventType,
 		Category:  req.Category,
 		Outcome:   req.Outcome,
-		Offset:    0,
-		Limit:     10000, // Max export limit
-	}
-
-	events, _, err := s.QueryEvents(c.Request.Context(), query)
+	}, exportPageSize, exportMaxEvents)
 	if err != nil {
 		apperrors.HandleErrorWithLogger(c, apperrors.Internal("export events", err), s.logger)
 		return
@@ -1767,6 +1791,10 @@ func (s *Service) handleExportEvents(c *gin.Context) {
 	}
 
 	c.Header("Content-Type", "text/csv")
+	// How many matched, and how many of them are in the file: the caller must be
+	// able to say that an export is not the whole answer.
+	c.Header("X-Total-Count", strconv.Itoa(total))
+	c.Header("X-Exported-Count", strconv.Itoa(len(events)))
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=audit_events_%s.csv", time.Now().Format("2006-01-02")))
 	c.String(200, content.String())
 }

@@ -5994,6 +5994,8 @@ const en = {
       toast: {
         exportComplete: 'Export Complete',
         exportCompleteDesc: 'Audit events have been exported to CSV.',
+        exportPartial: 'Export is not complete',
+        exportPartialDesc: 'The file holds the newest {{exported}} of {{total}} events. Choose a shorter period for the rest.',
         exportFailed: 'Export Failed',
         exportFailedDesc: 'Failed to export audit events.',
       },

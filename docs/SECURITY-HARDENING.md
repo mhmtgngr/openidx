@@ -180,8 +180,12 @@ startup.
 
 ### Admin console
 
-- The console keeps its access and refresh tokens in `localStorage`.
-  The nginx configurations this repository ships send a
+- The console keeps its access token in memory. Its refresh token is in an
+  `HttpOnly`, `SameSite=Strict` cookie that only `/oauth/console/token` reads,
+  and that endpoint answers only the console's own origin: the origin of
+  `OAUTH_LOGIN_URL` and of the issuer, and those in `CORS_ALLOWED_ORIGINS`.
+  Script that runs in the console can still act as the person while the page
+  is open. The nginx configurations this repository ships send a
   Content-Security-Policy on the console's documents and files that
   allows no inline script and no `eval`, so injected markup cannot run
   and read them (`scripts/check-console-csp.sh` fails CI if one stops).

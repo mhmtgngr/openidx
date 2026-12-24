@@ -526,6 +526,50 @@ func exchangeCodeWithPKCE(t *testing.T, code, verifier string) (int, map[string]
 	})
 }
 
+// consoleToken sends a grant to the console's own token endpoint, the way the
+// console does: from its origin, with its refresh cookie. It returns the refresh
+// cookie's value after the answer, which is where that endpoint puts it.
+func consoleToken(t *testing.T, refresh string, data url.Values) (int, map[string]interface{}, string) {
+	t.Helper()
+	data.Set("client_id", clientID)
+	req, err := http.NewRequest(http.MethodPost, oauthURL+"/oauth/console/token", strings.NewReader(data.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", strings.TrimSuffix(redirectURI, "/login"))
+	// Secure or not follows the issuer; the server reads only the one it sets.
+	for _, name := range []string{"openidx_console_refresh", "__Host-openidx_console_refresh"} {
+		if refresh != "" {
+			req.AddCookie(&http.Cookie{Name: name, Value: refresh})
+		}
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		t.Fatalf("console token: %v", err)
+	}
+	defer resp.Body.Close()
+	var body map[string]interface{}
+	_ = json.NewDecoder(resp.Body).Decode(&body)
+	for _, c := range resp.Cookies() {
+		if strings.HasSuffix(c.Name, "openidx_console_refresh") {
+			refresh = c.Value
+		}
+	}
+	return resp.StatusCode, body, refresh
+}
+
+// exchangeConsoleCode is exchangeCodeWithPKCE at the console's endpoint.
+func exchangeConsoleCode(t *testing.T, code, verifier string) (int, map[string]interface{}, string) {
+	t.Helper()
+	return consoleToken(t, "", url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"redirect_uri":  {redirectURI},
+		"code_verifier": {verifier},
+	})
+}
+
 // loginAndGetToken performs the full PKCE OAuth code flow as the given user
 // and returns an access token. The shape mirrors doAdminLogin:
 //   - Accept: application/json on /oauth/authorize so the public admin-console

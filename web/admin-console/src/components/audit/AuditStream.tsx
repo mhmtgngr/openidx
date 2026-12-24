@@ -5,6 +5,7 @@ import { Button } from '../ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card'
 import { LoadingSpinner } from '../ui/loading-spinner'
 import { AlertCircle, CheckCircle, Plug, Unplug, RefreshCw, Shield, XCircle } from 'lucide-react'
+import { getAccessToken } from '@/lib/access-token'
 
 interface AuditStreamProps {
   /** WebSocket URL for the audit stream endpoint */
@@ -130,8 +131,8 @@ export function AuditStream({
   }
 
   function handleConnect() {
-    // Get token from localStorage if not provided
-    const authToken = token || localStorage.getItem('token') || undefined
+    // The console's own token if none is provided
+    const authToken = token || getAccessToken() || undefined
     connect(wsUrlRef.current, authToken)
   }
 

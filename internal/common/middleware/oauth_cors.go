@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -65,8 +66,22 @@ func IsOAuthProtocolPath(path string) bool {
 // goes through the shared CORS middleware with the configured origin list, so
 // a disallowed origin is refused rather than reflected.
 func OAuthCORS(protocolWildcard bool, allowedOrigins ...string) gin.HandlerFunc {
+	return OAuthCORSWithConsole("", protocolWildcard, allowedOrigins...)
+}
+
+// OAuthCORSWithConsole is OAuthCORS for an install whose console is served from
+// consoleOrigin. That origin may send the console's refresh cookie to the paths
+// that read it, whatever the list says; so may an origin the list names. A
+// wildcard never lets one.
+func OAuthCORSWithConsole(consoleOrigin string, protocolWildcard bool, allowedOrigins ...string) gin.HandlerFunc {
 	uiCORS := CORS(allowedOrigins...)
 	return func(c *gin.Context) {
+		if origin := c.GetHeader("Origin"); origin != "" && origin != "*" && isConsoleCookiePath(c.Request.URL.Path) &&
+			(origin == consoleOrigin || slices.Contains(allowedOrigins, origin)) {
+			c.Header("Access-Control-Allow-Credentials", "true")
+			CORS(origin)(c)
+			return
+		}
 		if protocolWildcard && IsOAuthProtocolPath(c.Request.URL.Path) {
 			c.Header("Access-Control-Allow-Origin", "*")
 			c.Header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
@@ -81,4 +96,10 @@ func OAuthCORS(protocolWildcard bool, allowedOrigins ...string) gin.HandlerFunc 
 		}
 		uiCORS(c)
 	}
+}
+
+// isConsoleCookiePath reports whether path is one that reads the console's
+// refresh cookie: its token endpoint and the two sign-outs.
+func isConsoleCookiePath(path string) bool {
+	return path == "/oauth/console/token" || path == "/oauth/logout" || path == "/oauth/logout-all"
 }

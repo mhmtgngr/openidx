@@ -737,6 +737,52 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
 
+  /oauth/console/token:
+    post:
+      tags: [Token]
+      summary: Token endpoint of the admin console
+      description: >-
+        The code and refresh grants for the console, a page. The refresh token
+        is set as an `HttpOnly`, `SameSite=Strict` cookie and read from it; it
+        is never in a body, and one sent in the form is ignored. It does not
+        rotate. Only a request from the console's own origin is answered.
+      operationId: consoleToken
+      x-openidx-handler: internal/oauth.(*Service).handleConsoleToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, client_id]
+              properties:
+                grant_type:
+                  type: string
+                  enum: [authorization_code, refresh_token]
+                client_id:
+                  type: string
+                  description: A public client that may call OpenIDX's APIs
+                code:
+                  type: string
+                code_verifier:
+                  type: string
+                redirect_uri:
+                  type: string
+      responses:
+        '200':
+          description: Token response, without a refresh token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '204':
+          description: Refresh grant from a browser that holds no refresh cookie
+        '400':
+          description: The grant was refused; a refused refresh cookie is cleared
+        '403':
+          description: The request does not come from the console's origin
+
   /oauth/introspect:
     post:
       tags: [Token]

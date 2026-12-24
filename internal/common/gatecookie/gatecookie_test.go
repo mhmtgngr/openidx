@@ -19,7 +19,7 @@ func TestNamesCarryTheHostPrefixOnlyOverTLS(t *testing.T) {
 
 func TestIsGateKnowsEveryFormAndNoApplicationCookie(t *testing.T) {
 	for _, name := range []string{ProxySession(true), ProxySession(false), ProxyLogin(true), ProxyLogin(false),
-		SSO(true), SSO(false), " __host-OpenIDX_SSO "} {
+		SSO(true), SSO(false), ConsoleRefresh(true), ConsoleRefresh(false), " __host-OpenIDX_SSO "} {
 		if !IsGate(name) {
 			t.Errorf("IsGate(%q) = false, want true", name)
 		}

@@ -1,3 +1,5 @@
+import { getAccessToken } from './access-token'
+
 // A remote-support session's recording, as the console fetches it. The server
 // serves every recording as WebM: a staff session's as the viewer's browser
 // stored it, a vendor session's remuxed from the broker's IVF (no re-encode).
@@ -9,7 +11,7 @@ export function recordingURL(sessionId: string): string {
 }
 
 export async function fetchRecording(sessionId: string): Promise<Blob> {
-  const token = localStorage.getItem('token')
+  const token = getAccessToken()
   const resp = await fetch(recordingURL(sessionId), {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   })

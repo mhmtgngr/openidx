@@ -5984,6 +5984,8 @@ const tr: typeof en = {
       toast: {
         exportComplete: 'Dışa Aktarma Tamamlandı',
         exportCompleteDesc: 'Denetim olayları CSV olarak dışa aktarıldı.',
+        exportPartial: 'Dışa aktarma eksik',
+        exportPartialDesc: 'Dosyada {{total}} olaydan en yeni {{exported}} tanesi var. Kalanı için daha kısa bir dönem seçin.',
         exportFailed: 'Dışa Aktarma Başarısız',
         exportFailedDesc: 'Denetim olayları dışa aktarılamadı.',
       },
