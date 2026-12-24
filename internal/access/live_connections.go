@@ -13,6 +13,10 @@ package access
 // The poll needs no signal, so it holds on every replica and for every writer of
 // the revocation mark. A request shorter than the period costs nothing.
 //
+// A person's session is not idle while they are sending: a data frame on a
+// WebSocket, or a part of a request body, slides the idle window. What the
+// application sends does not.
+//
 // Cancelling the context ends the upstream call. It does not unblock a write to
 // a client that stopped reading, and after an abort in the middle of a body the
 // server would end a chunked answer cleanly, so a cut download would look
@@ -48,8 +52,8 @@ import (
 const (
 	liveRecheckEvery = 3 * time.Second
 	liveCheckBudget  = 1500 * time.Millisecond
-	// liveTouchEvery is how often, at most, what a person sends on a WebSocket
-	// slides their session's idle window.
+	// liveTouchEvery is how often, at most, what a person sends, on a WebSocket
+	// or as a request body, slides their session's idle window.
 	liveTouchEvery = 30 * time.Second
 )
 
@@ -371,7 +375,7 @@ func (s *Service) serveCuttable(c *gin.Context, route *ProxyRoute, session *Prox
 
 	w := &cutWriter{ResponseWriter: c.Writer, lc: lc}
 	if lc.tokenHash != "" && strings.EqualFold(c.Request.Header.Get("Upgrade"), "websocket") {
-		w.touch = func() { s.touchFromSocket(lc) }
+		w.touch = func() { s.touchFromClient(lc) }
 	}
 
 	refuse := proxy.ErrorHandler
@@ -410,7 +414,13 @@ func (s *Service) serveCuttable(c *gin.Context, route *ProxyRoute, session *Prox
 			panic(p)
 		}
 	}()
-	proxy.ServeHTTP(w, c.Request.WithContext(ctx))
+	out := c.Request.WithContext(ctx)
+	if lc.tokenHash != "" && out.Body != nil && out.Body != http.NoBody {
+		// An upload that is still arriving is the person doing something
+		// (upload_activity.go).
+		out.Body = &activityBody{ReadCloser: out.Body, onData: func() { s.touchFromClient(lc) }}
+	}
+	proxy.ServeHTTP(w, out)
 	returned = true
 }
 
@@ -687,9 +697,9 @@ func (s *Service) endIdleSession(ctx context.Context, lc *liveConn) {
 	}
 }
 
-// touchFromSocket slides the idle window for what a person sends on a WebSocket,
-// at most every liveTouchEvery, or three times within a shorter idle timeout.
-func (s *Service) touchFromSocket(lc *liveConn) {
+// touchFromClient slides the idle window for what a person sends, at most every
+// liveTouchEvery, or three times within a shorter idle timeout.
+func (s *Service) touchFromClient(lc *liveConn) {
 	every := liveTouchEvery
 	if third := time.Duration(lc.idleSeconds.Load()) * time.Second / 3; third > 0 && third < every {
 		every = third
