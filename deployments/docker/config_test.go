@@ -1030,7 +1030,7 @@ func TestDemoAppsDisabled(t *testing.T) {
 		}
 
 		// Find the app section and check restart policy or profile
-		appIndex := strings.Index(contentStr, app)
+		appIndex := strings.Index(contentStr, "\n  "+app) // the service, not a depends_on entry
 		if appIndex > 0 {
 			section := contentStr[appIndex : appIndex+200]
 			if !strings.Contains(section, "restart: \"no\"") &&

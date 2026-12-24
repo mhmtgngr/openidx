@@ -67,23 +67,35 @@ dig +short www.openidx.tdv.org
 > repository README](../../README.md#quick-start) instead — this section
 > is the production path (real domains, TLS, hardened env).
 
+> **Not ready to run as shipped.** With `APP_ENV=production` every service
+> checks its configuration at start and stops on a finding. These files do not
+> yet provide TLS between the services, TLS to Redis, `VAULT_KEK`, or the access
+> controls in enforce mode, so the services stop and their log lists what is
+> missing. For a working single-VM install use
+> [docker-compose.lite.yml](docker-compose.lite.yml).
+
 ```bash
 # 1. Clone repository (or copy deployment files)
 cd /opt/openidx/deployments/docker
 
 # 2. Generate secrets and configure environment
-cp .env.production .env.local
-# Edit .env.local with your secrets (see Configuration section)
+cp .env.production .env
+../../scripts/fill-env-secrets.sh .env   # replaces every CHANGE_THIS secret
+# Edit .env: mail settings and domain (see Configuration section)
 
 # 3. Create required directories
 mkdir -p data/{postgres,redis,elasticsearch,etcd,certbot}
 mkdir -p backups/postgres
 
 # 4. Set proper permissions
-chmod 600 .env.local
+chmod 600 .env
 
 # 5. Start production services
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+
+#    With the OpenZiti overlay: set ZITI_ENABLED=true in .env and add
+#    `--profile ziti` before `up`. Without the profile leave it false:
+#    access-service stops when the overlay is on and has no controller.
 
 # 6. Check service health
 docker compose ps
@@ -99,10 +111,10 @@ docker compose logs -f
 Copy and customize the production environment file:
 
 ```bash
-cp .env.production .env.local
+cp .env.production .env
 ```
 
-Edit `.env.local` and update the following critical values:
+Edit `.env` and update the following critical values:
 
 #### Required Secrets
 
@@ -138,19 +150,9 @@ CORS_ALLOWED_ORIGINS=https://openidx.tdv.org
 ### 2. Generate All Secrets at Once
 
 ```bash
-# Utility script to generate all secrets
-cat > generate-secrets.sh << 'EOF'
-#!/bin/bash
-echo "POSTGRES_PASSWORD=$(openssl rand -base64 32)"
-echo "REDIS_PASSWORD=$(openssl rand -base64 32)"
-echo "ACCESS_SESSION_SECRET=$(openssl rand -base64 64)"
-echo "SCIM_BEARER_TOKEN=$(openssl rand -base64 48)"
-echo "ZITI_PWD=$(openssl rand -base64 24)"
-echo "GUACAMOLE_ADMIN_PASSWORD=$(openssl rand -base64 16)"
-EOF
-
-chmod +x generate-secrets.sh
-./generate-secrets.sh > .env.local
+# Replaces every CHANGE_THIS value in .env and leaves the rest of the file.
+# Mail credentials come from your provider and are listed for you to set.
+../../scripts/fill-env-secrets.sh .env
 ```
 
 ---
@@ -451,7 +453,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml \
 
 ### Automated Backups
 
-Backups run automatically on schedule (default: 2 AM daily). Configure in `.env.local`:
+Backups run automatically on schedule (default: 2 AM daily). Configure in `.env`:
 
 ```bash
 BACKUP_SCHEDULE=0 2 * * *  # Cron expression
@@ -613,7 +615,7 @@ For issues and questions:
 
 ## Security Considerations
 
-1. **Never commit** `.env.production` or `.env.local` to version control
+1. **Never commit** `.env.production` or `.env` to version control
 2. **Rotate secrets** periodically (JWT, database passwords)
 3. **Keep software updated**: `docker compose pull && docker compose up -d`
 4. **Review access logs** regularly: `docker compose logs nginx-proxy`

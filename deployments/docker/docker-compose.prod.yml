@@ -214,6 +214,11 @@ services:
   #---------------------------------------------------------------------------
 
   identity-service:
+    # mailpit runs only with --profile demo.
+    depends_on:
+      mailpit:
+        condition: service_started
+        required: false
     restart: always
     environment:
       - APP_ENV=production
@@ -376,6 +381,11 @@ services:
         max-file: "3"
 
   admin-api:
+    # mailpit runs only with --profile demo.
+    depends_on:
+      mailpit:
+        condition: service_started
+        required: false
     restart: always
     environment:
       - APP_ENV=production
@@ -459,6 +469,11 @@ services:
         max-file: "3"
 
   access-service:
+    # The controller runs only with --profile ziti, which ZITI_ENABLED=true needs.
+    depends_on:
+      ziti-controller:
+        condition: service_healthy
+        required: false
     restart: always
     environment:
       - APP_ENV=production
@@ -709,7 +724,7 @@ services:
       - monitoring
 
   #---------------------------------------------------------------------------
-  # BrowZer and Ziti (Optional - enable with --profile ziti)
+  # BrowZer and Ziti (Optional - enable with --profile ziti and ZITI_ENABLED=true)
   #
   # Long-running Ziti data/control-plane services restart automatically in
   # production — the overlay carries live network sessions, so a crashed
@@ -728,6 +743,11 @@ services:
       - ziti
 
   browzer-router:
+    # demo-app runs only with --profile demo.
+    depends_on:
+      demo-app:
+        condition: service_started
+        required: false
     restart: unless-stopped
     profiles:
       - ziti

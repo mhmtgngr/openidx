@@ -703,7 +703,7 @@ func TestComposeDemoAppsProfile(t *testing.T) {
 	}
 
 	for _, app := range demoApps {
-		appIndex := strings.Index(contentStr, app)
+		appIndex := strings.Index(contentStr, "\n  "+app) // the service, not a depends_on entry
 		if appIndex == -1 {
 			continue // App might not exist
 		}
