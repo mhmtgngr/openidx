@@ -118,11 +118,13 @@ elif case == "apps-service":
     base = access_service()
     assert apps["spec"]["selector"] == base["spec"]["selector"], (apps["spec"]["selector"], base["spec"]["selector"])
     assert apps["spec"]["ports"] == [{"port": base["spec"]["ports"][0]["port"], "targetPort": "http", "protocol": "TCP", "name": "http"}], apps["spec"]["ports"]
-elif case == "metrics-denied":
-    # /metrics is skipped by the tenant resolver (tenantSkipPaths), so without
-    # this line the scrape endpoint answers anonymous requests on every app host.
-    s = snippet(app_ingress())
-    assert 'if ($uri ~ "^/metrics/?$") {' in s and "return 404;" in s, s
+elif case == "no-path-refused":
+    # An application's paths are its own, /metrics and /health included. The
+    # access service answers a name no application holds; the rule judges none.
+    a = app_ingress()["metadata"]["annotations"]
+    s = snippet(app_ingress()) + a.get("nginx.ingress.kubernetes.io/server-snippet", "")
+    for bad in ("return 404", "location ", "$uri", "$request_uri"):
+        assert bad not in s, (bad, s)
 elif case == "netpol-admits-ingress-nginx":
     np = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"].endswith("-access-service-allow"))
     froms = [f for rule in np["spec"]["ingress"] for f in rule.get("from", [])]
@@ -206,7 +208,7 @@ expect_render "the removal survives the origin-verify snippet" org-header-with-o
   --set edge.originVerify.header=X-Edge-Verify --set edge.originVerify.value=render-only-edge-value
 expect_render "application hosts have their own upstream, with no shared session hash" no-shared-hash "${AH[@]}"
 expect_render "the apps upstream is a Service on the access-service pods" apps-service "${AH[@]}"
-expect_render "the metrics endpoint is refused on application hosts" metrics-denied "${AH[@]}"
+expect_render "no path is refused on application hosts" no-path-refused "${AH[@]}"
 expect_render "network policy admits ingress-nginx to the access service with application hosts and no sticky Ingress" netpol-admits-ingress-nginx "${AH[@]}" \
   --set networkPolicy.enabled=true --set accessService.remoteSupport.stickyIngress.enabled=false
 expect_render "network policy stays closed to ingress-nginx with neither rule on" netpol-no-ingress-nginx \

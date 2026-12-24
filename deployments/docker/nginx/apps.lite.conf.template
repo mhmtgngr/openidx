@@ -76,13 +76,9 @@ server {
     proxy_buffer_size 16k;
     proxy_buffers 8 16k;
 
-    # The edge answers the application's paths only. access-service serves
-    # these on every host name; the edge refuses them on application names.
-    location = /metrics { return 404; }
-    location = /health { return 404; }
-    location = /access/health { return 404; }
-    location ^~ /api/v1/access { return 404; }
-
+    # No path is refused here: every path of an application's name is the
+    # application's. access-service answers 404 for a name under the domain that
+    # no application holds.
     location / {
         set $upstream http://access-service:8007;
         proxy_pass $upstream; # nosemgrep: generic.nginx.security.missing-internal.missing-internal

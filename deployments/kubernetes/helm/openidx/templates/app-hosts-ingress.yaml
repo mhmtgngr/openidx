@@ -89,10 +89,6 @@ metadata:
       # The organization is the access service's to decide, never a header the
       # client sent.
       more_clear_input_headers "X-Org-Slug" "X-Org-ID";
-      # The scrape endpoint is not for application traffic (see the chart comment above).
-      if ($uri ~ "^/metrics/?$") {
-        return 404;
-      }
 spec:
   {{- if .Values.ingress.className }}
   ingressClassName: {{ .Values.ingress.className }}

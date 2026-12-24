@@ -340,8 +340,12 @@ to every `docker compose` command.
   is closed (444) on port 443 and on port 80. Plain HTTP for an application
   host redirects to its HTTPS address. The console's own host names are
   unaffected on both ports.
-- access-service's `/metrics`, `/health`, `/access/health`, `/access/ready` and
-  `/api/v1/access/` answer 404 on an application host.
+- The edge refuses no path. For a name an application holds, every path outside
+  `/access/.auth/` is the application's, `/health`, `/metrics` and `/api/...`
+  included. access-service answers 404 on every path of a name under the apps
+  domain that no application holds, unless it is one of OpenIDX's own host names
+  (`ACCESS_PROXY_DOMAIN`, `PUBLIC_BASE_URL`, `OAUTH_ISSUER`,
+  `APISIX_FORWARD_AUTH_URI`).
 - **access-service sees the edge as the client** unless it trusts the edge's
   address. Sign-in on an application host does not need this (the return
   address takes its scheme from the application's route), but it is

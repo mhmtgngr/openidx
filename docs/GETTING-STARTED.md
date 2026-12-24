@@ -246,9 +246,10 @@ bodies, passes event streams and WebSocket upgrades unbuffered, and holds a
 connection for up to an hour without traffic. A name outside the apps domain
 gets no answer: the connection is closed (444). So does a request whose Host
 header differs from the name in its request line, and an upper-case Host name.
-A name under the domain goes to access-service, which answers 404 for a path no
-application owns; access-service's own `/health`, `/metrics`, `/access/health`
-and `/api/v1/access/` are refused at the edge with 404. The edge drops any
+A name under the domain goes to access-service. For a name an application
+holds, every path outside `/access/.auth/` is the application's, `/health`,
+`/metrics` and `/api/...` included. A name no application holds is answered 404
+on every path, unless it is one of OpenIDX's own host names. The edge drops any
 `X-Org-Slug` and `Forwarded` the client sent, and sets `X-Forwarded-For`,
 `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Real-IP` itself, so no client-sent
 organization or scheme reaches the access decision. Who may open an application

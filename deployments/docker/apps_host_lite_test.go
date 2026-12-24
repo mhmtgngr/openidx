@@ -466,21 +466,17 @@ func TestAppsHostLiteAbsoluteRequestCannotChooseTheHost(t *testing.T) {
 	}
 }
 
-// The edge answers only the application paths. access-service serves its own
-// health and metrics endpoints and its own API on every host name, so the edge
-// refuses those paths on application names. Other paths are the application's
-// and go to access-service.
-func TestAppsHostLiteRefusesAccessServiceOwnPathsOnApplicationNames(t *testing.T) {
+// An application's paths are its own, those with the names of access-service's
+// included: the block has one location, and it goes to access-service, which
+// answers a name no application holds.
+func TestAppsHostLiteRefusesNoApplicationPath(t *testing.T) {
 	block := appsWildcardBlock(t)
-	for _, want := range []string{
-		"location = /metrics {",
-		"location = /health {",
-		"location = /access/health {",
-		"location ^~ /api/v1/access {",
-	} {
-		if !strings.Contains(block, want) {
-			t.Errorf("the application block must refuse %q", strings.TrimSuffix(strings.TrimPrefix(want, "location "), " {"))
-		}
+	if got := regexp.MustCompile(`(?m)^\s*location [^{\n]*\{`).FindAllString(block, -1); len(got) != 1 ||
+		strings.TrimSpace(got[0]) != "location / {" {
+		t.Errorf("the application block should have location / alone, got %q", got)
+	}
+	if strings.Contains(block, "return 404") {
+		t.Error("the application block should not answer 404 for a path")
 	}
 }
 
@@ -660,8 +656,8 @@ func rawEdgeRequest(t *testing.T, addr string, pool *x509.CertPool, request stri
 
 // The edge, run for real: the assigned host reaches access-service with the
 // edge's own forwarding headers, a client's organization and forwarding headers
-// do not, and a request that names another host, or an access-service path, is
-// refused before anything is forwarded.
+// do not, a request that names another host is refused before anything is
+// forwarded, and every path of an assigned host is forwarded.
 func TestAppsHostLiteEdgeAgainstAStubUpstream(t *testing.T) {
 	stub := &edgeStub{}
 	addr, pool := startAppsEdge(t, stub)
@@ -730,18 +726,15 @@ func TestAppsHostLiteEdgeAgainstAStubUpstream(t *testing.T) {
 		}
 	}
 
-	// access-service's own endpoints are not served on application names.
-	for _, path := range []string{"/metrics", "/health", "/access/health", "/api/v1/access/apps"} {
+	// Paths with the names of access-service's own are the application's.
+	own := []string{"/metrics", "/health", "/healthcare", "/access/health", "/api/v1/accessories", "/api/v1/access/apps"}
+	for _, path := range own {
+		before := len(stub.requests())
 		resp := rawEdgeRequest(t, addr, pool,
 			"GET "+path+" HTTP/1.1\r\nHost: "+edgeName+"\r\nConnection: close\r\n\r\n")
-		if !strings.HasPrefix(resp, "HTTP/1.1 404") {
-			t.Errorf("%s on an application name: got %q, want 404", path, resp)
-		}
-	}
-	for _, r := range stub.requests() {
-		switch r.Path {
-		case "/metrics", "/health", "/access/health", "/api/v1/access/apps":
-			t.Errorf("access-service's own path %s reached it from an application name", r.Path)
+		now := stub.requests()
+		if !strings.HasPrefix(resp, "HTTP/1.1 200") || len(now) != before+1 || now[len(now)-1].Path != path {
+			t.Errorf("%s on an application name: got %q, want it forwarded", path, resp)
 		}
 	}
 }

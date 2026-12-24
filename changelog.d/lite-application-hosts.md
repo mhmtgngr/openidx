@@ -2,7 +2,7 @@
 - **The lite install can serve published applications at their own host names.** With `OPENIDX_APPS_DOMAIN` and the operator's wildcard certificate (`OPENIDX_APPS_TLS_CERT`, `OPENIDX_APPS_TLS_KEY`), the console's nginx answers `*.<domain>` over TLS and passes each request to access-service with its original Host. The block has its own body limit (1 GB), passes event streams and WebSocket upgrades unbuffered, and does not inherit the console's headers or compression. Unset, nothing changes.
 
 ### Security
-- **A name outside the apps domain gets no answer on the application port.** The connection is closed (444); nothing is proxied. A request whose Host header differs from the name in its request line is closed too. Under the domain, access-service answers 404 for a path no application owns, and the edge refuses access-service's own `/health`, `/metrics`, `/access/health` and `/api/v1/access/` on application names.
+- **A name outside the apps domain gets no answer on the application port.** The connection is closed (444); nothing is proxied. A request whose Host header differs from the name in its request line is closed too. Under the domain, a published name's paths are the application's, and access-service answers 404 on every path of a name no application holds.
 - **The application edge drops client-sent organization and forwarding headers.** `X-Org-Slug` and `Forwarded` from the client are removed; `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Real-IP` are set by the edge, so the access decision reads the edge's values only.
 
 ### Upgrade notes

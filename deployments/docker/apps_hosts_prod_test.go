@@ -382,28 +382,22 @@ func TestAppsTemplateOwnResponseHeaders(t *testing.T) {
 	}
 }
 
-// TestAppsTemplateRefusesOperationalPaths: access-service's metrics, health and
-// management routes are not an application's. On an application host they
-// answer 404 at the edge, and every other path still goes to access-service.
-func TestAppsTemplateRefusesOperationalPaths(t *testing.T) {
+// TestAppsTemplateRefusesNoApplicationPath: an application's paths are its own,
+// those with the names of access-service's included. access-service answers a
+// name no application holds; the edge judges no path.
+func TestAppsTemplateRefusesNoApplicationPath(t *testing.T) {
 	conf := readAppsFile(t, appsProdTemplatePath)
 
-	// Allowed side: the rest of the host goes to access-service as before.
+	// Allowed side: the whole host goes to access-service.
 	if !regexp.MustCompile(`(?m)^    location / \{`).MatchString(conf) {
 		t.Error("apps block should keep location / to access-service")
 	}
-	// Refused side: each route is answered 404 by its own location.
-	for _, loc := range []string{
-		"= /metrics",
-		"^~ /health",
-		"^~ /access/health",
-		"^~ /access/ready",
-		"^~ /api/v1/access/",
-	} {
-		re := regexp.MustCompile(`(?m)^\s*location ` + regexp.QuoteMeta(loc) + `\s*\{\s*return 404;\s*\}`)
-		if !re.MatchString(conf) {
-			t.Errorf("apps block should refuse %q with return 404 in its own location", loc)
-		}
+	// Refused side: no other location takes a path of the application's.
+	if got := regexp.MustCompile(`(?m)^\s*location [^{\n]*\{`).FindAllString(conf, -1); len(got) != 1 {
+		t.Errorf("apps block should have location / alone, got %q", got)
+	}
+	if strings.Contains(conf, "return 404") {
+		t.Error("apps block should not answer 404 for a path")
 	}
 }
 

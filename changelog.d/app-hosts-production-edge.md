@@ -18,9 +18,9 @@
 - **Application responses keep their own headers.** The edge no longer adds the
   console's Referrer-Policy, X-Frame-Options or Content-Security-Policy to an
   application's responses; it sets only Strict-Transport-Security there.
-- **access-service's operational routes answer 404 on application hosts.**
-  `/metrics`, `/health`, `/access/health`, `/access/ready` and `/api/v1/access/`
-  are not served through an application's host name.
+- **access-service's own routes are not served on a name under the apps
+  domain.** A published name's paths are the application's, `/health` and
+  `/metrics` included; a name no application holds answers 404 on every path.
 
 ### Upgrade notes
 - The network fix under Fixed applies whether or not `ACCESS_APPS_DOMAIN` is set.

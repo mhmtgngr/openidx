@@ -16,6 +16,9 @@
   `/api/v1/identity/branding` it had none, so under row security an attribute
   deny policy was not applied there; and a client's `X-Org-Slug` could name
   another organization.
+- **A name under the apps domain that no application holds answers 404** on
+  every path. It was answered by the access service's own routes: its API,
+  health, metrics and sign-in.
 - **Without a session, only a navigation is redirected to sign in.** Any other
   request gets 401 with `X-OpenIDX-Session-Required: true`.
 - On the APISIX edge, application hosts without an upstream pool or BrowZer are
@@ -36,6 +39,9 @@
   if you need to.
 - A monitor that asked for `/health` or `/metrics` on an application's host now
   reaches the application. Ask on the access service's own host.
+- With `ACCESS_APPS_DOMAIN` set, a host name under it that no route serves is
+  answered 404. If OpenIDX itself is reached at such a name, set it in
+  `ACCESS_PROXY_DOMAIN`, `PUBLIC_BASE_URL` or `OAUTH_ISSUER`.
 - A forward-auth edge must ask `/api/v1/access/auth/decide` at the access
   service's own host; on an application host it is refused.
 - On the APISIX edge with `APISIX_FORWARD_AUTH_URI` set, the reconciler now

@@ -139,6 +139,12 @@ sets no session and records `proxy_access_denied` in the route's organization.
   none of its security headers, no `Access-Control-Allow-Origin: *`, no blanket
   answer to `OPTIONS` and no per-address rate limit. The route's session,
   assignment, rules and audit apply, and so does the cross-origin write check.
+- A name under `ACCESS_APPS_DOMAIN` that no enabled route serves answers 404 on
+  every path, `/access/.auth/` included: none of the access service's own paths
+  is served there. OpenIDX's own host names (those of `ACCESS_PROXY_DOMAIN`,
+  `PUBLIC_BASE_URL`, `OAUTH_ISSUER` and `APISIX_FORWARD_AUTH_URI`) keep them.
+- An answer the application does not finish is not ended cleanly: the client's
+  connection is broken off.
 - One path has an exception: `/api/v1/access/auth/decide` carrying
   `X-Forwarded-Uri`, `X-Forwarded-Method`, `X-Original-Uri` or `X-Original-Url`
   is refused with 403, so an edge that asks forward-auth with the application's
