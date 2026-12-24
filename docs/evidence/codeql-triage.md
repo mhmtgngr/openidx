@@ -450,6 +450,14 @@ So the triage rule gains a second question. Ask which argument the tainted
 value reaches — and if the answer is "a field, through `logsafe`", the alert is
 closed by this entry.
 
+**2026-12-24: `Clean` keeps its pass and shows CodeQL one more.** After the
+`strings.Map` pass, `Clean` now also runs the CR and LF `ReplaceAll` the query
+recognises. They remove nothing; they are not the rewrite refused above, which
+would have put them in place of the pass, and the same test still holds that
+line. Alerts on values that go through `Clean`, `String` or `QueryField` are
+expected to close by themselves. Lines that log through `JSONBody` alone, or
+that carry no `logsafe` call, are not affected.
+
 ### Update — the numbered list is itself a list that drifts
 
 Alert **2493**, raised later on this branch, is `internal/admin/attestation.go`

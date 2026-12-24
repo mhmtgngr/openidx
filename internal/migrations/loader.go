@@ -1959,5 +1959,12 @@ func allMigrations() []*Migration {
 			UpSQL:       publishedAppRouteUp,
 			DownSQL:     publishedAppRouteDown,
 		},
+		{
+			Version:     277,
+			Name:        "assignments_follow_application",
+			Description: "Deleting an application removes who is assigned to it: both assignment tables reference applications with ON DELETE CASCADE. Rows whose application is already gone are removed.",
+			UpSQL:       assignmentsFollowApplicationUp,
+			DownSQL:     assignmentsFollowApplicationDown,
+		},
 	}
 }
