@@ -43,6 +43,7 @@ spec:
     - host: {{ .host | quote }}
       http:
         paths:
+          {{- if $.Values.identityService.enabled }}
           # Identity Service
           {{- if $.Values.identityService.planeSplit.enabled }}
           # The plane split (task 3.4). These rules are GENERATED from the same
@@ -81,6 +82,8 @@ spec:
                 port:
                   name: http
           {{- end }}
+          {{- end }}
+          {{- if $.Values.governanceService.enabled }}
           # Governance Service
           - path: /api/v1/governance
             pathType: Prefix
@@ -89,6 +92,8 @@ spec:
                 name: {{ include "openidx.fullname" $ }}-governance-service
                 port:
                   name: http
+          {{- end }}
+          {{- if $.Values.provisioningService.enabled }}
           # Provisioning Service — SCIM
           - path: /scim
             pathType: Prefix
@@ -105,6 +110,8 @@ spec:
                 name: {{ include "openidx.fullname" $ }}-provisioning-service
                 port:
                   name: http
+          {{- end }}
+          {{- if $.Values.auditService.enabled }}
           # Audit Service, on its edge port: every audit route but event
           # ingestion. POST /api/v1/audit/events is for the platform's own
           # services, and an Ingress cannot match on method to refuse it
@@ -117,6 +124,8 @@ spec:
                 name: {{ include "openidx.fullname" $ }}-audit-service
                 port:
                   name: edge
+          {{- end }}
+          {{- if $.Values.adminApi.enabled }}
           # Admin API
           - path: /api/v1/dashboard
             pathType: Prefix
@@ -153,6 +162,7 @@ spec:
                 name: {{ include "openidx.fullname" $ }}-admin-api
                 port:
                   name: http
+          {{- end }}
           # OAuth/OIDC Service
           {{- if $.Values.oauthService.enabled }}
           - path: /oauth
