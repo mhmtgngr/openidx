@@ -146,6 +146,9 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '403':
           description: >-
+            With `code: organization_mismatch`, the person who signed in belongs to another
+            organization than the application's route: no session is set.
+            Also:
             The request barrier refused it. Under ACCESS_REQUEST_BARRIER=enforce a request
             that carries the proxy session cookie, this host's own included, and comes from
             another origin's page is refused unless it is a top-level GET navigation or the
@@ -909,7 +912,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProxyRoute'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/FromURLRefused'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -964,7 +967,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProxyRoute'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/FromURLRefused'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -5300,7 +5303,7 @@ paths:
                 type: object
                 additionalProperties: true
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/PublicHostRefused'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -5462,7 +5465,7 @@ paths:
                 type: object
                 additionalProperties: true
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/PublicHostRefused'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -5530,7 +5533,7 @@ paths:
                 type: object
                 additionalProperties: true
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/PublicHostRefused'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -8547,7 +8550,7 @@ paths:
                       type: string
                     description: The routes not created because their Ziti service name is taken
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/BulkFromURLRefused'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -8607,7 +8610,7 @@ paths:
                 type: object
                 additionalProperties: true
         '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/FromURLRefused'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -11795,6 +11798,36 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/RouteHostConflict'
+
+    FromURLRefused:
+      description: >-
+        Bad request. With `code: from_url_refused`, `from_url` names one of OpenIDX's own hosts
+        or an internal name (a single label, an IP address or a cluster name), where a route is
+        never served as an application; nothing is saved. An update that keeps the route's host
+        is not judged.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    BulkFromURLRefused:
+      description: >-
+        Bad request. With `code: from_url_refused`, at least one entry's address is one of
+        OpenIDX's own hosts or an internal name; nothing is created, and the list
+        `from_url_refused` names each refused entry.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    PublicHostRefused:
+      description: >-
+        Bad request. With `code: from_url_refused`, the public host is one of OpenIDX's own
+        hosts or an internal name (a single label, an IP address or a cluster name), where a
+        route is never served as an application, and the application is not already published on
+        it; nothing is published.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
 
     TargetRefused:
       description: >-
