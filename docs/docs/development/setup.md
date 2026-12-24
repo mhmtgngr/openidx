@@ -7,7 +7,7 @@ This guide covers setting up a full development environment for OpenIDX, includi
 | Tool | Version | Purpose |
 |------|---------|---------|
 | Go | 1.26 (`go.mod` pins the `go1.26.8` toolchain) | Backend development |
-| Node.js | 20 | Frontend development |
+| Node.js | 22.13+ | Frontend development |
 | npm | 9+ | Package management |
 | Docker | 24+ | Container runtime |
 | Docker Compose | 2.20+ | Local infrastructure |

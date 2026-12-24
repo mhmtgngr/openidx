@@ -8,7 +8,7 @@ Thank you for your interest in contributing to OpenIDX. This guide explains how 
   the default `GOTOOLCHAIN=auto`, the `go` command downloads that toolchain.
   The endpoint agent in `agent/` is a separate module on Go 1.25
   (`agent/go.mod`).
-- Node.js 20, the version CI uses
+- Node.js 26, the version CI and the console image use (22.13 or later works)
 - Docker and Docker Compose
 - Make
 

@@ -2734,7 +2734,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '26'
           cache: 'npm'
           cache-dependency-path: web/admin-console/package-lock.json
 
@@ -2962,7 +2962,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: '26'
           cache: npm
           cache-dependency-path: web/admin-console/package-lock.json
 
@@ -3351,7 +3351,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: '26'
           cache: npm
           cache-dependency-path: web/admin-console/package-lock.json
 
