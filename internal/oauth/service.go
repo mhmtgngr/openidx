@@ -2757,10 +2757,16 @@ func (s *Service) assignmentGateAllows(c *gin.Context, clientID, userID string, 
 	ctx := c.Request.Context()
 	org, err := orgctx.From(ctx)
 	if err != nil {
-		// No tenant context: cannot resolve the application row. Preserve
-		// existing behavior (issue the code) but make it visible, matching
-		// consentRequired's fail-open handling of the same condition.
-		s.logger.Debug("assignment gate skipped: no org context", zap.String("client_id", clientID))
+		// No tenant context: the application row cannot be looked up, so this
+		// is answered as a failed lookup is, below.
+		s.logger.Warn("assignment gate: no organization context", logsafe.String("client_id", clientID))
+		if s.isBrowZerClient(clientID) || (s.config != nil && s.config.AccessAssignmentEnforce) {
+			c.JSON(503, gin.H{
+				"error":             "temporarily_unavailable",
+				"error_description": "access assignment could not be verified",
+			})
+			return false
+		}
 		return true
 	}
 
