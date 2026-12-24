@@ -50,6 +50,7 @@ type AccessContext struct {
 type AccessDecision struct {
 	Allowed        bool   `json:"allowed"`
 	Reason         string `json:"reason,omitempty"`
+	Code           string `json:"code,omitempty"`
 	StepUpRequired bool   `json:"step_up_required,omitempty"`
 	RiskScore      int    `json:"risk_score"`
 }
@@ -294,6 +295,15 @@ func (s *Service) judgeRouteContext(ac *AccessContext, riskScore int, routeCondi
 			// Continuous verification has no request, so a rule about one is not
 			// judged here. Every request judges it; the route's own conditions above
 			// are still judged.
+		case readsPath && ac.OriginalURI != "" && ambiguousPath(ac.OriginalURI):
+			// The rule would be judged on one path and the application would serve
+			// another (path_ambiguity.go).
+			return &AccessDecision{
+				Allowed:   false,
+				Code:      codeAmbiguousPath,
+				Reason:    "access denied: this route has a rule on the path, and the request's path is ambiguous",
+				RiskScore: riskScore,
+			}
 		default:
 			policyCtx := &PolicyContext{
 				UserEmail:     ac.Session.Email,
@@ -350,7 +360,11 @@ func (s *Service) refuseOnContext(c *gin.Context, route *ProxyRoute, session *Pr
 	if d.StepUpRequired {
 		c.Header("X-Step-Up-Required", "true")
 	}
-	s.refuse(c, http.StatusForbidden, refusedAccess, gin.H{"error": d.Reason})
+	body := gin.H{"error": d.Reason}
+	if d.Code != "" {
+		body["code"] = d.Code
+	}
+	s.refuse(c, http.StatusForbidden, refusedAccess, body)
 }
 
 // lookupIPGeo returns the country code and city for an IP address, using cache

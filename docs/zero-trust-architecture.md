@@ -40,7 +40,33 @@ trust and posture. Order, each step short-circuits to DENY or adds risk:
 4. **Device trust** — `require_device_trust` and session not trusted → DENY (step-up).
 5. **Posture** — `posture_check_ids`; posture score below threshold → +risk / DENY.
 6. **Risk cap** — accumulated `risk_score` > `max_risk_score` → DENY (step-up).
-7. **Inline policy DSL** — `inline_policy` evaluated against the request context → DENY if false. A rule reads `user.email`, `user.roles`, `request.ip`, `device.trusted`, `device.posture_score`, `time.hour`, `geo.country`, `session.risk_score`, `request.method` and `request.path`. The last two are the method and request-target of the request being decided, query string included, as sent: on the built-in proxy they are the request the proxy carries, and under forward-auth they are the edge's `X-Forwarded-Method` and `X-Forwarded-Uri`. A live request that does not state them is refused by a rule that reads them. The target is not normalised, so write a path rule as an anchored pattern on the target as sent.
+7. **Inline policy DSL** — `inline_policy` evaluated against the request context → DENY if false. A rule reads `user.email`, `user.roles`, `request.ip`, `device.trusted`, `device.posture_score`, `time.hour`, `geo.country`, `session.risk_score`, `request.method` and `request.path`. The last two are the method and request-target of the request being decided, query string included, as sent: on the built-in proxy they are the request the proxy carries, and under forward-auth they are the edge's `X-Forwarded-Method` and `X-Forwarded-Uri`. A live request that does not state them is refused by a rule that reads them. The target is not normalised: a rule is judged on it as sent, so write a path rule as an anchored pattern, and see *Path rules and spellings* below for what is refused before the rule is read.
+
+### Path rules and spellings
+
+An application decodes and normalises the path it receives, and the rule is
+matched against the path as sent. So on a route whose rule reads `request.path`,
+a request whose path could be read as a different one is refused before the rule
+is judged: 403 with the code `ambiguous_path` (a page for a browser navigation on
+the built-in proxy), on the built-in proxy and under forward-auth alike
+(`internal/access/path_ambiguity.go`). Refused in the path, the part before `?`:
+
+- a `.` or `..` segment, or an empty one (`//`; a trailing `/` is fine);
+- a backslash or `%5C`, an encoded slash `%2F`, and `%00`;
+- an encoded letter, digit, `-`, `.`, `_` or `~` (`%61` for `a`, `%2E` for `.`);
+- `;` or `%3B`: servlet containers drop a `;` path parameter from the segment,
+  so `/admin;x` is `/admin` to them;
+- a percent-encoded `%` followed by two hex digits (`%2561`), and a malformed
+  escape;
+- a space, a control character, `#`, or a target that does not begin with `/`.
+
+The query string is not inspected. A route whose rule does not read the path is
+not affected. Other encodings, such as `%20` or the bytes of a non-ASCII letter,
+pass and reach the rule as written: the hex digits may be in either case, a
+rule that names a reserved character such as `@` or `:` does not match its
+encoded form (`%40`, `%3A`), and matching is case-sensitive, so write `(?i)`
+where the application ignores case. Write path rules on plain path segments
+where you can.
 
 Continuous verification (`continuous_verify.go`) re-checks live sessions and can
 flag step-up mid-session. It has no request, so it skips an inline policy rule
