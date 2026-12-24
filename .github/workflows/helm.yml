@@ -218,7 +218,7 @@ jobs:
           assert "scheme" not in endpoint(load("/tmp/monitor-plain.yaml"))
           seen = [d["metadata"]["name"] for d in tls if d["kind"] == "Service"
                   and d["metadata"].get("labels", {}).get("app.kubernetes.io/component") == "access-service"
-                  and "openidx.io/upstream-only" not in d["metadata"]["labels"]]
+                  and "openidx-upstream-only" not in d["metadata"]["labels"]]
           assert seen == ["openidx-access-service"], seen
           PYEOF
 

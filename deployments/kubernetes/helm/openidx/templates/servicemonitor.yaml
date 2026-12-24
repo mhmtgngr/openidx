@@ -32,7 +32,7 @@ spec:
           - gateway-service
           - access-service
       # Second Services over the same pods; scraping them would count twice.
-      - key: openidx.io/upstream-only
+      - key: openidx-upstream-only
         operator: DoesNotExist
   endpoints:
     - port: http
