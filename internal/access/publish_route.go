@@ -43,6 +43,9 @@ type hostPublish struct {
 type publishedRoute struct {
 	ID      string
 	Created bool // false: the application's route was updated in place
+	// CallbackWarning is added to the publish answer when the host's sign-in
+	// return address was not registered (callback_address.go).
+	CallbackWarning string
 }
 
 // bareRoutePattern matches a from_url that names a host and no path.
@@ -248,7 +251,8 @@ func answerPublishRefused(c *gin.Context, err error) bool {
 
 // publishMessage says what a publish did and who can open the application. A
 // published route is bound by assignment on every install (assignment_binds.go).
-func (s *Service) publishMessage(ctx context.Context, orgID string, route publishedRoute) string {
+func (s *Service) publishMessage(ctx context.Context, orgID string, route publishedRoute) (answer string) {
+	defer func() { answer += route.CallbackWarning }()
 	if route.Created {
 		return "App published. Nobody is assigned yet: assign people or groups before anyone can open it."
 	}

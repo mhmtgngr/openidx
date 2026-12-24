@@ -510,20 +510,26 @@ func (s *Service) resolveAppPublicHost(explicit, appName string) (string, error)
 
 // registerAccessProxyCallback adds the per-host forward-auth callback to the
 // shared access-proxy OAuth client (for the authenticated access-proxy path).
-func (s *Service) registerAccessProxyCallback(ctx context.Context, publicHost string) {
+// It returns what to add to the publish answer when that was not done.
+func (s *Service) registerAccessProxyCallback(ctx context.Context, publicHost string) string {
 	if err := s.addAccessProxyCallback(ctx, publicHost); err != nil {
 		s.logger.Warn("publish: failed to register access-proxy callback", zap.Error(err))
+		return callbackNotRegistered
 	}
+	return ""
 }
 
 // addAccessProxyCallback puts publicHost's sign-in return address on the
 // client, once.
 func (s *Service) addAccessProxyCallback(ctx context.Context, publicHost string) error {
-	callback := fmt.Sprintf(`["https://%s/access/.auth/callback"]`, publicHost)
+	callback, err := callbackAddressList(publicHost)
+	if err != nil {
+		return err
+	}
 	// Bypass RLS: the access-proxy client is install-wide (no single org owns it),
 	// so an org-scoped admin request must still reach it.
 	//orgscope:ignore access-proxy is a single install-wide OAuth client shared across all tenants
-	_, err := s.db.Pool.Exec(orgctx.WithBypassRLS(ctx), `
+	_, err = s.db.Pool.Exec(orgctx.WithBypassRLS(ctx), `
 		UPDATE oauth_clients SET redirect_uris = redirect_uris || $1::jsonb
 		WHERE client_id='access-proxy' AND NOT (redirect_uris @> $1::jsonb)`, callback)
 	return err
@@ -680,7 +686,7 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 	}
 
 	// Access-proxy callback + app record.
-	s.registerAccessProxyCallback(ctx, publicHost)
+	route.CallbackWarning = s.registerAccessProxyCallback(ctx, publicHost)
 	// This row is what the applications list reads. Without it the routes are
 	// live and serving while the console still shows the app as unpublished --
 	// a route nobody can see, which is worse than a failure the operator can
@@ -824,7 +830,7 @@ func (s *Service) handlePublishApp(c *gin.Context) {
 			return
 		}
 	}
-	s.registerAccessProxyCallback(ctx, publicHost)
+	route.CallbackWarning = s.registerAccessProxyCallback(ctx, publicHost)
 
 	// Record the public host / landing path on the app for display + idempotency.
 	// The route is already live; if this does not land, the console will not
@@ -1581,7 +1587,7 @@ func (s *Service) consolidateApp(ctx context.Context, orgID, appID, userID strin
 		s.deleteAppTile(ctx, r.id)
 	}
 
-	s.registerAccessProxyCallback(ctx, publicHost)
+	route.CallbackWarning = s.registerAccessProxyCallback(ctx, publicHost)
 	if err := s.appWrite(ctx, "record consolidated app", `
 		UPDATE published_apps SET public_host=$1, status='published',
 			total_paths_published=(SELECT COUNT(*) FROM discovered_paths WHERE app_id=$2 AND published=true AND org_id=$3),
