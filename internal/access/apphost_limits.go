@@ -18,6 +18,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -59,40 +60,94 @@ func ApplyListenerLimits(o *server.HTTPOptions) {
 // not cut. When the handler returns, net/http still has to flush what is
 // buffered, so the write bound is armed once more for that. Upgraded
 // connections have their deadlines cleared by net/http.
+//
+// A connection that is cut (live_connections.go) is broken off through the same
+// deadlines, and none of the above moves them afterwards: see appDeadlines.
 func appStreamLimits(c *gin.Context) {
-	ctx := c.Request.Context()
-	rc := http.NewResponseController(c.Writer)
+	d := &appDeadlines{ctx: c.Request.Context(), rc: http.NewResponseController(c.Writer)}
+	c.Set(appDeadlinesKey, d)
 	// The server armed its write timeout when the request started; the
 	// response is bounded per write from here.
-	_ = rc.SetWriteDeadline(time.Time{})
+	_ = d.rc.SetWriteDeadline(time.Time{})
 	if body := c.Request.Body; body != nil && body != http.NoBody {
-		c.Request.Body = &idleReadBody{ReadCloser: body, ctx: ctx, rc: rc}
+		c.Request.Body = &idleReadBody{ReadCloser: body, d: d}
 	}
-	w := &idleWriter{ResponseWriter: c.Writer, ctx: ctx, rc: rc}
+	w := &idleWriter{ResponseWriter: c.Writer, d: d}
 	c.Writer = w
 	c.Next()
 	if !w.hijacked {
-		w.arm()
+		d.armWrite()
 	}
 }
 
-// idleReadBody re-arms the read deadline of the connection for each read of the
-// request body. Once the request's context is done, no deadline is set: a
-// connection being cut by someone else keeps that cut. Once a read has failed,
-// the end of the body included, none is set either: net/http then reads the
-// connection itself to notice a client leaving, and a deadline would cancel the
-// request while the application is still answering.
-type idleReadBody struct {
-	io.ReadCloser
+// appDeadlinesKey is where the gin context of an application request holds its
+// appDeadlines.
+const appDeadlinesKey = "access.app_deadlines"
+
+// appDeadlines sets the client connection's deadlines for one application
+// request. They have two writers: the idle bounds, from the handler's goroutine,
+// and a cut, from its own. A cut's deadline is final. A later idle bound would
+// move it, and net/http would then end an aborted chunked answer cleanly, which
+// the client reads as a whole one.
+type appDeadlines struct {
+	// ctx is the request's own context: once it is done, no deadline is set.
 	ctx context.Context
 	rc  *http.ResponseController
+
+	mu                    sync.Mutex
+	readsOver, writesOver bool
+}
+
+func (d *appDeadlines) armRead() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.readsOver && d.ctx.Err() == nil {
+		_ = d.rc.SetReadDeadline(time.Now().Add(appIdleIOTimeout))
+	}
+}
+
+func (d *appDeadlines) armWrite() { d.setWrite(time.Now().Add(appIdleIOTimeout)) }
+
+func (d *appDeadlines) disarmWrite() { d.setWrite(time.Time{}) }
+
+func (d *appDeadlines) setWrite(t time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.writesOver && d.ctx.Err() == nil {
+		_ = d.rc.SetWriteDeadline(t)
+	}
+}
+
+// breakReads ends the reading of the request for good.
+func (d *appDeadlines) breakReads() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.readsOver = true
+	_ = d.rc.SetReadDeadline(time.Now())
+}
+
+// breakWrites ends the writing of the response for good.
+func (d *appDeadlines) breakWrites() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.writesOver = true
+	_ = d.rc.SetWriteDeadline(time.Now())
+}
+
+// idleReadBody re-arms the read deadline of the connection for each read of the
+// request body. Once a read has failed, the end of the body included, none is
+// set: net/http then reads the connection itself to notice a client leaving, and
+// a deadline would cancel the request while the application is still answering.
+type idleReadBody struct {
+	io.ReadCloser
+	d *appDeadlines
 	// ended is set by the first read that returns an error, io.EOF included.
 	ended bool
 }
 
 func (b *idleReadBody) Read(p []byte) (int, error) {
-	if !b.ended && b.ctx.Err() == nil {
-		_ = b.rc.SetReadDeadline(time.Now().Add(appIdleIOTimeout))
+	if !b.ended {
+		b.d.armRead()
 	}
 	n, err := b.ReadCloser.Read(p)
 	if err != nil {
@@ -107,8 +162,7 @@ func (b *idleReadBody) Read(p []byte) (int, error) {
 // a hijacked connection's deadlines are no longer this request's.
 type idleWriter struct {
 	gin.ResponseWriter
-	ctx context.Context
-	rc  *http.ResponseController
+	d *appDeadlines
 
 	hijacked bool
 }
@@ -121,33 +175,21 @@ func (w *idleWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return conn, rw, err
 }
 
-func (w *idleWriter) arm() {
-	if w.ctx.Err() == nil {
-		_ = w.rc.SetWriteDeadline(time.Now().Add(appIdleIOTimeout))
-	}
-}
-
-func (w *idleWriter) disarm() {
-	if w.ctx.Err() == nil {
-		_ = w.rc.SetWriteDeadline(time.Time{})
-	}
-}
-
 func (w *idleWriter) Write(p []byte) (int, error) {
-	w.arm()
-	defer w.disarm()
+	w.d.armWrite()
+	defer w.d.disarmWrite()
 	return w.ResponseWriter.Write(p)
 }
 
 func (w *idleWriter) WriteString(s string) (int, error) {
-	w.arm()
-	defer w.disarm()
+	w.d.armWrite()
+	defer w.d.disarmWrite()
 	return w.ResponseWriter.WriteString(s)
 }
 
 func (w *idleWriter) Flush() {
-	w.arm()
-	defer w.disarm()
+	w.d.armWrite()
+	defer w.d.disarmWrite()
 	w.ResponseWriter.Flush()
 }
 

@@ -110,6 +110,9 @@ type liveConn struct {
 
 	cancel     context.CancelCauseFunc
 	controller *http.ResponseController
+	// deadlines is set on an application host, whose idle bounds move the same
+	// deadlines a cut does; a cut then goes through it.
+	deadlines *appDeadlines
 
 	idleSeconds atomic.Int64
 	lastTouch   atomic.Int64
@@ -143,16 +146,28 @@ func (lc *liveConn) cut(reason string) {
 	default:
 		// Nothing is written yet, so the refusal can still be; a slow upload
 		// is ended.
-		_ = lc.controller.SetReadDeadline(time.Now())
+		lc.breakReads()
 	}
 	lc.cancel(errAccessCut)
 }
 
 // breakResponse ends a response under way so that the client reads an error.
 func (lc *liveConn) breakResponse() {
-	now := time.Now()
-	_ = lc.controller.SetWriteDeadline(now)
-	_ = lc.controller.SetReadDeadline(now)
+	if lc.deadlines != nil {
+		lc.deadlines.breakWrites()
+	} else {
+		_ = lc.controller.SetWriteDeadline(time.Now())
+	}
+	lc.breakReads()
+}
+
+// breakReads ends a read of the request that is waiting for the client.
+func (lc *liveConn) breakReads() {
+	if lc.deadlines != nil {
+		lc.deadlines.breakReads()
+		return
+	}
+	_ = lc.controller.SetReadDeadline(time.Now())
 }
 
 func (lc *liveConn) cutReason() string {
@@ -333,6 +348,9 @@ func (s *Service) serveCuttable(c *gin.Context, route *ProxyRoute, session *Prox
 		cancel: cancel, controller: http.NewResponseController(c.Writer),
 	}
 	lc.idleSeconds.Store(int64(route.IdleTimeout))
+	if d, ok := c.Get(appDeadlinesKey); ok {
+		lc.deadlines, _ = d.(*appDeadlines)
+	}
 	switch {
 	case session == nil:
 	case session.bearer != "":
