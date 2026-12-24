@@ -3366,7 +3366,7 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 		}
 		result["ziti_enabled"] = true
 		result["ziti_service_name"] = serviceName
-		s.logger.Info("Quick-create: Ziti enabled", zap.String("service", serviceName))
+		s.logger.Info("Quick-create: Ziti enabled", logsafe.String("service", serviceName))
 	}
 
 	// Enable BrowZer if requested (BrowZer implies Ziti, which has succeeded)

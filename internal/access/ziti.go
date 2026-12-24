@@ -2318,10 +2318,10 @@ func (zm *ZitiManager) teardownZitiService(ctx context.Context, zitiServiceID, s
 	// openidx-<svc>-host config + openidx-serp-<svc> policy left behind by a
 	// route delete or rename).
 	if err := zm.deleteEdgeEntityByName(ctx, "configs", serviceName+"-host"); err != nil {
-		zm.logger.Warn("teardown: delete host.v1 config", zap.String("svc", serviceName), zap.Error(err))
+		zm.logger.Warn("teardown: delete host.v1 config", logsafe.String("svc", serviceName), zap.Error(err))
 	}
 	if err := zm.deleteEdgeEntityByName(ctx, "service-edge-router-policies", "openidx-serp-"+serviceName); err != nil {
-		zm.logger.Warn("teardown: delete service-edge-router policy", zap.String("svc", serviceName), zap.Error(err))
+		zm.logger.Warn("teardown: delete service-edge-router policy", logsafe.String("svc", serviceName), zap.Error(err))
 	}
 	return undeleted
 }

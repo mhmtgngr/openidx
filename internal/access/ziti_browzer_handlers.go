@@ -286,11 +286,11 @@ func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
 	var routePath, routeDomain string
 	if pathFromURL != "" {
 		routePath = browzerPath
-		s.logger.Info("Created BrowZer path route", zap.String("from", pathFromURL), zap.String("service", routes[0].serviceName))
+		s.logger.Info("Created BrowZer path route", logsafe.String("from", pathFromURL), logsafe.String("service", routes[0].serviceName))
 	}
 	if vhostFromURL != "" {
 		routeDomain = browzerDomain
-		s.logger.Info("Created BrowZer vhost route", zap.String("domain", browzerDomain), zap.String("service", routes[len(routes)-1].serviceName))
+		s.logger.Info("Created BrowZer vhost route", logsafe.String("domain", browzerDomain), logsafe.String("service", routes[len(routes)-1].serviceName))
 	}
 
 	// Regenerate BrowZer configs synchronously (the proxy_routes rows above are
