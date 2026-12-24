@@ -22,11 +22,17 @@ names no organization to the OAuth service, and the access-proxy OAuth client
 belongs to one organization. A fallback-off install has not been driven through
 /oauth/authorize, so the render refuses that combination (see below).
 
-Scrape endpoint. The tenant resolver passes /metrics without an organization
-(tenantSkipPaths), so the rule answers /metrics with 404 before it is proxied.
-The other access-service endpoints (the management API, /downloads, /mcp, the
-health probes) are reachable on an application host until the application-host
-handler chain (slice 3a) limits them.
+What the access service answers. It decides by the Host (HostHandler,
+internal/access/app_hosts.go). On a name an enabled route serves, every path
+outside /access/.auth/ is the application's: the request goes to the proxy, so
+the management API, /downloads, /mcp and the health probes of the access service
+are not answered there. A name under the domain that no enabled route serves is
+answered by the access service's own router, those endpoints included.
+
+Scrape endpoint. The rule answers /metrics with 404 before it is proxied, on
+every name under the domain: the access service's own /metrics is not served to
+the public on an unpublished name, and an application's own /metrics path is not
+reachable through this Ingress either.
 
 Overlay identity. The proxy reaches the applications through the OpenZiti
 identity mounted at /ziti. With the dynamic-enrollment emptyDir that identity is

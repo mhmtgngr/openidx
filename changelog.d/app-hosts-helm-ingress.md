@@ -12,9 +12,9 @@
   front of it sets that header on this path, so the rule removes `X-Org-Slug` and
   `X-Org-ID` before proxying. A header the client sent does not reach the
   decision.
-- **The application-host rule answers `/metrics` with 404.** The tenant resolver
-  passes that path without an organization, so on an application host it would
-  otherwise be served to anyone.
+- **The application-host rule answers `/metrics` with 404,** on every name under
+  the apps domain, so the access service's metrics are not served there. An
+  application's own `/metrics` path is not reachable through the rule either.
 
 ### Upgrade notes
 - Nothing changes on an install that leaves `ingress.appHosts` unset: the default
@@ -29,9 +29,10 @@
   signing in does not yet work on the OAuth side with the fallback off: the token
   exchange names no organization and the `access-proxy` client belongs to one.
   Application hosts are for single-tenant installs until it does.
-- Only the `/metrics` path is refused on an application host. The other
-  access-service endpoints (the management API, `/downloads`, `/mcp`, the health
-  probes) are reachable there until the application-host handler limits them.
+- On a name an enabled route serves, every path outside `/access/.auth/` goes to
+  the application. A name under the apps domain that no enabled route serves is
+  answered by the access service itself (its management API, `/downloads`,
+  `/mcp` and health probes included).
 - With `networkPolicy.enabled` and the remote-support sticky Ingress disabled, the
   access-service policy now admits ingress-nginx when `ingress.appHosts` is on, so
   application requests are not dropped.
