@@ -59,7 +59,8 @@ func TestAppsTemplateIsOwnHTTPSBlock(t *testing.T) {
 		"server_name *.${ACCESS_APPS_DOMAIN};",
 		"ssl_certificate ${OPENIDX_APPS_TLS_CERT};",
 		"ssl_certificate_key ${OPENIDX_APPS_TLS_KEY};",
-		"proxy_pass http://access_service;",
+		"set $upstream https://access-service:8007;",
+		"proxy_pass $upstream;",
 	}
 	for _, want := range allowed {
 		if !strings.Contains(conf, want) {
@@ -198,7 +199,7 @@ func TestAppsTemplateEdgeHeaders(t *testing.T) {
 // reaches an application: the console's default server (server_name _ with
 // return 444) still answers it, and the apps block does not claim it.
 func TestAppsHostsUnknownNameIsNotAnswered(t *testing.T) {
-	site := readAppsFile(t, "nginx/conf.d/openidx.tdv.org.conf")
+	site := readAppsFile(t, "nginx/site.conf.template")
 	if !strings.Contains(site, "server_name _;") || !strings.Contains(site, "return 444;") {
 		t.Error("the default server for unknown host names must stay: server_name _ with return 444")
 	}
@@ -273,12 +274,6 @@ func TestAppsNginxConfIncludesRenderedFile(t *testing.T) {
 	if !strings.Contains(conf, "include /etc/nginx/openidx-apps/*.conf;") {
 		t.Error("nginx.conf should include the rendered apps configuration")
 	}
-	// The include must come after the upstreams the apps block uses.
-	up := strings.Index(conf, "upstream access_service")
-	inc := strings.Index(conf, "include /etc/nginx/openidx-apps/*.conf;")
-	if up == -1 || inc == -1 || inc < up {
-		t.Error("the apps include should follow the upstream definitions")
-	}
 }
 
 // TestProdComposeAppsWiring: nginx-proxy runs the renderer, mounts the template
@@ -302,11 +297,14 @@ func TestProdComposeAppsWiring(t *testing.T) {
 		"ACCESS_APPS_DOMAIN: ${ACCESS_APPS_DOMAIN:-}",
 		"OPENIDX_APPS_TLS_CERT: ${OPENIDX_APPS_TLS_CERT:-/etc/openidx/apps-tls/fullchain.pem}",
 		"OPENIDX_APPS_TLS_KEY: ${OPENIDX_APPS_TLS_KEY:-/etc/openidx/apps-tls/privkey.pem}",
-		"/bin/sh /etc/openidx/apps-entrypoint.prod.sh",
+		"/etc/openidx/edge-entrypoint.prod.sh",
 	} {
 		if !strings.Contains(section, want) {
 			t.Errorf("nginx-proxy should contain %q", want)
 		}
+	}
+	if !strings.Contains(readAppsFile(t, "nginx/edge-entrypoint.prod.sh"), "exec /bin/sh /etc/openidx/apps-entrypoint.prod.sh") {
+		t.Error("the edge's entrypoint should hand over to the applications' one")
 	}
 	// Refused side: the nginx-proxy still reads the console's certificate
 	// tree read-only and does not get the operator's key directory writable.

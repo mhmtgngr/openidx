@@ -4,7 +4,7 @@
 #
 # Every line NAME=CHANGE_THIS... gets a random value of 32 letters and digits,
 # which is what ENCRYPTION_KEY has to be and needs no escaping in a connection
-# string. Everything else in the file stays, so a second run changes nothing.
+# string; VAULT_KEK gets 32 random bytes in base64. Everything else in the file stays, so a second run changes nothing.
 # Values another party issues (SMTP_*) are left for you and are listed.
 
 set -euo pipefail
@@ -32,6 +32,8 @@ while IFS= read -r line || [ -n "$line" ]; do
       ELASTIC_PASSWORD | ELASTICSEARCH_PASSWORD)
         elastic="${elastic:-$(secret)}"
         line="$name=$elastic" filled=$((filled + 1)) ;;
+      # Read as base64 or hex, and must come to 32 bytes.
+      VAULT_KEK) line="$name=$(openssl rand -base64 32)" filled=$((filled + 1)) ;;
       *) line="$name=$(secret)" filled=$((filled + 1)) ;;
     esac
   fi

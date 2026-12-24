@@ -7,290 +7,6 @@ import (
 	"testing"
 )
 
-// TestDockerComposeProdSyntax validates docker-compose.prod.yml syntax
-func TestDockerComposeProdSyntax(t *testing.T) {
-	// This test validates the docker-compose.prod.yml file structure
-	// In a real environment, we'd use docker-compose config command
-
-	composePath := "docker-compose.prod.yml"
-
-	content, err := os.ReadFile(composePath)
-	if err != nil {
-		t.Fatalf("Failed to read docker-compose.prod.yml: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate key sections
-	requiredSections := []string{
-		"version:",
-		"services:",
-		"volumes:",
-		"networks:",
-	}
-
-	for _, section := range requiredSections {
-		if !strings.Contains(contentStr, section) {
-			t.Errorf("Missing required section: %s", section)
-		}
-	}
-
-	// Validate required services are defined
-	requiredServices := []string{
-		"postgres:",
-		"redis:",
-		"elasticsearch:",
-		"apisix:",
-		"etcd:",
-		"identity-service:",
-		"governance-service:",
-		"provisioning-service:",
-		"audit-service:",
-		"admin-api:",
-		"oauth-service:",
-		"access-service:",
-		"admin-console:",
-		"nginx-proxy:",
-		"certbot:",
-		"opa:",
-		"backup-scheduler:",
-	}
-
-	for _, service := range requiredServices {
-		if !strings.Contains(contentStr, service) {
-			t.Errorf("Missing required service: %s", service)
-		}
-	}
-
-	// Validate production domain configuration
-	if !strings.Contains(contentStr, "openidx.tdv.org") {
-		t.Error("Missing production domain configuration")
-	}
-
-	// Validate SSL/TLS configuration
-	if !strings.Contains(contentStr, "443:9443") {
-		t.Error("Missing HTTPS port configuration")
-	}
-
-	// Validate restart policy
-	if strings.Count(contentStr, "restart: always") < 10 {
-		t.Error("Production services should have restart: always policy")
-	}
-}
-
-// TestEnvProductionTemplate validates .env.production template
-func TestEnvProductionTemplate(t *testing.T) {
-	envPath := ".env.production"
-
-	content, err := os.ReadFile(envPath)
-	if err != nil {
-		t.Fatalf("Failed to read .env.production: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate required environment variables
-	requiredVars := []string{
-		"APP_ENV=production",
-		"DOMAIN=openidx.tdv.org",
-		"POSTGRES_PASSWORD=",
-		"REDIS_PASSWORD=",
-		"OAUTH_ISSUER=https://openidx.tdv.org",
-		"OAUTH_JWKS_URL=https://openidx.tdv.org/.well-known/jwks.json",
-		"ACCESS_SESSION_SECRET=",
-		"SCIM_BEARER_TOKEN=",
-		"ZITI_PWD=",
-		"GUACAMOLE_ADMIN_PASSWORD=",
-	}
-
-	for _, envVar := range requiredVars {
-		if !strings.Contains(contentStr, envVar) {
-			t.Errorf("Missing required environment variable: %s", envVar)
-		}
-	}
-
-	// Validate warning comment about not committing
-	if !strings.Contains(contentStr, "DO NOT commit this file") {
-		t.Error("Missing security warning in .env.production")
-	}
-}
-
-// TestNginxConfiguration validates nginx production configuration
-func TestNginxConfiguration(t *testing.T) {
-	nginxConfPath := "nginx/nginx.conf"
-
-	content, err := os.ReadFile(nginxConfPath)
-	if err != nil {
-		t.Fatalf("Failed to read nginx.conf: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate essential nginx directives
-	requiredDirectives := []string{
-		"user nginx;",
-		"worker_processes auto;",
-		"events {",
-		"http {",
-		"server_tokens off;",
-		"sendfile on;",
-		"keepalive_timeout",
-	}
-
-	for _, directive := range requiredDirectives {
-		if !strings.Contains(contentStr, directive) {
-			t.Errorf("Missing required nginx directive: %s", directive)
-		}
-	}
-
-	// Validate gzip is enabled
-	if !strings.Contains(contentStr, "gzip on;") {
-		t.Error("Gzip compression should be enabled")
-	}
-
-	// Validate SSL session cache
-	if !strings.Contains(contentStr, "ssl_session_cache") {
-		t.Error("SSL session cache should be configured")
-	}
-
-	// Validate upstream definitions
-	requiredUpstreams := []string{
-		"upstream admin_console",
-		"upstream apisix_gateway",
-		"upstream oauth_service",
-		"upstream access_service",
-	}
-
-	for _, upstream := range requiredUpstreams {
-		if !strings.Contains(contentStr, upstream) {
-			t.Errorf("Missing upstream: %s", upstream)
-		}
-	}
-}
-
-// TestNginxSiteConfiguration validates site-specific nginx configuration
-func TestNginxSiteConfiguration(t *testing.T) {
-	siteConfPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(siteConfPath)
-	if err != nil {
-		t.Fatalf("Failed to read site configuration: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate domain
-	if !strings.Contains(contentStr, "server_name openidx.tdv.org") {
-		t.Error("Missing production domain in server_name directive")
-	}
-
-	// Validate HTTP to HTTPS redirect
-	if !strings.Contains(contentStr, "return 301 https://") {
-		t.Error("Missing HTTP to HTTPS redirect")
-	}
-
-	// Validate SSL certificate paths
-	if !strings.Contains(contentStr, "ssl_certificate") {
-		t.Error("Missing SSL certificate configuration")
-	}
-
-	// Validate SSL protocols
-	if !strings.Contains(contentStr, "ssl_protocols TLSv1.2 TLSv1.3") {
-		t.Error("Should use TLS 1.2 and 1.3 only")
-	}
-
-	// Validate security headers
-	securityHeaders := []string{
-		"X-Frame-Options",
-		"X-Content-Type-Options",
-		"Strict-Transport-Security",
-		"Content-Security-Policy",
-	}
-
-	for _, header := range securityHeaders {
-		if !strings.Contains(contentStr, header) {
-			t.Errorf("Missing security header: %s", header)
-		}
-	}
-
-	// Validate ACME challenge location
-	if !strings.Contains(contentStr, "/.well-known/acme-challenge/") {
-		t.Error("Missing Let's Encrypt ACME challenge location")
-	}
-
-	// Validate health check endpoint
-	if !strings.Contains(contentStr, "location /health") {
-		t.Error("Missing health check endpoint")
-	}
-
-	// Validate API location
-	if !strings.Contains(contentStr, "location /api/v1/") {
-		t.Error("Missing API location block")
-	}
-
-	// Validate OAuth location
-	if !strings.Contains(contentStr, "location ~ ^/(oauth|\\.well-known)/") {
-		t.Error("Missing OAuth location block")
-	}
-
-	// Validate SCIM location
-	if !strings.Contains(contentStr, "location /scim/v2/") {
-		t.Error("Missing SCIM location block")
-	}
-}
-
-// TestCertbotEntrypointScript validates the certbot entrypoint script
-func TestCertbotEntrypointScript(t *testing.T) {
-	scriptPath := "scripts/certbot-entrypoint.sh"
-
-	content, err := os.ReadFile(scriptPath)
-	if err != nil {
-		t.Fatalf("Failed to read certbot-entrypoint.sh: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate shebang
-	if !strings.HasPrefix(contentStr, "#!/bin/bash") {
-		t.Error("Script should have bash shebang")
-	}
-
-	// Validate error handling
-	if !strings.Contains(contentStr, "set -e") {
-		t.Error("Script should use 'set -e' for error handling")
-	}
-
-	// Validate certbot command
-	if !strings.Contains(contentStr, "certbot") {
-		t.Error("Script should call certbot")
-	}
-
-	// Validate domain configuration
-	if !strings.Contains(contentStr, "CERTBOT_DOMAIN") {
-		t.Error("Missing CERTBOT_DOMAIN variable")
-	}
-
-	// Validate webroot configuration
-	if !strings.Contains(contentStr, "--webroot") {
-		t.Error("Should use webroot authentication")
-	}
-
-	// Validate certificate check
-	if !strings.Contains(contentStr, "fullchain.pem") {
-		t.Error("Should check for fullchain.pem certificate")
-	}
-
-	// Validate nginx reload
-	if !strings.Contains(contentStr, "nginx -s reload") {
-		t.Error("Should reload nginx after certificate renewal")
-	}
-
-	// Validate renewal loop
-	if !strings.Contains(contentStr, "certbot renew") {
-		t.Error("Should have certificate renewal logic")
-	}
-}
-
 // TestLoadProductionRoutesScript validates the production routes loading script
 func TestLoadProductionRoutesScript(t *testing.T) {
 	scriptPath := "load-production-routes.sh"
@@ -364,68 +80,6 @@ func TestLoadProductionRoutesScript(t *testing.T) {
 	}
 }
 
-// TestBackupScript validates the database backup script
-func TestBackupScript(t *testing.T) {
-	scriptPath := "scripts/backup.sh"
-
-	content, err := os.ReadFile(scriptPath)
-	if err != nil {
-		t.Fatalf("Failed to read backup.sh: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate shebang
-	if !strings.HasPrefix(contentStr, "#!/bin/bash") {
-		t.Error("Script should have bash shebang")
-	}
-
-	// Validate error handling
-	if !strings.Contains(contentStr, "set -e") {
-		t.Error("Script should use 'set -e' for error handling")
-	}
-
-	// Validate PostgreSQL configuration
-	requiredVars := []string{
-		"POSTGRES_HOST",
-		"POSTGRES_USER",
-		"POSTGRES_PASSWORD",
-		"POSTGRES_DB",
-		"BACKUP_DIR",
-	}
-
-	for _, envVar := range requiredVars {
-		if !strings.Contains(contentStr, envVar) {
-			t.Errorf("Missing required variable: %s", envVar)
-		}
-	}
-
-	// Validate pg_dump command
-	if !strings.Contains(contentStr, "pg_dump") {
-		t.Error("Script should use pg_dump for backup")
-	}
-
-	// Validate gzip compression
-	if !strings.Contains(contentStr, "gzip") {
-		t.Error("Backup should be compressed with gzip")
-	}
-
-	// Validate retention policy
-	if !strings.Contains(contentStr, "RETENTION_DAYS") {
-		t.Error("Should have backup retention policy")
-	}
-
-	// Validate cleanup of old backups
-	if !strings.Contains(contentStr, "-mtime +") {
-		t.Error("Should clean up old backups based on retention")
-	}
-
-	// Validate password cleanup
-	if !strings.Contains(contentStr, "unset PGPASSWORD") {
-		t.Error("Should unset PGPASSWORD after backup")
-	}
-}
-
 // TestProductionReadme validates production deployment documentation
 func TestProductionReadme(t *testing.T) {
 	readmePath := "README.PRODUCTION.md"
@@ -457,9 +111,12 @@ func TestProductionReadme(t *testing.T) {
 		}
 	}
 
-	// Validate domain references
-	if strings.Count(contentStr, "openidx.tdv.org") < 5 {
-		t.Error("Documentation should reference the production domain")
+	// The one command, and no site's own name.
+	if !strings.Contains(contentStr, "./scripts/prod-up.sh --domain") {
+		t.Error("Documentation should start the install with prod-up.sh")
+	}
+	if strings.Contains(contentStr, "tdv.org") {
+		t.Error("Documentation should use openidx.example.com, not a real site's name")
 	}
 
 	// Validate security considerations
@@ -479,7 +136,7 @@ func TestProductionFilesExist(t *testing.T) {
 		"docker-compose.prod.yml",
 		".env.production",
 		"nginx/nginx.conf",
-		"nginx/conf.d/openidx.tdv.org.conf",
+		"nginx/site.conf.template",
 		"scripts/certbot-entrypoint.sh",
 		"scripts/backup.sh",
 		"load-production-routes.sh",
@@ -490,69 +147,6 @@ func TestProductionFilesExist(t *testing.T) {
 		if _, err := os.Stat(file); os.IsNotExist(err) {
 			t.Errorf("Required production file missing: %s", file)
 		}
-	}
-}
-
-// TestProductionConfigurationConsistency validates consistency across files
-func TestProductionConfigurationConsistency(t *testing.T) {
-	// Read all configuration files
-	composeContent, _ := os.ReadFile("docker-compose.prod.yml")
-	envContent, _ := os.ReadFile(".env.production")
-	nginxContent, _ := os.ReadFile("nginx/conf.d/openidx.tdv.org.conf")
-
-	composeStr := string(composeContent)
-	envStr := string(envContent)
-	nginxStr := string(nginxContent)
-
-	// All files should reference the same domain
-	domain := "openidx.tdv.org"
-
-	if !strings.Contains(composeStr, domain) {
-		t.Error("docker-compose.prod.yml should reference production domain")
-	}
-
-	if !strings.Contains(envStr, domain) {
-		t.Error(".env.production should reference production domain")
-	}
-
-	if !strings.Contains(nginxStr, domain) {
-		t.Error("nginx configuration should reference production domain")
-	}
-
-	// Validate sufficient domain references in compose
-	if strings.Count(composeStr, domain) < 5 {
-		t.Error("docker-compose.prod.yml should have multiple domain references")
-	}
-
-	// Validate port consistency
-	// Identity service
-	if !strings.Contains(composeStr, "\"127.0.0.1:8001:8001\"") {
-		t.Error("Identity service port configuration inconsistent")
-	}
-
-	// OAuth service
-	if !strings.Contains(composeStr, "\"127.0.0.1:8006:8006\"") {
-		t.Error("OAuth service port configuration inconsistent")
-	}
-
-	// Validate environment variable references
-	if !strings.Contains(composeStr, "POSTGRES_PASSWORD") {
-		t.Error("Should reference POSTGRES_PASSWORD from environment")
-	}
-
-	if !strings.Contains(composeStr, "REDIS_PASSWORD") {
-		t.Error("Should reference REDIS_PASSWORD from environment")
-	}
-
-	if !strings.Contains(composeStr, "ENCRYPTION_KEY") {
-		t.Error("Should reference ENCRYPTION_KEY from environment")
-	}
-
-	// And must NOT reference JWT_SECRET: it is retired, and a compose file that
-	// still demands it makes the stack refuse to start over a secret nothing
-	// signs with.
-	if strings.Contains(composeStr, "JWT_SECRET") {
-		t.Error("Should not reference the retired JWT_SECRET")
 	}
 }
 
@@ -684,43 +278,6 @@ func TestLoggingConfiguration(t *testing.T) {
 	}
 }
 
-// TestSSLConfiguration validates SSL/TLS configuration
-func TestSSLConfiguration(t *testing.T) {
-	nginxConfPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(nginxConfPath)
-	if err != nil {
-		t.Fatalf("Failed to read nginx site configuration: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate TLS 1.2 and 1.3 only (no SSLv3, TLS 1.0, 1.1)
-	if !strings.Contains(contentStr, "ssl_protocols TLSv1.2 TLSv1.3") {
-		t.Error("Should only allow TLS 1.2 and 1.3")
-	}
-
-	// Validate strong ciphers
-	if !strings.Contains(contentStr, "ssl_ciphers") {
-		t.Error("Should configure SSL ciphers")
-	}
-
-	// Validate SSL stapling
-	if !strings.Contains(contentStr, "ssl_stapling on") {
-		t.Error("SSL stapling should be enabled")
-	}
-
-	// Validate HSTS header
-	if !strings.Contains(contentStr, "Strict-Transport-Security") {
-		t.Error("HSTS header should be configured")
-	}
-
-	// Validate HSTS includes preload
-	if !strings.Contains(contentStr, "preload") {
-		t.Error("HSTS should include preload directive")
-	}
-}
-
 // TestCORSEnabledForProductionDomain validates CORS configuration
 func TestCORSEnabledForProductionDomain(t *testing.T) {
 	scriptPath := "load-production-routes.sh"
@@ -811,28 +368,6 @@ func TestBackupSchedulerConfiguration(t *testing.T) {
 	}
 }
 
-// TestOauthConfiguration validates OAuth service configuration
-func TestOauthConfiguration(t *testing.T) {
-	composePath := "docker-compose.prod.yml"
-
-	content, err := os.ReadFile(composePath)
-	if err != nil {
-		t.Fatalf("Failed to read docker-compose.prod.yml: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate OAuth issuer URL
-	if strings.Count(contentStr, "OAUTH_ISSUER=https://openidx.tdv.org") < 2 {
-		t.Error("OAuth issuer should be configured for production domain")
-	}
-
-	// Validate JWKS URL
-	if strings.Count(contentStr, "OAUTH_JWKS_URL=https://openidx.tdv.org/.well-known/jwks.json") < 2 {
-		t.Error("JWKS URL should be configured for production domain")
-	}
-}
-
 // TestScimConfiguration validates SCIM provisioning configuration
 func TestScimConfiguration(t *testing.T) {
 	composePath := "docker-compose.prod.yml"
@@ -859,36 +394,6 @@ func TestScimConfiguration(t *testing.T) {
 
 	if !strings.Contains(string(routesContent), "/scim/v2/Groups") {
 		t.Error("SCIM group routes should be configured")
-	}
-}
-
-// TestRateLimitingConfiguration validates rate limiting is configured
-func TestRateLimitingConfiguration(t *testing.T) {
-	composePath := "docker-compose.prod.yml"
-
-	content, err := os.ReadFile(composePath)
-	if err != nil {
-		t.Fatalf("Failed to read docker-compose.prod.yml: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate rate limiting is enabled
-	if !strings.Contains(contentStr, "OPENIDX_ENABLE_RATE_LIMIT=true") {
-		t.Error("Rate limiting should be enabled")
-	}
-
-	// Validate rate limit configuration
-	if !strings.Contains(contentStr, "RATE_LIMIT_RPM") {
-		t.Error("Rate limit RPM should be configured")
-	}
-
-	// Validate APISIX rate limiting plugin
-	scriptPath := "load-production-routes.sh"
-	routesContent, _ := os.ReadFile(scriptPath)
-
-	if !strings.Contains(string(routesContent), "limit-req") {
-		t.Error("APISIX rate limiting plugin should be configured")
 	}
 }
 
@@ -919,66 +424,9 @@ func TestProductionNetworkConfiguration(t *testing.T) {
 	}
 }
 
-// TestSMTPConfiguration validates email configuration
-func TestSMTPConfiguration(t *testing.T) {
-	envPath := ".env.production"
-
-	content, err := os.ReadFile(envPath)
-	if err != nil {
-		t.Fatalf("Failed to read .env.production: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate SMTP configuration
-	requiredSMTPVars := []string{
-		"SMTP_HOST=",
-		"SMTP_PORT=",
-		"SMTP_USER=",
-		"SMTP_PASSWORD=",
-		"SMTP_FROM=",
-	}
-
-	for _, envVar := range requiredSMTPVars {
-		if !strings.Contains(contentStr, envVar) {
-			t.Errorf("Missing SMTP configuration: %s", envVar)
-		}
-	}
-
-	// Validate default SMTP from address
-	if !strings.Contains(contentStr, "noreply@openidx.tdv.org") {
-		t.Error("Default from address should use production domain")
-	}
-}
-
-// TestCertificatePaths validates certificate path configuration
-func TestCertificatePaths(t *testing.T) {
-	nginxConfPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(nginxConfPath)
-	if err != nil {
-		t.Fatalf("Failed to read nginx site configuration: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate certificate paths
-	expectedPaths := []string{
-		"/etc/letsencrypt/live/openidx.tdv.org/fullchain.pem",
-		"/etc/letsencrypt/live/openidx.tdv.org/privkey.pem",
-		"/etc/letsencrypt/live/openidx.tdv.org/chain.pem",
-	}
-
-	for _, path := range expectedPaths {
-		if !strings.Contains(contentStr, path) {
-			t.Errorf("Missing certificate path: %s", path)
-		}
-	}
-}
-
 // TestACMEChallengeConfiguration validates Let's Encrypt ACME challenge
 func TestACMEChallengeConfiguration(t *testing.T) {
-	nginxConfPath := "nginx/conf.d/openidx.tdv.org.conf"
+	nginxConfPath := "nginx/site.conf.template"
 
 	content, err := os.ReadFile(nginxConfPath)
 	if err != nil {

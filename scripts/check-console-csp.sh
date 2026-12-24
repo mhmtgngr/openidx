@@ -114,7 +114,9 @@ def tokenize(text):
         else:
             j = i
             while j < n and not text[j].isspace() and text[j] not in "{};":
-                j += 1
+                # ${NAME} is part of the word, as nginx reads it.
+                name = re.match(r"\$\{\w+\}", text[j:])
+                j += name.end() if name else 1
             toks.append(("W", text[i:j]))
             i = j
     return toks

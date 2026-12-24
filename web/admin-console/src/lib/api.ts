@@ -208,7 +208,7 @@ const getAPIBaseURL = (): string => {
   // A built bundle talks to the origin it was served from. In every documented
   // deployment the thing serving the SPA also fronts the API: nginx serves the
   // console and sends /api/v1/ to APISIX
-  // (deployments/docker/nginx/conf.d/openidx.tdv.org.conf). Set VITE_API_URL
+  // (deployments/docker/nginx/site.conf.template). Set VITE_API_URL
   // when that is not true for you.
   return window.location.origin
 }

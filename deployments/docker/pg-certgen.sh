@@ -8,7 +8,6 @@ if [ -f "$CERT_DIR/server.key" ]; then
   echo "pg-certgen: cert already present, skipping"
   exit 0
 fi
-apk add --no-cache openssl >/dev/null 2>&1 || true
 openssl req -new -x509 -days 3650 -nodes \
   -out "$CERT_DIR/server.crt" -keyout "$CERT_DIR/server.key" \
   -subj "/CN=postgres"

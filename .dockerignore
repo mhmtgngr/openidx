@@ -92,3 +92,7 @@ __azurite_db_blob__.json
 __azurite_db_blob_extent__.json
 *.txt
 nul
+
+# The production Compose install keeps its data beside its files.
+deployments/docker/data/
+deployments/docker/backups/

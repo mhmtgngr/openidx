@@ -7,7 +7,7 @@ import (
 )
 
 // The deployed edge router (APISIX) is what the admin console actually talks
-// to: nginx sends /api/v1/ to it (deployments/docker/nginx/conf.d/openidx.tdv.org.conf)
+// to: nginx sends /api/v1/ to it (deployments/docker/nginx/site.conf.template)
 // and it forwards each prefix to one service. CI has no edge router — the
 // services are started directly on their ports — so probing a single base URL
 // there answers 404 for every prefix that base does not happen to own, and the

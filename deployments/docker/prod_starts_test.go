@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"encoding/base64"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,7 +79,7 @@ func TestTheProductionOverlayDependsOnNothingAProfileHides(t *testing.T) {
 }
 
 // The template names every variable Compose refuses to start without, and
-// fill-env-secrets.sh replaces each placeholder but the mail provider's.
+// fill-env-secrets.sh replaces each placeholder.
 func TestTheProductionTemplateAndItsSecrets(t *testing.T) {
 	template := readAppsFile(t, ".env.production")
 	setting := regexp.MustCompile(`(?m)^([A-Z][A-Z0-9_]*)=(.*)$`)
@@ -117,9 +118,13 @@ func TestTheProductionTemplateAndItsSecrets(t *testing.T) {
 	for name, was := range before {
 		now := after[name]
 		switch {
-		case !strings.HasPrefix(was, "CHANGE_THIS") || strings.HasPrefix(name, "SMTP_"):
+		case !strings.HasPrefix(was, "CHANGE_THIS"):
 			if now != was {
 				t.Errorf("%s was changed from %q to %q", name, was, now)
+			}
+		case name == "VAULT_KEK":
+			if key, err := base64.StdEncoding.DecodeString(now); err != nil || len(key) != 32 {
+				t.Errorf("VAULT_KEK = %q, want the base64 of 32 bytes", now)
 			}
 		case !regexp.MustCompile(`^[A-Za-z0-9]{32}$`).MatchString(now):
 			t.Errorf("%s = %q, want 32 letters and digits", name, now)

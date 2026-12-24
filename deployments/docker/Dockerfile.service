@@ -35,10 +35,9 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
     -a \
     -ldflags="-w -s -X main.Version=${VERSION}" \
     -trimpath \
-    -o /app/${SERVICE_NAME} \
+    -o /out/service \
     ./cmd/${SERVICE_NAME} && \
-    ls -lh /app/${SERVICE_NAME} && \
-    strip /app/${SERVICE_NAME} 2>/dev/null || true
+    ls -lh /out/service
 
 # ============================================
 # Stage 2: Runtime
@@ -57,7 +56,9 @@ RUN addgroup -S openidx && \
 WORKDIR /app
 
 # Copy binary from builder
-COPY --from=builder /app/${SERVICE_NAME} /app/service
+# A fixed name: SERVICE_NAME is an argument of the build stage and empty in this
+# one, where it made the path a directory.
+COPY --from=builder /out/service /app/service
 
 USER openidx
 

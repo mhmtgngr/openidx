@@ -205,8 +205,7 @@ Then, in order:
 6. `make smoke-test` against the deployment drives the machine grant, the
    browser login and the console's contract with the back end.
 
-The same sequence for Compose is the README quick start plus
-`docker compose -f deployments/docker/docker-compose.yml -f deployments/docker/docker-compose.prod.yml up -d`.
+For Compose, `./scripts/prod-up.sh --domain <name>` runs the whole sequence.
 
 ---
 

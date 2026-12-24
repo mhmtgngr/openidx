@@ -1,6 +1,7 @@
 # OpenIDX Production Deployment Guide
 
-Deploying OpenIDX Zero Trust Access Platform on openidx.tdv.org
+A production install of OpenIDX on one Linux host with Docker Compose. The
+examples use `openidx.example.com`; put your own name in its place.
 
 ## Table of Contents
 
@@ -19,283 +20,162 @@ Deploying OpenIDX Zero Trust Access Platform on openidx.tdv.org
 
 ## Prerequisites
 
-### System Requirements
-
-- **OS**: Ubuntu 22.04 LTS or Debian 12+ recommended
-- **CPU**: 4+ cores
-- **RAM**: 8GB minimum, 16GB recommended
-- **Disk**: 50GB+ SSD with additional space for backups
-- **Network**: Public IP with ports 80, 443 accessible
-
-### Software Requirements
-
-```bash
-# Install Docker and Docker Compose
-curl -fsSL https://get.docker.com -o get-docker.sh
-sh get-docker.sh
-
-# Add current user to docker group
-sudo usermod -aG docker $USER
-newgrp docker
-
-# Verify installation
-docker --version
-docker compose version
-```
-
-### DNS Configuration
-
-Ensure the following DNS records are configured:
-
-| Type | Name | Value |
-|------|------|-------|
-| A | openidx.tdv.org | YOUR_SERVER_IP |
-| A | www.openidx.tdv.org | YOUR_SERVER_IP |
-
-Verify DNS propagation:
-
-```bash
-dig +short openidx.tdv.org
-dig +short www.openidx.tdv.org
-```
+- **Host**: Linux with 4 or more cores, 8 GB of memory (16 GB recommended) and
+  50 GB of disk, plus room for backups.
+- **Docker** with the Compose plugin, version 2.24 or later, and `openssl`.
+- **Kernel setting for Elasticsearch**: `sysctl -w vm.max_map_count=262144`, and
+  the same line in `/etc/sysctl.d/` to keep it after a reboot.
+- **DNS**: an A record for `openidx.example.com` that points at the host.
+- **Network**: ports 80 and 443 reachable by the people who use it. Nothing else
+  needs to be: every other port the install opens is bound to 127.0.0.1.
 
 ---
 
 ## Production Quick Start
 
 > For a first **local** run of OpenIDX, use the [Quick Start in the
-> repository README](../../README.md#quick-start) instead — this section
-> is the production path (real domains, TLS, hardened env).
-
-> **Not ready to run as shipped.** With `APP_ENV=production` every service
-> checks its configuration at start and stops on a finding. These files do not
-> yet provide TLS between the services, TLS to Redis, `VAULT_KEK`, or the access
-> controls in enforce mode, so the services stop and their log lists what is
-> missing. For a working single-VM install use
-> [docker-compose.lite.yml](docker-compose.lite.yml).
+> repository README](../../README.md#quick-start) instead: it needs no domain
+> and is not hardened.
 
 ```bash
-# 1. Clone repository (or copy deployment files)
-cd /opt/openidx/deployments/docker
-
-# 2. Generate secrets and configure environment
-cp .env.production .env
-../../scripts/fill-env-secrets.sh .env   # replaces every CHANGE_THIS secret
-# Edit .env: mail settings and domain (see Configuration section)
-
-# 3. Create required directories
-mkdir -p data/{postgres,redis,elasticsearch,etcd,certbot}
-mkdir -p backups/postgres
-
-# 4. Set proper permissions
-chmod 600 .env
-
-# 5. Start production services
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-
-#    With the OpenZiti overlay: set ZITI_ENABLED=true in .env and add
-#    `--profile ziti` before `up`. Without the profile leave it false:
-#    access-service stops when the overlay is on and has no controller.
-
-# 6. Check service health
-docker compose ps
-docker compose logs -f
+git clone https://github.com/mhmtgngr/openidx.git && cd openidx
+./scripts/prod-up.sh --domain openidx.example.com
 ```
+
+The first run builds the images, so it takes a while. The script
+
+1. writes `deployments/docker/.env` with random secrets, readable by you only;
+2. gives the seeded `admin` account a random password and prints it **once**;
+3. starts everything and waits until every service is healthy.
+
+Then open `https://openidx.example.com`, sign in as `admin`, and enrol a second
+factor under My Security. Sign out and in again: administrative changes ask for
+a second factor verified in the last 15 minutes.
+
+Until you bring a certificate the browser warns, because the edge starts with
+one from the install's own CA. See [SSL Certificate
+Management](#ssl-certificate-management).
+
+Running the script again is safe. It keeps the secrets, the data and the
+password, and it is how you apply a change in `.env`.
 
 ---
 
 ## Configuration
 
-### 1. Environment Variables
+Settings live in `deployments/docker/.env`, the file Compose reads.
+`.env.production` is the template and explains each value. After a change run
+`./scripts/prod-up.sh`.
 
-Copy and customize the production environment file:
+**Keep a copy of `.env` somewhere safe.** `ENCRYPTION_KEY` and `VAULT_KEK` in it
+decrypt what the database holds; a backup without them is of little use.
 
-```bash
-cp .env.production .env
-```
+### Mail
 
-Edit `.env` and update the following critical values:
-
-#### Required Secrets
-
-```bash
-# Generate with: openssl rand -base64 64
-POSTGRES_PASSWORD=<generate_secure_password>
-REDIS_PASSWORD=<generate_secure_password>
-ACCESS_SESSION_SECRET=<generate_64_byte_secret>
-SCIM_BEARER_TOKEN=<generate_48_byte_token>
-ZITI_PWD=<generate_ziti_admin_password>
-GUACAMOLE_ADMIN_PASSWORD=<generate_guacamole_password>
-```
-
-#### SMTP Configuration (Email)
+Optional. Without it nothing that needs mail works: invitations, password
+resets and sign-in links.
 
 ```bash
-# Mailgun Example
-SMTP_HOST=smtp.mailgun.org
+SMTP_HOST=smtp.example.net
 SMTP_PORT=587
-SMTP_USER=postmaster@openidx.tdv.org
-SMTP_PASSWORD=your_mailgun_smtp_password
-SMTP_FROM=noreply@openidx.tdv.org
+SMTP_USER=postmaster@example.com
+SMTP_PASSWORD=<from your provider>
+SMTP_FROM=noreply@example.com
 ```
 
-#### Domain Configuration
+### Access controls
 
-```bash
-DOMAIN=openidx.tdv.org
-OAUTH_ISSUER=https://openidx.tdv.org
-CORS_ALLOWED_ORIGINS=https://openidx.tdv.org
-```
+Every access control is enforced from the start. `.env` lists them under
+"Access controls". To try one without its effect, set it to `observe` and set
+`ENFORCEMENT_OBSERVE_UNTIL` to a date: past that date the services refuse to
+start until it is enforced again.
 
-### 2. Generate All Secrets at Once
+Assignment decides who reaches an application published to the overlay. A route
+created under **Proxy Routes** is governed by the roles and groups on the route
+instead: with both empty, everyone who can sign in reaches it.
 
-```bash
-# Replaces every CHANGE_THIS value in .env and leaves the rest of the file.
-# Mail credentials come from your provider and are listed for you to set.
-../../scripts/fill-env-secrets.sh .env
-```
+### Request limits
+
+`RATE_LIMIT_REQUESTS` (600) and `RATE_LIMIT_AUTH_REQUESTS` (20, for sign-in) are
+per minute and per client address. An office behind one address shares them;
+raise the second if many people sign in at the same time.
+
+### Secrets
+
+`prod-up.sh` calls `scripts/fill-env-secrets.sh`, which replaces every
+`CHANGE_THIS` value. To make one by hand use `openssl rand -hex 32`; `VAULT_KEK`
+is `openssl rand -base64 32`.
 
 ---
 
 ## Deployment Steps
 
-### Step 1: Initial Setup
+`prod-up.sh` runs these. Use them when you need to act on one part. All commands
+in this guide run in `deployments/docker`, with
 
 ```bash
-# Navigate to deployment directory
-cd /opt/openidx/deployments/docker
-
-# Create directory structure
-mkdir -p data/{postgres,redis,elasticsearch,etcd,certbot}
-mkdir -p backups/postgres
-mkdir -p scripts
-
-# Set proper permissions
-chmod 700 data
-chmod 700 backups
+alias oidx='docker compose -f docker-compose.yml -f docker-compose.prod.yml'
 ```
 
-### Step 2: Start Infrastructure Services
+| Command | What it does |
+|---|---|
+| `oidx up -d` | Starts what is stopped and applies changes |
+| `oidx ps` | Shows each service and its health |
+| `oidx up -d --build` | Builds and starts a new version after `git pull` |
+| `oidx down` | Stops everything and keeps the data |
 
-```bash
-# Start PostgreSQL, Redis, Elasticsearch
-docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-    up -d postgres redis elasticsearch etcd
+`internal-certgen`, `pg-certgen`, `migrate` and `seed` run on every start and
+exit. They leave what is in place alone.
 
-# Wait for services to be healthy
-sleep 30
+Some parts start only when asked for, with `COMPOSE_PROFILES` in `.env`:
 
-# Verify
-docker compose ps postgres redis elasticsearch etcd
-```
+| Profile | Adds |
+|---|---|
+| `letsencrypt` | A Let's Encrypt certificate and its renewal |
+| `monitoring` | Prometheus, Grafana, Jaeger, Alertmanager |
+| `ziti` | The OpenZiti overlay and Guacamole. Also set `ZITI_ENABLED=true` |
+| `apisix` | The APISIX gateway. The edge does not use it |
 
-### Step 3: Start API Gateway and Core Services
-
-```bash
-# Start APISIX and OPA
-docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-    up -d apisix etcd opa
-
-# Wait for gateway to be ready
-sleep 15
-
-# Load production routes
-./load-production-routes.sh
-```
-
-### Step 4: Start Application Services
-
-```bash
-# Start all OpenIDX services
-docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-    up -d identity-service governance-service provisioning-service \
-           audit-service admin-api oauth-service access-service
-
-# Wait for services to start
-sleep 30
-
-# Check service health
-docker compose ps
-```
-
-### Step 5: Obtain SSL Certificate
-
-```bash
-# Start nginx and certbot in dry-run mode first (staging)
-CERTBOT_STAGING=true docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d nginx-proxy certbot
-
-# Check logs for certificate status
-docker compose logs -f certbot
-
-# If staging succeeds, restart without staging flag
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d nginx-proxy certbot
-```
-
-### Step 6: Start Admin Console
-
-```bash
-# Build and start admin console
-docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-    up -d admin-console
-```
-
-### Step 7: Start Backup Scheduler
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-    up -d backup-scheduler
-```
-
-### Step 8: Verify Deployment
-
-```bash
-# Check all services are running
-docker compose ps
-
-# Check health endpoints
-curl https://openidx.tdv.org/health
-curl https://openidx.tdv.org/api/v1/identity/health
-curl https://openidx.tdv.org/.well-known/openid-configuration
-```
+> The `ziti`, `apisix` and `monitoring` profiles were not run when this guide was
+> last checked (December 2026). Try them outside production first.
 
 ---
 
 ## SSL Certificate Management
 
-### Automatic Renewal
+### For browsers
 
-Certbot automatically renews certificates before expiry. The renewal process:
+The edge uses the first of these it finds. It looks again every minute, so none
+of them needs a restart.
 
-1. Checks certificate expiry daily
-2. Renews if less than 30 days remaining
-3. Reloads nginx automatically
-
-### Manual Renewal
-
-```bash
-# Check certificate status
-docker compose exec certbot certbot certificates
-
-# Force renewal
-docker compose exec certbot certbot renew --force-renewal
-
-# Reload nginx after manual renewal
-docker compose exec nginx-proxy nginx -s reload
-```
-
-### Troubleshooting Certificates
+1. **Your certificate**: `fullchain.pem` and `privkey.pem` in
+   `deployments/docker/data/tls` (or `OPENIDX_TLS_DIR`).
+2. **Let's Encrypt**: `./scripts/prod-up.sh --letsencrypt you@example.com`. The
+   name must point at this host and port 80 must be reachable. Try with
+   `CERTBOT_STAGING=true` in `.env` first: Let's Encrypt allows five failures an
+   hour. Renewal is automatic.
+3. **The install's own CA**, which browsers warn about.
 
 ```bash
-# View certbot logs
-docker compose logs -f certbot
-
-# Check nginx configuration
-docker compose exec nginx-proxy nginx -t
-
-# View certificate details
-docker compose exec nginx-proxy openssl x509 -in \
-    /etc/letsencrypt/live/openidx.tdv.org/fullchain.pem -noout -text
+docker logs openidx-nginx-proxy 2>&1 | grep edge-entrypoint   # which one is in use
+docker logs openidx-certbot                                   # why Let's Encrypt refused
 ```
+
+### Between the services
+
+`internal-certgen` creates a CA for this install and certificates for the
+services and Redis. The edge verifies the services' certificates, and the
+services verify each other's and Redis's. A certificate is renewed when a start
+finds less than 30 days left of its 825, and read when a container starts. So
+once a year:
+
+```bash
+oidx up -d --force-recreate
+```
+
+The connections to PostgreSQL are encrypted too, without verifying its
+certificate. Those to Elasticsearch, OPA and the console's own container are
+plain HTTP on the host's internal Docker network.
 
 ---
 
@@ -331,7 +211,7 @@ to every `docker compose` command.
 
 - Requests to `*.apps.example.com` go straight to access-service, as the
   `/access/` block does, with the host name the client asked for, so the
-  decision is made on that host. APISIX is not in this path.
+  decision is made on that host.
 - The edge sets `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto`,
   `X-Forwarded-Host`, `X-Forwarded-Port`, `X-Forwarded-Uri` and
   `X-Forwarded-Method` from the connection it accepted. A client's own
@@ -348,28 +228,11 @@ to every `docker compose` command.
   domain that no application holds, unless it is one of OpenIDX's own host names
   (`ACCESS_PROXY_DOMAIN`, `PUBLIC_BASE_URL`, `OAUTH_ISSUER`,
   `APISIX_FORWARD_AUTH_URI`).
-- **access-service sees the edge as the client** unless it trusts the edge's
-  address. Sign-in on an application host does not need this (the return
-  address takes its scheme from the application's route), but it is
-  recommended. Set `OIDX_TRUSTED_PROXIES` in `.env` to the edge's address on
-  `openidx-network`, one address, not the subnet (the subnet includes the bridge
-  gateway that published ports use). List the edge's addresses and take the one
-  on the network whose name ends in `openidx-network`:
-
-  ```bash
-  docker inspect -f '{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{$net.IPAddress}}{{"\n"}}{{end}}' openidx-nginx-proxy
-  ```
-
-  Then apply it:
-
-  ```bash
-  docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d access-service
-  ```
-
-  Check the address again after a restart of `nginx-proxy`, because it can
-  change. Until it is set, the application is told `X-Forwarded-Proto: http`,
-  the per-address limits are one allowance shared by every client, and the IP
-  rules see the edge's address.
+- **The client's address** reaches access-service in `X-Forwarded-For`. The
+  services believe that header from the install's own network,
+  `OPENIDX_NETWORK_SUBNET`, and from nowhere else; `OIDX_TRUSTED_PROXIES` in
+  `.env` narrows that. If another proxy stands in front of this edge, every
+  client has that proxy's address.
 
 The rendered block is written when the edge starts
 (`nginx/apps-entrypoint.prod.sh`, from `nginx/apps.conf.template`). A value that is
@@ -382,14 +245,16 @@ reason, the same as a missing certificate for the console.
 
 | Service | URL | Description |
 |---------|-----|-------------|
-| Admin Console | https://openidx.tdv.org/ | React admin UI |
-| API Gateway | https://openidx.tdv.org/api/v1/ | All API endpoints |
-| OAuth/OIDC | https://openidx.tdv.org/oauth/ | OAuth authorization |
-| OIDC Discovery | https://openidx.tdv.org/.well-known/ | OpenID Connect discovery |
-| JWKS | https://openidx.tdv.org/.well-known/jwks.json | Public keys |
-| SCIM | https://openidx.tdv.org/scim/v2/ | User provisioning |
+| Admin Console | https://openidx.example.com/ | React admin UI |
+| APIs | https://openidx.example.com/api/v1/ | All API endpoints |
+| OAuth/OIDC | https://openidx.example.com/oauth/ | OAuth authorization |
+| OIDC Discovery | https://openidx.example.com/.well-known/ | OpenID Connect discovery |
+| JWKS | https://openidx.example.com/.well-known/jwks.json | Public keys |
+| SCIM | https://openidx.example.com/scim/v2/ | User provisioning |
 
 ### Internal Services (localhost only)
+
+They speak TLS with a certificate from the install's own CA.
 
 | Service | Port | Description |
 |---------|------|-------------|
@@ -400,7 +265,6 @@ reason, the same as a missing certificate for the console.
 | Admin API | 8005 | Admin operations |
 | OAuth Service | 8006 | OAuth/OIDC provider |
 | Access Service | 8007 | Zero Trust access |
-| APISIX Admin API | 9188 | Gateway configuration |
 
 ---
 
@@ -423,183 +287,86 @@ docker compose logs --tail=100
 ### Health Checks
 
 ```bash
-# Service health
-curl http://localhost:8001/health  # Identity
-curl http://localhost:8002/health  # Governance
-curl http://localhost:8003/health  # Provisioning
-curl http://localhost:8004/health  # Audit
-curl http://localhost:8005/health  # Admin API
-curl http://localhost:8006/health  # OAuth
-curl http://localhost:8007/health  # Access
-
-# Public health check
-curl https://openidx.tdv.org/health
+docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+curl https://openidx.example.com/health    # the edge itself
 ```
 
-### Enable Monitoring Stack (Optional)
+### Monitoring Stack (Optional)
 
-```bash
-# Deploy Prometheus, Grafana, Jaeger
-docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-    --profile monitoring up -d prometheus grafana jaeger
-
-# Access Grafana: http://localhost:3001
-# Default credentials: admin / admin
-```
+Add `monitoring` to `COMPOSE_PROFILES` in `.env` and run `./scripts/prod-up.sh`.
+Grafana answers on `http://localhost:3001`.
 
 ---
 
 ## Backup and Restore
 
-### Automated Backups
+The database is backed up every night at 2 into
+`deployments/docker/backups/postgres`, and backups older than seven days are
+deleted. Change that with `BACKUP_SCHEDULE` and `BACKUP_RETENTION_DAYS` in `.env`.
 
-Backups run automatically on schedule (default: 2 AM daily). Configure in `.env`:
+> Backups made by a version before this one do not work: the job had no
+> `pg_dump` and wrote empty files. Check the size of the ones you have.
+
+The files are on the same host. Copy them elsewhere, together with `.env`:
+without its `ENCRYPTION_KEY` and `VAULT_KEK` the secrets in a backup cannot be
+read.
 
 ```bash
-BACKUP_SCHEDULE=0 2 * * *  # Cron expression
-BACKUP_RETENTION_DAYS=7     # Days to keep backups
+docker exec openidx-backup-scheduler /scripts/backup.sh   # make one now
+docker logs openidx-backup-scheduler                      # how the last ones went
 ```
 
-### Manual Backup
+### Restore
+
+This **replaces the whole database** with the backup's. On a new host, put the
+old `.env` in place and run `./scripts/prod-up.sh` first.
 
 ```bash
-# Run backup manually
-docker compose exec backup-scheduler /scripts/backup.sh
-
-# List backups
-ls -lh backups/postgres/openidx_backup_*.sql.gz
-```
-
-### Restore from Backup
-
-```bash
-# 1. Stop application services (keep database running)
-docker compose stop identity-service governance-service provisioning-service \
-                   audit-service admin-api oauth-service access-service
-
-# 2. Download and decompress backup
-gunzip -c backups/postgres/openidx_backup_YYYYMMDD_HHMMSS.sql.gz > /tmp/restore.sql
-
-# 3. Restore to database
-docker compose exec -T postgres psql -U openidx -d openidx < /tmp/restore.sql
-
-# 4. Restart services
-docker compose start identity-service governance-service provisioning-service \
-                   audit-service admin-api oauth-service access-service
+services="identity-service governance-service provisioning-service audit-service admin-api oauth-service access-service"
+docker compose -f docker-compose.yml -f docker-compose.prod.yml stop $services
+gunzip -c backups/postgres/openidx_backup_YYYYMMDD_HHMMSS.sql.gz |
+  docker exec -i openidx-postgres psql -q -U openidx -d postgres -v ON_ERROR_STOP=1
+../../scripts/prod-up.sh
 ```
 
 ---
 
 ## Troubleshooting
 
-### Common Issues
-
-#### 1. Services Fail to Start
+**A service keeps restarting.** With `APP_ENV=production` a service checks its
+settings at start and stops on a finding. Its log names the setting:
 
 ```bash
-# Check service logs
-docker compose logs <service-name>
-
-# Verify environment variables
-docker compose config
-
-# Check resource availability
-docker stats
+docker logs --tail 30 openidx-oauth-service
 ```
 
-#### 2. Database Connection Errors
+**`Elasticsearch` does not start.** Check `vm.max_map_count` (see
+[Prerequisites](#prerequisites)).
+
+**Sign-in or a page answers 429.** The client address used up its request limit.
+See [Request limits](#request-limits).
+
+**An administrative change answers `step_up_required`.** Enrol a second factor,
+or sign out and in again if the last one is more than 15 minutes old.
+
+**The admin password is lost.** `./scripts/prod-up.sh --reset-admin-password`
+
+**Redis.** The instances accept TLS only:
 
 ```bash
-# Verify PostgreSQL is running
-docker compose ps postgres
-
-# Check database logs
-docker compose logs postgres
-
-# Test connection from service container
-docker compose exec identity-service \
-    psql postgres://openidx:password@postgres:5432/openidx
-```
-
-#### 3. SSL Certificate Issues
-
-```bash
-# Check certificate status
-docker compose exec certbot certbot certificates
-
-# Force certificate renewal
-docker compose exec certbot certbot renew --force-renewal
-
-# Verify nginx can read certificates
-docker compose exec nginx-proxy ls -la /etc/letsencrypt/live/openidx.tdv.org/
-```
-
-#### 4. API Gateway Routing Issues
-
-```bash
-# Check APISIX routes
-curl http://localhost:9188/apisix/admin/routes \
-    -H "X-API-KEY: $APISIX_ADMIN_KEY"
-
-# Reload routes
-./load-production-routes.sh
-```
-
-#### 5. High Memory Usage
-
-```bash
-# Check resource limits
-docker compose config | grep -A 5 deploy
-
-# Adjust in docker-compose.prod.yml
-deploy:
-  resources:
-    limits:
-      memory: 1G  # Adjust as needed
-```
-
-### Performance Tuning
-
-#### PostgreSQL
-
-```bash
-# Edit postgres configuration
-docker compose exec postgres psql -U openidx -d openidx
-
-# Analyze query performance
-EXPLAIN ANALYZE <your_query>;
-
-# Vacuum and reindex
-VACUUM ANALYZE;
-REINDEX DATABASE openidx;
-```
-
-#### Redis
-
-```bash
-# Check Redis info
-docker compose exec redis redis-cli -a <password> INFO
-
-# Monitor slow queries
-docker compose exec redis redis-cli -a <password> SLOWLOG GET 10
+docker exec openidx-redis sh -c 'redis-cli --tls --cacert /internal-tls/trust/ca.crt --askpass ping'
 ```
 
 ---
 
 ## Production Checklist
 
-- [ ] DNS A records configured
-- [ ] Firewall allows ports 80, 443
-- [ ] All secrets generated (POSTGRES_PASSWORD, ENCRYPTION_KEY, etc.)
-- [ ] SMTP configured for email notifications
-- [ ] SSL certificate obtained
-- [ ] Automated backups configured
-- [ ] Log aggregation enabled (optional)
-- [ ] Monitoring stack deployed (optional)
-- [ ] Admin console accessible
-- [ ] OAuth flow tested
-- [ ] API endpoints responding
-- [ ] Health checks passing
+- [ ] A certificate browsers trust is in use
+- [ ] A second factor is enrolled for every administrator
+- [ ] Mail works, if you use it
+- [ ] The firewall lets only ports 80 and 443 in
+- [ ] `.env` is stored somewhere else too
+- [ ] Backups are copied off the host, and one has been restored as a test
 
 ---
 
@@ -615,9 +382,9 @@ For issues and questions:
 
 ## Security Considerations
 
-1. **Never commit** `.env.production` or `.env` to version control
-2. **Rotate secrets** periodically (JWT, database passwords)
-3. **Keep software updated**: `docker compose pull && docker compose up -d`
+1. **Never commit** `.env` to version control
+2. **Rotate secrets** periodically
+3. **Keep software updated**: `git pull`, then `oidx up -d --build`
 4. **Review access logs** regularly: `docker compose logs nginx-proxy`
 5. **Enable firewall** and restrict SSH access
 6. **Use fail2ban** for brute force protection

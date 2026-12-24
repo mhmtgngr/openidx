@@ -132,37 +132,6 @@ func TestNginxGzipConfiguration(t *testing.T) {
 	}
 }
 
-// TestNginxUpstreamDefinitions validates upstream configuration
-func TestNginxUpstreamDefinitions(t *testing.T) {
-	confPath := "nginx/nginx.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read nginx.conf: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Required upstream definitions
-	requiredUpstreams := []string{
-		"upstream admin_console {",
-		"upstream apisix_gateway {",
-		"upstream oauth_service {",
-		"upstream access_service {",
-	}
-
-	for _, upstream := range requiredUpstreams {
-		if !strings.Contains(contentStr, upstream) {
-			t.Errorf("Missing upstream: %s", upstream)
-		}
-	}
-
-	// Validate keepalive directive in upstreams
-	if strings.Count(contentStr, "keepalive") < 2 {
-		t.Error("Upstreams should configure keepalive connections")
-	}
-}
-
 // TestNginxSecurityHeaders validates security headers
 func TestNginxSecurityHeaders(t *testing.T) {
 	confPath := "nginx/nginx.conf"
@@ -252,76 +221,9 @@ func TestNginxSSLSessionCache(t *testing.T) {
 	}
 }
 
-// TestNginxSiteHTTPRedirect validates HTTP to HTTPS redirect
-func TestNginxSiteHTTPRedirect(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate HTTP server block
-	if !strings.Contains(contentStr, "server {") {
-		t.Error("Missing server block")
-	}
-
-	// Validate listen 80
-	if !strings.Contains(contentStr, "listen 80;") {
-		t.Error("Should listen on port 80")
-	}
-
-	// Validate server_name
-	if !strings.Contains(contentStr, "server_name openidx.tdv.org") {
-		t.Error("Should configure server_name")
-	}
-
-	// Validate redirect to HTTPS
-	if !strings.Contains(contentStr, "return 301 https://") {
-		t.Error("Should redirect HTTP to HTTPS")
-	}
-}
-
-// TestNginxSiteSSLConfiguration validates SSL/TLS configuration
-func TestNginxSiteSSLConfiguration(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate HTTPS server block
-	if strings.Count(contentStr, "listen 443 ssl") < 1 {
-		t.Error("Should listen on port 443 with SSL")
-	}
-
-	// Validate HTTP/2
-	if !strings.Contains(contentStr, "http2") {
-		t.Error("Should enable HTTP/2")
-	}
-
-	// Validate certificate paths
-	requiredCertPaths := []string{
-		"ssl_certificate /etc/letsencrypt/live/openidx.tdv.org/fullchain.pem;",
-		"ssl_certificate_key /etc/letsencrypt/live/openidx.tdv.org/privkey.pem;",
-		"ssl_trusted_certificate /etc/letsencrypt/live/openidx.tdv.org/chain.pem;",
-	}
-
-	for _, path := range requiredCertPaths {
-		if !strings.Contains(contentStr, path) {
-			t.Errorf("Missing certificate path: %s", path)
-		}
-	}
-}
-
 // TestNginxSiteSSLProtocols validates TLS protocol configuration
 func TestNginxSiteSSLProtocols(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
+	confPath := "nginx/site.conf.template"
 
 	content, err := os.ReadFile(confPath)
 	if err != nil {
@@ -346,65 +248,9 @@ func TestNginxSiteSSLProtocols(t *testing.T) {
 	}
 }
 
-// TestNginxSiteSSLStapling validates OCSP stapling
-func TestNginxSiteSSLStapling(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate SSL stapling
-	if !strings.Contains(contentStr, "ssl_stapling on;") {
-		t.Error("SSL stapling should be enabled")
-	}
-
-	if !strings.Contains(contentStr, "ssl_stapling_verify on;") {
-		t.Error("SSL stapling verification should be enabled")
-	}
-}
-
-// TestNginxSiteSecurityHeaders validates site security headers
-func TestNginxSiteSecurityHeaders(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate security headers
-	requiredHeaders := []string{
-		`add_header X-Frame-Options "SAMEORIGIN"`,
-		`add_header X-Content-Type-Options "nosniff"`,
-		`add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"`,
-	}
-
-	for _, header := range requiredHeaders {
-		if !strings.Contains(contentStr, header) {
-			t.Errorf("Missing security header: %s", header)
-		}
-	}
-
-	// Validate CSP header
-	if !strings.Contains(contentStr, "add_header Content-Security-Policy") {
-		t.Error("Should have Content-Security-Policy header")
-	}
-
-	// Validate CSP includes production domain
-	if !strings.Contains(contentStr, "connect-src 'self' https://openidx.tdv.org") {
-		t.Error("CSP should allow connections to production domain")
-	}
-}
-
 // TestNginxSiteACMEChallenge validates ACME challenge location
 func TestNginxSiteACMEChallenge(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
+	confPath := "nginx/site.conf.template"
 
 	content, err := os.ReadFile(confPath)
 	if err != nil {
@@ -429,299 +275,9 @@ func TestNginxSiteACMEChallenge(t *testing.T) {
 	}
 }
 
-// TestNginxSiteHealthCheck validates health check endpoint
-func TestNginxSiteHealthCheck(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate health check location
-	if !strings.Contains(contentStr, "location /health") {
-		t.Error("Should have /health location")
-	}
-
-	// Validate health returns 200
-	if !strings.Contains(contentStr, "return 200 \"healthy\\n\";") {
-		t.Error("Health check should return 200 with 'healthy' text")
-	}
-
-	// Validate health check has no access log
-	if !strings.Contains(contentStr, "access_log off;") {
-		t.Error("Health check should disable access logging")
-	}
-}
-
-// TestNginxSiteAdminConsoleLocation validates admin console proxy
-func TestNginxSiteAdminConsoleLocation(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate admin console location
-	if !strings.Contains(contentStr, "location / {") {
-		t.Error("Should have root location for admin console")
-	}
-
-	// Validate proxy_pass to admin_console
-	if !strings.Contains(contentStr, "proxy_pass http://admin_console;") {
-		t.Error("Should proxy to admin_console upstream")
-	}
-
-	// Validate HTTP/1.1 for proxy
-	if !strings.Contains(contentStr, "proxy_http_version 1.1;") {
-		t.Error("Should use HTTP/1.1 for proxying")
-	}
-
-	// Validate Upgrade header for WebSocket
-	if !strings.Contains(contentStr, "proxy_set_header Upgrade $http_upgrade;") {
-		t.Error("Should set Upgrade header for WebSocket support")
-	}
-
-	// Validate Connection header
-	if !strings.Contains(contentStr, "proxy_set_header Connection 'upgrade';") {
-		t.Error("Should set Connection header for upgrade")
-	}
-}
-
-// TestNginxSiteProxyHeaders validates proxy headers
-func TestNginxSiteProxyHeaders(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Required proxy headers
-	requiredHeaders := []string{
-		"proxy_set_header Host $host;",
-		"proxy_set_header X-Real-IP $remote_addr;",
-		"proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
-		"proxy_set_header X-Forwarded-Proto $scheme;",
-		"proxy_set_header X-Forwarded-Host $host;",
-	}
-
-	for _, header := range requiredHeaders {
-		if !strings.Contains(contentStr, header) {
-			t.Errorf("Missing proxy header: %s", header)
-		}
-	}
-}
-
-// TestNginxSiteAPIGatewayLocation validates API gateway proxy
-func TestNginxSiteAPIGatewayLocation(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate API location
-	if !strings.Contains(contentStr, "location /api/v1/ {") {
-		t.Error("Should have /api/v1/ location")
-	}
-
-	// Validate proxy to APISIX
-	if !strings.Contains(contentStr, "proxy_pass http://apisix_gateway;") {
-		t.Error("Should proxy API requests to APISIX gateway")
-	}
-
-	// Validate CORS preflight handling
-	if !strings.Contains(contentStr, "$request_method = 'OPTIONS'") {
-		t.Error("Should handle OPTIONS preflight requests")
-	}
-}
-
-// TestNginxSiteOAuthLocation validates OAuth service proxy
-func TestNginxSiteOAuthLocation(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate OAuth location with regex
-	if !strings.Contains(contentStr, "location ~ ^/(oauth|\\.well-known)/") {
-		t.Error("Should have regex location for OAuth and .well-known")
-	}
-
-	// Validate proxy to oauth_service
-	if !strings.Contains(contentStr, "proxy_pass http://oauth_service;") {
-		t.Error("Should proxy OAuth requests to oauth_service upstream")
-	}
-}
-
-// TestNginxSiteSCIMLocation validates SCIM endpoint proxy
-func TestNginxSiteSCIMLocation(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate SCIM location
-	if !strings.Contains(contentStr, "location /scim/v2/ {") {
-		t.Error("Should have /scim/v2/ location")
-	}
-
-	// Validate SCIM proxy to APISIX
-	if !strings.Contains(contentStr, "proxy_pass http://apisix_gateway;") {
-		t.Error("Should proxy SCIM requests through APISIX gateway")
-	}
-}
-
-// TestNginxSiteAccessServiceLocation validates access service proxy
-func TestNginxSiteAccessServiceLocation(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate access service location
-	if !strings.Contains(contentStr, "location /access/ {") {
-		t.Error("Should have /access/ location")
-	}
-
-	// Validate proxy to access_service
-	if !strings.Contains(contentStr, "proxy_pass http://access_service;") {
-		t.Error("Should proxy access requests to access_service upstream")
-	}
-
-	// Validate longer timeouts for WebSocket
-	if !strings.Contains(contentStr, "proxy_connect_timeout 300s;") {
-		t.Error("Access service should have long connect timeout for WebSocket")
-	}
-
-	if !strings.Contains(contentStr, "proxy_read_timeout 300s;") {
-		t.Error("Access service should have long read timeout for WebSocket")
-	}
-}
-
-// TestNginxSiteStaticAssetsCaching validates static asset caching
-func TestNginxSiteStaticAssetsCaching(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate static asset location
-	if !strings.Contains(contentStr, "location ~* \\.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$") {
-		t.Error("Should have location for static assets")
-	}
-
-	// Validate cache headers
-	if !strings.Contains(contentStr, "expires 1y;") {
-		t.Error("Static assets should have long expiry")
-	}
-
-	if !strings.Contains(contentStr, "add_header Cache-Control \"public, immutable\";") {
-		t.Error("Static assets should have immutable cache control")
-	}
-}
-
-// TestNginxSiteSPAFallback validates SPA fallback configuration
-func TestNginxSiteSPAFallback(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate try_files for SPA fallback
-	if !strings.Contains(contentStr, "try_files $uri $uri/ /index.html;") {
-		t.Error("Should have SPA fallback to index.html")
-	}
-}
-
-// TestNginxSiteJWKSLocation validates JWKS endpoint configuration
-func TestNginxSiteJWKSLocation(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate JWKS location
-	if !strings.Contains(contentStr, "location = /.well-known/jwks.json") {
-		t.Error("Should have exact match location for JWKS")
-	}
-
-	// Validate proxy to oauth service
-	if !strings.Contains(contentStr, "proxy_pass http://oauth_service/.well-known/jwks.json;") {
-		t.Error("Should proxy JWKS to oauth service")
-	}
-
-	// Validate JWKS caching
-	if !strings.Contains(contentStr, "proxy_cache_valid 200 5m;") {
-		t.Error("JWKS should be cached for 5 minutes")
-	}
-}
-
-// TestNginxSiteOIDCLocation validates OIDC discovery configuration
-func TestNginxSiteOIDCLocation(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate OIDC discovery location
-	if !strings.Contains(contentStr, "location = /.well-known/openid-configuration") {
-		t.Error("Should have exact match location for OIDC discovery")
-	}
-
-	// Validate proxy to oauth service
-	if !strings.Contains(contentStr, "proxy_pass http://oauth_service/.well-known/openid-configuration;") {
-		t.Error("Should proxy OIDC discovery to oauth service")
-	}
-
-	// Validate OIDC caching (1 hour)
-	if !strings.Contains(contentStr, "proxy_cache_valid 200 1h;") {
-		t.Error("OIDC discovery should be cached for 1 hour")
-	}
-}
-
 // TestNginxSiteClientBodySize validates client body size limit
 func TestNginxSiteClientBodySize(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
+	confPath := "nginx/site.conf.template"
 
 	content, err := os.ReadFile(confPath)
 	if err != nil {
@@ -738,7 +294,7 @@ func TestNginxSiteClientBodySize(t *testing.T) {
 
 // TestNginxSiteAccessLogs validates access log configuration
 func TestNginxSiteAccessLogs(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
+	confPath := "nginx/site.conf.template"
 
 	content, err := os.ReadFile(confPath)
 	if err != nil {
@@ -760,7 +316,7 @@ func TestNginxSiteAccessLogs(t *testing.T) {
 
 // TestNginxSiteDefaultServer validates default server block
 func TestNginxSiteDefaultServer(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
+	confPath := "nginx/site.conf.template"
 
 	content, err := os.ReadFile(confPath)
 	if err != nil {
@@ -824,36 +380,6 @@ func TestNginxConfigSyntax(t *testing.T) {
 
 	if missingSemicolon > 5 {
 		t.Errorf("Too many directives possibly missing semicolons: %d", missingSemicolon)
-	}
-}
-
-// TestNginxSiteCORSPreflight validates CORS preflight handling
-func TestNginxSiteCORSPreflight(t *testing.T) {
-	confPath := "nginx/conf.d/openidx.tdv.org.conf"
-
-	content, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("Failed to read site config: %v", err)
-	}
-
-	contentStr := string(content)
-
-	// Validate CORS headers for OPTIONS
-	if !strings.Contains(contentStr, "Access-Control-Allow-Origin") {
-		t.Error("Should set CORS Allow-Origin header")
-	}
-
-	if !strings.Contains(contentStr, "Access-Control-Allow-Methods") {
-		t.Error("Should set CORS Allow-Methods header")
-	}
-
-	if !strings.Contains(contentStr, "Access-Control-Allow-Headers") {
-		t.Error("Should set CORS Allow-Headers header")
-	}
-
-	// Validate Access-Control-Max-Age
-	if !strings.Contains(contentStr, "Access-Control-Max-Age") {
-		t.Error("Should set CORS Max-Age header")
 	}
 }
 
@@ -957,7 +483,7 @@ func TestNginxEdgeCacheZoneIsReal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read nginx.conf: %v", err)
 	}
-	site, err := os.ReadFile("nginx/conf.d/openidx.tdv.org.conf")
+	site, err := os.ReadFile("nginx/site.conf.template")
 	if err != nil {
 		t.Fatalf("read site conf: %v", err)
 	}

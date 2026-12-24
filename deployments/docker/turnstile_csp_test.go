@@ -24,7 +24,7 @@ import (
 //     uses, sets no CSP at all. The widget loads there today.
 //   - oidx-nginx/nginx.conf serves the SPA itself (root + try_files) and sets
 //     a document CSP three times. Two of those serve documents.
-//   - conf.d/openidx.tdv.org.conf sets one, for a deployment that fronts the
+//   - site.conf.template sets one, for a deployment that fronts the
 //     console.
 //
 // So this was a live break in two of the three, and the fix is one pinned
@@ -49,7 +49,7 @@ const challengeOrigin = "https://challenges.cloudflare.com"
 // is (or may be) the console's HTML document.
 var documentCSPConfigs = []string{
 	"oidx-nginx/nginx.conf",
-	"nginx/conf.d/openidx.tdv.org.conf",
+	"nginx/site.conf.template",
 	"nginx/admin-console.conf",
 	"nginx/admin-console.lite.conf",
 	"../../web/admin-console/nginx.conf",

@@ -243,9 +243,9 @@ Then open http://localhost:3000 and sign in with the seeded admin —
 [First Login](docs/GETTING-STARTED.md#1-first-login)). In production the
 identity and oauth services refuse to start while the default still works.
 
-For a production single-VM install, layer the hardened overlay:
-`-f deployments/docker/docker-compose.yml -f deployments/docker/docker-compose.prod.yml`
-(see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
+For a production single-VM install run
+`./scripts/prod-up.sh --domain openidx.example.com` (see the
+[production guide](deployments/docker/README.PRODUCTION.md)).
 
 ### Building from source
 
