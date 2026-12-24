@@ -6,7 +6,7 @@
   provider or when the provider answered. The request is now judged as any
   other authorization request: an unknown client or an address that is not the
   client's is answered with 400 and the sign-in does not start. An installation
-  with no enabled identity provider was not affected.
+  with no enabled identity provider was not affected. (OPENIDX-2026-007)
 - **`/oauth/authorize/v2` answers a refused client or address itself.** A
   request naming an unknown client, or a `redirect_uri` that is not the
   client's, was answered with a redirect to that `redirect_uri` carrying the
