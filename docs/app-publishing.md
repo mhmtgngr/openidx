@@ -164,7 +164,7 @@ Options:
 | `GET` | `/api/v1/access/apps` | List registered apps |
 | `POST` | `/api/v1/access/apps` | Register a new app |
 | `GET` | `/api/v1/access/apps/:id` | Get app details |
-| `DELETE` | `/api/v1/access/apps/:id` | Delete an app and its paths |
+| `DELETE` | `/api/v1/access/apps/:id` | Delete an app and its paths, and unpublish it |
 | `POST` | `/api/v1/access/apps/:id/discover` | Start async discovery |
 | `GET` | `/api/v1/access/apps/:id/paths` | List discovered paths |
 | `PUT` | `/api/v1/access/apps/:id/paths/:pathId` | Update path classification |
@@ -346,8 +346,19 @@ requirement included) the kept one does not have. The kept route asks for
 sign-in when it was a per-path route or any of the merged routes asked for it,
 so a public path does not open the whole host.
 
-Deleting a published app's record does not delete its route. A later app of the
-same name cannot publish onto that host until the route is deleted.
+Deleting a published app unpublishes it. The routes published for it are removed,
+each with its application, its assignments and its Ziti overlay service, so its
+host stops opening it and can be published again. The answer lists the removed
+routes. A route that no publish made, on the same or another host, is left.
+
+Editing a published route under Proxy Routes keeps its application's enabled
+state: a disabled application stays disabled. If the application was deleted,
+saving the route creates it again, linked to the route, with nobody assigned.
+
+Enabling BrowZer on a Ziti service (`POST /api/v1/access/ziti/browzer/services/:id/enable`)
+with a path or a domain replaces the service's BrowZer route. It answers 409,
+changing nothing, when a route it would delete is a published application's or
+carries assignments or restrictions; change that route through publishing.
 
 A host is served by one enabled route in the whole installation. Publishing
 onto a host that another enabled route serves -- another organization's, or a

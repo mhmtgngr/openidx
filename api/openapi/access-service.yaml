@@ -2017,7 +2017,9 @@ paths:
         Admin role. The service is one of the organization's, or any for
         an install administrator; 404 otherwise, before the controller is
         touched. While BrowZer is off on the install (ADR 0005) the request is
-        refused with 400 before anything is written.
+        refused with 400 before anything is written. It also answers 409,
+        changing nothing, when a route it would replace is a published
+        application's or carries assignments or restrictions.
         A target the publish guard refuses (a loopback, link-local or reserved address, or one of the platform's own addresses) is answered `400` with `code: target_refused`, and nothing is saved. While the guard cannot yet tell the platform's own addresses (with the Ziti overlay on, the controller's router list has expired), the answer is `503` with the same code.
       operationId: enableBrowzerOnService
       parameters:
@@ -5224,6 +5226,11 @@ paths:
     delete:
       tags: [Published Applications]
       summary: Delete app
+      description: >-
+        Deleting a published application unpublishes it: the routes published
+        for it are removed with their applications, assignments and overlay
+        services. The answer lists them in `removed_routes`. A route no publish
+        made is left.
       operationId: deleteApp
       x-openidx-handler: internal/access.(*Service).handleDeleteApp
       responses:
