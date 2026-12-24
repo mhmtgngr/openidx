@@ -20,12 +20,14 @@ import (
 func TestTheBuiltApplicationChain(t *testing.T) {
 	t.Setenv("OIDX_TRUSTED_PROXIES", "")
 	t.Setenv("OIDX_EDGE_TRUSTED_CIDRS", "")
+	p := newProxyFlow(t)
+	// Set once the database is up: where the test starts one in a container,
+	// the container client traces its own calls through the global provider.
 	spans := tracetest.NewSpanRecorder()
 	tracing := otel.GetTracerProvider()
 	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)))
 	t.Cleanup(func() { otel.SetTracerProvider(tracing) })
 
-	p := newProxyFlow(t)
 	up := newRecordingUpstream(t)
 	host, _ := p.appHostRoute(t, "built", up.srv.URL, false)
 	core, logs := observer.New(zap.InfoLevel)

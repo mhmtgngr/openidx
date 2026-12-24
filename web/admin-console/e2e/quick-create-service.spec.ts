@@ -238,7 +238,26 @@ test.describe('Quick Create BrowZer Service', () => {
 
     await page.getByRole('button', { name: /create service/i }).click();
 
-    // Verify error toast
+    // The toast gives the server's reason.
+    await expect(page.getByText('ziti controller unreachable').first()).toBeVisible({ timeout: 5000 });
+  });
+
+  test('should show the general error toast when the failure gives no reason', async ({ page }) => {
+    await page.route('**/api/v1/access/services/quick-create', async (route) => {
+      await route.fulfill({ status: 500, contentType: 'application/json', body: '{}' });
+    });
+
+    await page.goto('/proxy-routes');
+
+    await page.getByRole('button', { name: /quick create/i }).click();
+    await expect(page.locator('text=Quick Create BrowZer Service')).toBeVisible();
+
+    await page.getByPlaceholder('my-internal-app').fill('fail-app');
+    await page.getByPlaceholder('http://internal-app:8080').fill('http://fail:8080');
+    await page.getByPlaceholder('browzer.localtest.me').fill('fail.localtest.me');
+
+    await page.getByRole('button', { name: /create service/i }).click();
+
     await expect(page.getByText('Failed to create service').first()).toBeVisible({ timeout: 5000 });
   });
 
