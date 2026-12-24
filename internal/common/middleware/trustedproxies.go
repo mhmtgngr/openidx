@@ -31,9 +31,11 @@ import (
 // $proxy_add_x_forwarded_for — ignoring any client-supplied leftmost entries.
 //
 // The trusted set is overridable via OIDX_TRUSTED_PROXIES (comma-separated CIDRs
-// or IPs) for deployments where the edge is not on loopback. Setting it to "*"
-// restores gin's trust-all behavior (NOT recommended). An empty/unset value uses
-// the secure loopback default.
+// or IPs) for deployments where the edge is not on loopback. "*" is not
+// a list: the client IP is then the connecting peer's and X-Forwarded-For is not
+// read, while TrustedPeer believes every peer, X-Forwarded-Proto included (NOT
+// recommended, and refused in production). An empty/unset value uses the secure
+// loopback default.
 //
 // AND THE PREMISE ABOVE IS NOT TRUE OF THE DEPLOYMENTS THIS REPO SHIPS, which is
 // why this function also mounts a detector. "Reached over loopback" describes a
@@ -79,17 +81,14 @@ func ConfigureTrustedProxies(router *gin.Engine, logger *zap.Logger) {
 
 	if env := strings.TrimSpace(os.Getenv("OIDX_TRUSTED_PROXIES")); env != "" {
 		if env == "*" {
-			// Explicit opt-out: trust all proxies (leftmost XFF). Loud warning.
 			if logger != nil {
-				logger.Warn("OIDX_TRUSTED_PROXIES=* : trusting ALL proxies; c.ClientIP() is spoofable via X-Forwarded-For")
+				logger.Warn("OIDX_TRUSTED_PROXIES=* : the client IP is the connecting peer's, X-Forwarded-For is ignored, and any peer's X-Forwarded-Proto is believed; list the edge's addresses instead")
 			}
 			trustedPeers.Store(&peerSet{all: true})
 			if err := router.SetTrustedProxies(nil); err != nil && logger != nil {
 				logger.Error("failed to clear trusted proxies", zap.Error(err))
 			}
-			// nil trusted proxies with default forwarded header still trusts all;
-			// keep gin's default behavior by returning here.
-			return
+			return // gin trusts no proxy when it is given none
 		}
 		if parsed := splitCIDRList(env); len(parsed) > 0 {
 			proxies = parsed

@@ -1,9 +1,11 @@
-package main
+package middleware
 
 import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -23,7 +25,7 @@ func TestARecoveredPanicOnTheServiceRouterIsLoggedWithoutCredentials(t *testing.
 		gin.DefaultErrorWriter = &logged // read when the recovery is built
 		router := gin.New()
 		if ours {
-			useRecovery(router)
+			UseRecovery(router)
 		} else {
 			router.Use(gin.Recovery())
 		}
@@ -57,5 +59,49 @@ func TestARecoveredPanicOnTheServiceRouterIsLoggedWithoutCredentials(t *testing.
 				t.Errorf("ours=%v: %s in the log: %v", ours, secret, !ours)
 			}
 		}
+	}
+}
+
+// gin's recovery on its own is what logs the credentials, so every router
+// takes UseRecovery. An application host builds its own chain, with the same
+// scrub inside.
+func TestNoRouterUsesTheBareRecovery(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	allowed := map[string]bool{
+		"internal/common/middleware/recovery.go": true,
+		"internal/access/application_chain.go":   true,
+	}
+	found := 0
+	for _, dir := range []string{"cmd", "internal"} {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			src, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			for _, bare := range []string{"gin.Recovery(", "gin.RecoveryWith", "gin.CustomRecovery", "gin.Default("} {
+				if !bytes.Contains(src, []byte(bare)) {
+					continue
+				}
+				if allowed[filepath.ToSlash(rel)] {
+					found++
+				} else {
+					t.Errorf("%s uses %s; use middleware.UseRecovery", rel, bare)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if found != len(allowed) {
+		t.Errorf("found the recovery in %d of the %d files that may use it; the search no longer sees it", found, len(allowed))
 	}
 }

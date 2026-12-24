@@ -206,13 +206,13 @@ export function ProxyRoutesPage() {
 
   const createMutation = useMutation({
     mutationFn: async (data: Record<string, unknown>) => {
-      return api.post('/api/v1/access/routes', data)
+      return api.post<{ warning?: string }>('/api/v1/access/routes', data)
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: ['proxy-routes'] })
       setCreateModal(false)
       resetForm()
-      toast({ title: t('pages.proxyRoutes.toast.routeCreated'), description: t('pages.proxyRoutes.toast.routeCreatedDesc') })
+      toast({ title: t('pages.proxyRoutes.toast.routeCreated'), description: saved?.warning || t('pages.proxyRoutes.toast.routeCreatedDesc') })
     },
     onError: (err) => {
       toast({ title: t('common.error'), description: serverErrorText(err, t('pages.proxyRoutes.toast.routeCreateFailed')), variant: 'destructive' })
@@ -221,13 +221,13 @@ export function ProxyRoutesPage() {
 
   const updateMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string; data: Record<string, unknown> }) => {
-      return api.put(`/api/v1/access/routes/${id}`, data)
+      return api.put<{ warning?: string }>(`/api/v1/access/routes/${id}`, data)
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: ['proxy-routes'] })
       setEditModal(false)
       setSelectedRoute(null)
-      toast({ title: t('pages.proxyRoutes.toast.routeUpdated'), description: t('pages.proxyRoutes.toast.routeUpdatedDesc') })
+      toast({ title: t('pages.proxyRoutes.toast.routeUpdated'), description: saved?.warning || t('pages.proxyRoutes.toast.routeUpdatedDesc') })
     },
     onError: (err) => {
       toast({ title: t('common.error'), description: serverErrorText(err, t('pages.proxyRoutes.toast.routeUpdateFailed')), variant: 'destructive' })
@@ -1166,6 +1166,9 @@ function RouteForm({
         </label>
         {published && (
           <span className="text-xs text-muted-foreground">{t('pages.proxyRoutes.form.requireAuthPublished')}</span>
+        )}
+        {!published && !formData.require_auth && (
+          <span className="text-xs text-muted-foreground">{t('pages.proxyRoutes.form.requireAuthOff')}</span>
         )}
         <label className="flex items-center gap-2 text-sm">
           <Switch

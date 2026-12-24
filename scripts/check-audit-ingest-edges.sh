@@ -20,7 +20,7 @@
 #     prefixes, then the longest prefix, then priority; methods and hosts
 #     honoured -- must not forward to the audit service. The console's GET must
 #     still reach it.
-#   nginx (every .conf under deployments/ that proxies to the audit service):
+#   nginx (every .conf and .conf.template under deployments/ that proxies to the audit service):
 #     the location nginx would pick for the same two paths must refuse POST
 #     (limit_except GET { deny all; }) or not proxy to the audit service; GET
 #     must still reach it.
@@ -248,7 +248,7 @@ def select(locs, path):
 
 for dirpath, _, files in os.walk(os.path.join(root, "deployments")):
     for f in files:
-        if not f.endswith(".conf"):
+        if not f.endswith((".conf", ".conf.template")):
             continue
         p = os.path.join(dirpath, f)
         text = open(p, errors="replace").read()
@@ -302,6 +302,7 @@ CHECKED = {
     "deployments/docker/load-apisix-routes.sh",
     "deployments/apisix-edge/seed-edge-routes.sh",
     "deployments/docker/nginx/admin-console.lite.conf",
+    "deployments/docker/nginx/site.conf.template",
     "deployments/kubernetes/helm/openidx/templates/ingress.yaml",
     "deployments/kubernetes/helm/openidx/templates/audit-service.yaml",
 }
@@ -311,9 +312,9 @@ NOT_AN_EDGE = {
     "deployments/docker/routes_test.go": "Go test of the production loader",
     "deployments/docker/apisix_test.go": "Go test of the standalone APISIX file",
     "deployments/docker/config_test.go": "Go test of the compose files",
+    "deployments/docker/prod_install_test.go": "Go test of the production edge's routes",
     # Named, not routed.
     "deployments/docker/apisix/audit_route.yaml": "reference file no deployment loads; its /events route is GET-only",
-    "deployments/docker/nginx/conf.d/openidx.tdv.org.conf": "comments only; /api/v1/ goes to APISIX, which refuses the POST",
     "deployments/terraform/modules/edge-common/rules.json": "a CDN rate-limit rule for /api/v1/audit/events/search; the origin edge refuses the POST",
     "deployments/docker/docker-compose.yml": "comments only",
     "deployments/docker/docker-compose.lite.yml": "comments only",

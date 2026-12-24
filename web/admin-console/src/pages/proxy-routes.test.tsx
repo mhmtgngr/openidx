@@ -159,8 +159,14 @@ describe('ProxyRoutesPage', () => {
     await user.click(screen.getByRole('button', { name: '' }))
     await user.click(await screen.findByRole('menuitem', { name: /edit/i }))
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByRole('switch', { name: /require authentication/i })).toBeEnabled()
+    const toggle = within(dialog).getByRole('switch', { name: /require authentication/i })
+    expect(toggle).toBeEnabled()
     expect(within(dialog).queryByText(/always asks for sign-in/i)).not.toBeInTheDocument()
+
+    // Switched off, the form says what is no longer enforced.
+    expect(within(dialog).queryByText(/only the inline policy is enforced/i)).not.toBeInTheDocument()
+    await user.click(toggle)
+    expect(within(dialog).getByText(/only the inline policy is enforced/i)).toBeInTheDocument()
   })
 
   it('does not render the annotation, and keeps roles/groups editable, when application_id is absent', async () => {
@@ -300,6 +306,19 @@ describe('ProxyRoutesPage', () => {
         frame_ancestors_off: false,
         nosniff_off: false,
       })
+    }, 20000)
+
+    it('a saved route shows the warning the server answered with, and the plain text without one', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 })
+      const warning = 'these settings are not enforced: allowed_roles'
+      vi.mocked(api.post).mockResolvedValueOnce({ id: 'new', warning })
+      render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+      for (const description of [warning, 'Proxy route has been created successfully.']) {
+        const dialog = await openAddRoute(user)
+        await fillRequired(dialog)
+        await user.click(within(dialog).getByRole('button', { name: /create route/i }))
+        await waitFor(() => expect(toastMock).toHaveBeenLastCalledWith(expect.objectContaining({ description })))
+      }
     }, 20000)
 
     it('a new route sends the chosen mode, its origins and the switches that are on', async () => {

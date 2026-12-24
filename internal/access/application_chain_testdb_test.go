@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/openidx/openidx/internal/common/middleware"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -95,7 +96,7 @@ func TestARecoveredPanicOnAnApplicationHostIsLoggedWithoutCredentials(t *testing
 		engine := gin.New()
 		engine.Use(gin.Recovery())
 		if scrub {
-			engine.Use(scrubRequestOnPanic)
+			engine.Use(middleware.ScrubRequestOnPanic)
 		}
 		engine.GET("/", func(*gin.Context) { panic("boom") })
 		req := httptest.NewRequest(http.MethodGet, "/?key=query-secret", nil)

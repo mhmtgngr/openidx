@@ -79,7 +79,7 @@ done
 
 # A policy sent without `always` is left off the 404s the SPA fallback answers.
 noalways=$(fixture); conf "$(csp "$GOOD")" "        add_header Content-Security-Policy \"$GOOD\";" "$(csp "$GOOD")" > "$noalways/deployments/docker/nginx/console.conf"
-run "$noalways" | grep -q 'not sent `always`' && ok "flags a policy not sent always" || bad "missed a policy not sent always"
+grep -q 'not sent `always`' <<<"$(run "$noalways")" && ok "flags a policy not sent always" || bad "missed a policy not sent always"
 
 # A front proxy that serves the console by proxying to it: its console
 # locations are held to the policy, and its other locations are not.
@@ -133,7 +133,7 @@ out=$(run "$wiring")
 echo "$out" | grep -q 'Dockerfile.admin-console installs deployments/docker/nginx/other.conf' && ok "flags an image that copies in a config the guard does not see serving the console" || bad "missed the image wiring: $out"
 echo "$out" | grep -q 'docker-compose.lite.yml installs deployments/docker/nginx/other.conf' && ok "flags a compose mount of such a config" || bad "missed the compose wiring: $out"
 sed -i 's#other.conf#console.conf#' "$wiring/deployments/docker/Dockerfile.admin-console" "$wiring/deployments/docker/docker-compose.lite.yml"
-run "$wiring" | grep -q 'installs' && bad "flagged wiring to the checked config" || ok "accepts wiring to the checked config"
+grep -q 'installs' <<<"$(run "$wiring")" && bad "flagged wiring to the checked config" || ok "accepts wiring to the checked config"
 
 # The guard must not pass by matching nothing.
 empty=$(fixture)

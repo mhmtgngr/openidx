@@ -588,6 +588,13 @@ func (s *Service) RemediateRevokeSessions(ctx context.Context, userID string) er
 		return fmt.Errorf("failed to revoke sessions: %w", err)
 	}
 
+	// The access tokens already issued answer to the per-user marker alone, as
+	// in RemediateAccountLock. Best-effort and loud: the rows are revoked.
+	if err := revocation.RevokeUserTokens(ctx, s.redis.RevocationDB(), userID); err != nil {
+		s.logger.Error("sessions revoked, but the user's outstanding access tokens were not",
+			zap.String("user_id", userID), zap.Error(err))
+	}
+
 	s.logger.Info("Sessions revoked via auto-remediation", zap.String("user_id", userID))
 	return nil
 }

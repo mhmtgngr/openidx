@@ -6838,6 +6838,8 @@ const en = {
         priority: 'Priority',
         requireAuth: 'Require Authentication',
         requireAuthPublished: 'A published application always asks for sign-in.',
+        requireAuthOff:
+          'Without sign-in only the inline policy is enforced. Roles, groups, policies, device, country and risk settings need a signed-in person.',
         requireDeviceTrust: 'Require Device Trust',
         preserveHost: 'Preserve Host Header',
         enabled: 'Enabled',

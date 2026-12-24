@@ -12,6 +12,7 @@ import (
 
 	"github.com/openidx/openidx/internal/access"
 	"github.com/openidx/openidx/internal/admin"
+	"github.com/openidx/openidx/internal/revocation"
 	"github.com/openidx/openidx/internal/risk"
 )
 
@@ -219,4 +220,12 @@ func TestRiskRemediationRevokingSessionsStopsTheirRefresh(t *testing.T) {
 	f.ended(t, device, "a session the risk remediation revoked")
 	f.ended(t, tv, "a refresh token bound to no session, after the risk remediation")
 	f.refreshes(t, bystanderDevice, "another user's session")
+
+	// The access tokens already issued are cut by the per-user marker alone.
+	for id, want := range map[string]int64{user: 1, bystander: 0} {
+		n, err := f.rc.RevocationDB().Exists(f.orgCtx, revocation.UserTokensRevokedAtKey(id)).Result()
+		if err != nil || n != want {
+			t.Errorf("revocation marker of %s: %d (%v), want %d", id, n, err, want)
+		}
+	}
 }

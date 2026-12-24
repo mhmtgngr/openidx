@@ -1,88 +1,46 @@
-#!/bin/bash
-# ============================================================================
-# OpenIDX Production - Database Backup Script
-# Automates PostgreSQL backups with retention policy
-# ============================================================================
+#!/bin/sh
+# Backs the OpenIDX database up to BACKUP_DIR and deletes backups older than
+# BACKUP_RETENTION_DAYS. The backup-scheduler service runs it on
+# BACKUP_SCHEDULE; to run it now:
+#   docker exec openidx-backup-scheduler /scripts/backup.sh
+#
+# A file gets its final name only when the dump is complete, and old backups are
+# deleted only after that, so a failing backup never costs an earlier one.
+#
+# The dump recreates the database with its owners and grants, which the
+# services' database roles need. It holds every secret the database holds,
+# encrypted with ENCRYPTION_KEY and VAULT_KEK from .env: keep a copy of .env too,
+# somewhere else. How to restore: README.PRODUCTION.md.
+set -eu
+umask 077
 
-set -e
-
-# Configuration from environment
 POSTGRES_HOST="${POSTGRES_HOST:-postgres}"
 POSTGRES_PORT="${POSTGRES_PORT:-5432}"
 POSTGRES_USER="${POSTGRES_USER:-openidx}"
-POSTGRES_PASSWORD="${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}"
 POSTGRES_DB="${POSTGRES_DB:-openidx}"
 BACKUP_DIR="${BACKUP_DIR:-/backups}"
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-7}"
-TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
-BACKUP_FILE="$BACKUP_DIR/openidx_backup_$TIMESTAMP.sql.gz"
+export PGPASSWORD="${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}"
 
-# Colors for output
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-RED='\033[0;31m'
-NC='\033[0m'
+log() { echo "[$(date +'%Y-%m-%d %H:%M:%S')] $*"; }
 
-log() {
-    echo -e "${GREEN}[$(date +'%Y-%m-%d %H:%M:%S')]${NC} $1"
-}
-
-warn() {
-    echo -e "${YELLOW}[$(date +'%Y-%m-%d %H:%M:%S')] WARNING:${NC} $1"
-}
-
-error() {
-    echo -e "${RED}[$(date +'%Y-%m-%d %H:%M:%S')] ERROR:${NC} $1"
-}
-
-# Ensure backup directory exists
 mkdir -p "$BACKUP_DIR"
+file="$BACKUP_DIR/openidx_backup_$(date +"%Y%m%d_%H%M%S").sql.gz"
+part="$file.partial"
+trap 'rm -f "$part" "$part.sql"' EXIT
 
-log "Starting PostgreSQL backup for database: $POSTGRES_DB"
-
-# Set up PostgreSQL password for pg_dump
-export PGPASSWORD="$POSTGRES_PASSWORD"
-
-# Perform backup
-log "Creating backup: $BACKUP_FILE"
-
-if pg_dump -h "$POSTGRES_HOST" \
-           -p "$POSTGRES_PORT" \
-           -U "$POSTGRES_USER" \
-           -d "$POSTGRES_DB" \
-           --verbose \
-           --no-owner \
-           --no-acl \
-           2>&1 | gzip > "$BACKUP_FILE"; then
-
-    # Calculate backup size
-    BACKUP_SIZE=$(du -h "$BACKUP_FILE" | cut -f1)
-    log "Backup completed successfully! Size: $BACKUP_SIZE"
-
-    # Clean up old backups
-    log "Cleaning up backups older than $RETENTION_DAYS days..."
-
-    DELETED=$(find "$BACKUP_DIR" \
-        -name "openidx_backup_*.sql.gz" \
-        -type f \
-        -mtime +$RETENTION_DAYS \
-        -print -delete 2>/dev/null | wc -l)
-
-    if [ "$DELETED" -gt 0 ]; then
-        log "Deleted $DELETED old backup(s)"
-    else
-        log "No old backups to delete"
-    fi
-
-    # List current backups
-    log "Current backups:"
-    ls -lh "$BACKUP_DIR"/openidx_backup_*.sql.gz 2>/dev/null || warn "No backups found"
-
-    unset PGPASSWORD
-    exit 0
-
-else
-    error "Backup failed!"
-    unset PGPASSWORD
-    exit 1
+log "Backing up database $POSTGRES_DB"
+# Two steps, not a pipe: sh reports only the last command of a pipe, which made
+# a failed dump look like a backup.
+if ! pg_dump -h "$POSTGRES_HOST" -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+  --create --clean --if-exists --file "$part.sql" ||
+  ! tail -n 20 "$part.sql" | grep -q 'PostgreSQL database dump complete'; then
+  log "ERROR: the backup failed; earlier backups are untouched" >&2
+  exit 1
 fi
+gzip -c "$part.sql" >"$part"
+mv "$part" "$file"
+log "Backup complete: $file ($(du -h "$file" | cut -f1))"
+
+find "$BACKUP_DIR" -name "openidx_backup_*.sql.gz" -type f -mtime +"$RETENTION_DAYS" -print -delete |
+  while read -r old; do log "Deleted $old, older than $RETENTION_DAYS days"; done

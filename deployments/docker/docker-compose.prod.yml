@@ -1,9 +1,13 @@
 # OpenIDX Production Docker Compose Configuration
-# Domain: openidx.tdv.org
 # This file extends the base docker-compose.yml with production-specific overrides
 #
 # Usage:
-#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#   scripts/prod-up.sh --domain openidx.example.com
+# which writes .env, starts the stack, waits for it and sets the admin password.
+# Later: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# nginx-proxy is the one public listener (80, 443). It reaches the services over
+# TLS; internal-certgen issues their certificates and Redis's.
 
 version: '3.9'
 
@@ -12,8 +16,23 @@ services:
   # Infrastructure Services - Production Overrides
   #---------------------------------------------------------------------------
 
+  # The internal CA and the certificates of the services, Redis and the edge's
+  # first start. Runs on every `up`; keeps what is still valid.
+  internal-certgen:
+    image: alpine/openssl:3.5.4
+    container_name: openidx-internal-certgen
+    entrypoint: ["sh", "/certgen/internal-certgen.sh"]
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN required - the name browsers use, see .env.production}
+    volumes:
+      - ./internal-certgen.sh:/certgen/internal-certgen.sh:ro
+      - internal_ca:/ca
+      - internal_tls:/tls
+    restart: "no"
+    network_mode: none
+
   pg-certgen:
-    image: alpine:3.20
+    image: alpine/openssl:3.5.4
     container_name: openidx-pg-certgen
     entrypoint: ["sh", "/certgen/pg-certgen.sh"]
     volumes:
@@ -24,6 +43,8 @@ services:
       - openidx-network
 
   postgres:
+    # Not published: Docker publishes past the host firewall. Use `docker compose exec`.
+    ports: !reset []
     restart: always
     depends_on:
       pg-certgen:
@@ -82,11 +103,13 @@ services:
   seed:
     image: postgres:16-alpine
     container_name: openidx-seed
-    entrypoint: ["sh", "-c", "psql \"$$DATABASE_URL\" -v ON_ERROR_STOP=1 -f /seed/seed.sql"]
+    entrypoint: ["sh", "-c", "psql \"$$DATABASE_URL\" -v ON_ERROR_STOP=1 -f /seed/seed.sql && psql \"$$DATABASE_URL\" -v ON_ERROR_STOP=1 -q -v console_url=\"$$CONSOLE_URL\" -f /seed/console-url.sql"]
     environment:
+      - CONSOLE_URL=https://${DOMAIN}
       - DATABASE_URL=postgres://openidx:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}@postgres:5432/openidx?sslmode=${DATABASE_SSL_MODE:-require}
     volumes:
       - ./seed.sql:/seed/seed.sql:ro
+      - ./seed-console-url.sql:/seed/console-url.sql:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -106,9 +129,17 @@ services:
   # markers. Counters now live on redis-ratelimit (the only LRU instance);
   # session state refuses writes when full rather than losing them.
   redis:
+    # Not published: Docker publishes past the host firewall. Use `docker compose exec`.
+    ports: !reset []
     restart: always
-    command: redis-server --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD required - see .env.production} --maxmemory 512mb --maxmemory-policy noeviction --save 900 1 --save 300 10
+    depends_on:
+      internal-certgen:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "redis-cli", "--tls", "--cacert", "/internal-tls/trust/ca.crt", "ping"]
+    command: redis-server --port 0 --tls-port 6379 --tls-cert-file /internal-tls/redis/tls.crt --tls-key-file /internal-tls/redis/tls.key --tls-ca-cert-file /internal-tls/trust/ca.crt --tls-auth-clients no --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD required - see .env.production} --maxmemory 512mb --maxmemory-policy noeviction --save 900 1 --save 300 10
     volumes:
+      - internal_tls:/internal-tls:ro
       - redis_data:/data
     deploy:
       resources:
@@ -118,7 +149,14 @@ services:
 
   redis-ratelimit:
     restart: always
-    command: redis-server --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD required - see .env.production} --maxmemory 256mb --maxmemory-policy allkeys-lru --save ""
+    depends_on:
+      internal-certgen:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "redis-cli", "--tls", "--cacert", "/internal-tls/trust/ca.crt", "ping"]
+    command: redis-server --port 0 --tls-port 6379 --tls-cert-file /internal-tls/redis/tls.crt --tls-key-file /internal-tls/redis/tls.key --tls-ca-cert-file /internal-tls/trust/ca.crt --tls-auth-clients no --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD required - see .env.production} --maxmemory 256mb --maxmemory-policy allkeys-lru --save ""
+    volumes:
+      - internal_tls:/internal-tls:ro
     deploy:
       resources:
         limits:
@@ -127,8 +165,14 @@ services:
 
   redis-revocation:
     restart: always
-    command: redis-server --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD required - see .env.production} --maxmemory 256mb --maxmemory-policy noeviction --appendonly yes --appendfsync everysec
+    depends_on:
+      internal-certgen:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "redis-cli", "--tls", "--cacert", "/internal-tls/trust/ca.crt", "ping"]
+    command: redis-server --port 0 --tls-port 6379 --tls-cert-file /internal-tls/redis/tls.crt --tls-key-file /internal-tls/redis/tls.key --tls-ca-cert-file /internal-tls/trust/ca.crt --tls-auth-clients no --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD required - see .env.production} --maxmemory 256mb --maxmemory-policy noeviction --appendonly yes --appendfsync everysec
     volumes:
+      - internal_tls:/internal-tls:ro
       - redis_revocation_data:/data
     deploy:
       resources:
@@ -145,6 +189,8 @@ services:
         max-file: "3"
 
   elasticsearch:
+    # Not published: Docker publishes past the host firewall. Use `docker compose exec`.
+    ports: !reset []
     restart: always
     environment:
       - discovery.type=single-node
@@ -177,11 +223,14 @@ services:
   # API Gateway - Production Configuration
   #---------------------------------------------------------------------------
 
+  # Optional (--profile apisix), for installs that manage their own routes there.
+  # The edge does not use it: nginx-proxy reaches the services itself.
   apisix:
+    profiles:
+      - apisix
     restart: always
-    ports:
-      - "80:9080"
-      - "443:9443"
+    ports: !override
+      - "127.0.0.1:8088:9080"
       - "127.0.0.1:9188:9180"
     environment:
       - APISIX_STAND_ALONE=true
@@ -193,6 +242,8 @@ services:
         max-file: "3"
 
   etcd:
+    profiles:
+      - apisix
     restart: always
     volumes:
       - etcd_data:/etcd-data
@@ -214,9 +265,55 @@ services:
   #---------------------------------------------------------------------------
 
   identity-service:
+    group_add: ["10001"] # reads the internal certificate's key
+    # mailpit runs only with --profile demo.
+    depends_on:
+      internal-certgen:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+        required: false
     restart: always
     environment:
       - APP_ENV=production
+      # What every service must have before it starts in production
+      # (ValidateProduction, internal/common/config).
+      - TLS_ENABLED=true
+      - TLS_CERT_FILE=/internal-tls/services/tls.crt
+      - TLS_KEY_FILE=/internal-tls/services/tls.key
+      # Adds the internal CA to the system's roots.
+      - SSL_CERT_DIR=/internal-tls/trust
+      - REDIS_TLS_ENABLED=true
+      - REDIS_TLS_CA_CERT=/internal-tls/trust/ca.crt
+      - VAULT_KEK=${VAULT_KEK:?VAULT_KEK required - run scripts/fill-env-secrets.sh}
+      - AUDIT_CHAIN_SECRET=${AUDIT_CHAIN_SECRET:?AUDIT_CHAIN_SECRET required - run scripts/fill-env-secrets.sh}
+      - INTERNAL_SERVICE_TOKEN=${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN required - run scripts/fill-env-secrets.sh}
+      - ACCESS_SESSION_SECRET=${ACCESS_SESSION_SECRET:?ACCESS_SESSION_SECRET required}
+      # Only the audit service uses it. Unset would mean localhost:9200.
+      - ELASTICSEARCH_URL=
+      - PUBLIC_BASE_URL=https://${DOMAIN}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-https://${DOMAIN}}
+      - AUDIT_STREAM_ALLOWED_ORIGINS=https://${DOMAIN}
+      - ACCESS_PROXY_DOMAIN=${DOMAIN}
+      # The edge is on this network, so the client address it reports counts.
+      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}}
+      # The access controls. To observe first, set the ones to relax and
+      # ENFORCEMENT_OBSERVE_UNTIL (at most 30 days ahead).
+      - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-true}
+      - STEPUP_GATE=${STEPUP_GATE:-enforce}
+      - BOT_GATE=${BOT_GATE:-enforce}
+      - POSTURE_DEVICE_TRUST_GATE=${POSTURE_DEVICE_TRUST_GATE:-enforce}
+      - PAM_REQUIRE_ZTNA=${PAM_REQUIRE_ZTNA:-enforce}
+      - ACCESS_API_REQUIRE_AUTH=true
+      - ADMIN_API_REQUIRE_AUTH=true
+      # Per client address and minute. An office behind one address shares it;
+      # sign-in has a tier of its own.
+      - RATE_LIMIT_REQUESTS=${RATE_LIMIT_REQUESTS:-600}
+      - RATE_LIMIT_AUTH_REQUESTS=${RATE_LIMIT_AUTH_REQUESTS:-20}
+      - ENFORCEMENT_OBSERVE_UNTIL=${ENFORCEMENT_OBSERVE_UNTIL:-}
+      # Passkeys belong to this name.
+      - WEBAUTHN_RP_ID=${DOMAIN}
+      - WEBAUTHN_RP_ORIGINS=https://${DOMAIN}
       # Single-tenant install: attach the seeded default org when no tenant
       # subdomain/JWT signal is present, so org-scoped reads aren't empty under RLS.
       # Set DEFAULT_ORG_FALLBACK=false for a true multi-tenant (subdomain-per-org) deploy.
@@ -229,21 +326,28 @@ services:
       - REDIS_RATELIMIT_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-ratelimit:6379
       - REDIS_REVOCATION_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-revocation:6379
       - OPA_URL=http://opa:8281
-      - OAUTH_ISSUER=https://openidx.tdv.org
-      - OAUTH_JWKS_URL=https://openidx.tdv.org/.well-known/jwks.json
-      - SMTP_HOST=${SMTP_HOST:-smtp.mailgun.org}
+      - OAUTH_ISSUER=https://${DOMAIN}
+      - OAUTH_JWKS_URL=https://oauth-service:8006/.well-known/jwks.json
+      # Empty: no mail is sent.
+      - SMTP_HOST=${SMTP_HOST:-}
       - SMTP_PORT=${SMTP_PORT:-587}
-      - SMTP_USER=${SMTP_USER:?SMTP_USER required}
-      - SMTP_PASSWORD=${SMTP_PASSWORD:?SMTP_PASSWORD required}
-      - SMTP_FROM=${SMTP_FROM:-noreply@openidx.tdv.org}
-      - SMTP_USE_TLS=true
+      - SMTP_USERNAME=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_FROM=${SMTP_FROM:-noreply@${DOMAIN}}
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - OPENIDX_ENABLE_RATE_LIMIT=true
-      - OPENIDX_RATE_LIMIT_RPM=${RATE_LIMIT_RPM:-60}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_ENDPOINT:-jaeger:4317}
       - OTEL_SERVICE_NAME=identity-service
       - TRACING_ENABLED=${TRACING_ENABLED:-false}
-    ports:
+    volumes:
+      - internal_tls:/internal-tls:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--ca-certificate=/internal-tls/trust/ca.crt", "https://localhost:8001/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    ports: !override
       - "127.0.0.1:8001:8001"
     deploy:
       resources:
@@ -260,9 +364,48 @@ services:
         max-file: "3"
 
   governance-service:
+    group_add: ["10001"] # reads the internal certificate's key
+    depends_on:
+      internal-certgen:
+        condition: service_completed_successfully
     restart: always
     environment:
       - APP_ENV=production
+      # What every service must have before it starts in production
+      # (ValidateProduction, internal/common/config).
+      - TLS_ENABLED=true
+      - TLS_CERT_FILE=/internal-tls/services/tls.crt
+      - TLS_KEY_FILE=/internal-tls/services/tls.key
+      # Adds the internal CA to the system's roots.
+      - SSL_CERT_DIR=/internal-tls/trust
+      - REDIS_TLS_ENABLED=true
+      - REDIS_TLS_CA_CERT=/internal-tls/trust/ca.crt
+      - VAULT_KEK=${VAULT_KEK:?VAULT_KEK required - run scripts/fill-env-secrets.sh}
+      - AUDIT_CHAIN_SECRET=${AUDIT_CHAIN_SECRET:?AUDIT_CHAIN_SECRET required - run scripts/fill-env-secrets.sh}
+      - INTERNAL_SERVICE_TOKEN=${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN required - run scripts/fill-env-secrets.sh}
+      - ACCESS_SESSION_SECRET=${ACCESS_SESSION_SECRET:?ACCESS_SESSION_SECRET required}
+      # Only the audit service uses it. Unset would mean localhost:9200.
+      - ELASTICSEARCH_URL=
+      - PUBLIC_BASE_URL=https://${DOMAIN}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-https://${DOMAIN}}
+      - AUDIT_STREAM_ALLOWED_ORIGINS=https://${DOMAIN}
+      - ACCESS_PROXY_DOMAIN=${DOMAIN}
+      # The edge is on this network, so the client address it reports counts.
+      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}}
+      # The access controls. To observe first, set the ones to relax and
+      # ENFORCEMENT_OBSERVE_UNTIL (at most 30 days ahead).
+      - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-true}
+      - STEPUP_GATE=${STEPUP_GATE:-enforce}
+      - BOT_GATE=${BOT_GATE:-enforce}
+      - POSTURE_DEVICE_TRUST_GATE=${POSTURE_DEVICE_TRUST_GATE:-enforce}
+      - PAM_REQUIRE_ZTNA=${PAM_REQUIRE_ZTNA:-enforce}
+      - ACCESS_API_REQUIRE_AUTH=true
+      - ADMIN_API_REQUIRE_AUTH=true
+      # Per client address and minute. An office behind one address shares it;
+      # sign-in has a tier of its own.
+      - RATE_LIMIT_REQUESTS=${RATE_LIMIT_REQUESTS:-600}
+      - RATE_LIMIT_AUTH_REQUESTS=${RATE_LIMIT_AUTH_REQUESTS:-20}
+      - ENFORCEMENT_OBSERVE_UNTIL=${ENFORCEMENT_OBSERVE_UNTIL:-}
       # Single-tenant install: attach the seeded default org when no tenant
       # subdomain/JWT signal is present, so org-scoped reads aren't empty under RLS.
       # Set DEFAULT_ORG_FALLBACK=false for a true multi-tenant (subdomain-per-org) deploy.
@@ -275,14 +418,22 @@ services:
       - REDIS_RATELIMIT_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-ratelimit:6379
       - REDIS_REVOCATION_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-revocation:6379
       - OPA_URL=http://opa:8281
-      - OAUTH_ISSUER=https://openidx.tdv.org
-      - OAUTH_JWKS_URL=https://openidx.tdv.org/.well-known/jwks.json
+      - OAUTH_ISSUER=https://${DOMAIN}
+      - OAUTH_JWKS_URL=https://oauth-service:8006/.well-known/jwks.json
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - OPENIDX_ENABLE_RATE_LIMIT=true
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_ENDPOINT:-jaeger:4317}
       - OTEL_SERVICE_NAME=governance-service
       - TRACING_ENABLED=${TRACING_ENABLED:-false}
-    ports:
+    volumes:
+      - internal_tls:/internal-tls:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--ca-certificate=/internal-tls/trust/ca.crt", "https://localhost:8002/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    ports: !override
       - "127.0.0.1:8002:8002"
     deploy:
       resources:
@@ -299,9 +450,48 @@ services:
         max-file: "3"
 
   provisioning-service:
+    group_add: ["10001"] # reads the internal certificate's key
+    depends_on:
+      internal-certgen:
+        condition: service_completed_successfully
     restart: always
     environment:
       - APP_ENV=production
+      # What every service must have before it starts in production
+      # (ValidateProduction, internal/common/config).
+      - TLS_ENABLED=true
+      - TLS_CERT_FILE=/internal-tls/services/tls.crt
+      - TLS_KEY_FILE=/internal-tls/services/tls.key
+      # Adds the internal CA to the system's roots.
+      - SSL_CERT_DIR=/internal-tls/trust
+      - REDIS_TLS_ENABLED=true
+      - REDIS_TLS_CA_CERT=/internal-tls/trust/ca.crt
+      - VAULT_KEK=${VAULT_KEK:?VAULT_KEK required - run scripts/fill-env-secrets.sh}
+      - AUDIT_CHAIN_SECRET=${AUDIT_CHAIN_SECRET:?AUDIT_CHAIN_SECRET required - run scripts/fill-env-secrets.sh}
+      - INTERNAL_SERVICE_TOKEN=${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN required - run scripts/fill-env-secrets.sh}
+      - ACCESS_SESSION_SECRET=${ACCESS_SESSION_SECRET:?ACCESS_SESSION_SECRET required}
+      # Only the audit service uses it. Unset would mean localhost:9200.
+      - ELASTICSEARCH_URL=
+      - PUBLIC_BASE_URL=https://${DOMAIN}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-https://${DOMAIN}}
+      - AUDIT_STREAM_ALLOWED_ORIGINS=https://${DOMAIN}
+      - ACCESS_PROXY_DOMAIN=${DOMAIN}
+      # The edge is on this network, so the client address it reports counts.
+      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}}
+      # The access controls. To observe first, set the ones to relax and
+      # ENFORCEMENT_OBSERVE_UNTIL (at most 30 days ahead).
+      - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-true}
+      - STEPUP_GATE=${STEPUP_GATE:-enforce}
+      - BOT_GATE=${BOT_GATE:-enforce}
+      - POSTURE_DEVICE_TRUST_GATE=${POSTURE_DEVICE_TRUST_GATE:-enforce}
+      - PAM_REQUIRE_ZTNA=${PAM_REQUIRE_ZTNA:-enforce}
+      - ACCESS_API_REQUIRE_AUTH=true
+      - ADMIN_API_REQUIRE_AUTH=true
+      # Per client address and minute. An office behind one address shares it;
+      # sign-in has a tier of its own.
+      - RATE_LIMIT_REQUESTS=${RATE_LIMIT_REQUESTS:-600}
+      - RATE_LIMIT_AUTH_REQUESTS=${RATE_LIMIT_AUTH_REQUESTS:-20}
+      - ENFORCEMENT_OBSERVE_UNTIL=${ENFORCEMENT_OBSERVE_UNTIL:-}
       # Single-tenant install: attach the seeded default org when no tenant
       # subdomain/JWT signal is present, so org-scoped reads aren't empty under RLS.
       # Set DEFAULT_ORG_FALLBACK=false for a true multi-tenant (subdomain-per-org) deploy.
@@ -313,8 +503,8 @@ services:
       - REDIS_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis:6379
       - REDIS_RATELIMIT_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-ratelimit:6379
       - REDIS_REVOCATION_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-revocation:6379
-      - OAUTH_ISSUER=https://openidx.tdv.org
-      - OAUTH_JWKS_URL=https://openidx.tdv.org/.well-known/jwks.json
+      - OAUTH_ISSUER=https://${DOMAIN}
+      - OAUTH_JWKS_URL=https://oauth-service:8006/.well-known/jwks.json
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - OPENIDX_ENABLE_RATE_LIMIT=true
       # provisioning-service wires OPA like admin-api and governance-service,
@@ -324,7 +514,15 @@ services:
       - OTEL_SERVICE_NAME=provisioning-service
       - TRACING_ENABLED=${TRACING_ENABLED:-false}
       - SCIM_BEARER_TOKEN=${SCIM_BEARER_TOKEN:?SCIM_BEARER_TOKEN required}
-    ports:
+    volumes:
+      - internal_tls:/internal-tls:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--ca-certificate=/internal-tls/trust/ca.crt", "https://localhost:8003/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    ports: !override
       - "127.0.0.1:8003:8003"
     deploy:
       resources:
@@ -341,9 +539,52 @@ services:
         max-file: "3"
 
   audit-service:
+    group_add: ["10001"] # reads the internal certificate's key
+    depends_on:
+      internal-certgen:
+        condition: service_completed_successfully
     restart: always
     environment:
       - APP_ENV=production
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:?ENCRYPTION_KEY required - run scripts/generate-secrets.sh}
+      # What every service must have before it starts in production
+      # (ValidateProduction, internal/common/config).
+      - TLS_ENABLED=true
+      - TLS_CERT_FILE=/internal-tls/services/tls.crt
+      - TLS_KEY_FILE=/internal-tls/services/tls.key
+      # Adds the internal CA to the system's roots.
+      - SSL_CERT_DIR=/internal-tls/trust
+      - REDIS_TLS_ENABLED=true
+      - REDIS_TLS_CA_CERT=/internal-tls/trust/ca.crt
+      - VAULT_KEK=${VAULT_KEK:?VAULT_KEK required - run scripts/fill-env-secrets.sh}
+      - AUDIT_CHAIN_SECRET=${AUDIT_CHAIN_SECRET:?AUDIT_CHAIN_SECRET required - run scripts/fill-env-secrets.sh}
+      - INTERNAL_SERVICE_TOKEN=${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN required - run scripts/fill-env-secrets.sh}
+      - ACCESS_SESSION_SECRET=${ACCESS_SESSION_SECRET:?ACCESS_SESSION_SECRET required}
+      - PUBLIC_BASE_URL=https://${DOMAIN}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-https://${DOMAIN}}
+      - AUDIT_STREAM_ALLOWED_ORIGINS=https://${DOMAIN}
+      - ACCESS_PROXY_DOMAIN=${DOMAIN}
+      # The edge is on this network, so the client address it reports counts.
+      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}}
+      # The access controls. To observe first, set the ones to relax and
+      # ENFORCEMENT_OBSERVE_UNTIL (at most 30 days ahead).
+      - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-true}
+      - STEPUP_GATE=${STEPUP_GATE:-enforce}
+      - BOT_GATE=${BOT_GATE:-enforce}
+      - POSTURE_DEVICE_TRUST_GATE=${POSTURE_DEVICE_TRUST_GATE:-enforce}
+      - PAM_REQUIRE_ZTNA=${PAM_REQUIRE_ZTNA:-enforce}
+      - ACCESS_API_REQUIRE_AUTH=true
+      - ADMIN_API_REQUIRE_AUTH=true
+      # Per client address and minute. An office behind one address shares it;
+      # sign-in has a tier of its own.
+      - RATE_LIMIT_REQUESTS=${RATE_LIMIT_REQUESTS:-600}
+      - RATE_LIMIT_AUTH_REQUESTS=${RATE_LIMIT_AUTH_REQUESTS:-20}
+      - ENFORCEMENT_OBSERVE_UNTIL=${ENFORCEMENT_OBSERVE_UNTIL:-}
+      - OAUTH_ISSUER=https://${DOMAIN}
+      - OAUTH_JWKS_URL=https://oauth-service:8006/.well-known/jwks.json
+      - REDIS_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis:6379
+      - REDIS_RATELIMIT_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-ratelimit:6379
+      - REDIS_REVOCATION_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-revocation:6379
       # Single-tenant install: attach the seeded default org when no tenant
       # subdomain/JWT signal is present, so org-scoped reads aren't empty under RLS.
       # Set DEFAULT_ORG_FALLBACK=false for a true multi-tenant (subdomain-per-org) deploy.
@@ -359,7 +600,15 @@ services:
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_ENDPOINT:-jaeger:4317}
       - OTEL_SERVICE_NAME=audit-service
       - TRACING_ENABLED=${TRACING_ENABLED:-false}
-    ports:
+    volumes:
+      - internal_tls:/internal-tls:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--ca-certificate=/internal-tls/trust/ca.crt", "https://localhost:8004/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    ports: !override
       - "127.0.0.1:8004:8004"
     deploy:
       resources:
@@ -376,9 +625,52 @@ services:
         max-file: "3"
 
   admin-api:
+    group_add: ["10001"] # reads the internal certificate's key
+    # mailpit runs only with --profile demo.
+    depends_on:
+      internal-certgen:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+        required: false
     restart: always
     environment:
       - APP_ENV=production
+      # What every service must have before it starts in production
+      # (ValidateProduction, internal/common/config).
+      - TLS_ENABLED=true
+      - TLS_CERT_FILE=/internal-tls/services/tls.crt
+      - TLS_KEY_FILE=/internal-tls/services/tls.key
+      # Adds the internal CA to the system's roots.
+      - SSL_CERT_DIR=/internal-tls/trust
+      - REDIS_TLS_ENABLED=true
+      - REDIS_TLS_CA_CERT=/internal-tls/trust/ca.crt
+      - VAULT_KEK=${VAULT_KEK:?VAULT_KEK required - run scripts/fill-env-secrets.sh}
+      - AUDIT_CHAIN_SECRET=${AUDIT_CHAIN_SECRET:?AUDIT_CHAIN_SECRET required - run scripts/fill-env-secrets.sh}
+      - INTERNAL_SERVICE_TOKEN=${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN required - run scripts/fill-env-secrets.sh}
+      - ACCESS_SESSION_SECRET=${ACCESS_SESSION_SECRET:?ACCESS_SESSION_SECRET required}
+      # Only the audit service uses it. Unset would mean localhost:9200.
+      - ELASTICSEARCH_URL=
+      - PUBLIC_BASE_URL=https://${DOMAIN}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-https://${DOMAIN}}
+      - AUDIT_STREAM_ALLOWED_ORIGINS=https://${DOMAIN}
+      - ACCESS_PROXY_DOMAIN=${DOMAIN}
+      # The edge is on this network, so the client address it reports counts.
+      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}}
+      # The access controls. To observe first, set the ones to relax and
+      # ENFORCEMENT_OBSERVE_UNTIL (at most 30 days ahead).
+      - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-true}
+      - STEPUP_GATE=${STEPUP_GATE:-enforce}
+      - BOT_GATE=${BOT_GATE:-enforce}
+      - POSTURE_DEVICE_TRUST_GATE=${POSTURE_DEVICE_TRUST_GATE:-enforce}
+      - PAM_REQUIRE_ZTNA=${PAM_REQUIRE_ZTNA:-enforce}
+      - ACCESS_API_REQUIRE_AUTH=true
+      - ADMIN_API_REQUIRE_AUTH=true
+      # Per client address and minute. An office behind one address shares it;
+      # sign-in has a tier of its own.
+      - RATE_LIMIT_REQUESTS=${RATE_LIMIT_REQUESTS:-600}
+      - RATE_LIMIT_AUTH_REQUESTS=${RATE_LIMIT_AUTH_REQUESTS:-20}
+      - ENFORCEMENT_OBSERVE_UNTIL=${ENFORCEMENT_OBSERVE_UNTIL:-}
       # Single-tenant install: attach the seeded default org when no tenant
       # subdomain/JWT signal is present, so org-scoped reads aren't empty under RLS.
       # Set DEFAULT_ORG_FALLBACK=false for a true multi-tenant (subdomain-per-org) deploy.
@@ -391,20 +683,28 @@ services:
       - REDIS_RATELIMIT_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-ratelimit:6379
       - REDIS_REVOCATION_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-revocation:6379
       - OPA_URL=http://opa:8281
-      - OAUTH_ISSUER=https://openidx.tdv.org
-      - OAUTH_JWKS_URL=https://openidx.tdv.org/.well-known/jwks.json
-      - SMTP_HOST=${SMTP_HOST:-smtp.mailgun.org}
+      - OAUTH_ISSUER=https://${DOMAIN}
+      - OAUTH_JWKS_URL=https://oauth-service:8006/.well-known/jwks.json
+      # Empty: no mail is sent.
+      - SMTP_HOST=${SMTP_HOST:-}
       - SMTP_PORT=${SMTP_PORT:-587}
-      - SMTP_USER=${SMTP_USER:?SMTP_USER required}
-      - SMTP_PASSWORD=${SMTP_PASSWORD:?SMTP_PASSWORD required}
-      - SMTP_FROM=${SMTP_FROM:-noreply@openidx.tdv.org}
-      - SMTP_USE_TLS=true
+      - SMTP_USERNAME=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_FROM=${SMTP_FROM:-noreply@${DOMAIN}}
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - OPENIDX_ENABLE_RATE_LIMIT=true
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_ENDPOINT:-jaeger:4317}
       - OTEL_SERVICE_NAME=admin-api
       - TRACING_ENABLED=${TRACING_ENABLED:-false}
-    ports:
+    volumes:
+      - internal_tls:/internal-tls:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--ca-certificate=/internal-tls/trust/ca.crt", "https://localhost:8005/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    ports: !override
       - "127.0.0.1:8005:8005"
     deploy:
       resources:
@@ -421,9 +721,53 @@ services:
         max-file: "3"
 
   oauth-service:
+    group_add: ["10001"] # reads the internal certificate's key
+    depends_on:
+      internal-certgen:
+        condition: service_completed_successfully
     restart: always
     environment:
       - APP_ENV=production
+      # What every service must have before it starts in production
+      # (ValidateProduction, internal/common/config).
+      - TLS_ENABLED=true
+      - TLS_CERT_FILE=/internal-tls/services/tls.crt
+      - TLS_KEY_FILE=/internal-tls/services/tls.key
+      # Adds the internal CA to the system's roots.
+      - SSL_CERT_DIR=/internal-tls/trust
+      - REDIS_TLS_ENABLED=true
+      - REDIS_TLS_CA_CERT=/internal-tls/trust/ca.crt
+      - VAULT_KEK=${VAULT_KEK:?VAULT_KEK required - run scripts/fill-env-secrets.sh}
+      - AUDIT_CHAIN_SECRET=${AUDIT_CHAIN_SECRET:?AUDIT_CHAIN_SECRET required - run scripts/fill-env-secrets.sh}
+      - INTERNAL_SERVICE_TOKEN=${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN required - run scripts/fill-env-secrets.sh}
+      - ACCESS_SESSION_SECRET=${ACCESS_SESSION_SECRET:?ACCESS_SESSION_SECRET required}
+      # Only the audit service uses it. Unset would mean localhost:9200.
+      - ELASTICSEARCH_URL=
+      - PUBLIC_BASE_URL=https://${DOMAIN}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-https://${DOMAIN}}
+      - AUDIT_STREAM_ALLOWED_ORIGINS=https://${DOMAIN}
+      - ACCESS_PROXY_DOMAIN=${DOMAIN}
+      # The edge is on this network, so the client address it reports counts.
+      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}}
+      # The access controls. To observe first, set the ones to relax and
+      # ENFORCEMENT_OBSERVE_UNTIL (at most 30 days ahead).
+      - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-true}
+      - STEPUP_GATE=${STEPUP_GATE:-enforce}
+      - BOT_GATE=${BOT_GATE:-enforce}
+      - POSTURE_DEVICE_TRUST_GATE=${POSTURE_DEVICE_TRUST_GATE:-enforce}
+      - PAM_REQUIRE_ZTNA=${PAM_REQUIRE_ZTNA:-enforce}
+      - ACCESS_API_REQUIRE_AUTH=true
+      - ADMIN_API_REQUIRE_AUTH=true
+      # Per client address and minute. An office behind one address shares it;
+      # sign-in has a tier of its own.
+      - RATE_LIMIT_REQUESTS=${RATE_LIMIT_REQUESTS:-600}
+      - RATE_LIMIT_AUTH_REQUESTS=${RATE_LIMIT_AUTH_REQUESTS:-20}
+      - ENFORCEMENT_OBSERVE_UNTIL=${ENFORCEMENT_OBSERVE_UNTIL:-}
+      - OAUTH_JWKS_URL=https://oauth-service:8006/.well-known/jwks.json
+      - OAUTH_LOGIN_URL=https://${DOMAIN}/login
+      # Passkeys belong to this name.
+      - WEBAUTHN_RP_ID=${DOMAIN}
+      - WEBAUTHN_RP_ORIGINS=https://${DOMAIN}
       # Single-tenant install: attach the seeded default org when no tenant
       # subdomain/JWT signal is present, so org-scoped reads aren't empty under RLS.
       # Set DEFAULT_ORG_FALLBACK=false for a true multi-tenant (subdomain-per-org) deploy.
@@ -440,9 +784,17 @@ services:
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_ENDPOINT:-jaeger:4317}
       - OTEL_SERVICE_NAME=oauth-service
       - TRACING_ENABLED=${TRACING_ENABLED:-false}
-      - OAUTH_ISSUER=https://openidx.tdv.org
+      - OAUTH_ISSUER=https://${DOMAIN}
       - PORT=8006
-    ports:
+    volumes:
+      - internal_tls:/internal-tls:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--ca-certificate=/internal-tls/trust/ca.crt", "https://localhost:8006/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    ports: !override
       - "127.0.0.1:8006:8006"
     deploy:
       resources:
@@ -459,9 +811,52 @@ services:
         max-file: "3"
 
   access-service:
+    group_add: ["10001"] # reads the internal certificate's key
+    # The controller runs only with --profile ziti, which ZITI_ENABLED=true needs.
+    depends_on:
+      internal-certgen:
+        condition: service_completed_successfully
+      ziti-controller:
+        condition: service_healthy
+        required: false
     restart: always
     environment:
       - APP_ENV=production
+      # What every service must have before it starts in production
+      # (ValidateProduction, internal/common/config).
+      - TLS_ENABLED=true
+      - TLS_CERT_FILE=/internal-tls/services/tls.crt
+      - TLS_KEY_FILE=/internal-tls/services/tls.key
+      # Adds the internal CA to the system's roots.
+      - SSL_CERT_DIR=/internal-tls/trust
+      - REDIS_TLS_ENABLED=true
+      - REDIS_TLS_CA_CERT=/internal-tls/trust/ca.crt
+      - VAULT_KEK=${VAULT_KEK:?VAULT_KEK required - run scripts/fill-env-secrets.sh}
+      - AUDIT_CHAIN_SECRET=${AUDIT_CHAIN_SECRET:?AUDIT_CHAIN_SECRET required - run scripts/fill-env-secrets.sh}
+      - INTERNAL_SERVICE_TOKEN=${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN required - run scripts/fill-env-secrets.sh}
+      - ACCESS_SESSION_SECRET=${ACCESS_SESSION_SECRET:?ACCESS_SESSION_SECRET required}
+      # Only the audit service uses it. Unset would mean localhost:9200.
+      - ELASTICSEARCH_URL=
+      - PUBLIC_BASE_URL=https://${DOMAIN}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-https://${DOMAIN}}
+      - AUDIT_STREAM_ALLOWED_ORIGINS=https://${DOMAIN}
+      - ACCESS_PROXY_DOMAIN=${DOMAIN}
+      # The edge is on this network, so the client address it reports counts.
+      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}}
+      # The access controls. To observe first, set the ones to relax and
+      # ENFORCEMENT_OBSERVE_UNTIL (at most 30 days ahead).
+      - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-true}
+      - STEPUP_GATE=${STEPUP_GATE:-enforce}
+      - BOT_GATE=${BOT_GATE:-enforce}
+      - POSTURE_DEVICE_TRUST_GATE=${POSTURE_DEVICE_TRUST_GATE:-enforce}
+      - PAM_REQUIRE_ZTNA=${PAM_REQUIRE_ZTNA:-enforce}
+      - ACCESS_API_REQUIRE_AUTH=true
+      - ADMIN_API_REQUIRE_AUTH=true
+      # Per client address and minute. An office behind one address shares it;
+      # sign-in has a tier of its own.
+      - RATE_LIMIT_REQUESTS=${RATE_LIMIT_REQUESTS:-600}
+      - RATE_LIMIT_AUTH_REQUESTS=${RATE_LIMIT_AUTH_REQUESTS:-20}
+      - ENFORCEMENT_OBSERVE_UNTIL=${ENFORCEMENT_OBSERVE_UNTIL:-}
       # The wildcard base of application hosts; empty leaves bare-label publishing off.
       - ACCESS_APPS_DOMAIN=${ACCESS_APPS_DOMAIN:-}
       # Single-tenant install: attach the seeded default org when no tenant
@@ -475,29 +870,28 @@ services:
       - REDIS_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis:6379
       - REDIS_RATELIMIT_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-ratelimit:6379
       - REDIS_REVOCATION_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-revocation:6379
-      - OAUTH_ISSUER=https://openidx.tdv.org
-      - OAUTH_JWKS_URL=https://openidx.tdv.org/.well-known/jwks.json
-      - GOVERNANCE_URL=http://governance-service:8002
-      - AUDIT_URL=http://audit-service:8004
-      - ACCESS_SESSION_SECRET=${ACCESS_SESSION_SECRET:?ACCESS_SESSION_SECRET required}
-      - ACCESS_PROXY_DOMAIN=openidx.tdv.org
+      - OAUTH_ISSUER=https://${DOMAIN}
+      - OAUTH_JWKS_URL=https://oauth-service:8006/.well-known/jwks.json
+      - GOVERNANCE_URL=https://governance-service:8002
+      - AUDIT_URL=https://audit-service:8004
       - ACCESS_REQUEST_BARRIER=${ACCESS_REQUEST_BARRIER:-observe}
       # A write through the access proxy from another host is refused unless
       # this names that host (empty by default).
       - CSRF_TRUSTED_DOMAIN=${CSRF_TRUSTED_DOMAIN:-}
-      - ACCESS_ASSIGNMENT_ENFORCE=${ACCESS_ASSIGNMENT_ENFORCE:-false}
-      - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-}
       # This install's services: none of them can be published. Add your own with
       # PUBLISH_PLATFORM_HOSTS_EXTRA.
-      - PUBLISH_PLATFORM_HOSTS=postgres,openidx-postgres,migrate,openidx-migrate,seed,openidx-seed,redis,openidx-redis,redis-ratelimit,openidx-redis-ratelimit,redis-revocation,openidx-redis-revocation,elasticsearch,openidx-elasticsearch,apisix-config-init,openidx-apisix-config-init,apisix,openidx-apisix,etcd,openidx-etcd,opa,openidx-opa,identity-service,openidx-identity-service,governance-service,openidx-governance-service,provisioning-service,openidx-provisioning-service,audit-service,openidx-audit-service,admin-api,openidx-admin-api,gateway-service,openidx-gateway-service,oauth-service,openidx-oauth-service,tls-proxy,openidx-tls-proxy,ziti-controller,openidx-ziti-controller,ziti-router-init,openidx-ziti-router-init,ziti-router,openidx-ziti-router,browzer-cert-init,openidx-browzer-cert-init,browzer-bootstrapper,openidx-browzer-bootstrapper,browzer-router,openidx-browzer-router,guacd,openidx-guacd,guacamole,openidx-guacamole,guacamole-zbr-proxy,openidx-guacamole-zbr-proxy,access-service,openidx-access-service,admin-console,openidx-admin-console,mailpit,openidx-mailpit,alertmanager,openidx-alertmanager,prometheus,openidx-prometheus,grafana,openidx-grafana,loki,openidx-loki,promtail,openidx-promtail,jaeger,openidx-jaeger,ntfy,openidx-ntfy,openbao,openidx-openbao,pg-certgen,openidx-pg-certgen,nginx-proxy,openidx-nginx-proxy,certbot,openidx-certbot,backup-scheduler,openidx-backup-scheduler,pam-guac-postgres,openidx-pam-guac-postgres,pam-guacd,openidx-pam-guacd,pam-guacamole,openidx-pam-guacamole,pam-guacd-ziti,openidx-pam-guacd-ziti,pam-ziti-tunnel,openidx-pam-ziti-tunnel,pam-guacamole-ziti,openidx-pam-guacamole-ziti,ziti-router-2-init,openidx-ziti-router-2-init,ziti-router-2,openidx-ziti-router-2,${PUBLISH_PLATFORM_HOSTS_EXTRA:-}
-      - ZITI_ENABLED=${ZITI_ENABLED:-true}
-      - ZITI_CTRL_URL=https://ziti-controller.openidx.tdv.org:1280
+      - PUBLISH_PLATFORM_HOSTS=postgres,openidx-postgres,migrate,openidx-migrate,seed,openidx-seed,internal-certgen,openidx-internal-certgen,redis,openidx-redis,redis-ratelimit,openidx-redis-ratelimit,redis-revocation,openidx-redis-revocation,elasticsearch,openidx-elasticsearch,apisix-config-init,openidx-apisix-config-init,apisix,openidx-apisix,etcd,openidx-etcd,opa,openidx-opa,identity-service,openidx-identity-service,governance-service,openidx-governance-service,provisioning-service,openidx-provisioning-service,audit-service,openidx-audit-service,admin-api,openidx-admin-api,gateway-service,openidx-gateway-service,oauth-service,openidx-oauth-service,tls-proxy,openidx-tls-proxy,ziti-controller,openidx-ziti-controller,ziti-router-init,openidx-ziti-router-init,ziti-router,openidx-ziti-router,browzer-cert-init,openidx-browzer-cert-init,browzer-bootstrapper,openidx-browzer-bootstrapper,browzer-router,openidx-browzer-router,guacd,openidx-guacd,guacamole,openidx-guacamole,guacamole-zbr-proxy,openidx-guacamole-zbr-proxy,access-service,openidx-access-service,admin-console,openidx-admin-console,mailpit,openidx-mailpit,alertmanager,openidx-alertmanager,prometheus,openidx-prometheus,grafana,openidx-grafana,loki,openidx-loki,promtail,openidx-promtail,jaeger,openidx-jaeger,ntfy,openidx-ntfy,openbao,openidx-openbao,pg-certgen,openidx-pg-certgen,nginx-proxy,openidx-nginx-proxy,certbot,openidx-certbot,backup-scheduler,openidx-backup-scheduler,pam-guac-postgres,openidx-pam-guac-postgres,pam-guacd,openidx-pam-guacd,pam-guacamole,openidx-pam-guacamole,pam-guacd-ziti,openidx-pam-guacd-ziti,pam-ziti-tunnel,openidx-pam-ziti-tunnel,pam-guacamole-ziti,openidx-pam-guacamole-ziti,ziti-router-2-init,openidx-ziti-router-2-init,ziti-router-2,openidx-ziti-router-2,${PUBLISH_PLATFORM_HOSTS_EXTRA:-}
+      - ZITI_ENABLED=${ZITI_ENABLED:-false}
+      - ZITI_CTRL_URL=${ZITI_CTRL_URL:-https://ziti-controller.localtest.me:1280}
       - ZITI_ADMIN_USER=${ZITI_ADMIN_USER:-admin}
       - ZITI_ADMIN_PASSWORD=${ZITI_PWD:?ZITI_PWD required}
       - ZITI_IDENTITY_DIR=/ziti
       # Browser-facing ZAC console URL; empty derives <ZITI_CTRL_URL>/zac/
       - ZITI_CONSOLE_URL=${ZITI_CONSOLE_URL:-}
-      - GUACAMOLE_URL=http://guacamole:8080/guacamole
+      # Set with --profile ziti, which starts the broker.
+      - GUACAMOLE_URL=${GUACAMOLE_URL:-}
+      - GUACAMOLE_PUBLIC_URL=${GUACAMOLE_URL:+https://${DOMAIN}/guacamole}
+      - GUACAMOLE_ZITI_PUBLIC_URL=${GUACAMOLE_ZITI_PUBLIC_URL:-}
       - GUACAMOLE_ADMIN_USER=guacadmin
       - GUACAMOLE_ADMIN_PASSWORD=${GUACAMOLE_ADMIN_PASSWORD:?GUACAMOLE_ADMIN_PASSWORD required}
       - CONTINUOUS_VERIFY_ENABLED=${CONTINUOUS_VERIFY_ENABLED:-true}
@@ -513,7 +907,15 @@ services:
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_ENDPOINT:-jaeger:4317}
       - OTEL_SERVICE_NAME=access-service
       - TRACING_ENABLED=${TRACING_ENABLED:-false}
-    ports:
+    volumes:
+      - internal_tls:/internal-tls:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--ca-certificate=/internal-tls/trust/ca.crt", "https://localhost:8007/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    ports: !override
       - "127.0.0.1:8007:8007"
     deploy:
       resources:
@@ -543,17 +945,17 @@ services:
       target: production
       network: host
       args:
-        - VITE_API_URL=https://openidx.tdv.org
-        - VITE_OAUTH_URL=https://openidx.tdv.org
+        # Empty: the console calls the address it was opened at.
+        - VITE_API_URL=
+        - VITE_OAUTH_URL=
         - VITE_OAUTH_CLIENT_ID=admin-console
         - VITE_AUTH_PROVIDER=openidx
     environment:
-      - VITE_API_URL=https://openidx.tdv.org
-      - VITE_OAUTH_URL=https://openidx.tdv.org
+      - VITE_API_URL=
+      - VITE_OAUTH_URL=
       - VITE_OAUTH_CLIENT_ID=admin-console
       - VITE_AUTH_PROVIDER=openidx
-    ports:
-      - "127.0.0.1:3000:3000"
+    ports: !reset []
     deploy:
       resources:
         limits:
@@ -577,16 +979,27 @@ services:
     container_name: openidx-nginx-proxy
     restart: always
     depends_on:
-      - admin-console
-      - apisix
+      internal-certgen:
+        condition: service_completed_successfully
+      oauth-service:
+        condition: service_healthy
+      admin-api:
+        condition: service_healthy
+      admin-console:
+        condition: service_started
     environment:
+      DOMAIN: ${DOMAIN}
       # Application hosts: unset, the block is not rendered and the edge is unchanged.
       ACCESS_APPS_DOMAIN: ${ACCESS_APPS_DOMAIN:-}
       OPENIDX_APPS_TLS_CERT: ${OPENIDX_APPS_TLS_CERT:-/etc/openidx/apps-tls/fullchain.pem}
       OPENIDX_APPS_TLS_KEY: ${OPENIDX_APPS_TLS_KEY:-/etc/openidx/apps-tls/privkey.pem}
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./nginx/site.conf.template:/etc/openidx/site.conf.template:ro
+      - ./nginx/edge-entrypoint.prod.sh:/etc/openidx/edge-entrypoint.prod.sh:ro
+      - internal_tls:/internal-tls:ro
+      # Your certificate for DOMAIN, if you have one: fullchain.pem, privkey.pem.
+      - ${OPENIDX_TLS_DIR:-./data/tls}:/etc/openidx/tls:ro
       # Application hosts: template, renderer, and the operator's wildcard certificate.
       - ./nginx/apps.conf.template:/etc/openidx/apps.conf.template:ro
       - ./nginx/apps-entrypoint.prod.sh:/etc/openidx/apps-entrypoint.prod.sh:ro
@@ -596,7 +1009,12 @@ services:
     ports:
       - "80:80"
       - "443:443"
-    command: /bin/sh /etc/openidx/apps-entrypoint.prod.sh
+    command: /bin/sh /etc/openidx/edge-entrypoint.prod.sh
+    healthcheck:
+      test: ["CMD", "curl", "-fsSk", "-o", "/dev/null", "--resolve", "${DOMAIN}:443:127.0.0.1", "https://${DOMAIN}/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
     networks: [default, openidx-network]
     logging:
       driver: "json-file"
@@ -604,21 +1022,35 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # Let's Encrypt (--profile letsencrypt). Without it, put your own certificate
+  # in OPENIDX_TLS_DIR.
   certbot:
+    profiles:
+      - letsencrypt
     image: certbot/certbot:latest
     container_name: openidx-certbot
+    restart: always
+    environment:
+      CERTBOT_DOMAIN: ${DOMAIN}
+      CERTBOT_EXTRA_DOMAINS: ${CERTBOT_EXTRA_DOMAINS:-}
+      CERTBOT_EMAIL: ${CERTBOT_EMAIL:-}
+      CERTBOT_STAGING: ${CERTBOT_STAGING:-false}
     volumes:
+      - ./scripts/certbot-entrypoint.sh:/scripts/certbot-entrypoint.sh:ro
       - certbot_certs:/etc/letsencrypt
       - certbot_webroot:/var/www/certbot
-    entrypoint: /bin/sh -c "/scripts/certbot-entrypoint.sh"
+    entrypoint: ["/bin/sh", "/scripts/certbot-entrypoint.sh"]
     depends_on:
       - nginx-proxy
+
 
   #---------------------------------------------------------------------------
   # Production Monitoring - OPA
   #---------------------------------------------------------------------------
 
   opa:
+    # Not published: Docker publishes past the host firewall. Use `docker compose exec`.
+    ports: !reset []
     restart: always
     logging:
       driver: "json-file"
@@ -641,6 +1073,8 @@ services:
       - demo
 
   mailpit:
+    ports: !override
+      - "127.0.0.1:8025:8025"
     restart: "no"
     profiles:
       - demo
@@ -650,7 +1084,7 @@ services:
   #---------------------------------------------------------------------------
 
   backup-scheduler:
-    image: alpine:3.19
+    image: postgres:16-alpine # the server's own version of pg_dump, and crond
     container_name: openidx-backup-scheduler
     restart: always
     volumes:
@@ -658,19 +1092,21 @@ services:
       - ${POSTGRES_BACKUP_PATH:-./backups/postgres}:/backups
       - /etc/localtime:/etc/localtime:ro
     depends_on:
-      - postgres
-    entrypoint: /bin/sh
+      postgres:
+        condition: service_healthy
+    networks:
+      - openidx-network
+    entrypoint: ["/bin/sh", "-c"]
     command:
-      - -c
       - |
-        apk add --no-cache dcron postgresql-client
-        echo "${BACKUP_SCHEDULE:-0 2 * * *} /scripts/backup.sh" | crontab -
-        crond -f -l 2
+        echo "$$BACKUP_SCHEDULE /bin/sh /scripts/backup.sh >/proc/1/fd/1 2>&1" | crontab -
+        exec crond -f -l 8
     environment:
       - POSTGRES_HOST=postgres
       - POSTGRES_USER=openidx
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}
       - POSTGRES_DB=openidx
+      - PGSSLMODE=require
       - BACKUP_SCHEDULE=${BACKUP_SCHEDULE:-0 2 * * *}
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-7}
     logging:
@@ -683,7 +1119,27 @@ services:
   # Production Log Aggregation (Optional - enable with --profile logging)
   #---------------------------------------------------------------------------
 
+  alertmanager:
+    profiles:
+      - monitoring
+    ports: !override
+      - "127.0.0.1:9093:9093"
+
+  apisix-config-init:
+    profiles:
+      - apisix
+
+  # A development gateway; the production edge does not use it.
+  gateway-service:
+    group_add: ["10001"] # reads the internal certificate's key
+    profiles:
+      - gateway
+    ports: !override
+      - "127.0.0.1:8008:8008"
+
   loki:
+    ports: !override
+      - "127.0.0.1:3100:3100"
     restart: "no"
     profiles:
       - logging
@@ -694,22 +1150,28 @@ services:
       - logging
 
   prometheus:
+    ports: !override
+      - "127.0.0.1:9090:9090"
     restart: "no"
     profiles:
       - monitoring
 
   grafana:
+    ports: !override
+      - "127.0.0.1:3001:3000"
     restart: "no"
     profiles:
       - monitoring
 
   jaeger:
+    ports: !override
+      - "127.0.0.1:16686:16686"
     restart: "no"
     profiles:
       - monitoring
 
   #---------------------------------------------------------------------------
-  # BrowZer and Ziti (Optional - enable with --profile ziti)
+  # BrowZer and Ziti (Optional - enable with --profile ziti and ZITI_ENABLED=true)
   #
   # Long-running Ziti data/control-plane services restart automatically in
   # production — the overlay carries live network sessions, so a crashed
@@ -728,6 +1190,11 @@ services:
       - ziti
 
   browzer-router:
+    # demo-app runs only with --profile demo.
+    depends_on:
+      demo-app:
+        condition: service_started
+        required: false
     restart: unless-stopped
     profiles:
       - ziti
@@ -780,6 +1247,13 @@ volumes:
       device: ${POSTGRES_DATA_PATH:-./data/postgres}
 
   pg_certs:
+    driver: local
+
+  # The internal CA with its key (internal-certgen only), and what is issued.
+  internal_ca:
+    driver: local
+
+  internal_tls:
     driver: local
 
   redis_data:
@@ -844,6 +1318,10 @@ volumes:
 networks:
   openidx-network:
     driver: bridge
+    # Fixed, because the services trust the edge's X-Forwarded-For by this range.
+    ipam:
+      config:
+        - subnet: ${OPENIDX_NETWORK_SUBNET:-172.29.0.0/24}
     driver_opts:
       com.docker.network.bridge.name: openidx-prod
       com.docker.network.bridge.enable_icc: "true"

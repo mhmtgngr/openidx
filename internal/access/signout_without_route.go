@@ -29,7 +29,7 @@ func (s *Service) newSignOutChain(log *zap.Logger, chain ...gin.HandlerFunc) *gi
 	middleware.ConfigureTrustedProxies(r, log)
 	r.Use(applicationHSTS)
 	r.Use(chain...)
-	r.Use(scrubRequestOnPanic)
+	r.Use(middleware.ScrubRequestOnPanic)
 	r.POST(reservedPrefix+"logout", s.handleLogout)
 	return r
 }

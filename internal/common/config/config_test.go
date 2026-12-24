@@ -714,6 +714,26 @@ func TestValidateProduction(t *testing.T) {
 		assert.Contains(t, err.Error(), "guacamole_ziti_public_url is empty")
 	})
 
+	// A broker counts as configured by any of its addresses; with none there is
+	// no connect URL to keep on the overlay.
+	t.Run("Fails when a broker has only its internal address", func(t *testing.T) {
+		cfg := productionBaseline()
+		cfg.PAMRequireZTNA = "enforce"
+		cfg.GuacamoleURL = "http://guacamole:8080/guacamole"
+		cfg.GuacamoleZitiPublicURL = ""
+
+		assert.ErrorContains(t, cfg.ValidateProduction(), "guacamole_ziti_public_url is empty")
+	})
+
+	t.Run("Passes when ZTNA is enforced and there is no broker", func(t *testing.T) {
+		cfg := productionBaseline()
+		cfg.PAMRequireZTNA = "enforce"
+		cfg.GuacamoleURL, cfg.GuacamoleZitiURL = "", ""
+		cfg.GuacamolePublicURL, cfg.GuacamoleZitiPublicURL = "", ""
+
+		assert.NoError(t, cfg.ValidateProduction())
+	})
+
 	t.Run("Fails when the overlay broker is published at the direct broker's address", func(t *testing.T) {
 		cfg := productionBaseline()
 		cfg.PAMRequireZTNA = "enforce"

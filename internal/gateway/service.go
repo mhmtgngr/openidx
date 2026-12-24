@@ -12,6 +12,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
+	commonmiddleware "github.com/openidx/openidx/internal/common/middleware"
 )
 
 // Service represents the gateway service
@@ -62,7 +63,7 @@ func (s *Service) applyGlobalMiddleware() {
 	s.router.Use(s.loggingMiddleware())
 
 	// Recovery middleware
-	s.router.Use(gin.Recovery())
+	commonmiddleware.UseRecovery(s.router)
 }
 
 // registerUtilityRoutes registers utility endpoints

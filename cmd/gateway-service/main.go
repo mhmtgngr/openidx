@@ -105,7 +105,7 @@ func main() {
 	// X-Forwarded-For. Default trusts all proxies, making c.ClientIP() spoofable
 	// (bypasses device-trust known-IP auto-approve, geo-block, spoofs audit IPs).
 	commonmiddleware.ConfigureTrustedProxies(router, log)
-	router.Use(gin.Recovery())
+	commonmiddleware.UseRecovery(router)
 	// Refused at startup rather than defaulted: a duration that does not parse
 	// must not look like a working configuration.
 	admissionQueueTimeout, admissionRetryAfter, admissionErr := commonmiddleware.ParseAdmissionDurations(

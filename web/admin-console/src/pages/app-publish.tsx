@@ -490,13 +490,9 @@ export function AppPublishPage() {
                         size="sm"
                         onClick={() => {
                           setPublishAppTarget(app)
-                          setPublicHost(
-                            app.public_host ||
-                              app.name
-                                .toLowerCase()
-                                .replace(/[^a-z0-9]+/g, '-')
-                                .replace(/^-+|-+$/g, ''),
-                          )
+                          // Empty: the server builds the host from the name and
+                          // the apps domain, and refuses a bare label.
+                          setPublicHost(app.public_host || '')
                           setLandingPath(app.landing_path || '/')
                           setPublishAppOpen(true)
                         }}

@@ -155,9 +155,13 @@ func DistributedRateLimit(redisClient *redis.Client, cfg RateLimitConfig, logger
 		isAuth := isAuthPath(path)
 		limit := cfg.Requests
 		window := cfg.Window
+		// Each tier counts in a bucket of its own. In a shared one, ordinary
+		// requests spend the smaller sign-in allowance.
+		tier := ""
 		if isAuth && cfg.AuthRequests > 0 {
 			limit = cfg.AuthRequests
 			window = cfg.AuthWindow
+			tier = ":auth"
 		}
 
 		// Build key: per-IP by default, optionally per-user
@@ -181,7 +185,7 @@ func DistributedRateLimit(redisClient *redis.Client, cfg RateLimitConfig, logger
 		}
 
 		windowEpoch := time.Now().Unix() / int64(window.Seconds())
-		key := fmt.Sprintf("ratelimit:%s:%s:%s:%d", scope, orgSeg, identifier, windowEpoch)
+		key := fmt.Sprintf("ratelimit:%s:%s:%s:%d%s", scope, orgSeg, identifier, windowEpoch, tier)
 
 		// Pre-auth credential endpoints: also count against the submitted
 		// username so IP rotation cannot spray one account. Only enforced

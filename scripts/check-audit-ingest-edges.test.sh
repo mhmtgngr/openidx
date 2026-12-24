@@ -43,6 +43,7 @@ APISIX=deployments/docker/apisix/apisix.yaml
 PROD=deployments/docker/load-production-routes.sh
 SEED=deployments/apisix-edge/seed-edge-routes.sh
 LITE=deployments/docker/nginx/admin-console.lite.conf
+SITE=deployments/docker/nginx/site.conf.template
 HELM=deployments/kubernetes/helm/openidx/templates
 
 stage
@@ -97,7 +98,17 @@ stage
 edit $LITE 's=s.replace("limit_except GET {", "limit_except GET POST {", 1)'
 expect red "lite nginx: limit_except lets POST through"
 
+# nginx (the production Compose edge).
 stage
+edit $SITE 'import re; s=re.sub(r"    location = /api/v1/audit/events/? \{.*?\n    \}\n", "", s, flags=re.S)'
+expect red "production nginx: the exact-match locations are gone"
+
+stage
+edit $SITE 's=s.replace("limit_except GET {", "limit_except GET POST {", 1)'
+expect red "production nginx: limit_except lets POST through"
+
+stage
+mkdir -p "$T/deployments/docker/nginx/conf.d"
 cat > "$T/deployments/docker/nginx/conf.d/audit-direct.conf" <<'EOF'
 server {
     listen 8081;

@@ -2304,7 +2304,11 @@ func (c *Config) ValidateProduction() error {
 	// "enforce". Both are refusals rather than warnings: an operator who set
 	// this flag asked for the property, and starting anyway would hand them the
 	// word without the thing.
-	if strings.EqualFold(strings.TrimSpace(c.PAMRequireZTNA), "enforce") {
+	//
+	// With no broker configured there is no connect URL and nothing to close:
+	// enforce then refuses every privileged session by itself.
+	hasBroker := strings.TrimSpace(c.GuacamoleURL+c.GuacamoleZitiURL+c.GuacamolePublicURL) != ""
+	if hasBroker && strings.EqualFold(strings.TrimSpace(c.PAMRequireZTNA), "enforce") {
 		zitiPublic := strings.TrimSpace(c.GuacamoleZitiPublicURL)
 		switch {
 		case zitiPublic == "":
