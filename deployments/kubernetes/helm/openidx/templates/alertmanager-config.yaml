@@ -49,7 +49,7 @@ spec:
       {{- if .enabled }}
       webhookConfigs:
         - url: {{ .url | quote }}
-          sendResolved: {{ .sendResolved | default true }}
+          sendResolved: {{ ne (toString .sendResolved) "false" }}
       {{- end }}
       {{- end }}
       {{- with .Values.monitoring.alerting.slack }}
@@ -59,7 +59,7 @@ spec:
             name: {{ .secretName | default "alertmanager-slack" }}
             key: {{ .secretKey | default "webhook-url" }}
           channel: {{ .channel | quote }}
-          sendResolved: {{ .sendResolved | default true }}
+          sendResolved: {{ ne (toString .sendResolved) "false" }}
           title: '{{ "{{ .CommonLabels.alertname }}" }} — {{ "{{ .CommonLabels.severity }}" }}'
           text: '{{ "{{ range .Alerts }}{{ .Annotations.description }}\n{{ end }}" }}'
       {{- end }}
@@ -73,7 +73,7 @@ spec:
           authPassword:
             name: {{ .secretName | default "alertmanager-smtp" }}
             key: {{ .secretKey | default "password" }}
-          sendResolved: {{ .sendResolved | default true }}
+          sendResolved: {{ ne (toString .sendResolved) "false" }}
       {{- end }}
       {{- end }}
     {{- $crit := .Values.monitoring.alerting.criticalReceiver | default "" }}
@@ -83,7 +83,7 @@ spec:
       {{- if .enabled }}
       webhookConfigs:
         - url: {{ .url | quote }}
-          sendResolved: {{ .sendResolved | default true }}
+          sendResolved: {{ ne (toString .sendResolved) "false" }}
       {{- end }}
       {{- end }}
       {{- with .Values.monitoring.alerting.pagerduty }}
@@ -92,7 +92,7 @@ spec:
         - routingKey:
             name: {{ .secretName | default "alertmanager-pagerduty" }}
             key: {{ .secretKey | default "routing-key" }}
-          sendResolved: {{ .sendResolved | default true }}
+          sendResolved: {{ ne (toString .sendResolved) "false" }}
       {{- end }}
       {{- end }}
     {{- end }}

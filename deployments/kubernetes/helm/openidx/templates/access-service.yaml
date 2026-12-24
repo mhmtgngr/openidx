@@ -74,7 +74,7 @@ spec:
               value: {{ $ah.domain | quote }}
             {{- end }}
             - name: ZITI_ENABLED
-              value: {{ .Values.accessService.ziti.enabled | default true | quote }}
+              value: {{ ne (toString .Values.accessService.ziti.enabled) "false" | quote }}
             {{- if .Values.accessService.ziti.enabled }}
             - name: ZITI_CTRL_URL
               value: {{ .Values.accessService.ziti.ctrlUrl | default "" | quote }}
