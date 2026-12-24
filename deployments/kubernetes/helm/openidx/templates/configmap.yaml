@@ -107,7 +107,7 @@ data:
   {{- $fullname := include "openidx.fullname" . }}
   {{- /* opa.yaml names its Service without a prefix. */}}
   {{- $hosts := list "opa" }}
-  {{- range list "access-service" "access-service-apps" "admin-api" "admin-console" "audit-service" "event-relay" "gateway-service" "governance-service" "identity-service" "identity-auth" "identity-admin" "nats" "nats-headless" "oauth-service" "pam-guacd" "pam-guacamole" "pam-guacd-ziti" "pam-guacamole-ziti" "pgcat" "provisioning-service" "verify-service" "ziti-controller" "ziti-router" }}
+  {{- range list "access-service" "access-service-apps" "admin-api" "admin-console" "audit-service" "event-relay" "gateway-service" "governance-service" "identity-service" "identity-auth" "identity-admin" "nats" "nats-headless" "oauth-service" "pam-guacd" "pam-guacamole" "pam-guacd-ziti" "pam-guacamole-ziti" "pgcat" "pods" "provisioning-service" "verify-service" "ziti-controller" "ziti-router" }}
   {{- $hosts = append $hosts (printf "%s-%s" $fullname .) }}
   {{- end }}
   {{- $pg := include "openidx.dependencyFullname" (dict "ctx" . "chart" "postgresql") }}

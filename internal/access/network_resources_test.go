@@ -152,7 +152,7 @@ func TestParseNetworkImportCSV(t *testing.T) {
 		"Lab,,172.16.0.0/16,,22;8000-8100,,\n" +
 		"Broken,,10.0.0.0/40,,,,\n" +
 		",,192.168.1.0/24,,,,\n"
-	rows, err := parseNetworkImportCSV(strings.NewReader(in))
+	rows, err := parseNetworkImportCSV(t.Context(), strings.NewReader(in))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -172,7 +172,7 @@ func TestParseNetworkImportCSV(t *testing.T) {
 	if rows[3].Error == "" {
 		t.Error("a row with no name carries no error")
 	}
-	if _, err := parseNetworkImportCSV(strings.NewReader("hosts\nx\n")); err == nil {
+	if _, err := parseNetworkImportCSV(t.Context(), strings.NewReader("hosts\nx\n")); err == nil {
 		t.Error("a header without a name column was accepted")
 	}
 }

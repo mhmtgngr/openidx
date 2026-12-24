@@ -1,0 +1,17 @@
+# Every pod of this release under one name. A Service's name resolves to the
+# Service's address only, so the access service, which refuses this install's own
+# parts as the target of a published application or network resource
+# (PUBLISH_PLATFORM_HOSTS), learns the pods' addresses from here. Nothing connects
+# to it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "openidx.fullname" . }}-pods
+  labels:
+    {{- include "openidx.labels" . | nindent 4 }}
+    app.kubernetes.io/component: platform-pods
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}

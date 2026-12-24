@@ -263,6 +263,8 @@ type networkTargetGuard struct {
 	minPrefixV4   int
 	minPrefixV6   int
 	platformNames map[string]bool
+	// platformAddrs are the platform's addresses that were given literally.
+	platformAddrs []netip.Addr
 	denyDomains   []string
 	denyPorts     []PortRange
 }
@@ -380,6 +382,7 @@ func buildTargetGuard(requireRouters bool) *networkTargetGuard {
 	for _, h := range routerHosts {
 		if a, err := netip.ParseAddr(h); err == nil {
 			g.deny = append(g.deny, hostPrefix(a.Unmap()))
+			g.platformAddrs = append(g.platformAddrs, a.Unmap())
 		} else {
 			g.platformNames[h] = true
 		}
@@ -392,6 +395,7 @@ func buildTargetGuard(requireRouters bool) *networkTargetGuard {
 	for _, h := range platformHosts {
 		if a, err := netip.ParseAddr(h); err == nil {
 			g.deny = append(g.deny, hostPrefix(a.Unmap()))
+			g.platformAddrs = append(g.platformAddrs, a.Unmap())
 		} else {
 			g.platformNames[h] = true
 		}

@@ -512,6 +512,7 @@ func (rec *ZitiReconciler) applyNetworkServices(ctx context.Context, zm *ZitiMan
 			rec.logger.Warn("network services: agent edge-router policy failed", zap.Error(err))
 		}
 	}
+	platform, _ := networkPlatformAddrs()
 	kept := make([]DesiredNetworkService, 0, len(desired))
 	failed := map[string]string{}
 	for _, d := range desired {
@@ -519,6 +520,10 @@ func (rec *ZitiReconciler) applyNetworkServices(ctx context.Context, zm *ZitiMan
 			failed[d.ServiceName] = "error: " + err.Error() + " (removed from the overlay until it converges)"
 			rec.logger.Warn("reconcile network service failed; removing it", zap.String("svc", d.ServiceName), zap.Error(err))
 			continue
+		}
+		if why := platformTargetWarning(d.Target, platform); why != "" {
+			rec.logger.Warn("a network resource saved earlier reaches the platform itself; change its target",
+				zap.String("svc", d.ServiceName), zap.String("why", why))
 		}
 		kept = append(kept, d)
 		rec.noteNetworkStatus(d, "synced")

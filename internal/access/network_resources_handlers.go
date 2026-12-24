@@ -296,7 +296,7 @@ func (s *Service) handleCreateNetworkResource(c *gin.Context) {
 		if !s.networkGuardReady(c) {
 			return
 		}
-		norm, verr := normalizeNetworkTarget(*req.Target)
+		norm, verr := normalizeNewNetworkTarget(ctx, *req.Target)
 		if verr != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": verr.Error()})
 			return
@@ -387,7 +387,7 @@ func (s *Service) handlePutNetworkTarget(c *gin.Context) {
 	if !s.networkGuardReady(c) {
 		return
 	}
-	norm, err := normalizeNetworkTarget(req)
+	norm, err := normalizeNewNetworkTarget(ctx, req)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -625,7 +625,7 @@ func parsePortList(s string) ([]PortRange, error) {
 // slug; empty is the default site). Lists inside a cell
 // are separated by ';'. Each row is validated on its own; a bad row carries
 // its error and does not stop the others.
-func parseNetworkImportCSV(r io.Reader) ([]networkImportRow, error) {
+func parseNetworkImportCSV(ctx context.Context, r io.Reader) ([]networkImportRow, error) {
 	cr := csv.NewReader(r)
 	cr.FieldsPerRecord = -1
 	cr.TrimLeadingSpace = true
@@ -688,7 +688,7 @@ func parseNetworkImportCSV(r io.Reader) ([]networkImportRow, error) {
 			t.ForwardPort = n
 		}
 		if len(problems) == 0 {
-			norm, verr := normalizeNetworkTarget(t)
+			norm, verr := normalizeNewNetworkTarget(ctx, t)
 			if verr != nil {
 				problems = append(problems, verr.Error())
 			}
@@ -728,7 +728,7 @@ func (s *Service) handleImportNetworkResources(c *gin.Context) {
 	if !s.networkGuardReady(c) {
 		return
 	}
-	rows, err := parseNetworkImportCSV(src)
+	rows, err := parseNetworkImportCSV(ctx, src)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
