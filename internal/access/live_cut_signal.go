@@ -107,7 +107,7 @@ func (s *Service) recheckNow(userID, sessionID string) {
 	var matching []*liveConn
 	s.live.mu.Lock()
 	for lc := range s.live.conns {
-		if (userID != "" && lc.userID == userID) || (sessionID != "" && lc.sessionID == sessionID) {
+		if (userID != "" && lc.userID == userID) || (sessionID != "" && (lc.sessionID == sessionID || lc.loginSessionID == sessionID)) {
 			matching = append(matching, lc)
 		}
 	}

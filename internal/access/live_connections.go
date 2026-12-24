@@ -103,10 +103,13 @@ type liveConn struct {
 	// A person's connection has userID, tokenHash, roles and since; a machine's
 	// has keyHash; an anonymous one has neither.
 	userID, sessionID string
-	tokenHash         string
-	since             revocation.IssuedAt
-	roles             []string
-	keyHash           string
+	// loginSessionID is the OpenIDX login session the proxy session was
+	// signed in from; empty when it carries none.
+	loginSessionID string
+	tokenHash      string
+	since          revocation.IssuedAt
+	roles          []string
+	keyHash        string
 
 	cancel     context.CancelCauseFunc
 	controller *http.ResponseController
@@ -360,6 +363,7 @@ func (s *Service) serveCuttable(c *gin.Context, route *ProxyRoute, session *Prox
 	default:
 		lc.userID, lc.sessionID, lc.since = session.UserID, session.ID, session.since
 		lc.roles = append([]string(nil), session.Roles...)
+		lc.loginSessionID = session.loginSessionID
 		if cookie, err := s.proxyCookie(c); err == nil && cookie != "" {
 			lc.tokenHash = hashToken(cookie)
 		}
@@ -555,6 +559,15 @@ func (s *Service) judgeLivePerson(ctx context.Context, lc *liveConn, idle int, r
 	}
 	if cut {
 		return cutMarked, nil
+	}
+	if lc.loginSessionID != "" {
+		ended, err := revocation.IsSessionRevoked(ctx, s.redis.RevocationDB(), lc.loginSessionID)
+		if err != nil {
+			return "", err
+		}
+		if ended {
+			return cutSessionEnded, nil
+		}
 	}
 
 	// The row and the account are read besides the mark: they hold a revocation

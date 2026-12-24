@@ -29,6 +29,7 @@ import (
 
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/common/sessionend"
+	"github.com/openidx/openidx/internal/revocation"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
 )
@@ -470,7 +471,12 @@ func (s *Service) executeDeviceRevoke(ctx context.Context, orgID, agentID, zitiI
 // several chains — one per sign-in — so both sets are collected from the rows
 // rather than assumed to be one.
 //
-// WHAT IT DOES NOT DO, said rather than implied: the access token already in the
+// The marker also ends the application sessions signed in from those login
+// sessions, and their open connections (proxy_session_cut.go).
+//
+// WHAT IT DOES NOT DO, said rather than implied: an application session signed
+// in from a login session that holds no live refresh token of this agent, a
+// browser on the device among them, is not ended. And the access token already in the
 // device's memory keeps working until it expires, because nothing on the
 // request path consults the session marker — only the refresh grant does. That
 // window is the client's access_token_lifetime, one hour for the native clients,
@@ -537,6 +543,7 @@ func (s *Service) revokeDeviceTokens(ctx context.Context, orgID, agentID string,
 				warn("revocation_marker", err)
 				break
 			}
+			revocation.SignalSessionEnded(ctx, s.redis.RevocationDB(), id)
 		}
 	}
 

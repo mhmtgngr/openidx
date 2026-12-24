@@ -19,10 +19,12 @@ import (
 // the request: the caller answers nothing more and forwards nothing.
 //
 // Every path that reads a proxy session comes through here, so the user's
-// revocation mark is read on every cookie request:
+// revocation mark, and the marker of the login session it was signed in from,
+// are read on every cookie request:
 //   - no cookie: (nil, false), and the caller goes on to its sign-in redirect;
 //   - the session store cannot be read, or the mark cannot be: 503, the cookie kept;
-//   - the mark reaches the session: 401, the session ended, the cookie cleared;
+//   - the mark reaches the session, or its login session was ended: 401, the
+//     session ended, the cookie cleared;
 //   - the cookie names no live session: the cookie is cleared, and the answer is
 //     401 when the user is cut (dead cookie below), otherwise the sign-in redirect.
 func (s *Service) cookieSession(c *gin.Context, host string) (session *ProxySession, handled bool) {
@@ -45,6 +47,15 @@ func (s *Service) cookieSession(c *gin.Context, host string) (session *ProxySess
 			logsafe.String("session_id", session.ID), zap.Error(err))
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "access could not be verified"})
 		return nil, true
+	}
+	if !cut && session.loginSessionID != "" {
+		cut, err = revocation.IsSessionRevoked(c.Request.Context(), s.redis.RevocationDB(), session.loginSessionID)
+		if err != nil {
+			s.logger.Error("the revocation marker of a proxy session's login session could not be read; the request is refused, not forwarded",
+				logsafe.String("session_id", session.ID), zap.Error(err))
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "access could not be verified"})
+			return nil, true
+		}
 	}
 	if cut {
 		s.cutProxySession(c, session, cookie)
@@ -97,7 +108,7 @@ func (s *Service) refuseDeadCookie(c *gin.Context, cookie string) (handled bool)
 	return false
 }
 
-// cutProxySession ends a session the user's mark reaches: the blob is deleted,
+// cutProxySession ends a session a revocation reaches: the blob is deleted,
 // the row is marked revoked, and the cookie is cleared. The mark refuses the
 // session even when the delete fails, and the next request tries the delete
 // again, so a failure here is logged and the answer is still 401.
