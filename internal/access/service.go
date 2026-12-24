@@ -3622,6 +3622,7 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 			return nil, err
 		}
 		orgID, routeID = route.OrgID, &route.ID
+		expiresAt = routeSessionExpiry(expiresAt, route, time.Now())
 	case rerr != nil && !errors.Is(rerr, pgx.ErrNoRows):
 		return nil, fmt.Errorf("read the route of the sign-in's host: %w", rerr)
 	}
@@ -3654,7 +3655,7 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 		"iat":           since.Seconds,
 		"granted_at_us": since.GrantedMicros,
 	})
-	s.redis.Client.Set(c.Request.Context(), "proxy_session:"+tokenHash, sessionData, 12*time.Hour)
+	s.redis.Client.Set(c.Request.Context(), "proxy_session:"+tokenHash, sessionData, time.Until(expiresAt))
 
 	session := &ProxySession{
 		loginSessionID: loginSID,
