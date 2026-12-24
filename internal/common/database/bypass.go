@@ -33,6 +33,28 @@ import (
 // role would make every background job see no rows after migration 231.
 const bypassRoleCheckSQL = `SELECT rolbypassrls OR rolsuper FROM pg_roles WHERE rolname = current_user`
 
+// RefuseExemptRole returns an error when DATABASE_URL, or the reader's address,
+// connects as a role that row-level security does not apply to: a superuser, or
+// a role with BYPASSRLS. Every policy is then silently off and nothing else
+// says so. The services stop on it in production.
+func (db *PostgresDB) RefuseExemptRole(ctx context.Context) error {
+	pools := map[string]*ScopedPool{"DATABASE_URL": db.Pool}
+	if db.readPool != nil {
+		pools["DATABASE_READ_URL"] = db.readPool
+	}
+	for name, pool := range pools {
+		var exempt bool
+		//orgscope:ignore reads only the catalog pg_roles, no table of the schema; the question is about the pool's own role, before any tenant exists
+		if err := pool.Raw().QueryRow(ctx, bypassRoleCheckSQL).Scan(&exempt); err != nil {
+			return fmt.Errorf("%s: read the role's attributes: %w", name, err)
+		}
+		if exempt {
+			return fmt.Errorf("%s connects as a superuser or a role with BYPASSRLS, which row-level security does not apply to; connect as openidx_app, and give the bypass role to DATABASE_BYPASS_URL only", name)
+		}
+	}
+	return nil
+}
+
 // openBypassPool opens DATABASE_BYPASS_URL and verifies the role behind it.
 func openBypassPool(ctx context.Context, url string, tlsCfg []PostgresTLSConfig) (*pgxpool.Pool, error) {
 	if len(tlsCfg) > 0 {

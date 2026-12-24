@@ -102,6 +102,11 @@ func main() {
 	if err != nil {
 		log.Fatal("Failed to connect to database", zap.Error(err))
 	}
+	if cfg.IsProduction() {
+		if err := db.RefuseExemptRole(context.Background()); err != nil {
+			log.Fatal("Tenant isolation is off for this database role", zap.Error(err))
+		}
+	}
 	defer db.Close()
 
 	// Same gate as the identity-service: this binary serves the login flow,
@@ -193,6 +198,9 @@ func main() {
 			// before failing closed (task 0.7).
 			LocalFallbackMax: time.Duration(cfg.RateLimitLocalFallbackMax) * time.Second,
 			ReplicaCountHint: cfg.RateLimitReplicaHint,
+			// Everybody's sign-in to a published application ends in a code
+			// exchange made by access-service, from its one address.
+			TrustedCaller: oauth.IsProxyCodeExchange(cfg.InternalServiceToken),
 		}, log))
 	}
 
@@ -205,7 +213,7 @@ func main() {
 	// party's origin must reach them and "*" can never carry cookies. The
 	// session-carrying UI paths (login, MFA, consent, step-up) follow the
 	// configured origin list like every other service.
-	router.Use(middleware.OAuthCORS(cfg.OAuthProtocolCORSWildcard, cfg.GetCORSOrigins()...))
+	router.Use(middleware.OAuthCORSWithConsole(oauth.ConsoleOrigin(cfg.OAuthLoginURL), cfg.OAuthProtocolCORSWildcard, cfg.GetCORSOrigins()...))
 	router.Use(middleware.PrometheusMetrics("oauth-service"))
 	router.Use(api.StandardVersionMiddleware())
 

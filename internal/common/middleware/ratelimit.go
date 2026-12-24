@@ -52,6 +52,11 @@ type RateLimitConfig struct {
 	// SkipPrefixes are path prefixes this limiter does not count, for
 	// endpoints that carry a limit of their own.
 	SkipPrefixes []string
+	// TrustedCaller, when set, names requests another OpenIDX service makes on
+	// behalf of many people. They all come from that service's one address, so
+	// counted per address they would share one person's allowance. It must
+	// prove who is calling, not read an address.
+	TrustedCaller func(*gin.Context) bool
 }
 
 // authPaths are paths that get the stricter auth rate limit tier (and, by
@@ -159,6 +164,11 @@ func DistributedRateLimit(redisClient *redis.Client, cfg RateLimitConfig, logger
 				c.Next()
 				return
 			}
+		}
+
+		if cfg.TrustedCaller != nil && cfg.TrustedCaller(c) {
+			c.Next()
+			return
 		}
 
 		// Determine rate limit tier

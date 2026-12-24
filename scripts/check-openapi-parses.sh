@@ -17,6 +17,8 @@
 # is the other half of the same failure -- the spec parses and still describes
 # something that is not there.
 #
+# A key written twice is the third: the parser keeps the last and drops the rest.
+#
 # Usage: check-openapi-parses.sh [--enforce]
 #   --enforce  exit non-zero on a finding (the CI mode; the default too)
 #
@@ -70,12 +72,36 @@ def resolve(doc, pointer):
     return True
 
 
+class Loader(yaml.SafeLoader):
+    """SafeLoader that reports a key written twice in one mapping.
+
+    YAML parsers keep the last one and say nothing, so POST /oauth/token was
+    documented and then replaced by a generated stub for its OPTIONS handler
+    under a second `/oauth/token:`.
+    """
+
+
+def mapping(loader, node):
+    first = {}
+    for key, _ in node.value:
+        k = loader.construct_object(key, deep=True)
+        line = key.start_mark.line + 1
+        if k in first:
+            finding(f"{name} line {line} writes {k!r} again; line {first[k]} is dropped")
+        else:
+            first[k] = line
+    loader.flatten_mapping(node)
+    return loader.construct_mapping(node, deep=True)
+
+
+Loader.add_constructor("tag:yaml.org,2002:map", mapping)
+
 checked = 0
 for path in specs:
     name = os.path.basename(path)
     raw = open(path, encoding="utf-8").read()
     try:
-        doc = yaml.safe_load(raw)
+        doc = yaml.load(raw, Loader)
     except Exception as exc:
         finding(f"{name} is not YAML: {str(exc).splitlines()[0]}")
         continue
@@ -97,6 +123,6 @@ for path in specs:
     checked += 1
 
 if fail == 0:
-    print(f"check-openapi-parses: ok — {checked} spec(s) parse, every local $ref resolves")
+    print(f"check-openapi-parses: ok — {checked} spec(s) parse, every local $ref resolves, no key is written twice")
 sys.exit(fail)
 PY

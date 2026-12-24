@@ -142,7 +142,7 @@ with `POST /api/v1/admin/oauth/signing-keys/rotate`.
 | `BAO_TOKEN` | string | - | Token for that server. |
 | `BAO_KEK_PATH` | string | - | Path to the KEK secret. |
 | `BAO_CACERT` | path | - | CA bundle for that server. |
-| `INTERNAL_SERVICE_TOKEN` | string | - | What the services present to one another, in `X-Internal-Token`, on calls no user makes: access-service's policy checks against governance, and every audit event it posts. The audit service writes an event only for a caller presenting it; unset, it accepts none and warns at startup. Set the same value on audit-service, access-service and governance-service. `scripts/generate-secrets.sh` and `scripts/lite-up.sh` write one; the Helm chart generates one and keeps it across upgrades (`secrets.internalServiceToken` overrides it). |
+| `INTERNAL_SERVICE_TOKEN` | string | - | What the services present to one another, in `X-Internal-Token`, on calls no user makes: access-service's policy checks against governance, every audit event it posts, and the code exchange that finishes a sign-in to a published application (without the token on both services, all of those exchanges share one address's `RATE_LIMIT_AUTH_REQUESTS`). The audit service writes an event only for a caller presenting it; unset, it accepts none and warns at startup. Set the same value on audit-service, access-service, governance-service and oauth-service. `scripts/generate-secrets.sh` and `scripts/lite-up.sh` write one; the Helm chart generates one and keeps it across upgrades (`secrets.internalServiceToken` overrides it). |
 
 ### Network security
 

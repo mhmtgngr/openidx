@@ -3955,6 +3955,13 @@ func (s *Service) evaluatePolicies(c *gin.Context, route *ProxyRoute, session *P
 	return true, nil
 }
 
+// codeExchangeClient calls the token endpoint. It follows no redirect: the
+// request carries the code, its verifier and the internal service token.
+var codeExchangeClient = &http.Client{
+	Timeout:       15 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 // exchangeCode exchanges an authorization code for tokens
 func (s *Service) exchangeCode(ctx context.Context, code, verifier, redirectURI string) (*tokenResponse, error) {
 	data := url.Values{
@@ -3965,7 +3972,18 @@ func (s *Service) exchangeCode(ctx context.Context, code, verifier, redirectURI 
 		"code_verifier": {verifier},
 	}
 
-	resp, err := http.PostForm(s.oauthInternalURL+"/oauth/token", data)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.oauthInternalURL+"/oauth/token",
+		strings.NewReader(data.Encode()))
+	if err != nil {
+		return nil, fmt.Errorf("token exchange failed: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	// Everybody's exchange comes from this service's one address. The token
+	// tells oauth-service so, and it does not count them as one person's.
+	if s.config != nil && s.config.InternalServiceToken != "" {
+		req.Header.Set(middleware.InternalTokenHeader, s.config.InternalServiceToken)
+	}
+	resp, err := codeExchangeClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("token exchange failed: %w", err)
 	}

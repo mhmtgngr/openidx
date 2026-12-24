@@ -12,9 +12,10 @@ import {
 } from '../components/ui/card'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs'
 import { API_SPECS } from '@/lib/api-specs'
+import { getAccessToken } from '@/lib/access-token'
 
 const requestInterceptor = (req: Record<string, any>) => {
-  const token = localStorage.getItem('token')
+  const token = getAccessToken()
   if (token) {
     req.headers = { ...(req.headers as object), Authorization: `Bearer ${token}` }
   }

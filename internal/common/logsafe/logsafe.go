@@ -87,6 +87,13 @@ func Clean(s string) string {
 		}
 		return r
 	}, s)
+	// These two remove nothing: the pass above already dropped CR and LF. They
+	// are the shape CodeQL's go/log-injection query knows as a sanitizer, and it
+	// cannot see through strings.Map, so without them it raises an alert on
+	// every line that uses this function. They come after the real pass and
+	// must not replace it (TestCleanIsNotReplaceAllOfCRLF).
+	cleaned = strings.ReplaceAll(cleaned, "\n", "")
+	cleaned = strings.ReplaceAll(cleaned, "\r", "")
 	if len(cleaned) > MaxLen {
 		return cleaned[:MaxLen] + truncationMarker
 	}

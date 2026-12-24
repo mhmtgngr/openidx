@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import type { AxiosAdapter } from 'axios'
 import { api } from './api'
+import { setAccessToken } from '@/lib/access-token'
 
 // The request interceptor sends the organization the selector chose as
 // X-Org-Slug. The selector used to show for any super_admin, so a selection
@@ -33,15 +34,18 @@ describe('X-Org-Slug', () => {
     localStorage.clear()
     localStorage.setItem('selected_org_slug', 'globex')
   })
-  afterEach(() => localStorage.clear())
+  afterEach(() => {
+    localStorage.clear()
+    setAccessToken(null)
+  })
 
   it("carries a platform admin's selection", async () => {
-    localStorage.setItem('token', token({ roles: ['super_admin'], org_id: DEFAULT_ORG }))
+    setAccessToken(token({ roles: ['super_admin'], org_id: DEFAULT_ORG }))
     expect((await sent()).slug).toBe('globex')
   })
 
   it('carries nothing when a platform admin has chosen their own organization', async () => {
-    localStorage.setItem('token', token({ roles: ['super_admin'], org_id: DEFAULT_ORG }))
+    setAccessToken(token({ roles: ['super_admin'], org_id: DEFAULT_ORG }))
     localStorage.removeItem('selected_org_slug')
     expect((await sent()).slug).toBeNull()
   })
@@ -52,7 +56,7 @@ describe('X-Org-Slug', () => {
     ['super_admin with no organization', { roles: ['super_admin'] }],
   ])('leaves a stored selection off the requests of a %s', async (_who, claims) => {
     const t = token(claims)
-    localStorage.setItem('token', t)
+    setAccessToken(t)
     const got = await sent()
     expect(got.slug).toBeNull()
     // The request is still authenticated; only the organization is dropped.

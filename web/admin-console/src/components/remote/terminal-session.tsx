@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { baseURL } from '../../lib/api'
+import { getAccessToken } from '@/lib/access-token'
 
 /**
  * Clientless in-browser SSH terminal (the "wasm-ssh" renderer).
@@ -54,7 +55,7 @@ export function TerminalSession({ entryId, entryName, onClose }: Props) {
     const httpBase = baseURL || window.location.origin
     const wsBase = httpBase.replace(/^http/, 'ws')
     const url = `${wsBase}/api/v1/access/pam/entries/${entryId}/ws?proto=ssh`
-    const token = localStorage.getItem('token')
+    const token = getAccessToken()
     const ws = token
       ? new WebSocket(url, [`bearer.${token}`])
       : new WebSocket(url)

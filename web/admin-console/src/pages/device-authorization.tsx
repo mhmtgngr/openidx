@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../co
 import { Badge } from '../components/ui/badge'
 import { LoadingSpinner } from '../components/ui/loading-spinner'
 import { OAUTH_URL } from '../lib/auth'
+import { getAccessToken } from '@/lib/access-token'
 
 /**
  * Device authorization (RFC 8628) — the page the user opens on a phone or
@@ -40,7 +41,7 @@ const USER_CODE_LENGTH = 8
 // that client would send these requests to the wrong service entirely, so they
 // go direct — same shape as the other OAuth call in the console (logout-all).
 async function oauthFetch(path: string, init?: RequestInit): Promise<Response> {
-  const token = localStorage.getItem('token')
+  const token = getAccessToken()
   return fetch(`${OAUTH_URL}${path}`, {
     ...init,
     headers: {

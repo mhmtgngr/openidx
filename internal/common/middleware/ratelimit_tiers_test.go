@@ -72,3 +72,42 @@ func TestASkippedPrefixIsNotCounted(t *testing.T) {
 		}
 	}
 }
+
+// One service that finishes everybody's sign-in calls from one address. Its
+// calls are not one person's allowance, and do not spend it either; the same
+// path called by anybody else is counted as before.
+func TestATrustedCallerIsNotCounted(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	client := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	defer client.Close()
+	r := gin.New()
+	r.Use(DistributedRateLimit(client, RateLimitConfig{
+		Requests: 10, Window: time.Hour, AuthRequests: 3, AuthWindow: time.Hour,
+		TrustedCaller: func(c *gin.Context) bool { return ValidInternalToken(c.GetHeader(InternalTokenHeader), "secret") },
+	}, zap.NewNop()))
+	r.NoRoute(func(c *gin.Context) { c.Status(http.StatusOK) })
+	send := func(token string) int {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/oauth/token", nil)
+		if token != "" {
+			req.Header.Set(InternalTokenHeader, token)
+		}
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+	for i := range 20 {
+		if got := send("secret"); got != http.StatusOK {
+			t.Fatalf("trusted call %d: %d, want 200", i+1, got)
+		}
+	}
+	for i, token := range []string{"", "wrong", ""} {
+		if got := send(token); got != http.StatusOK {
+			t.Fatalf("ordinary call %d: %d, want 200", i+1, got)
+		}
+	}
+	for _, token := range []string{"", "wrong"} {
+		if got := send(token); got != http.StatusTooManyRequests {
+			t.Errorf("token %q after the allowance: %d, want 429", token, got)
+		}
+	}
+}

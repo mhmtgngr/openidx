@@ -930,9 +930,11 @@ redis:
       size: 5Gi
   sentinel:
     enabled: false
-    masterName: "mymaster"
-    # When sentinel.enabled=true, deploy Redis in Sentinel mode for HA failover.
-    # Sentinel addresses are auto-discovered from the Helm chart's headless service.
+    masterSet: "mymaster"
+    # enabled=true (with architecture: replication) runs a Sentinel beside each
+    # Redis node, and the services find the master through them. With
+    # externalSecrets, put REDIS_SENTINEL_PASSWORD (the Redis password) in the
+    # store beside REDIS_URL.
   # Role instances (design §4.4.2, plan task 0.1). The in-cluster subchart above
   # is the SESSION role. Point these at separate instances to move rate-limit
   # counters (the flood-able role; run it allkeys-lru) and revocation markers

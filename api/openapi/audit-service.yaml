@@ -373,7 +373,16 @@ paths:
                   type: string
       responses:
         '200':
-          description: Exported events
+          description: >-
+            The newest 100,000 matching events at most. The export is complete
+            when the two counts are equal.
+          headers:
+            X-Total-Count:
+              description: Events that match
+              schema: { type: integer }
+            X-Exported-Count:
+              description: Events in the file
+              schema: { type: integer }
           content:
             text/csv:
               schema:

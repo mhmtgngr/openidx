@@ -2,6 +2,16 @@ import { createContext, useContext, useEffect, useState, ReactNode } from 'react
 import { setAuthInitializing, setAuthExpiredHandler } from './api'
 import { resolveOAuthURL } from './oauth-url'
 import { parseJwt } from './jwt'
+import {
+  OAUTH_CLIENT_ID,
+  dropStoredTokens,
+  exchangeCode,
+  getAccessToken,
+  keepAccessTokenFresh,
+  onAccessToken,
+  restoreSession,
+  setAccessToken,
+} from './access-token'
 import { SessionExpiredDialog } from '../components/session-expired-dialog'
 
 interface User {
@@ -43,7 +53,7 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
 export const OAUTH_URL = resolveOAuthURL()
-export const OAUTH_CLIENT_ID = import.meta.env.VITE_OAUTH_CLIENT_ID || 'admin-console'
+export { OAUTH_CLIENT_ID }
 
 // Generate PKCE code verifier and challenge
 function generateCodeVerifier(): string {
@@ -98,186 +108,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setAuthExpiredHandler(null)
   }, [])
 
+  // The token is renewed outside React too; the context follows it.
+  useEffect(
+    () =>
+      onAccessToken((next) => {
+        const claims = next ? parseJwt(next) : null
+        setToken(claims ? next : null)
+        setUser(claims ? userFromClaims(claims) : null)
+        setIsAuthenticated(claims !== null)
+      }),
+    []
+  )
+
+  useEffect(() => keepAccessTokenFresh(), [])
+
   useEffect(() => {
     initOpenIDXAuth()
   }, [])
 
   // OpenIDX OAuth authentication
   const initOpenIDXAuth = async () => {
-    console.log('[Auth] Initializing OpenIDX OAuth')
-
+    dropStoredTokens()
     const url = new URL(window.location.href)
     const code = url.searchParams.get('code')
-    const storedToken = localStorage.getItem('token')
-    const refreshToken = localStorage.getItem('refresh_token')
 
-    // Check if we have a code from OAuth callback
     if (code) {
-      console.log('[Auth] Processing OAuth callback')
-      const codeVerifier = sessionStorage.getItem('pkce_code_verifier')
-
-      try {
-        const tokenResponse = await fetch(`${OAUTH_URL}/oauth/token`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-          },
-          body: new URLSearchParams({
-            grant_type: 'authorization_code',
-            client_id: OAUTH_CLIENT_ID,
-            code: code,
-            redirect_uri: window.location.origin + '/login',
-            code_verifier: codeVerifier || '',
-          }),
-        })
-
-        if (tokenResponse.ok) {
-          const tokens = await tokenResponse.json()
-          localStorage.setItem('token', tokens.access_token)
-          if (tokens.refresh_token) {
-            localStorage.setItem('refresh_token', tokens.refresh_token)
-          }
-          sessionStorage.removeItem('pkce_code_verifier')
-
-          // Clean URL
-          url.searchParams.delete('code')
-          url.searchParams.delete('state')
-          window.history.replaceState({}, '', url.pathname)
-
-          // Set auth state
-          const parsed = parseJwt(tokens.access_token)
-          if (parsed) {
-            setUser(userFromClaims(parsed))
-            setToken(tokens.access_token)
-            setIsAuthenticated(true)
-          }
-        } else {
-          console.error('[Auth] Token exchange failed')
-          localStorage.removeItem('token')
-          localStorage.removeItem('refresh_token')
-        }
-      } catch (error) {
-        console.error('[Auth] Token exchange error:', error)
+      // Back from the OAuth service with a code.
+      const outcome = await exchangeCode(code, sessionStorage.getItem('pkce_code_verifier') || '')
+      if (outcome === 'renewed') {
+        sessionStorage.removeItem('pkce_code_verifier')
+        url.searchParams.delete('code')
+        url.searchParams.delete('state')
+        window.history.replaceState({}, '', url.pathname)
+      } else {
+        console.error('[Auth] Token exchange failed')
       }
-
-      setAuthInitializing(false)
-      setIsLoading(false)
-      return
+    } else if (!getAccessToken()) {
+      // A page that has just loaded holds no token. The cookie may bring one.
+      await restoreSession()
     }
 
-    // Check for existing token
-    if (storedToken) {
-      const parsed = parseJwt(storedToken)
-      if (parsed) {
-        const exp = (parsed.exp as number) * 1000
-        if (exp > Date.now()) {
-          console.log('[Auth] Valid token found', parsed)
-
-          // Check if token has roles field
-          const roles = parsed.roles as string[] | undefined
-          if (!roles || roles.length === 0) {
-            console.warn('[Auth] Token missing roles - logging out to re-authenticate')
-            localStorage.removeItem('token')
-            localStorage.removeItem('refresh_token')
-            setAuthInitializing(false)
-            setIsLoading(false)
-            return
-          }
-
-          setUser(userFromClaims(parsed))
-          setToken(storedToken)
-          setIsAuthenticated(true)
-          setAuthInitializing(false)
-          setIsLoading(false)
-
-          // Setup token refresh
-          setupTokenRefresh()
-          return
-        } else if (refreshToken) {
-          // Token expired, try to refresh
-          const refreshed = await refreshAccessToken(refreshToken)
-          if (refreshed) {
-            setAuthInitializing(false)
-            setIsLoading(false)
-            return
-          }
-        }
-      }
-      // Invalid token
-      localStorage.removeItem('token')
-      localStorage.removeItem('refresh_token')
-    }
-
-    console.log('[Auth] Not authenticated')
     setAuthInitializing(false)
     setIsLoading(false)
-  }
-
-  const refreshAccessToken = async (refreshToken: string): Promise<boolean> => {
-    try {
-      const response = await fetch(`${OAUTH_URL}/oauth/token`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: new URLSearchParams({
-          grant_type: 'refresh_token',
-          client_id: OAUTH_CLIENT_ID,
-          refresh_token: refreshToken,
-        }),
-      })
-
-      if (response.ok) {
-        const tokens = await response.json()
-        localStorage.setItem('token', tokens.access_token)
-        if (tokens.refresh_token) {
-          localStorage.setItem('refresh_token', tokens.refresh_token)
-        }
-
-        const parsed = parseJwt(tokens.access_token)
-        if (parsed) {
-          setUser(userFromClaims(parsed))
-          setToken(tokens.access_token)
-          setIsAuthenticated(true)
-          return true
-        }
-      } else {
-        // Check for session revocation
-        const errorData = await response.json().catch(() => ({}))
-        if (errorData.error_description === 'session_revoked') {
-          console.warn('[Auth] Session was revoked - redirecting to login')
-        }
-      }
-    } catch (error) {
-      console.error('[Auth] Token refresh failed:', error)
-    }
-
-    localStorage.removeItem('token')
-    localStorage.removeItem('refresh_token')
-    setIsAuthenticated(false)
-    setUser(null)
-    setToken(null)
-    return false
-  }
-
-  const setupTokenRefresh = () => {
-    const refreshInterval = setInterval(async () => {
-      const refreshToken = localStorage.getItem('refresh_token')
-      const currentToken = localStorage.getItem('token')
-
-      if (currentToken && refreshToken) {
-        const parsed = parseJwt(currentToken)
-        if (parsed) {
-          const exp = (parsed.exp as number) * 1000
-          // Refresh if token expires in less than 60 seconds
-          if (exp - Date.now() < 60000) {
-            await refreshAccessToken(refreshToken)
-          }
-        }
-      }
-    }, 30000)
-
-    return () => clearInterval(refreshInterval)
   }
 
   const login = async () => {
@@ -300,32 +172,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const logout = async () => {
-    // Server-side logout — revoke all sessions and refresh tokens
-    const currentToken = localStorage.getItem('token')
-    if (currentToken) {
-      try {
-        await fetch(`${OAUTH_URL}/oauth/logout`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Authorization': `Bearer ${currentToken}`,
-          },
-          body: new URLSearchParams({
-            id_token_hint: currentToken,
-          }),
-        })
-      } catch {
-        // Proceed with local logout even if server call fails
-      }
+    // Server-side logout: ends the sessions and refresh tokens, and clears the
+    // cookies this page cannot.
+    const currentToken = getAccessToken()
+    try {
+      await fetch(`${OAUTH_URL}/oauth/logout`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          ...(currentToken ? { Authorization: `Bearer ${currentToken}` } : {}),
+        },
+        body: new URLSearchParams(currentToken ? { id_token_hint: currentToken } : {}),
+      })
+    } catch {
+      // Proceed with local logout even if server call fails
     }
 
-    localStorage.removeItem('token')
-    localStorage.removeItem('refresh_token')
     sessionStorage.removeItem('pkce_code_verifier')
-
-    setIsAuthenticated(false)
-    setUser(null)
-    setToken(null)
+    setAccessToken(null)
     window.location.href = window.location.origin + '/login'
   }
 

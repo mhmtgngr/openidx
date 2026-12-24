@@ -1744,6 +1744,8 @@ func RegisterRoutes(router *gin.Engine, svc *Service, clientMgmtAuth gin.Handler
 		// response, success or error, carries Cache-Control: no-store and
 		// Pragma: no-cache (RFC 6749 §5.1; nostore.go).
 		oauth.POST("/token", noStore, svc.handleToken)
+		// The console's own: its refresh token travels in a cookie no script reads.
+		oauth.POST("/console/token", noStore, svc.handleConsoleToken)
 		oauth.OPTIONS("/token", svc.handleToken)
 
 		// Device authorization grant (RFC 8628). The device asks here for a code
@@ -3843,7 +3845,7 @@ func (s *Service) handleAuthorizationCodeGrant(c *gin.Context) {
 	}
 
 	// Generate refresh token if allowed
-	if client.AllowRefreshToken && scopeGrants(authCode.Scope, scopeOfflineAccess) {
+	if client.AllowRefreshToken && refreshTokenDue(c, clientID, authCode.Scope) {
 		refreshToken := GenerateRandomToken(32)
 		// A native client that is already enrolled names the device it runs on,
 		// so revoking that device can revoke this chain (v185). Checked against
@@ -3869,7 +3871,11 @@ func (s *Service) handleAuthorizationCodeGrant(c *gin.Context) {
 				zap.String("user_id", authCode.UserID),
 				zap.Error(err))
 		} else {
-			response.RefreshToken = refreshToken
+			if isConsoleExchange(c) {
+				s.setConsoleRefreshCookie(c, refreshToken, client.RefreshTokenLifetime)
+			} else {
+				response.RefreshToken = refreshToken
+			}
 			// A native client's session lives as long as its refresh chain, not
 			// the 24 hours every login flow creates it with: slide it now, so
 			// a laptop closed before the first refresh is still signed in.
@@ -3911,7 +3917,7 @@ func (s *Service) handleRefreshTokenGrant(c *gin.Context) {
 	// checks below, so a per-user revocation that lands while they run still
 	// refuses it (revocation.GrantedAtClaim).
 	grantedAt := time.Now()
-	refreshToken := c.PostForm("refresh_token")
+	refreshToken := s.presentedRefreshToken(c)
 	clientID, clientSecret, credsOK := clientCredentials(c)
 	if !credsOK {
 		c.JSON(400, gin.H{"error": "invalid_request", "error_description": "use only one client authentication method"})
@@ -4070,7 +4076,8 @@ func (s *Service) handleRefreshTokenGrant(c *gin.Context) {
 	// refresh_token long-term, and refresh-token theft has no detection
 	// surface. The integration suite's TestSessionManagement/refresh_access_token
 	// expects the rotated token in the response.
-	if client.AllowRefreshToken && scopeGrants(token.Scope, scopeOfflineAccess) {
+	// A chain held in the console's cookie does not rotate (console_token.go).
+	if client.AllowRefreshToken && !isConsoleExchange(c) && scopeGrants(token.Scope, scopeOfflineAccess) {
 		// Claim the old token first. The UPDATE is conditional on it being
 		// unused, so of two concurrent refreshes with the same token exactly
 		// one proceeds; the loser falls through to the reuse path on its next
@@ -5011,6 +5018,7 @@ func (s *Service) handleLogout(c *gin.Context) {
 	// the caller identified the user: the cookie IS a credential for the
 	// next /oauth/authorize, and a logout that left it in place would sign
 	// the user straight back in.
+	s.endConsoleRefresh(c)
 	if ended := s.endBrowserSession(c); ended != "" {
 		s.logger.Info("browser session ended at logout", zap.String("session_id", ended))
 	}
@@ -5098,6 +5106,7 @@ func (s *Service) handleLogoutAll(c *gin.Context) {
 		return
 	}
 
+	s.endConsoleRefresh(c)
 	s.revokeAllUserSessions(c.Request.Context(), userID)
 	s.revokeAllUserRefreshTokens(c.Request.Context(), userID)
 	// Bump the per-user revocation cutoff so every outstanding access token

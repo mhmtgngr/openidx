@@ -16,10 +16,10 @@ vi.mock('../hooks/use-toast', () => ({
   useToast: () => ({ toast: vi.fn() }),
 }))
 
-// The page gates an admin-only Self-Heal panel behind useAuth().hasRole; this
-// test focuses on the health view, so stub a non-admin so the panel is skipped.
+// The page shows the Self-Heal panel to administrators only.
+const auth = vi.hoisted(() => ({ roles: ['user'] }))
 vi.mock('../lib/auth', () => ({
-  useAuth: () => ({ hasRole: () => false }),
+  useAuth: () => ({ user: { roles: auth.roles }, hasRole: (r: string) => auth.roles.includes(r) }),
 }))
 
 import { SystemHealthPage } from './system-health'
@@ -134,5 +134,18 @@ describe('SystemHealthPage', () => {
     expect(
       await screen.findByText(/failed to load system health/i),
     ).toBeInTheDocument()
+  })
+
+  it.each([
+    ['super_admin', true],
+    ['admin', true],
+    ['operator', false],
+  ])('shows the Self-Heal panel to %s: %s', async (role, shown) => {
+    auth.roles = [role]
+    render(<SystemHealthPage />, { wrapper: createWrapper() })
+    await screen.findByText('postgres')
+    if (shown) expect((await screen.findAllByText(/self-heal/i)).length).toBeGreaterThan(0)
+    else expect(screen.queryByText(/self-heal/i)).toBeNull()
+    auth.roles = ['user']
   })
 })

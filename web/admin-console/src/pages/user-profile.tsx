@@ -21,6 +21,7 @@ import { QueryError } from '../components/query-error'
 import { Checkbox } from '../components/ui/checkbox'
 import { Shield, User, Key, Smartphone, Mail, Monitor, Phone, Globe, Trash2, Check, Plus, Copy, KeyRound, AppWindow, AlertTriangle } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
+import { getAccessToken } from '@/lib/access-token'
 
 interface MFAMethod {
   method: string
@@ -450,9 +451,10 @@ export function UserProfilePage() {
 
   const logoutAllMutation = useMutation({
     mutationFn: async () => {
-      const token = localStorage.getItem('token')
+      const token = getAccessToken()
       const response = await fetch(`${resolveOAuthURL()}/oauth/logout-all`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Authorization': `Bearer ${token}` },
       })
       if (!response.ok) {

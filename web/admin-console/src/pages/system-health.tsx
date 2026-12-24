@@ -25,6 +25,7 @@ import {
 import { useToast } from '../hooks/use-toast'
 import { QueryError } from '../components/query-error'
 import { api } from '../lib/api'
+import { hasMinRole } from '../lib/roles'
 import { useAuth } from '../lib/auth'
 import { SelfHealPanel } from '../components/selfheal-panel'
 
@@ -341,7 +342,7 @@ export function SystemHealthPage() {
   const { t } = useTranslation()
   const { toast } = useToast()
   const queryClient = useQueryClient()
-  const { hasRole } = useAuth()
+  const { user } = useAuth()
 
   const {
     data: health,
@@ -520,7 +521,7 @@ export function SystemHealthPage() {
       {/* Self-heal control panel — admin-only (mutations also require
           selfheal:manage server-side; the controls simply won't render for
           non-admins). */}
-      {hasRole('admin') && (
+      {hasMinRole(user?.roles, 'admin') && (
         <div className="border-t pt-6">
           <SelfHealPanel />
         </div>

@@ -267,3 +267,30 @@ func TestKeysetQueryUsesTheIndexRatherThanScanning(t *testing.T) {
 	assert.NotContains(t, plan.String(), "Sort ",
 		"the plan sorts; the index is supposed to supply the ordering:\n%s", plan.String())
 }
+
+// An export is read in pages: every matching event once, across a page that
+// ends inside a run of equal timestamps, or as many as the limit allows
+// together with how many there were.
+func TestAnExportIsCompleteOrSaysHowMuchIsMissing(t *testing.T) {
+	db, cleanup := setupKeysetTestDB(t)
+	defer cleanup()
+	svc := seedKeysetEvents(t, db, 97, 11)
+	for _, tc := range []struct{ page, limit, want int }{
+		{10, 1000, 97}, {97, 1000, 97}, {200, 1000, 97}, {10, 25, 25}, {10, 97, 97}, {50, 20, 20},
+	} {
+		events, total, err := svc.exportEvents(keysetCtx(), AuditQuery{}, tc.page, tc.limit)
+		require.NoError(t, err)
+		seen := map[string]bool{}
+		for _, e := range events {
+			seen[e.ID] = true
+			require.NotEqual(t, "other-tenant", e.Action)
+		}
+		assert.Equal(t, 97, total, "page %d limit %d", tc.page, tc.limit)
+		assert.Len(t, events, tc.want, "page %d limit %d", tc.page, tc.limit)
+		assert.Len(t, seen, tc.want, "page %d limit %d: an event is in the export twice", tc.page, tc.limit)
+	}
+	events, total, err := svc.exportEvents(keysetCtx(), AuditQuery{EventType: "nothing"}, 10, 100)
+	require.NoError(t, err)
+	assert.Empty(t, events)
+	assert.Zero(t, total)
+}

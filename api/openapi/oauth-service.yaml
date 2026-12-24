@@ -152,6 +152,25 @@ paths:
                       Always false, and always present: OIDC Discovery 1.0 §3
                       reads an absent value as true. `request_uri` is refused
                       with `request_uri_not_supported`.
+    options:
+      tags: [Discovery]
+      summary: Discovery
+      operationId: discovery
+      x-openidx-handler: internal/oauth.(*Service).handleDiscovery
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
 
   /.well-known/jwks.json:
     get:
@@ -184,6 +203,25 @@ paths:
                           type: string
                         kid:
                           type: string
+    options:
+      tags: [Discovery]
+      summary: JWKS
+      operationId: jwks
+      x-openidx-handler: internal/oauth.(*Service).handleJWKS
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
 
   # --- Authorization ---
   /oauth/authorize:
@@ -679,6 +717,71 @@ paths:
             Invalid client credentials (`invalid_client`). The client
             credentials and token exchange grants answer this to any client
             that is not confidential or does not present its secret.
+    options:
+      tags: [Tokens]
+      summary: Token
+      operationId: token2
+      x-openidx-handler: internal/oauth.(*Service).handleToken
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /oauth/console/token:
+    post:
+      tags: [Token]
+      summary: Token endpoint of the admin console
+      description: >-
+        The code and refresh grants for the console, a page. The refresh token
+        is set as an `HttpOnly`, `SameSite=Strict` cookie and read from it; it
+        is never in a body, and one sent in the form is ignored. It does not
+        rotate. Only a request from the console's own origin is answered.
+      operationId: consoleToken
+      x-openidx-handler: internal/oauth.(*Service).handleConsoleToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, client_id]
+              properties:
+                grant_type:
+                  type: string
+                  enum: [authorization_code, refresh_token]
+                client_id:
+                  type: string
+                  description: A public client that may call OpenIDX's APIs
+                code:
+                  type: string
+                code_verifier:
+                  type: string
+                redirect_uri:
+                  type: string
+      responses:
+        '200':
+          description: Token response, without a refresh token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '204':
+          description: Refresh grant from a browser that holds no refresh cookie
+        '400':
+          description: The grant was refused; a refused refresh cookie is cleared
+        '403':
+          description: The request does not come from the console's origin
 
   /oauth/introspect:
     post:
@@ -772,6 +875,25 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserInfo'
+    options:
+      tags: [Tokens]
+      summary: User info
+      operationId: userInfo
+      x-openidx-handler: internal/oauth.(*Service).handleUserInfo
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
 
   # --- Client Management ---
   # --- Entra external authentication method (EAM_ENABLED) ---
@@ -1176,48 +1298,6 @@ paths:
       summary: Android asset links
       operationId: androidAssetLinks
       x-openidx-handler: internal/oauth.(*Service).handleAndroidAssetLinks
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/ServerError'
-
-  /.well-known/jwks.json:
-    options:
-      tags: [Discovery]
-      summary: JWKS
-      operationId: jwks
-      x-openidx-handler: internal/oauth.(*Service).handleJWKS
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/ServerError'
-
-  /.well-known/openid-configuration:
-    options:
-      tags: [Discovery]
-      summary: Discovery
-      operationId: discovery
-      x-openidx-handler: internal/oauth.(*Service).handleDiscovery
       responses:
         '200':
           description: Success
@@ -2860,48 +2940,6 @@ paths:
                 additionalProperties: true
         '400':
           $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/ServerError'
-
-  /oauth/token:
-    options:
-      tags: [Tokens]
-      summary: Token
-      operationId: token2
-      x-openidx-handler: internal/oauth.(*Service).handleToken
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/ServerError'
-
-  /oauth/userinfo:
-    options:
-      tags: [Tokens]
-      summary: User info
-      operationId: userInfo
-      x-openidx-handler: internal/oauth.(*Service).handleUserInfo
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':

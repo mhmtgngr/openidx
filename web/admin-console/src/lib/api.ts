@@ -1,4 +1,5 @@
 import axios, { AxiosError, AxiosRequestConfig } from 'axios'
+import { getAccessToken, renewIfDue } from './access-token'
 import type { FactorProof } from './factor-proof'
 import { tokenIsPlatformAdmin } from './platform-admin'
 
@@ -229,8 +230,9 @@ const axiosInstance = axios.create({
 })
 
 // Request interceptor to add auth token + tenant selection
-axiosInstance.interceptors.request.use((config) => {
-  const token = localStorage.getItem('token')
+axiosInstance.interceptors.request.use(async (config) => {
+  await renewIfDue()
+  const token = getAccessToken()
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
@@ -330,6 +332,11 @@ export const api = {
     return response.data
   },
 
+  // A file the server answers a POST with, and the headers that describe it.
+  postForFile: async (url: string, data?: unknown): Promise<{ blob: Blob; headers: Record<string, string> }> => {
+    const response = await axiosInstance.post<Blob>(url, data, { responseType: 'blob' })
+    return { blob: response.data, headers: Object.fromEntries(Object.entries(response.headers).map(([k, v]) => [k, String(v)])) }
+  },
   getWithHeaders: async <T>(url: string, config?: AxiosRequestConfig): Promise<{ data: T; headers: Record<string, string> }> => {
     const response = await axiosInstance.get<T>(url, config)
     const headers: Record<string, string> = {}

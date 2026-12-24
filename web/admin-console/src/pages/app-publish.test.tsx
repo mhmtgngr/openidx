@@ -208,6 +208,26 @@ describe('AppPublishPage', () => {
     expect(within(dialog).getByText(note)).toBeInTheDocument()
   })
 
+  it('shows the roles and device trust discovery suggests as suggestions, not as rules', async () => {
+    const user = userEvent.setup()
+    const path = {
+      id: 'p-1', app_id: 'app-1', path: '/reports', http_methods: ['GET'], classification: 'sensitive',
+      classification_source: 'auto', discovery_strategy: 'openapi', suggested_policy: '', require_auth: true,
+      allowed_roles: ['manager'], require_device_trust: true, published: false, route_id: null, metadata: {},
+      created_at: '2026-06-09T10:00:00Z', updated_at: '2026-06-09T10:00:00Z',
+    }
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url.includes('/paths')) return Promise.resolve({ paths: [path], total: 1 }) as ReturnType<typeof api.get>
+      return routeGet(url) as ReturnType<typeof api.get>
+    })
+    render(<AppPublishPage />, { wrapper: createWrapper() })
+    await screen.findByText('HR Portal')
+    await user.click(screen.getAllByRole('button', { name: /^paths/i }).find((b) => !b.hasAttribute('disabled'))!)
+    const row = (await screen.findByText('/reports')).closest('tr')!
+    expect(within(row).getByText('Suggested, not enforced: manager, device trust')).toBeInTheDocument()
+    expect(within(row).queryByText('(manager)')).not.toBeInTheDocument()
+  })
+
   describe('refused registrations show the server sentence', () => {
     async function submitRegistration(user: ReturnType<typeof userEvent.setup>) {
       await user.click(screen.getByRole('button', { name: /register app/i }))

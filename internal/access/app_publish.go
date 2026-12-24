@@ -496,7 +496,7 @@ func (s *Service) handleUpdatePathClassification(c *gin.Context) {
 
 // resolveAppPublicHost picks the public host for an app: an explicit value
 // (scheme stripped) wins, else the label the app's name gives
-// (publicHostLabel) + ACCESS_APPS_DOMAIN.
+// (publicHostLabel). A single label is a name under ACCESS_APPS_DOMAIN.
 func (s *Service) resolveAppPublicHost(explicit, appName string) (string, error) {
 	h := strings.TrimSpace(explicit)
 	if h == "" {
@@ -509,8 +509,11 @@ func (s *Service) resolveAppPublicHost(explicit, appName string) (string, error)
 		}
 		h = label + "." + strings.TrimPrefix(s.config.AccessAppsDomain, ".")
 	}
-	h = strings.TrimPrefix(strings.TrimPrefix(h, "https://"), "http://")
-	return strings.Trim(h, "/"), nil
+	h = strings.Trim(strings.TrimPrefix(strings.TrimPrefix(h, "https://"), "http://"), "/")
+	if s.config != nil && s.config.AccessAppsDomain != "" && hostLabel.MatchString(h) {
+		h += "." + strings.TrimPrefix(s.config.AccessAppsDomain, ".")
+	}
+	return h, nil
 }
 
 // registerAccessProxyCallback adds the per-host forward-auth callback to the

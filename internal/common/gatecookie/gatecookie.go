@@ -17,6 +17,7 @@ const (
 	proxySession = "_openidx_proxy_session"
 	proxyLogin   = "_openidx_proxy_login"
 	sso          = "openidx_sso"
+	consoleToken = "openidx_console_refresh"
 )
 
 func name(base string, tls bool) string {
@@ -37,6 +38,10 @@ func ProxyLogin(tls bool) string { return name(proxyLogin, tls) }
 // SSO is the name of the identity provider's browser session cookie.
 func SSO(tls bool) string { return name(sso, tls) }
 
+// ConsoleRefresh is the name of the cookie that holds the console's refresh
+// token (oauth/console_token.go).
+func ConsoleRefresh(tls bool) string { return name(consoleToken, tls) }
+
 // ProxySessionNames are both names a proxy session cookie may arrive under,
 // for a check that asks whether a request carries one at all.
 func ProxySessionNames() []string { return []string{ProxySession(true), ProxySession(false)} }
@@ -46,5 +51,5 @@ func ProxySessionNames() []string { return []string{ProxySession(true), ProxySes
 func IsGate(name string) bool {
 	n := strings.ToLower(strings.TrimSpace(name))
 	n = strings.TrimPrefix(n, strings.ToLower(HostPrefix))
-	return n == proxySession || n == proxyLogin || n == sso
+	return n == proxySession || n == proxyLogin || n == sso || n == consoleToken
 }

@@ -5707,9 +5707,8 @@ const en = {
       statusPending: 'Pending',
       noPaths: 'No paths discovered yet. Run discovery first.',
       noMatches: 'No paths match your filter.',
-      authPolicy: 'Auth: {{roles}}',
-      anyUser: 'any user',
-      plusDeviceTrust: ' + Device Trust',
+      suggestedOnly: 'Suggested, not enforced: {{what}}',
+      deviceTrust: 'device trust',
       viewRoute: 'View Route',
       noPublished: 'No paths published yet. Go to Discovered Paths and publish some.',
       registerDialog: {
@@ -5995,6 +5994,8 @@ const en = {
       toast: {
         exportComplete: 'Export Complete',
         exportCompleteDesc: 'Audit events have been exported to CSV.',
+        exportPartial: 'Export is not complete',
+        exportPartialDesc: 'The file holds the newest {{exported}} of {{total}} events. Choose a shorter period for the rest.',
         exportFailed: 'Export Failed',
         exportFailedDesc: 'Failed to export audit events.',
       },

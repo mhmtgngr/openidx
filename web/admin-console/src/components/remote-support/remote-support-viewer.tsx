@@ -5,6 +5,7 @@ import { Button } from '../ui/button'
 import { Badge } from '../ui/badge'
 import { Circle, Maximize, Square, WifiOff } from 'lucide-react'
 import { api } from '../../lib/api'
+import { getAccessToken } from '@/lib/access-token'
 
 /**
  * Admin-side WebRTC peer for a remote-support session.
@@ -354,7 +355,7 @@ export function RemoteSupportViewer({
     // axios doesn't handle raw octet-stream uploads as well as fetch does
     // here, so use fetch directly with the same Bearer header the api
     // client attaches. baseURL = window.location.origin in dev / prod.
-    const token = localStorage.getItem('token')
+    const token = getAccessToken()
     const url = `/api/v1/access/remote-support/sessions/${sessionId}/recording/chunk`
     const resp = await fetch(url, {
       method: 'POST',
@@ -736,7 +737,7 @@ const ANDROID_KEYCODES: Record<string, number> = {
 function openSignalingSocket(url: string): WebSocket {
   // Attach the OAuth bearer via subprotocol so the browser supplies it on
   // upgrade. The server broker doesn't read it, but APISIX upstream might.
-  const token = localStorage.getItem('token')
+  const token = getAccessToken()
   try {
     return token ? new WebSocket(url, [`bearer.${token}`]) : new WebSocket(url)
   } catch {

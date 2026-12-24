@@ -331,7 +331,9 @@ redis.enabled=false the name stays <fullname>-redis-master, as above.
 */}}
 {{- define "openidx.redisHost" -}}
 {{- if .Values.redis.enabled -}}
-{{- printf "%s-master" (include "openidx.dependencyFullname" (dict "ctx" . "chart" "redis")) -}}
+{{- $name := include "openidx.dependencyFullname" (dict "ctx" . "chart" "redis") -}}
+{{- /* Sentinel mode has one Service for every node and none for the master. */ -}}
+{{- ternary $name (printf "%s-master" $name) .Values.redis.sentinel.enabled -}}
 {{- else -}}
 {{- printf "%s-redis-master" (include "openidx.fullname" .) -}}
 {{- end -}}

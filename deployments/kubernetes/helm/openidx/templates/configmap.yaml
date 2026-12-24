@@ -47,6 +47,37 @@ data:
   {{- with $auditUrl }}
   AUDIT_URL: {{ . | quote }}
   {{- end }}
+  {{- if .Values.gatewayService.enabled }}
+  {{- /* Where the gateway sends each API prefix. Its own defaults are localhost
+         ports, which in a pod are the gateway itself. Audit is its edge port,
+         which has no event ingestion on it. With the identity plane split the
+         admin half answers: one address cannot name both halves, and the
+         Ingress is what divides them. */}}
+  {{- $base := printf "%s://%s" (include "openidx.serviceScheme" .) (include "openidx.fullname" .) }}
+  {{- if .Values.identityService.enabled }}
+  IDENTITY_SERVICE_URL: {{ printf "%s-%s:%v" $base (ternary "identity-admin" "identity-service" .Values.identityService.planeSplit.enabled) .Values.identityService.service.port | quote }}
+  {{- end }}
+  {{- if .Values.oauthService.enabled }}
+  OAUTH_SERVICE_URL: {{ printf "%s-oauth-service:%v" $base .Values.oauthService.service.port | quote }}
+  {{- end }}
+  {{- if .Values.governanceService.enabled }}
+  GOVERNANCE_SERVICE_URL: {{ printf "%s-governance-service:%v" $base .Values.governanceService.service.port | quote }}
+  {{- end }}
+  {{- if .Values.auditService.enabled }}
+  AUDIT_SERVICE_URL: {{ printf "%s-audit-service:%v" $base (.Values.auditService.service.edgePort | default 8014) | quote }}
+  {{- end }}
+  {{- if .Values.adminApi.enabled }}
+  ADMIN_SERVICE_URL: {{ printf "%s-admin-api:%v" $base .Values.adminApi.service.port | quote }}
+  RISK_SERVICE_URL: {{ printf "%s-admin-api:%v" $base .Values.adminApi.service.port | quote }}
+  {{- end }}
+  {{- end }}
+  {{- if and .Values.redis.enabled .Values.redis.sentinel.enabled }}
+  {{- /* With Sentinel on, the bundled Redis has no -master Service: the
+         services ask the Sentinels, on the same Service, who the master is. */}}
+  REDIS_SENTINEL_ENABLED: "true"
+  REDIS_SENTINEL_MASTER_NAME: {{ .Values.redis.sentinel.masterSet | default "mymaster" | quote }}
+  REDIS_SENTINEL_ADDRESSES: {{ printf "%s:%v" (include "openidx.redisHost" .) (dig "service" "ports" "sentinel" 26379 .Values.redis.sentinel) | quote }}
+  {{- end }}
   VITE_API_URL: {{ .Values.config.viteApiUrl | default "" | quote }}
   VITE_OAUTH_URL: {{ .Values.config.viteOauthUrl | default "" | quote }}
   VITE_OAUTH_CLIENT_ID: {{ .Values.config.viteOauthClientId | default "admin-console" | quote }}

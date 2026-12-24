@@ -95,6 +95,11 @@ func main() {
 	if err != nil {
 		log.Fatal("Failed to connect to database", zap.Error(err))
 	}
+	if cfg.IsProduction() {
+		if err := db.RefuseExemptRole(context.Background()); err != nil {
+			log.Fatal("Tenant isolation is off for this database role", zap.Error(err))
+		}
+	}
 	defer db.Close()
 	metrics.NewTracedPool(db.Pool.Raw(), "event-relay").StartPoolStatsCollector(context.Background())
 

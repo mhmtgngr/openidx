@@ -40,6 +40,12 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/component: apisix
+        {{- if .Values.gatewayService.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "openidx.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: gateway-service
+        {{- end }}
       ports:
         - protocol: TCP
           port: 8001
@@ -79,6 +85,12 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/component: apisix
+        {{- if .Values.gatewayService.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "openidx.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: gateway-service
+        {{- end }}
       ports:
         - protocol: TCP
           port: 8002
@@ -167,6 +179,12 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/component: apisix
+        {{- if .Values.gatewayService.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "openidx.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: gateway-service
+        {{- end }}
       ports:
         - protocol: TCP
           port: 8004
@@ -217,6 +235,12 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/component: apisix
+        {{- if .Values.gatewayService.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "openidx.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: gateway-service
+        {{- end }}
       ports:
         - protocol: TCP
           port: 8005
@@ -261,6 +285,12 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/component: apisix
+        {{- if .Values.gatewayService.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "openidx.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: gateway-service
+        {{- end }}
       ports:
         - protocol: TCP
           port: 8006
@@ -645,7 +675,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/component: master
+      app.kubernetes.io/component: {{ ternary "node" "master" .Values.redis.sentinel.enabled }}
       app.kubernetes.io/name: redis
   policyTypes:
     - Ingress
@@ -659,6 +689,10 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
+        {{- if .Values.redis.sentinel.enabled }}
+        - protocol: TCP
+          port: 26379
+        {{- end }}
     # governance-service
     - from:
         - podSelector:
@@ -668,6 +702,10 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
+        {{- if .Values.redis.sentinel.enabled }}
+        - protocol: TCP
+          port: 26379
+        {{- end }}
     # provisioning-service
     - from:
         - podSelector:
@@ -677,6 +715,10 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
+        {{- if .Values.redis.sentinel.enabled }}
+        - protocol: TCP
+          port: 26379
+        {{- end }}
     # audit-service
     - from:
         - podSelector:
@@ -686,6 +728,10 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
+        {{- if .Values.redis.sentinel.enabled }}
+        - protocol: TCP
+          port: 26379
+        {{- end }}
     # admin-api
     - from:
         - podSelector:
@@ -695,6 +741,10 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
+        {{- if .Values.redis.sentinel.enabled }}
+        - protocol: TCP
+          port: 26379
+        {{- end }}
     # oauth-service
     - from:
         - podSelector:
@@ -704,6 +754,10 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
+        {{- if .Values.redis.sentinel.enabled }}
+        - protocol: TCP
+          port: 26379
+        {{- end }}
     # access-service
     - from:
         - podSelector:
@@ -713,6 +767,23 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
+        {{- if .Values.redis.sentinel.enabled }}
+        - protocol: TCP
+          port: 26379
+        {{- end }}
+    {{- if .Values.redis.sentinel.enabled }}
+    # The nodes replicate from one another, and their Sentinels vote.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: node
+              app.kubernetes.io/name: redis
+      ports:
+        - protocol: TCP
+          port: 6379
+        - protocol: TCP
+          port: 26379
+    {{- end }}
 {{- end }}
 ---
 ###############################################################################

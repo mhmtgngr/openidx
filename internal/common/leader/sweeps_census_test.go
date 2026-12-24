@@ -186,14 +186,15 @@ var tickerCensus = map[string]sweep{
 		fn: "RotateCertificate"},
 
 	// -- Once per process on purpose. Gating any of these would be the defect.
-	"internal/common/leader/leader.go":     {how: coordPerProcess, reason: "this IS the gate: RunPeriodic's own ticker drives the per-tick leader election"},
-	"internal/common/shutdown/graceful.go": {how: coordPerProcess, reason: "watches THIS process's health while it drains; a leader draining on another pod's behalf is meaningless"},
-	"internal/metrics/prometheus.go":       {how: coordPerProcess, reason: "each replica reports its own metrics; gating would leave every non-leader pod reporting nothing"},
-	"internal/metrics/db.go":               {how: coordPerProcess, reason: "samples THIS process's pool gauges; the numbers are per-pod by definition"},
-	"internal/audit/stream.go":             {how: coordPerProcess, reason: "websocket keepalive for one client connection, not a sweep"},
-	"internal/access/live_cut_signal.go":   {how: coordPerProcess, reason: "this replica's own heartbeat in the list of replicas that hold open connections, beside its subscription to the cut signal; every replica must announce itself, and a leader could only announce one"},
-	"internal/access/ws_connect.go":        {how: coordPerProcess, reason: "one browser terminal watching its own ledger row, not a sweep: only the replica holding the connection can close it, and the watcher returns with the connection"},
-	"internal/mcpserver/server.go":         {how: coordPerProcess, reason: "one MCP client's open subscriptions/listen re-reading its own resources, not a sweep: only the replica holding the stream can write to it, and the ticker stops with the listen"},
+	"internal/common/leader/leader.go":          {how: coordPerProcess, reason: "this IS the gate: RunPeriodic's own ticker drives the per-tick leader election"},
+	"internal/common/shutdown/graceful.go":      {how: coordPerProcess, reason: "watches THIS process's health while it drains; a leader draining on another pod's behalf is meaningless"},
+	"internal/metrics/prometheus.go":            {how: coordPerProcess, reason: "each replica reports its own metrics; gating would leave every non-leader pod reporting nothing"},
+	"internal/metrics/db.go":                    {how: coordPerProcess, reason: "samples THIS process's pool gauges; the numbers are per-pod by definition"},
+	"internal/audit/stream.go":                  {how: coordPerProcess, reason: "websocket keepalive for one client connection, not a sweep"},
+	"internal/access/live_cut_signal.go":        {how: coordPerProcess, reason: "this replica's own heartbeat in the list of replicas that hold open connections, beside its subscription to the cut signal; every replica must announce itself, and a leader could only announce one"},
+	"internal/access/publish_declared_hosts.go": {how: coordPerProcess, reason: "looks the platform's own names up for this process's in-memory list, for the first seconds after start, and ends; it writes nothing shared"},
+	"internal/access/ws_connect.go":             {how: coordPerProcess, reason: "one browser terminal watching its own ledger row, not a sweep: only the replica holding the connection can close it, and the watcher returns with the connection"},
+	"internal/mcpserver/server.go":              {how: coordPerProcess, reason: "one MCP client's open subscriptions/listen re-reading its own resources, not a sweep: only the replica holding the stream can write to it, and the ticker stops with the listen"},
 	"internal/oauth/signer.go": {how: coordPerProcess, reason: "refreshes this process's signing-key cache, and gating it would be the defect: eleven of twelve " +
 		"oauth-service replicas would serve a stale JWKS. READ TWICE, because the tick is not only a read -- it also " +
 		"calls signingkeys.PruneExpired, a DELETE of retired keys past their grace, which is a predicate delete and " +

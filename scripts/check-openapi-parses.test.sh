@@ -82,6 +82,18 @@ stage
 printf 'just: a mapping\n' >"$WD/governance-service.yaml"
 expect red "a YAML file with no paths:"
 
+# 5b. A path written twice: a parser keeps the second and drops the first.
+stage
+python3 - "$WD/oauth-service.yaml" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+stub = "  /oauth/token:\n    options:\n      responses:\n        '200':\n          description: ok\n"
+assert "\npaths:\n" in s, "fixture drift: paths moved"
+open(p, "w").write(s.replace("\npaths:\n", "\npaths:\n" + stub, 1))
+PY
+expect red "a path written twice"
+
 # 6. An empty directory is a finding, not a pass -- a guard that greens on
 #    nothing is the failure this whole file exists about.
 WD="$TMP/empty"; rm -rf "$WD"; mkdir -p "$WD"

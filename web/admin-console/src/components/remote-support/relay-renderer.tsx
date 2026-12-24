@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '../ui/button'
 import { Maximize, Square, WifiOff, ExternalLink } from 'lucide-react'
+import { getAccessToken } from '@/lib/access-token'
 
 /**
  * RelayRenderer is the admin-side view for a remote-support session whose
@@ -351,6 +352,6 @@ export function RelayRenderer({ wsUrl, mode, onEnd, onPopOut, autoFullscreen, re
 // tokenSubprotocols mirrors the WebRTC viewer: browsers can't set an Auth header
 // on a WebSocket, so the OAuth bearer rides as a subprotocol.
 function tokenSubprotocols(): string[] {
-  const token = localStorage.getItem('token')
+  const token = getAccessToken()
   return token ? [`bearer.${token}`] : []
 }

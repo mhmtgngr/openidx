@@ -134,6 +134,11 @@ func main() {
 	if err != nil {
 		log.Fatal("Failed to connect to database", zap.Error(err))
 	}
+	if cfg.IsProduction() {
+		if err := db.RefuseExemptRole(context.Background()); err != nil {
+			log.Fatal("Tenant isolation is off for this database role", zap.Error(err))
+		}
+	}
 	defer db.Close()
 
 	// Initialize Redis connection
@@ -699,6 +704,8 @@ func main() {
 	} else {
 		access.RegisterRoutes(router, accessService, middleware.SoftAuth(cfg.OAuthJWKSURL), cell.Guard(cfg.CellID, log))
 	}
+	// After the routes, which is where the platform's names are registered.
+	go access.WarmPublishPlatform(bgCtx)
 
 	// Create HTTP server
 	port := cfg.Port
