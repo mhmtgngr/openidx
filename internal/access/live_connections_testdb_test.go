@@ -277,6 +277,28 @@ func (p *liveProxy) request(host, token, pathAndQuery string) (*http.Response, e
 	return client.Do(req)
 }
 
+// signOut signs out as a browser does: a POST from a page of the host. It
+// requires the sign-out to be accepted.
+func (p *liveProxy) signOut(t *testing.T, host, token string) {
+	t.Helper()
+	client := &http.Client{
+		Transport:     &http.Transport{DialContext: p.dial},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	req, _ := http.NewRequest(http.MethodPost, "http://"+host+"/access/.auth/logout", nil)
+	req.AddCookie(&http.Cookie{Name: liveTestCookie, Value: token})
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("sign out: %d %s", resp.StatusCode, b)
+	}
+}
+
 // stream opens a long answer and reads it until it ends.
 func (p *liveProxy) stream(host, token, path string) *liveConnection {
 	p.t.Helper()
@@ -516,13 +538,7 @@ func TestAnOpenConnectionEndsWhenItsAccessDoes(t *testing.T) {
 		{"session-row-revoked-only", func(t *testing.T, l live) {
 			f.liveExec(t, `UPDATE proxy_sessions SET revoked = true WHERE id = $1::uuid`, l.s.id)
 		}},
-		{"signed-out", func(t *testing.T, l live) {
-			resp, err := p.request(l.host, l.s.token, "/access/.auth/logout")
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp.Body.Close()
-		}},
+		{"signed-out", func(t *testing.T, l live) { p.signOut(t, l.host, l.s.token) }},
 		{"route-disabled", func(t *testing.T, l live) {
 			f.liveExec(t, `UPDATE proxy_routes SET enabled = false WHERE id = $1::uuid`, l.route)
 		}},

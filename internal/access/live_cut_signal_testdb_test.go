@@ -156,11 +156,7 @@ func TestTheKillSwitchReachesEveryReplica(t *testing.T) {
 			t.Fatalf("revoke: %d %s", code, body)
 		}
 		expectSignal(revoked.id)
-		resp, err := a.request(host, out.token, "/access/.auth/logout")
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
+		a.signOut(t, host, out.token)
 		expectSignal(out.id)
 		expectCut(t, conns...)
 		stays.flowing()
