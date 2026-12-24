@@ -300,7 +300,7 @@ func TestAServiceAccountOverTheApplicationLimitGets429AndAnotherIsUnaffected(t *
 		t.Fatalf("the request of account A over the limit answered %d, want 429", over.StatusCode)
 	}
 	secs, err := strconv.Atoi(over.Header.Get("Retry-After"))
-	if err != nil || secs < 1 || secs > 120 {
+	if err != nil || secs < 1 || secs > 60 {
 		t.Fatalf("Retry-After = %q, want a whole number of seconds within the window", over.Header.Get("Retry-After"))
 	}
 	if n := hits.Load(); n != 2 {

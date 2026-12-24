@@ -104,10 +104,16 @@ func TestABearerOfAnyOrganizationIsRefusedOnAnApplicationRoute(t *testing.T) {
 		p.ServeHTTP(w, req)
 		return w
 	}
-	w := proxyGET("", bearerFor(t, bearerOrgB))
-	if w.Code != http.StatusUnauthorized || w.Header().Get("Location") != "" || !strings.Contains(w.Body.String(), "credential_not_for_route") {
-		t.Errorf("the built-in proxy answered org B's own token on org B's route with %d (Location %q, body %q), want the refusal's 401 credential_not_for_route",
-			w.Code, w.Header().Get("Location"), w.Body.String())
+	for name, bearer := range map[string]string{
+		"org B's own token":        bearerFor(t, bearerOrgB),
+		"org A's token":            bearerFor(t, bearerOrgA),
+		"a machine token of org B": machineBearer(t, bearerOrgB),
+	} {
+		w := proxyGET("", bearer)
+		if w.Code != http.StatusUnauthorized || w.Header().Get("Location") != "" || !strings.Contains(w.Body.String(), "credential_not_for_route") {
+			t.Errorf("the built-in proxy answered %s on org B's route with %d (Location %q, body %q), want the refusal's 401 credential_not_for_route",
+				name, w.Code, w.Header().Get("Location"), w.Body.String())
+		}
 	}
 	if hits.Load() != 0 {
 		t.Fatalf("the application was reached %d times by a bearer, want none", hits.Load())
