@@ -26,7 +26,7 @@ secrets:
   encryptionKey: "$(openssl rand -hex 16)"
 config:
   oauthIssuer: https://openidx.example.com
-  trustedProxies: 10.244.0.0/16   # your cluster's pod network
+  trustedProxies: "<pod network CIDR>"   # the ingress controller's pods are in it
 ingress:
   hosts:
     - host: openidx.example.com
