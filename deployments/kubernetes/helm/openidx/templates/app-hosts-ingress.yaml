@@ -26,13 +26,11 @@ What the access service answers. It decides by the Host (HostHandler,
 internal/access/app_hosts.go). On a name an enabled route serves, every path
 outside /access/.auth/ is the application's: the request goes to the proxy, so
 the management API, /downloads, /mcp and the health probes of the access service
-are not answered there. A name under the domain that no enabled route serves is
-answered by the access service's own router, those endpoints included.
-
-Scrape endpoint. The rule answers /metrics with 404 before it is proxied, on
-every name under the domain: the access service's own /metrics is not served to
-the public on an unpublished name, and an application's own /metrics path is not
-reachable through this Ingress either.
+are not answered there. On a name under the domain that no enabled route serves,
+the access service answers 404 on every path (it is given the domain as
+ACCESS_APPS_DOMAIN), so none of its own endpoints, /metrics included, is
+reachable there. This rule refuses no path of its own: every path of a
+published name is the application's.
 
 Overlay identity. The proxy reaches the applications through the OpenZiti
 identity mounted at /ziti. With the dynamic-enrollment emptyDir that identity is

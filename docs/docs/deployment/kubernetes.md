@@ -104,11 +104,11 @@ the proxy's identity survives a restart. The rule removes the `X-Org-Slug` and
 `X-Org-ID` headers a client sends, so a client's organization header does not
 reach the access service. On a name an enabled route serves, the access service
 forwards every path outside `/access/.auth/` to the application; its own
-management API, `/downloads`, `/mcp` and health probes are not answered there. A
-name under the domain that no enabled route serves is answered by the access
-service itself, those endpoints included. The rule answers `/metrics` with 404 on
-every name under the domain, so an application's own `/metrics` path is not
-reachable through it. Its annotations allow 1 GB uploads and 15-minute idle timeouts;
+management API, `/downloads`, `/mcp` and health probes are not answered there. On
+a name under the domain that no enabled route serves, the access service answers
+404 on every path, so none of its own endpoints is reachable there. The rule
+itself refuses no path: an application's `/metrics` and `/health` are the
+application's. Its annotations allow 1 GB uploads and 15-minute idle timeouts;
 change them under `ingress.appHosts.annotations`. It has an upstream of its own,
 so application requests are balanced across the access-service replicas; that
 is not yet measured on a controller.
