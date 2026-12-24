@@ -9,6 +9,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -43,11 +44,18 @@ var outside = map[string]string{
 	"DATABASE_URL":        "postgres://openidx_app:x@db.example:5432/openidx?sslmode=require",
 	"DATABASE_BYPASS_URL": "postgres://openidx_bypass:x@db.example:5432/openidx?sslmode=require",
 	"REDIS_URL":           "rediss://:x@redis.example:6379",
-	"ENCRYPTION_KEY":      "Zk3v9Qx7Lm2Tr8Wd5Hn1Bc6Yp4Gs0Jfa",
-	"VAULT_KEK":           "WmszdjlReDdMbTJUcjhXZDVIbjFCYzZZcDRHczBKZmE=",
+	"ENCRYPTION_KEY":      standIn("encryption-key")[:32],
+	"VAULT_KEK":           base64.StdEncoding.EncodeToString([]byte(standIn("vault-kek")[:32])),
 }
 
-const outsideSecret = "Zk3v9Qx7Lm2Tr8Wd5Hn1Bc6Yp4Gs0JfaUe8"
+var outsideSecret = standIn("secret")
+
+// standIn makes a value with a real secret's length and mix of characters, so
+// that none has to be written in this file, where a secret scan would find it.
+func standIn(name string) string {
+	sum := sha256.Sum256([]byte("chartstart " + name))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
 
 type ref struct {
 	Name string `yaml:"name"`
