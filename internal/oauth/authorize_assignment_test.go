@@ -143,7 +143,7 @@ var mintSiteDisposition = map[string]string{
 	// IssueAuthorizationCode consumes as part of minting, the caller takes an
 	// extra non-destructive pre-fetch of that session up front purely to learn
 	// client_id for the gate. See handleAuthorizeConsentV2's comment for the
-	// fail-closed-under-enforcement handling of that pre-fetch's own error case.
+	// refusal when that pre-fetch itself fails.
 	"IssueAuthorizationCode": "exempt: no *gin.Context to gate with; gated by its caller handleAuthorizeConsentV2 instead",
 }
 

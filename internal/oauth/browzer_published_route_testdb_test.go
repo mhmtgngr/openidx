@@ -68,14 +68,15 @@ func TestTheClientlessSignInOfAPublishedRouteBindsWithTheFlagOff(t *testing.T) {
 	q(`INSERT INTO user_application_assignments (user_id, application_id, org_id) VALUES ($1::uuid, $2::uuid, $3::uuid) RETURNING user_id::text`, alice, app, org)
 
 	s := &Service{db: db, logger: zap.NewNop(), config: &config.Config{BrowZerClientID: client}}
-	gate := func(userID, host string) (bool, int) {
+	gateAs := func(clientID, userID, host string) (bool, int) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
 		req := httptest.NewRequest(http.MethodGet, "/oauth/authorize", nil)
 		c.Request = req.WithContext(orgctx.With(req.Context(), orgctx.Org{ID: org}))
-		return s.assignmentGateAllows(c, client, userID, "https://"+host+"/"), w.Code
+		return s.assignmentGateAllows(c, clientID, userID, "https://"+host+"/"), w.Code
 	}
+	gate := func(userID, host string) (bool, int) { t.Helper(); return gateAs(client, userID, host) }
 	if ok, code := gate(alice, published); !ok {
 		t.Errorf("the assigned user of a published route was refused: %d", code)
 	}
@@ -87,5 +88,35 @@ func TestTheClientlessSignInOfAPublishedRouteBindsWithTheFlagOff(t *testing.T) {
 	}
 	if ok, code := gate(bob, plain); !ok {
 		t.Errorf("a route no publish path made, flag off: refused %d", code)
+	}
+
+	// The shared client needs no application row of its own: no migration
+	// seeds one, and the route behind the redirect still decides.
+	const rowless = "browzer-rowless-client"
+	s.config.BrowZerClientID = rowless
+	if ok, code := gateAs(rowless, alice, published); !ok {
+		t.Errorf("no client row: the assigned user was refused: %d", code)
+	}
+	if ok, code := gateAs(rowless, bob, published); ok || code != http.StatusForbidden {
+		t.Errorf("no client row: an unassigned user: allowed %v, %d, want 403", ok, code)
+	}
+	if ok, code := gateAs(rowless, alice, orphan); ok || code != http.StatusForbidden {
+		t.Errorf("no client row: a published route with no application: allowed %v, %d, want 403", ok, code)
+	}
+	if ok, code := gateAs(rowless, bob, plain); !ok {
+		t.Errorf("no client row: a route no publish path made: refused %d", code)
+	}
+
+	// A failed lookup of the shared client's row leaves the route unjudged, so
+	// no code is issued for it; another client keeps the flag.
+	s.config.BrowZerClientID = client
+	if _, err := db.Pool.Exec(ctx, `ALTER TABLE applications RENAME COLUMN require_assignment TO require_assignment_unreadable`); err != nil {
+		t.Fatal(err)
+	}
+	if ok, code := gate(bob, published); ok || code != http.StatusServiceUnavailable {
+		t.Errorf("unreadable client row: allowed %v, %d, want 503", ok, code)
+	}
+	if ok, code := gateAs("some-other-client", bob, published); !ok {
+		t.Errorf("unreadable row of another client, flag off: refused %d", code)
 	}
 }
