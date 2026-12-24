@@ -49,6 +49,9 @@ type RateLimitConfig struct {
 	// to the deployment's typical replica count; a hint that is too LOW admits
 	// more than intended, too HIGH refuses legitimate logins earlier.
 	ReplicaCountHint int
+	// SkipPrefixes are path prefixes this limiter does not count, for
+	// endpoints that carry a limit of their own.
+	SkipPrefixes []string
 }
 
 // authPaths are paths that get the stricter auth rate limit tier (and, by
@@ -149,6 +152,13 @@ func DistributedRateLimit(redisClient *redis.Client, cfg RateLimitConfig, logger
 		if isPollPath(path) {
 			c.Next()
 			return
+		}
+
+		for _, prefix := range cfg.SkipPrefixes {
+			if strings.HasPrefix(path, prefix) {
+				c.Next()
+				return
+			}
 		}
 
 		// Determine rate limit tier
