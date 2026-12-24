@@ -99,6 +99,36 @@ func TestAPathRuleCannotBePassedByAnotherSpelling(t *testing.T) {
 		})
 	}
 
+	// net/url re-escapes a raw '"' or '#', and then decodes the %2F beside it:
+	// the target the client sent is judged as well as the one carried on.
+	t.Run("the target as sent", func(t *testing.T) {
+		for rule, targets := range map[string][]string{
+			cases[0].rule: {"/admin#x", `/x%2F..%2Fadmin"`},
+			cases[1].rule: {`/api%2Fadmin"`, "/api/items#x"},
+		} {
+			f.setRule(t, rule)
+			for _, target := range targets {
+				code, body := f.rawProxyRequest(t, target, "application/json")
+				if got := received(); code != http.StatusForbidden || !strings.Contains(body, `"code":"ambiguous_path"`) || len(got) != 0 {
+					t.Errorf("proxy %s: %d %q, upstream got %q; want 403 ambiguous_path and nothing upstream", target, code, body, got)
+				}
+				if w := f.decideAnswer(f.edgeHeaders(http.MethodGet, target)); w.Code != http.StatusForbidden {
+					t.Errorf("decide %s: %d, want 403", target, w.Code)
+				}
+			}
+		}
+		// The absolute form of a plain path is that path.
+		f.setRule(t, cases[1].rule)
+		code, body := f.rawProxyRequest(t, "http://"+f.host+"/api/items?q=1", "application/json")
+		if got := received(); code != http.StatusOK || len(got) != 1 || got[0] != "/api/items?q=1" {
+			t.Errorf("absolute form: %d %q, upstream got %q; want it forwarded", code, body, got)
+		}
+		code, body = f.rawProxyRequest(t, "http://"+f.host+`/api%2Fadmin"`, "application/json")
+		if got := received(); code != http.StatusForbidden || len(got) != 0 {
+			t.Errorf("absolute form, encoded slash: %d %q, upstream got %q; want 403", code, body, got)
+		}
+	})
+
 	t.Run("a navigation gets the refusal page", func(t *testing.T) {
 		f.setRule(t, `NOT request.path matches "^/admin"`)
 		code, body := f.rawProxyRequest(t, "/%61dmin", "text/html")

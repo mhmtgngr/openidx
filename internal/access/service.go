@@ -2738,6 +2738,7 @@ func (s *Service) handleProxy(c *gin.Context) {
 			s.refuse(c, http.StatusForbidden, refusedUnchecked, gin.H{"error": "context evaluation failed"})
 			return
 		}
+		accessCtx.SentTarget = originForm(c.Request.RequestURI)
 		risk, early := s.scoreAccessContext(accessCtx)
 		if early != nil {
 			s.refuseOnContext(c, route, session, early, c.Request.URL.Path, c.Request.Method)

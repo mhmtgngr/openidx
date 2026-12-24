@@ -49,7 +49,9 @@ matched against the path as sent. So on a route whose rule reads `request.path`,
 a request whose path could be read as a different one is refused before the rule
 is judged: 403 with the code `ambiguous_path` (a page for a browser navigation on
 the built-in proxy), on the built-in proxy and under forward-auth alike
-(`internal/access/path_ambiguity.go`). Refused in the path, the part before `?`:
+(`internal/access/path_ambiguity.go`). The built-in proxy checks the target as the
+client wrote it as well as the one it carries on. Refused in the path, the part
+before `?`:
 
 - a `.` or `..` segment, or an empty one (`//`; a trailing `/` is fine);
 - a backslash or `%5C`, an encoded slash `%2F`, and `%00`;

@@ -40,6 +40,10 @@ type AccessContext struct {
 	// request, which is continuous verification.
 	OriginalMethod string
 	OriginalURI    string
+	// SentTarget is the target exactly as the client wrote it, in origin form,
+	// where OriginalURI is a re-encoding of it: the built-in proxy. It is only
+	// ever checked for ambiguity (path_ambiguity.go), never matched by a rule.
+	SentTarget string
 	// forRequest is set by buildAccessContext. A context for a live request
 	// refuses a rule that reads an input the request did not state, instead of
 	// judging it on an empty value.
@@ -295,7 +299,7 @@ func (s *Service) judgeRouteContext(ac *AccessContext, riskScore int, routeCondi
 			// Continuous verification has no request, so a rule about one is not
 			// judged here. Every request judges it; the route's own conditions above
 			// are still judged.
-		case readsPath && ac.OriginalURI != "" && ambiguousPath(ac.OriginalURI):
+		case readsPath && ac.OriginalURI != "" && (ambiguousPath(ac.OriginalURI) || ac.SentTarget != "" && ambiguousPath(ac.SentTarget)):
 			// The rule would be judged on one path and the application would serve
 			// another (path_ambiguity.go).
 			return &AccessDecision{

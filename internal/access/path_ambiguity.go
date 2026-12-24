@@ -56,6 +56,28 @@ func ambiguousPath(target string) bool {
 	return false
 }
 
+// originForm is a request line's target without the scheme and authority of the
+// absolute form ("http://host/a"), otherwise unchanged. net/url's re-encoding
+// of a target can change its spelling (a raw '#' becomes %23, and beside a byte
+// it escapes, %2F becomes '/'), so the built-in proxy checks the sent one too.
+func originForm(target string) string {
+	if strings.HasPrefix(target, "/") {
+		return target
+	}
+	_, rest, ok := strings.Cut(target, "://")
+	if !ok {
+		return target
+	}
+	i := strings.IndexAny(rest, "/?#")
+	if i < 0 {
+		return "/"
+	}
+	if rest[i] != '/' {
+		return "/" + rest[i:]
+	}
+	return rest[i:]
+}
+
 // ambiguousEncoding reports whether percent-encoding the byte b writes a path
 // an application may read as a different one: an unreserved character
 // (RFC 3986), a separator, or NUL.
