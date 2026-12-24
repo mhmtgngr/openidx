@@ -152,6 +152,25 @@ paths:
                       Always false, and always present: OIDC Discovery 1.0 §3
                       reads an absent value as true. `request_uri` is refused
                       with `request_uri_not_supported`.
+    options:
+      tags: [Discovery]
+      summary: Discovery
+      operationId: discovery
+      x-openidx-handler: internal/oauth.(*Service).handleDiscovery
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
 
   /.well-known/jwks.json:
     get:
@@ -184,6 +203,25 @@ paths:
                           type: string
                         kid:
                           type: string
+    options:
+      tags: [Discovery]
+      summary: JWKS
+      operationId: jwks
+      x-openidx-handler: internal/oauth.(*Service).handleJWKS
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
 
   # --- Authorization ---
   /oauth/authorize:
@@ -679,6 +717,25 @@ paths:
             Invalid client credentials (`invalid_client`). The client
             credentials and token exchange grants answer this to any client
             that is not confidential or does not present its secret.
+    options:
+      tags: [Tokens]
+      summary: Token
+      operationId: token2
+      x-openidx-handler: internal/oauth.(*Service).handleToken
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
 
   /oauth/introspect:
     post:
@@ -772,6 +829,25 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserInfo'
+    options:
+      tags: [Tokens]
+      summary: User info
+      operationId: userInfo
+      x-openidx-handler: internal/oauth.(*Service).handleUserInfo
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
 
   # --- Client Management ---
   # --- Entra external authentication method (EAM_ENABLED) ---
@@ -1176,48 +1252,6 @@ paths:
       summary: Android asset links
       operationId: androidAssetLinks
       x-openidx-handler: internal/oauth.(*Service).handleAndroidAssetLinks
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/ServerError'
-
-  /.well-known/jwks.json:
-    options:
-      tags: [Discovery]
-      summary: JWKS
-      operationId: jwks
-      x-openidx-handler: internal/oauth.(*Service).handleJWKS
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/ServerError'
-
-  /.well-known/openid-configuration:
-    options:
-      tags: [Discovery]
-      summary: Discovery
-      operationId: discovery
-      x-openidx-handler: internal/oauth.(*Service).handleDiscovery
       responses:
         '200':
           description: Success
@@ -2860,48 +2894,6 @@ paths:
                 additionalProperties: true
         '400':
           $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/ServerError'
-
-  /oauth/token:
-    options:
-      tags: [Tokens]
-      summary: Token
-      operationId: token2
-      x-openidx-handler: internal/oauth.(*Service).handleToken
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/ServerError'
-
-  /oauth/userinfo:
-    options:
-      tags: [Tokens]
-      summary: User info
-      operationId: userInfo
-      x-openidx-handler: internal/oauth.(*Service).handleUserInfo
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
