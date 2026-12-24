@@ -230,10 +230,9 @@ expect_refused "an overlay identity that is not a Secret is refused" "accessServ
   --set ingress.appHosts.enabled=true --set ingress.appHosts.domain=apps.example.test \
   --set ingress.appHosts.tlsSecretName=apps-example-test-tls
 
-# The organization of an application host is resolved from the route in a later
-# slice; until then the access service needs the default-organization fallback,
-# which a multi-tenant install keeps off. Refused, not rendered into a rule that
-# answers every application request with 400.
+# Signing in to an application does not yet work on the OAuth side without the
+# default-organization fallback, which a multi-tenant install keeps off. Refused,
+# not rendered into a rule nobody can sign in through.
 expect_refused "application hosts are refused where the organization cannot be resolved" "needs config.defaultOrgFallback=true" \
   "${AH[@]}" --set config.defaultOrgFallback=false
 

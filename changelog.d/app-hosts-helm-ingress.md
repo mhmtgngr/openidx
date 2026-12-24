@@ -25,10 +25,10 @@
   without the identity Secret, because an identity in an emptyDir is lost on a
   restart.
 - The chart also refuses the rule unless `config.defaultOrgFallback` is `true`.
-  The access service cannot yet resolve an application host's organization from
-  its route, so on a multi-tenant install (fallback off) every application request
-  would answer 400. Application hosts are for single-tenant installs until the
-  application-host handler resolves the organization.
+  The access service takes an application host's organization from its route, but
+  signing in does not yet work on the OAuth side with the fallback off: the token
+  exchange names no organization and the `access-proxy` client belongs to one.
+  Application hosts are for single-tenant installs until it does.
 - Only the `/metrics` path is refused on an application host. The other
   access-service endpoints (the management API, `/downloads`, `/mcp`, the health
   probes) are reachable there until the application-host handler limits them.

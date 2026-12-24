@@ -1447,9 +1447,10 @@ ingress:
   #
   # Needs ingress.enabled, accessService.enabled and an ingress-nginx controller
   # (the annotations below and the configuration-snippet are its vocabulary).
-  # Needs config.defaultOrgFallback: true, because the access service does not
-  # yet resolve an application host's organization from its route; the render
-  # refuses otherwise. The overlay identity must be a Secret
+  # Needs config.defaultOrgFallback: true, because signing in to an application
+  # does not yet work on the OAuth side with the fallback off (the token
+  # exchange names no organization, and the access-proxy client belongs to one);
+  # the render refuses otherwise. The overlay identity must be a Secret
   # (accessService.ziti.identitySecret), not the emptyDir used for dynamic
   # enrollment, because the proxy reaches the applications through it.
   appHosts:

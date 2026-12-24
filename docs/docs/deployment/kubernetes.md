@@ -108,11 +108,13 @@ so application requests are balanced across the access-service replicas; that
 is not yet measured on a controller.
 
 Application hosts need the organization's default-org fallback. The access
-service does not yet resolve an application host's organization from its route,
-so the chart refuses `ingress.appHosts.enabled` unless `config.defaultOrgFallback`
-is `true`. Set it only on a single-tenant install. A multi-tenant install (the
-production values file keeps the fallback off) cannot serve application hosts
-yet: the request would answer 400.
+service takes an application host's organization from the host's route, but
+signing in does not yet work on the OAuth side with the fallback off: the token
+exchange names no organization, and the `access-proxy` OAuth client belongs to
+one. So the chart refuses `ingress.appHosts.enabled` unless
+`config.defaultOrgFallback` is `true`. Set it only on a single-tenant install; a
+multi-tenant install (the production values file keeps the fallback off) cannot
+use application hosts yet.
 
 The controller needs snippet annotations enabled (`allow-snippet-annotations`),
 as the origin-verify check already does. ingress-nginx 1.12 and later also need

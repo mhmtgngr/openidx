@@ -15,15 +15,12 @@ request before it is proxied: a value the client sent never reaches the decision
 more_clear_input_headers is the headers-more module the ingress-nginx image
 ships, and it needs allow-snippet-annotations=true like the origin-verify check.
 
-What the access service decides for these requests. Nothing in this chart
-resolves an application host's organization from the host name: the resolver
-takes it from X-Org-Slug (now removed here), then the org_id claim of a token
-that already passed authentication (not yet run on this path), then
-X-Org-ID for platform admins, and only then the default organization of
-config.defaultOrgFallback. A multi-tenant install keeps that fallback off, so the
-rule would answer every application request with 400. The render refuses that
-combination (see below) until the access service resolves the organization from
-the route.
+Multi-tenant installs. The access service takes an application host's
+organization from the host's route, sign-in paths included. Signing in still does
+not work with config.defaultOrgFallback off: the access service's token exchange
+names no organization to the OAuth service, and the access-proxy OAuth client
+belongs to one organization. A fallback-off install has not been driven through
+/oauth/authorize, so the render refuses that combination (see below).
 
 Scrape endpoint. The tenant resolver passes /metrics without an organization
 (tenantSkipPaths), so the rule answers /metrics with 404 before it is proxied.
@@ -55,7 +52,7 @@ requests across the replicas. Not verified on a live controller.
 {{- $_ := required "accessService.ziti.identitySecret is required when ingress.appHosts.enabled is set: the overlay identity must be a Secret, not the emptyDir of dynamic enrollment" .Values.accessService.ziti.identitySecret }}
 {{- end }}
 {{- if not (default false .Values.config.defaultOrgFallback) }}
-{{- fail "ingress.appHosts.enabled needs config.defaultOrgFallback=true: the access service cannot yet resolve the organization of an application host from its route, so with the fallback off (a multi-tenant install) every application request answers 400. Enable it only on a single-tenant install until the application-host handler resolves the organization." }}
+{{- fail "ingress.appHosts.enabled needs config.defaultOrgFallback=true: the access service takes an application host's organization from its route, but signing in does not yet work on the OAuth side with the fallback off (a multi-tenant install): the token exchange names no organization and the access-proxy client belongs to one. Enable it only on a single-tenant install." }}
 {{- end }}
 {{- $wild := printf "*.%s" $domain }}
 apiVersion: networking.k8s.io/v1
