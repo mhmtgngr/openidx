@@ -3,12 +3,14 @@ package migrations
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 )
@@ -20,6 +22,13 @@ type Migration struct {
 	Description string
 	UpSQL       string
 	DownSQL     string
+
+	// NoTransaction runs the statements one by one outside a transaction, for
+	// what Postgres refuses inside one, such as CREATE INDEX CONCURRENTLY. A
+	// failure half-way leaves the earlier statements in place and the migration
+	// unrecorded, so each must be safe to run again: DROP INDEX CONCURRENTLY IF
+	// EXISTS first, since a failed build leaves an invalid index behind.
+	NoTransaction bool
 }
 
 // Migrator handles database migrations
@@ -42,30 +51,21 @@ func (m *Migrator) SetDir(dir string) {
 	m.dir = dir
 }
 
-// ensureSchemaTable creates the schema_migrations table if it doesn't exist
+// ensureSchemaTable creates the schema_migrations table if it doesn't exist.
+// Under the lock: two runners creating it at once can fail in the catalog
+// despite IF NOT EXISTS.
 func (m *Migrator) ensureSchemaTable(ctx context.Context) error {
-	sql := `
+	return m.locked(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version INTEGER PRIMARY KEY,
 			name VARCHAR(255) NOT NULL,
 			description TEXT,
 			applied_at TIMESTAMP WITH TIME ZONE NOT NULL,
 			duration_ms INTEGER
-		);
-
-		CREATE TABLE IF NOT EXISTS schema_migration_lock (
-			id INTEGER PRIMARY KEY DEFAULT 1,
-			locked BOOLEAN DEFAULT false,
-			locked_at TIMESTAMP WITH TIME ZONE,
-			locked_by VARCHAR(255)
-		);
-
-		INSERT INTO schema_migration_lock (id, locked, locked_by)
-		VALUES (1, false, 'system')
-		ON CONFLICT (id) DO NOTHING;
-	`
-	_, err := m.db.Exec(ctx, sql)
-	return err
+		)`)
+		return err
+	})
 }
 
 // getCurrentVersion returns the currently applied migration version
@@ -107,129 +107,59 @@ func (m *Migrator) getAppliedMigrations(ctx context.Context) (map[int]bool, erro
 	return applied, rows.Err()
 }
 
-// registerMigration records a migration as applied
-func (m *Migrator) registerMigration(ctx context.Context, mig *Migration, durationMs int) error {
-	sql := `
-		INSERT INTO schema_migrations (version, name, description, applied_at, duration_ms)
-		VALUES ($1, $2, $3, $4, $5)
-	`
-	_, err := m.db.Exec(ctx, sql, mig.Version, mig.Name, mig.Description, time.Now(), durationMs)
-	return err
-}
+// advisoryLockKey names the migrators' lock in the database's advisory lock
+// space ("openidx" in ASCII).
+const advisoryLockKey int64 = 0x6f70656e696478
 
-// unregisterMigration removes a migration record (for rollback)
-func (m *Migrator) unregisterMigration(ctx context.Context, version int) error {
-	sql := `DELETE FROM schema_migrations WHERE version = $1`
-	_, err := m.db.Exec(ctx, sql, version)
-	return err
-}
-
-// lockStaleAfter is how long a held migration lock may persist before it is
-// treated as abandoned (e.g. the holding process crashed mid-migration).
-// After this, another migrator may reclaim it. Kept well above any realistic
-// migration runtime so a healthy in-progress migration is never stolen.
-const lockStaleAfter = 15 * time.Minute
-
-// lockAcquireTimeout bounds how long acquireLock will keep retrying when
-// the lock is held by another live migrator. Picked to comfortably cover
-// a rolling deploy where many service replicas start in parallel and a
-// migrate-job sidecar races them — but tight enough that a stuck job
-// fails CI / Kubernetes liveness reasonably fast.
-const lockAcquireTimeout = 30 * time.Second
-
-// lockPollInterval is how long acquireLock sleeps between conflict
-// retries. Each retry costs one UPDATE round-trip; 500ms means ~60
-// attempts per default 30s window.
-const lockPollInterval = 500 * time.Millisecond
-
-// errLockBusy is the conflict-distinguishing error tryAcquireLockOnce
-// returns when the row is taken by a live holder. retryUntilAcquired
-// treats it as "retryable"; anything else (a real DB error) is
-// surfaced immediately.
-var errLockBusy = fmt.Errorf("migration lock is held by another process")
-
-// acquireLock attempts to acquire the migration lock, retrying on
-// conflict for up to lockAcquireTimeout. It succeeds as soon as the
-// lock is free or the current holder's lock has gone stale (older than
-// lockStaleAfter), which lets a fresh migrator recover after a crashed
-// holder instead of deadlocking forever.
+// locked runs fn in a transaction that holds the migrators' lock. Postgres
+// releases the lock when the transaction ends, however it ends, so a runner that
+// died leaves nothing behind and a slow one cannot have its lock taken away. A
+// transaction-level lock also works through a transaction pooler.
 //
-// Earlier this returned instantly on conflict — fine for a single
-// admin-driven `cmd/migrate up`, but it raced in containerized
-// environments where the migrate job, the identity-service replicas,
-// and the oauth-service replicas were all coming up against the same
-// database at startup. The retry loop here lets the loser of that race
-// wait politely for the winner to finish.
-func (m *Migrator) acquireLock(ctx context.Context, identifier string) error {
-	return retryUntilAcquired(ctx, lockAcquireTimeout, lockPollInterval, func() error {
-		return m.tryAcquireLockOnce(ctx, identifier)
-	})
-}
-
-// tryAcquireLockOnce performs a single conflict-or-success UPDATE
-// against schema_migration_lock. Extracted so the retry helper above
-// (and its unit tests) can drive it without a real database.
-func (m *Migrator) tryAcquireLockOnce(ctx context.Context, identifier string) error {
-	sql := `
-		UPDATE schema_migration_lock
-		SET locked = true, locked_at = $1, locked_by = $2
-		WHERE id = 1 AND (locked = false OR locked_at < $3)
-	`
-	staleBefore := time.Now().Add(-lockStaleAfter)
-	result, err := m.db.Exec(ctx, sql, time.Now(), identifier, staleBefore)
+// Every migration is one such transaction. Runners that start together take
+// turns, and each looks again, inside, whether its migration is still due.
+func (m *Migrator) locked(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	tx, err := m.db.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to acquire lock: %w", err)
+		return fmt.Errorf("begin transaction: %w", err)
 	}
-	if result.RowsAffected() == 0 {
-		return errLockBusy
+	defer tx.Rollback(ctx)
+	if err := m.acquireLock(ctx, tx); err != nil {
+		return fmt.Errorf("failed to acquire migration lock: %w", err)
 	}
-	return nil
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
-// retryUntilAcquired calls tryOnce in a loop, sleeping pollInterval
-// between attempts, until either tryOnce returns nil (success) or
-// maxWait elapses. ctx cancellation aborts immediately. The function
-// is exported as a free function (not a method) so its unit tests can
-// drive it without any *Migrator at all.
-//
-// Behavioral guarantees the tests pin down:
-//   - tryOnce is called at least once.
-//   - Non-errLockBusy errors are returned immediately (no point
-//     retrying a connection-refused).
-//   - Timeout is strictly enforced: callers see an error within
-//     maxWait + one pollInterval, not later.
-func retryUntilAcquired(ctx context.Context, maxWait, pollInterval time.Duration, tryOnce func() error) error {
-	deadline := time.Now().Add(maxWait)
-	var lastErr error
-	for {
-		err := tryOnce()
-		if err == nil {
-			return nil
-		}
-		if err != errLockBusy {
-			return err
-		}
-		lastErr = err
-
-		if !time.Now().Add(pollInterval).Before(deadline) {
-			return fmt.Errorf(
-				"migration lock not acquired within %s (held by another process): %w",
-				maxWait, lastErr,
-			)
-		}
-
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(pollInterval):
-		}
-	}
+// isApplied reports, in the transaction that holds the lock, whether a version
+// is recorded.
+func isApplied(ctx context.Context, tx pgx.Tx, version int) (applied bool, err error) {
+	err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)", version).Scan(&applied)
+	return applied, err
 }
 
-// releaseLock releases the migration lock
-func (m *Migrator) releaseLock(ctx context.Context) error {
-	sql := `UPDATE schema_migration_lock SET locked = false, locked_at = NULL, locked_by = NULL WHERE id = 1`
-	_, err := m.db.Exec(ctx, sql)
+// lockAcquireTimeout bounds the wait for one migration of another runner. The
+// migrate job and several services come up against the same database together,
+// so waiting is ordinary; a stuck runner still has to fail the others in time.
+const lockAcquireTimeout = "30s"
+
+// acquireLock takes the migrators' lock for tx, in turn with the other runners.
+func (m *Migrator) acquireLock(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '"+lockAcquireTimeout+"'"); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", advisoryLockKey)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "55P03" { // lock_not_available
+		return fmt.Errorf("another process has held it for %s: %w", lockAcquireTimeout, err)
+	}
+	if err != nil {
+		return err
+	}
+	// The migration's own statements wait as long as they are configured to.
+	_, err = tx.Exec(ctx, "SET LOCAL lock_timeout TO DEFAULT")
 	return err
 }
 
@@ -240,8 +170,6 @@ func (m *Migrator) Migrate(ctx context.Context) error {
 
 // MigrateTo runs migrations up to the specified version (-1 for all)
 func (m *Migrator) MigrateTo(ctx context.Context, targetVersion int) error {
-	const lockID = "migrate-up"
-
 	// Get all available migrations
 	migrations, err := m.LoadMigrations()
 	if err != nil {
@@ -269,12 +197,6 @@ func (m *Migrator) MigrateTo(ctx context.Context, targetVersion int) error {
 		return nil
 	}
 
-	// Acquire lock
-	if err := m.acquireLock(ctx, lockID); err != nil {
-		return fmt.Errorf("failed to acquire migration lock: %w", err)
-	}
-	defer m.releaseLock(ctx)
-
 	m.logger.Info("Starting migration", zap.Int("pending", len(pending)))
 
 	// Apply migrations in order
@@ -284,15 +206,16 @@ func (m *Migrator) MigrateTo(ctx context.Context, targetVersion int) error {
 			zap.Int("version", mig.Version),
 			zap.String("name", mig.Name))
 
-		if err := m.applyMigration(ctx, mig); err != nil {
+		due, err := m.applyMigration(ctx, mig)
+		if err != nil {
 			return fmt.Errorf("migration %d (%s) failed: %w", mig.Version, mig.Name, err)
+		}
+		if !due {
+			m.logger.Info("Migration was applied by another process", zap.Int("version", mig.Version))
+			continue
 		}
 
 		duration := time.Since(start)
-		if err := m.registerMigration(ctx, mig, int(duration.Milliseconds())); err != nil {
-			return fmt.Errorf("failed to register migration %d: %w", mig.Version, err)
-		}
-
 		m.logger.Info("Migration applied successfully",
 			zap.Int("version", mig.Version),
 			zap.Duration("duration", duration))
@@ -329,29 +252,74 @@ func bypassRLSInTx(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-// applyMigration executes a single migration within a transaction
-func (m *Migrator) applyMigration(ctx context.Context, mig *Migration) error {
-	tx, err := m.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
-	}
-	defer tx.Rollback(ctx)
+// applyMigration runs a migration that is still due and records it, in one
+// transaction: it is there and recorded, or neither. It reports whether it was
+// due.
+func (m *Migrator) applyMigration(ctx context.Context, mig *Migration) (due bool, err error) {
+	start := time.Now()
+	err = m.locked(ctx, func(tx pgx.Tx) error {
+		applied, err := isApplied(ctx, tx, mig.Version)
+		if err != nil || applied {
+			return err
+		}
+		due = true
+		if mig.NoTransaction {
+			err = m.execOutside(ctx, tx, mig.UpSQL)
+		} else {
+			err = execInTx(ctx, tx, mig.UpSQL)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO schema_migrations (version, name, description, applied_at, duration_ms)
+			VALUES ($1, $2, $3, $4, $5)`,
+			mig.Version, mig.Name, mig.Description, time.Now(), int(time.Since(start).Milliseconds()))
+		return err
+	})
+	return due, err
+}
 
+// execInTx hands the whole text to Postgres, which knows where a statement ends.
+func execInTx(ctx context.Context, tx pgx.Tx, sql string) error {
 	if err := bypassRLSInTx(ctx, tx); err != nil {
 		return err
 	}
+	_, err := tx.Conn().PgConn().Exec(ctx, sql).ReadAll()
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Position > 0 {
+		before := []rune(sql)
+		if n := int(pgErr.Position) - 1; n < len(before) {
+			before = before[:n]
+		}
+		return fmt.Errorf("line %d: %w", 1+strings.Count(string(before), "\n"), err)
+	}
+	return err
+}
 
-	// Split SQL by semicolons and execute each statement
-	statements := m.splitSQL(mig.UpSQL)
-	for _, stmt := range statements {
+// execOutside runs the statements of a NoTransaction migration one by one on a
+// connection of their own, while the caller's transaction holds the lock.
+func (m *Migrator) execOutside(ctx context.Context, lock pgx.Tx, sql string) error {
+	// The last query's portal keeps its snapshot until the next one, and CREATE
+	// INDEX CONCURRENTLY waits for every older snapshot: it would wait for us. A
+	// simple query leaves no portal.
+	if _, err := lock.Conn().PgConn().Exec(ctx, "SELECT 1").ReadAll(); err != nil {
+		return err
+	}
+	conn, err := m.db.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	for _, stmt := range m.splitSQL(sql) {
 		if strings.TrimSpace(stmt) == "" {
 			continue
 		}
-		if _, err := tx.Exec(ctx, stmt); err != nil {
+		if _, err := conn.Exec(ctx, stmt); err != nil {
 			return fmt.Errorf("statement failed: %s\nerror: %w", stmt, err)
 		}
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // Rollback rolls back the most recent migration
@@ -361,8 +329,6 @@ func (m *Migrator) Rollback(ctx context.Context) error {
 
 // RollbackTo rolls back migrations to the specified version (-1 for one step back)
 func (m *Migrator) RollbackTo(ctx context.Context, targetVersion int) error {
-	const lockID = "migrate-down"
-
 	// Get current version
 	current, err := m.getCurrentVersion(ctx)
 	if err != nil {
@@ -410,12 +376,6 @@ func (m *Migrator) RollbackTo(ctx context.Context, targetVersion int) error {
 		return nil
 	}
 
-	// Acquire lock
-	if err := m.acquireLock(ctx, lockID); err != nil {
-		return fmt.Errorf("failed to acquire migration lock: %w", err)
-	}
-	defer m.releaseLock(ctx)
-
 	m.logger.Info("Rolling back migrations", zap.Int("count", len(toRollback)))
 
 	// Rollback migrations
@@ -428,10 +388,6 @@ func (m *Migrator) RollbackTo(ctx context.Context, targetVersion int) error {
 			return fmt.Errorf("rollback of migration %d (%s) failed: %w", mig.Version, mig.Name, err)
 		}
 
-		if err := m.unregisterMigration(ctx, mig.Version); err != nil {
-			return fmt.Errorf("failed to unregister migration %d: %w", mig.Version, err)
-		}
-
 		m.logger.Info("Migration rolled back successfully", zap.Int("version", mig.Version))
 	}
 
@@ -439,29 +395,25 @@ func (m *Migrator) RollbackTo(ctx context.Context, targetVersion int) error {
 	return nil
 }
 
-// rollbackMigration executes the down migration within a transaction
+// rollbackMigration runs a recorded migration's down text and removes the record,
+// in one transaction. One that is not recorded is left alone.
 func (m *Migrator) rollbackMigration(ctx context.Context, mig *Migration) error {
-	tx, err := m.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	if err := bypassRLSInTx(ctx, tx); err != nil {
+	return m.locked(ctx, func(tx pgx.Tx) error {
+		applied, err := isApplied(ctx, tx, mig.Version)
+		if err != nil || !applied {
+			return err
+		}
+		if mig.NoTransaction {
+			err = m.execOutside(ctx, tx, mig.DownSQL)
+		} else {
+			err = execInTx(ctx, tx, mig.DownSQL)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM schema_migrations WHERE version = $1", mig.Version)
 		return err
-	}
-
-	// Split SQL by semicolons and execute each statement
-	statements := m.splitSQL(mig.DownSQL)
-	for _, stmt := range statements {
-		if strings.TrimSpace(stmt) == "" {
-			continue
-		}
-		if _, err := tx.Exec(ctx, stmt); err != nil {
-			return fmt.Errorf("statement failed: %s\nerror: %w", stmt, err)
-		}
-	}
-	return tx.Commit(ctx)
+	})
 }
 
 // Status returns the current migration status
@@ -571,7 +523,9 @@ type MigrationStatus struct {
 	DurationMs  int
 }
 
-// splitSQL splits SQL statements by semicolon, handling dollar-quoted strings
+// splitSQL splits SQL statements by semicolon at a line's end, for NoTransaction
+// migrations: a text sent whole is one transaction. It does not follow a dollar
+// quote that starts in the middle of a line, so those hold plain statements.
 func (m *Migrator) splitSQL(sql string) []string {
 	// Simple implementation - split by semicolon
 	// A more sophisticated version would handle dollar quotes, etc.

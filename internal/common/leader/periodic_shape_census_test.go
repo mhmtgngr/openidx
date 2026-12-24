@@ -57,10 +57,6 @@ var periodicRegister = map[string]string{
 		"time.Sleep in it is the backoff after a dequeue ERROR, not the period -- there is no interval here to " +
 		"multiply by the replica count.",
 
-	"internal/migrations/migration.go::retryUntilAcquired": "waiting for the migration lock at startup. The lock " +
-		"IS the coordination: every replica runs this and exactly one holds it, which is the whole point, and " +
-		"the loop ends at a deadline rather than running forever.",
-
 	"internal/access/ziti.go::serveHostedService": "a hosted service's listener lifecycle, and it MUST run in " +
 		"every replica -- a terminator is a connection endpoint, so one per pod is the intent and one in total " +
 		"would mean every dial landed on a single pod. The timer is the reconnect backoff, not a sweep interval.",
@@ -71,7 +67,7 @@ var periodicRegister = map[string]string{
 
 // measuredPeriodicLoops pins the total the derivation finds. A new one is a
 // decision somebody has to make; the constant is what makes them make it.
-const measuredPeriodicLoops = 5
+const measuredPeriodicLoops = 4
 
 // timerWaits are the ways a loop can pause. NewTicker is included although the
 // sweeps census also sees it: this census must not go quiet because somebody
