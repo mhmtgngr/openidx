@@ -209,6 +209,14 @@ func analyze(roots string) ([]*service, map[*ssa.Function]bool, error) {
 			if fn := p.Func("main"); fn != nil {
 				mains = append(mains, fn)
 			}
+			// The package initializer is a root too: it runs every imported
+			// package's initializer, and a package-level variable is where a
+			// function is often handed over (a sync.OnceValue, a table of
+			// handlers). Without it, code reached only through such a value
+			// reads as dead.
+			if fn := p.Func("init"); fn != nil {
+				mains = append(mains, fn)
+			}
 		}
 	}
 	if len(mains) == 0 {
