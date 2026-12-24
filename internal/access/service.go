@@ -1475,7 +1475,8 @@ func (s *Service) handleListRoutes(c *gin.Context) {
 
 	rows, err := s.db.Pool.Query(c.Request.Context(),
 		`SELECT id, name, description, from_url, to_url, preserve_host, require_auth,
-		        allowed_roles, allowed_groups, policy_ids, idle_timeout, absolute_timeout,
+		        allowed_roles, allowed_groups, policy_ids,
+		        COALESCE(idle_timeout, 900), COALESCE(absolute_timeout, 43200),
 		        cors_allowed_origins, custom_headers, enabled, priority,
 		        COALESCE(ziti_enabled, false), ziti_service_name,
 		        idp_id, COALESCE(route_type, 'http'), remote_host, remote_port,
@@ -2899,7 +2900,8 @@ func (s *Service) getRouteByID(ctx context.Context, id string) (*ProxyRoute, err
 
 	err := s.db.Pool.QueryRow(ctx,
 		`SELECT id, name, description, from_url, to_url, preserve_host, require_auth,
-		        allowed_roles, allowed_groups, policy_ids, idle_timeout, absolute_timeout,
+		        allowed_roles, allowed_groups, policy_ids,
+		        COALESCE(idle_timeout, 900), COALESCE(absolute_timeout, 43200),
 		        cors_allowed_origins, custom_headers, enabled, priority,
 		        COALESCE(ziti_enabled, false), ziti_service_name,
 		        idp_id, COALESCE(route_type, 'http'), remote_host, remote_port,
@@ -3477,7 +3479,8 @@ func (s *Service) findRouteByHost(ctx context.Context, host string) (*ProxyRoute
 	err := s.db.Pool.QueryRow(orgctx.WithBypassRLS(ctx),
 		//orgscope:ignore proxy data-plane route resolution; the reverse proxy matches an inbound request to its route by host before any user/org is resolved
 		`SELECT id, name, description, from_url, to_url, preserve_host, require_auth,
-		        allowed_roles, allowed_groups, policy_ids, idle_timeout, absolute_timeout,
+		        allowed_roles, allowed_groups, policy_ids,
+		        COALESCE(idle_timeout, 900), COALESCE(absolute_timeout, 43200),
 		        cors_allowed_origins, custom_headers, enabled, priority,
 		        COALESCE(ziti_enabled, false), ziti_service_name,
 		        idp_id, COALESCE(route_type, 'http'), remote_host, remote_port,
