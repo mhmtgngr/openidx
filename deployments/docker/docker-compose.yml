@@ -267,7 +267,12 @@ services:
     ports:
       - "8281:8281"
     healthcheck:
-      test: ["NONE"]
+      # /health answers without a policy; this asks for a decision. The image
+      # has no shell and no curl, so opa itself makes the request.
+      test: ["CMD", "/opa", "eval", "--fail", "http.send({\"method\": \"GET\", \"url\": \"http://127.0.0.1:8281/v1/data/openidx/authz/allow\"}).body.result == false"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
     networks:
       - openidx-network
 
@@ -360,6 +365,8 @@ services:
       - REDIS_RATELIMIT_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required - run scripts/generate-secrets.sh}@redis-ratelimit:6379
       - REDIS_REVOCATION_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required - run scripts/generate-secrets.sh}@redis-revocation:6379
       - OPA_URL=http://opa:8281
+      - ENABLE_OPA_AUTHZ=${ENABLE_OPA_AUTHZ:-false}
+      - OPA_AUTHZ_MODE=${OPA_AUTHZ_MODE:-enforce}
       - OAUTH_ISSUER=https://oauth.localtest.me:8446
       - OAUTH_JWKS_URL=http://oauth-service:8006/.well-known/jwks.json
       - LOG_LEVEL=debug
@@ -370,6 +377,8 @@ services:
     ports:
       - "8002:8002"
     depends_on:
+      opa:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       redis:
@@ -416,6 +425,8 @@ services:
       # provisioning-service wires OPA like admin-api and governance-service,
       # and without this it asked localhost:8281, where nothing listens (#980).
       - OPA_URL=http://opa:8281
+      - ENABLE_OPA_AUTHZ=${ENABLE_OPA_AUTHZ:-false}
+      - OPA_AUTHZ_MODE=${OPA_AUTHZ_MODE:-enforce}
       - LOG_LEVEL=debug
       - OPENIDX_ENABLE_RATE_LIMIT=false
       - TRACING_ENABLED=${TRACING_ENABLED:-false}
@@ -424,6 +435,8 @@ services:
     ports:
       - "8003:8003"
     depends_on:
+      opa:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       redis:
@@ -518,6 +531,8 @@ services:
       - REDIS_RATELIMIT_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required - run scripts/generate-secrets.sh}@redis-ratelimit:6379
       - REDIS_REVOCATION_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required - run scripts/generate-secrets.sh}@redis-revocation:6379
       - OPA_URL=http://opa:8281
+      - ENABLE_OPA_AUTHZ=${ENABLE_OPA_AUTHZ:-false}
+      - OPA_AUTHZ_MODE=${OPA_AUTHZ_MODE:-enforce}
       - OAUTH_ISSUER=https://oauth.localtest.me:8446
       - OAUTH_JWKS_URL=http://oauth-service:8006/.well-known/jwks.json
       - SMTP_HOST=mailpit
@@ -531,6 +546,8 @@ services:
     ports:
       - "8005:8005"
     depends_on:
+      opa:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       redis:
@@ -1482,7 +1499,7 @@ services:
     container_name: openidx-alertmanager
     restart: unless-stopped
     volumes:
-      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ${ALERTMANAGER_CONFIG_FILE:-./alertmanager/alertmanager.yml}:/etc/alertmanager/alertmanager.yml:ro
     ports:
       - "9093:9093"
     command:

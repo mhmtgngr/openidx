@@ -1,47 +1,27 @@
-# Alertmanager for the full compose stack (docker-compose.yml and
-# docker-compose.infra.yml).
+# Alertmanager for the Compose installs. Alerts are grouped and shown, not
+# delivered: Prometheus fires them into this Alertmanager, and they are visible
+# on port 9093 and in Grafana.
 #
-# Alertmanager does not expand ${VAR} in its configuration, so mail settings
-# cannot come from the environment here. This file used to write them as
-# ${SMTP_HOST:-localhost}-style placeholders, which Alertmanager refuses to
-# load, and their fallbacks mailed alerts from and to addresses at a domain
-# the project does not own. Critical alerts go to the webhook below. To mail
-# them as well, give the critical-alerts receiver an email_configs entry with
-# literal values: your smarthost, a From address at a domain you own, and
-# your recipients.
+# To deliver them, copy this file, give the `default` receiver an email_configs,
+# slack_configs or webhook_configs entry, and name the copy in .env:
+#   ALERTMANAGER_CONFIG_FILE=/etc/openidx/alertmanager.yml
+# Write literal values: Alertmanager does not expand ${VAR}. Check the copy with
+#   docker run --rm --entrypoint amtool -v /etc/openidx/alertmanager.yml:/a.yml:ro \
+#     prom/alertmanager:v0.27.0 check-config /a.yml
 global:
   resolve_timeout: 5m
 
 route:
-  receiver: webhook-default
+  receiver: default
   group_by: ['alertname', 'service']
   group_wait: 30s
   group_interval: 5m
   repeat_interval: 4h
-  routes:
-    - receiver: critical-alerts
-      match:
-        severity: critical
-      group_wait: 10s
-      repeat_interval: 1h
-    - receiver: webhook-default
-      match:
-        severity: warning
 
 receivers:
-  - name: webhook-default
-    webhook_configs:
-      - url: 'http://admin-api:8005/api/v1/alerts/webhook'
-        send_resolved: true
-
-  - name: critical-alerts
-    webhook_configs:
-      - url: 'http://admin-api:8005/api/v1/alerts/webhook'
-        send_resolved: true
+  - name: default
 
 inhibit_rules:
-  - source_match:
-      severity: critical
-    target_match:
-      severity: warning
+  - source_matchers: ['severity="critical"']
+    target_matchers: ['severity="warning"']
     equal: ['alertname', 'service']

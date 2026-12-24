@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -63,9 +62,4 @@ func ProbeHTTP(url string, timeout time.Duration) func(context.Context) error {
 		}
 		return nil
 	}
-}
-
-// ProbeOPA returns a probe for an OPA server's health endpoint (opaURL + "/health").
-func ProbeOPA(opaURL string, timeout time.Duration) func(context.Context) error {
-	return ProbeHTTP(strings.TrimRight(opaURL, "/")+"/health", timeout)
 }

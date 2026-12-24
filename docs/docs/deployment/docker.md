@@ -93,6 +93,13 @@ Two dashboards are provisioned automatically:
 1. **OpenIDX Overview** — request rates, error rates, latency percentiles, in-flight requests
 2. **OpenIDX Auth Metrics** — authentication attempts, token operations, session counts
 
+Alertmanager shows alerts on port 9093 but delivers none. To have them sent,
+copy `deployments/docker/alertmanager/alertmanager.yml`, add a receiver, and
+name the copy in `ALERTMANAGER_CONFIG_FILE` in `.env`.
+
+In a production install, add `monitoring` to `COMPOSE_PROFILES` in `.env`. The
+three listen on 127.0.0.1 of the server only; reach them through an SSH tunnel.
+
 ## Stopping
 
 ```bash
