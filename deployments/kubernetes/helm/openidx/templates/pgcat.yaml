@@ -38,6 +38,17 @@ data:
     server_lifetime = 3600000
     worker_threads = {{ .Values.pgcat.workerThreads }}
 
+    # DATABASE_SSL_MODE is one setting for every database address a service has,
+    # and it wins over the address, so the pooler has to serve TLS as PostgreSQL
+    # does. A client that asks for none is still served.
+    tls_certificate = "/etc/pgcat-tls/tls.crt"
+    tls_private_key = "/etc/pgcat-tls/tls.key"
+    {{- if ne (.Values.database.sslMode | default "disable") "disable" }}
+    # And towards PostgreSQL, without checking the certificate, as "require".
+    server_tls = true
+    verify_server_certificate = false
+    {{- end }}
+
     # Once the pooler is in front of Postgres it OWNS the connection budget, so
     # a blind pooler means nobody can see the wall coming. Off in pgcat's own
     # defaults; on here, and scraped by the ServiceMonitor below.
@@ -117,7 +128,7 @@ metadata:
     app.kubernetes.io/component: pgcat
 type: Opaque
 stringData:
-  DATABASE_URL: "postgres://{{ .Values.pgcat.username }}:{{ required "pgcat.password is required when pgcat.enabled" .Values.pgcat.password }}@{{ include "openidx.fullname" . }}-pgcat:{{ .Values.pgcat.port }}/{{ .Values.pgcat.databaseName }}?sslmode={{ .Values.pgcat.sslMode | default "disable" }}"
+  DATABASE_URL: "postgres://{{ .Values.pgcat.username }}:{{ required "pgcat.password is required when pgcat.enabled" .Values.pgcat.password }}@{{ include "openidx.fullname" . }}-pgcat:{{ .Values.pgcat.port }}/{{ .Values.pgcat.databaseName }}?sslmode={{ .Values.database.sslMode | default "disable" }}"
 ---
 apiVersion: v1
 kind: Service
@@ -173,7 +184,7 @@ spec:
         # Restart the pooler when its own configuration changes. Computed from the
         # values that feed pgcat.toml -- including it from this template would
         # recurse, since the Deployment lives in the same file as the ConfigMap.
-        checksum/config: {{ toYaml .Values.pgcat | sha256sum }}
+        checksum/config: {{ printf "%s%s" (toYaml .Values.pgcat) .Values.database.sslMode | sha256sum }}
     spec:
       {{- include "openidx.topologySpread" (dict "ctx" . "component" "pgcat") | nindent 6 }}
       securityContext:
@@ -225,7 +236,13 @@ spec:
             - name: config
               mountPath: /etc/pgcat
               readOnly: true
+            - name: tls
+              mountPath: /etc/pgcat-tls
+              readOnly: true
       volumes:
+        - name: tls
+          secret:
+            secretName: openidx-datastore-tls
         - name: config
           configMap:
             name: {{ include "openidx.fullname" . }}-pgcat

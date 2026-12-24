@@ -18,7 +18,9 @@ or create openidx-datastore-tls yourself.
 {{- $forSearch := and .Values.elasticsearch.enabled (dig "security" "enabled" false .Values.elasticsearch) }}
 {{- $want := list }}
 {{- if $forServices }}{{- $want = append $want (printf "%s-service-tls" $full) }}{{- end }}
-{{- if or $forRedis $forPostgres $forSearch }}{{- $want = append $want "openidx-datastore-tls" }}{{- end }}
+{{- /* With the services' certificate too, wanted yet or not: turning the pooler
+       on later must not replace the CA everything already trusts. */}}
+{{- if or $forServices $forRedis $forPostgres $forSearch .Values.pgcat.enabled }}{{- $want = append $want "openidx-datastore-tls" }}{{- end }}
 {{- $live := dict }}
 {{- range $want }}
 {{- $s := lookup "v1" "Secret" $ns . }}
@@ -31,7 +33,7 @@ or create openidx-datastore-tls yourself.
 {{- $hosts := list "localhost" }}
 {{- if eq $secret "openidx-datastore-tls" }}
 {{- /* Every pod and Service of the two subcharts, whichever shape they run in. */}}
-{{- range $base := list (include "openidx.postgresHost" $) (include "openidx.postgresReadHost" $) (include "openidx.redisHost" $) (include "openidx.dependencyFullname" (dict "ctx" $ "chart" "redis")) (printf "%s-headless" (include "openidx.dependencyFullname" (dict "ctx" $ "chart" "redis"))) }}
+{{- range $base := list (include "openidx.postgresHost" $) (include "openidx.postgresReadHost" $) (include "openidx.redisHost" $) (include "openidx.dependencyFullname" (dict "ctx" $ "chart" "redis")) (printf "%s-headless" (include "openidx.dependencyFullname" (dict "ctx" $ "chart" "redis"))) (printf "%s-pgcat" $full) }}
 {{- $hosts = concat $hosts (list $base (printf "%s.%s.svc" $base $ns) (printf "%s.%s.svc.cluster.local" $base $ns) (printf "*.%s.%s.svc.cluster.local" $base $ns)) }}
 {{- end }}
 {{- else }}
