@@ -11,24 +11,15 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/config"
-	"github.com/openidx/openidx/internal/common/database"
 	"github.com/openidx/openidx/internal/common/orgctx"
-	"github.com/openidx/openidx/internal/common/testsupport"
 	"github.com/openidx/openidx/internal/migrations"
 )
 
 // The clientless sign-in of a published route is bound by assignment whatever
 // ACCESS_ASSIGNMENT_ENFORCE says; a route no publish path made keeps the flag.
 func TestTheClientlessSignInOfAPublishedRouteBindsWithTheFlagOff(t *testing.T) {
-	dsn, ok := testsupport.ScratchDatabase(t)
-	if !ok {
-		t.Skip("no database server configured")
-	}
-	db, err := database.NewPostgres(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db, cleanup := ssfSetupTestDB(t)
+	t.Cleanup(cleanup)
 	ctx := orgctx.WithBypassRLS(context.Background())
 	if err := migrations.NewMigrator(db.Pool.Raw(), zap.NewNop()).MigrateTo(ctx, -1); err != nil {
 		t.Fatalf("migrate: %v", err)
