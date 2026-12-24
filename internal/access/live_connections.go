@@ -390,12 +390,20 @@ func (s *Service) serveCuttable(c *gin.Context, route *ProxyRoute, session *Prox
 				"reason": reason, "user_id": lc.userID, "session_id": lc.sessionID,
 			})
 		}
-		// Still panicking. gin.Recovery dumps the request's headers when it
-		// recovers, and masks Authorization alone: the session cookie and the
-		// application's own keys would be logged. Emptied in place, because
-		// the request it dumps is a copy that shares this map.
+		// Still panicking. An answer that broke off is aborted once the chain
+		// has returned (application_chain.go), so no recovery takes it for a
+		// finished one. For any other panic: gin.Recovery dumps the request's
+		// headers when it recovers, and masks Authorization alone, so the
+		// session cookie and the application's own keys would be logged.
+		// Emptied in place, because the request it dumps is a copy that shares
+		// this map.
 		if !returned {
+			p := recover()
+			if p == http.ErrAbortHandler && deferAbort(c.Request.Context()) {
+				return
+			}
 			clear(c.Request.Header)
+			panic(p)
 		}
 	}()
 	proxy.ServeHTTP(w, c.Request.WithContext(ctx))

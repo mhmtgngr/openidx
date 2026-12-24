@@ -30,6 +30,7 @@ import (
 
 	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/logsafe"
+	"github.com/openidx/openidx/internal/common/middleware"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
@@ -59,13 +60,14 @@ type applicationRouteKey struct{}
 // HostHandler serves application hosts with their own handler chain and every
 // other request with service, the access service's router.
 //
-// trustProxies configures how the chain resolves the client's address, as it is
-// configured on the service's router; middleware is what runs in front of the
-// proxy on an application host. Neither chain's response headers, rate limit or
-// OPTIONS answer reaches the other.
-func (s *Service) HostHandler(service http.Handler, trustProxies func(*gin.Engine), middleware ...gin.HandlerFunc) http.Handler {
-	app := s.newApplicationChain(trustProxies, middleware...)
-	service = limitOwnRequestHeaders(service)
+// The application chain resolves the client's address by the trusted-proxy
+// configuration, which newApplicationChain applies and reports on log;
+// chain is what runs in front of the proxy on an application host. Neither
+// chain's response headers, rate limit or OPTIONS answer reaches the other.
+// cmd/access-service builds it through ApplicationHandler.
+func (s *Service) HostHandler(service http.Handler, log *zap.Logger, chain ...gin.HandlerFunc) http.Handler {
+	app := abortAfter(s.newApplicationChain(log, chain...))
+	service = abortAfter(limitOwnRequestHeaders(service))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		route, err := s.applicationRoute(r.Context(), r.Host)
 		if err == nil && route != nil && strings.HasPrefix(r.URL.Path, reservedPrefix) {
@@ -111,14 +113,15 @@ func HostOrganization(resolver gin.HandlerFunc) gin.HandlerFunc {
 // newApplicationChain is the application-host chain: the given middleware and
 // then the proxy, which holds the route's own controls. It is the one place
 // the chain is put together.
-func (s *Service) newApplicationChain(trustProxies func(*gin.Engine), middleware ...gin.HandlerFunc) *gin.Engine {
+func (s *Service) newApplicationChain(log *zap.Logger, chain ...gin.HandlerFunc) *gin.Engine {
 	app := gin.New()
-	if trustProxies != nil {
-		trustProxies(app)
-	}
+	middleware.ConfigureTrustedProxies(app, log)
 	app.Use(appStreamLimits)
 	app.Use(applicationHSTS)
-	app.Use(middleware...)
+	app.Use(chain...)
+	// Inside the given middleware, so that its recovery sees the request
+	// without its headers.
+	app.Use(scrubRequestOnPanic)
 	app.Use(refuseForwardAuthQuestion)
 	app.NoRoute(s.handleProxy)
 	return app

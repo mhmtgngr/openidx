@@ -66,7 +66,7 @@ func accessMainChainFallback(t *testing.T, svc *Service, lookup middleware.OrgLo
 		r.GET(path, func(c *gin.Context) { c.String(http.StatusOK, "access-service") })
 	}
 	RegisterRoutes(r, svc, auth)
-	return svc.HostHandler(r, nil, gin.Recovery())
+	return svc.ApplicationHandler(r, zap.NewNop(), func(c *gin.Context) { c.Next() })
 }
 
 // defaultOrgOnly is an organization lookup that knows the install's default
