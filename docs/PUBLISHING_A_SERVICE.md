@@ -165,6 +165,18 @@ The request is judged in the route's organization on every path; an
   the proxy's address, and the per-address limits (`/access/.auth/`, the
   general limit, and the 3000 of routes without sign-in, which all such routes
   share) are one allowance for everyone.
+- What a refused person sees. To a navigation (as above) the proxy answers
+  its own refusals with a small page, in Turkish or English as
+  `Accept-Language` asks, under the same status code as the JSON: not assigned
+  to the application, a role, group, policy, posture, country, risk or step-up
+  refusal, a request the cross-application barrier blocked, a route that asks
+  for a reason and cannot show its form to that request, and access that has
+  ended (401). The page for ended access links to sign in again and back to
+  the path asked for; the others say to ask an administrator and have a
+  "Sign out" button. The page names no upstream, policy, role or identifier.
+  Every other request (XHR, fetch, API clients) gets the JSON, as does
+  forward-auth. Other errors, such as 503 `access could not be verified`, are
+  JSON to everyone.
 - A CORS preflight carries no cookie. `cors_preflight_mode` on the route
   (set under "Browser access to this application" in the route form, or by
   the route API) says what
