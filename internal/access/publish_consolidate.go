@@ -64,6 +64,24 @@ func (r *consolidationRoute) lostIfDeleted(keep *consolidationRoute) bool {
 	return false
 }
 
+// routeRestrictedSQL is true when the proxy route r, or an application linked
+// to it in organization $1, carries a restriction that is not the default.
+const routeRestrictedSQL = `(COALESCE(r.allowed_roles, '[]'::jsonb) NOT IN ('[]'::jsonb, 'null'::jsonb)
+  OR COALESCE(r.allowed_groups, '[]'::jsonb) NOT IN ('[]'::jsonb, 'null'::jsonb)
+  OR COALESCE(r.policy_ids, '[]'::jsonb) NOT IN ('[]'::jsonb, 'null'::jsonb)
+  OR COALESCE(r.posture_check_ids, '[]'::jsonb) NOT IN ('[]'::jsonb, 'null'::jsonb)
+  OR COALESCE(r.allowed_countries, '[]'::jsonb) NOT IN ('[]'::jsonb, 'null'::jsonb)
+  OR COALESCE(r.inline_policy, '') <> ''
+  OR COALESCE(r.require_device_trust, false)
+  OR COALESCE(r.require_justification, false)
+  OR COALESCE(r.max_risk_score, 100) < 100
+  OR COALESCE(r.idle_timeout, 900) NOT IN (0, 900)
+  OR COALESCE(r.absolute_timeout, 43200) NOT IN (0, 43200)
+  OR EXISTS (SELECT 1 FROM applications a JOIN resource_conditions c ON c.application_id = a.id
+              CROSS JOIN LATERAL jsonb_each(to_jsonb(c) - 'application_id' - 'org_id' - 'updated_at' - 'updated_by') cond
+              WHERE a.route_id = r.id AND a.org_id = $1
+                AND cond.value NOT IN ('null'::jsonb, 'false'::jsonb, '[]'::jsonb)))`
+
 // consolidationRoutes returns the application's routes and the one to keep
 // (nil: it has none). It changes nothing, and refuses when the host is served
 // by a route that is not the application's, or when merging would lose an
@@ -79,21 +97,7 @@ func (s *Service) consolidationRoutes(ctx context.Context, orgID, appID, fromURL
 		       COALESCE(r.enabled, false), COALESCE(r.host = proxy_route_host($3), false),
 		       COALESCE(r.ziti_enabled, false), COALESCE(r.browzer_enabled, false), COALESCE(r.ziti_service_name, ''),
 		       COALESCE(r.require_auth, true), COALESCE(r.from_url !~* $4, true),
-		       (COALESCE(r.allowed_roles, '[]'::jsonb) NOT IN ('[]'::jsonb, 'null'::jsonb)
-		         OR COALESCE(r.allowed_groups, '[]'::jsonb) NOT IN ('[]'::jsonb, 'null'::jsonb)
-		         OR COALESCE(r.policy_ids, '[]'::jsonb) NOT IN ('[]'::jsonb, 'null'::jsonb)
-		         OR COALESCE(r.posture_check_ids, '[]'::jsonb) NOT IN ('[]'::jsonb, 'null'::jsonb)
-		         OR COALESCE(r.allowed_countries, '[]'::jsonb) NOT IN ('[]'::jsonb, 'null'::jsonb)
-		         OR COALESCE(r.inline_policy, '') <> ''
-		         OR COALESCE(r.require_device_trust, false)
-		         OR COALESCE(r.require_justification, false)
-		         OR COALESCE(r.max_risk_score, 100) < 100
-		         OR COALESCE(r.idle_timeout, 900) NOT IN (0, 900)
-		         OR COALESCE(r.absolute_timeout, 43200) NOT IN (0, 43200)
-		         OR EXISTS (SELECT 1 FROM applications a JOIN resource_conditions c ON c.application_id = a.id
-		                     CROSS JOIN LATERAL jsonb_each(to_jsonb(c) - 'application_id' - 'org_id' - 'updated_at' - 'updated_by') cond
-		                     WHERE a.route_id = r.id AND a.org_id = $1
-		                       AND cond.value NOT IN ('null'::jsonb, 'false'::jsonb, '[]'::jsonb))),
+		       `+routeRestrictedSQL+`,
 		       jsonb_build_array(r.require_auth, r.allowed_roles, r.allowed_groups, r.policy_ids, r.posture_check_ids,
 		           r.allowed_countries, r.inline_policy, r.require_device_trust, r.max_risk_score,
 		           r.idle_timeout, r.absolute_timeout, COALESCE(r.require_justification, false),

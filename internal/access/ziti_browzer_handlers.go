@@ -200,6 +200,7 @@ func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
 				label:       "path",
 				deleteSQL:   `DELETE FROM proxy_routes WHERE ziti_service_name = $1 AND browzer_enabled = true AND org_id = $2`,
 				deleteKey:   serviceName,
+				matches:     `r.ziti_service_name = $2`,
 				name:        fmt.Sprintf("browzer-%s", serviceName),
 				description: fmt.Sprintf("BrowZer path route for %s", serviceName),
 				fromURL:     pathFromURL,
@@ -215,6 +216,7 @@ func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
 				label:       "vhost",
 				deleteSQL:   `DELETE FROM proxy_routes WHERE name = $1 AND browzer_enabled = true AND org_id = $2`,
 				deleteKey:   routeName,
+				matches:     `r.name = $2`,
 				name:        routeName,
 				description: fmt.Sprintf("BrowZer vhost route for %s", serviceName),
 				fromURL:     vhostFromURL,
@@ -223,6 +225,18 @@ func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
 				targetPin:   targetPin,
 			})
 		}
+	}
+
+	// A route that would be deleted and may not be refuses the request before
+	// the controller is touched; writeBrowZerRoutes looks again.
+	kept, err := keptBrowZerRoute(c.Request.Context(), s.db.Pool, org.ID, routes, false)
+	if err != nil {
+		apperrors.HandleErrorWithLogger(c, apperrors.Internal("Failed to check the service's BrowZer routes", err), s.logger)
+		return
+	}
+	if kept != nil {
+		respondBrowZerRouteKept(c, kept, "")
+		return
 	}
 
 	// Get current attributes
@@ -257,6 +271,10 @@ func (s *Service) handleEnableBrowZerOnService(c *gin.Context) {
 		msg := failure.msg
 		if !hasBrowzer && !s.restoreBrowZerAttributes(c.Request.Context(), zitiServiceID, originalAttrs) {
 			msg += "; the service's role attributes could not be restored and may still carry browzer-enabled"
+		}
+		if failure.kept != nil {
+			respondBrowZerRouteKept(c, failure.kept, strings.TrimPrefix(msg, failure.msg))
+			return
 		}
 		if failure.hostTaken {
 			respondRouteHostTaken(c, org.ID, s.routeHostTaken(c.Request.Context(), failure.host))
@@ -302,6 +320,7 @@ type browzerRouteWrite struct {
 	label       string // "path" or "vhost", for the answer
 	deleteSQL   string // removes the route this one replaces; takes deleteKey and the organization
 	deleteKey   string
+	matches     string // deleteSQL's condition on deleteKey, over proxy_routes r
 	name        string
 	description string
 	fromURL     string
@@ -314,8 +333,9 @@ type browzerRouteWrite struct {
 type browzerRouteFailure struct {
 	msg       string // what the answer says
 	err       error
-	hostTaken bool   // the host is held by another route; answered 409
-	host      string // the host that is held
+	hostTaken bool              // the host is held by another route; answered 409
+	host      string            // the host that is held
+	kept      *browzerKeptRoute // a route that may not be deleted; answered 409
 }
 
 // writeBrowZerRoutes replaces the service's BrowZer routes in one transaction:
@@ -329,6 +349,16 @@ func (s *Service) writeBrowZerRoutes(ctx context.Context, orgID string, routes [
 		return &browzerRouteFailure{msg: "BrowZer was not enabled on the service: its routes could not be written", err: err}
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	// Every write's delete is judged before the first: one delete may cover
+	// the routes of another.
+	kept, err := keptBrowZerRoute(ctx, tx, orgID, routes, true)
+	if err != nil {
+		return &browzerRouteFailure{msg: "BrowZer was not enabled on the service: its routes could not be checked", err: err}
+	}
+	if kept != nil {
+		return &browzerRouteFailure{kept: kept}
+	}
 
 	for _, r := range routes {
 		if _, err := tx.Exec(ctx, r.deleteSQL, r.deleteKey, orgID); err != nil {
