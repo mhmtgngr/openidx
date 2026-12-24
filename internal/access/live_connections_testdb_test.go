@@ -790,8 +790,9 @@ func TestAServiceTokensStreamEndsWithItsKey(t *testing.T) {
 }
 
 // A CUT WRITES NO CREDENTIAL TO THE LOG. ReverseProxy aborts a cut answer by
-// panicking, and gin.Recovery dumps the request's headers when it recovers,
-// masking Authorization alone.
+// panicking, and gin.Recovery would dump the request's headers on recovering,
+// masking Authorization alone. The abort is held below the recovery
+// (application_chain.go), so the recovery writes nothing at all.
 func TestACutDoesNotLogTheRequestsCredentials(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	f := newAdminGateFixture(t)
@@ -825,8 +826,8 @@ func TestACutDoesNotLogTheRequestsCredentials(t *testing.T) {
 	p.srv.Close() // the handler has returned, so its recovery has logged
 
 	out := logged.String()
-	if !strings.Contains(out, "GET /events") {
-		t.Fatalf("the recovery did not log the aborted request, so this test proves nothing:\n%s", out)
+	if out != "" {
+		t.Errorf("the recovery was reached by a cut answer:\n%s", out)
 	}
 	for _, secret := range []string{session.token, apiKey} {
 		if strings.Contains(out, secret) {
