@@ -1,5 +1,6 @@
 package openidx.authz
 
+import future.keywords.contains
 import future.keywords.if
 import future.keywords.in
 
@@ -267,7 +268,9 @@ allow if {
 
 # ─── Separation of duties ───────────────────────────────────────
 # Prevent conflicting role combinations
-deny[msg] if {
+# "contains" makes deny a set, which the services read as a list. Written
+# deny[msg] if, it is an object, and the services refused every request.
+deny contains msg if {
     conflicting_roles := sod_rules[_]
     all_present := [role | role := conflicting_roles[_]; role in input.user.roles]
     count(all_present) == count(conflicting_roles)
