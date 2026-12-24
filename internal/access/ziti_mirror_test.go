@@ -110,6 +110,16 @@ func (f *fakeController) handler() http.HandlerFunc {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"id": id}})
 
+		case strings.Contains(r.URL.Path, "/service-policies/") && r.Method == http.MethodDelete:
+			id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+			for i := range f.policies {
+				if f.policies[i].ID == id {
+					f.policies = append(f.policies[:i], f.policies[i+1:]...)
+					break
+				}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{}})
+
 		default:
 			json.NewEncoder(w).Encode(map[string]any{"data": []any{}})
 		}

@@ -663,7 +663,14 @@ func (rec *ZitiReconciler) ensurePolicies(ctx context.Context, zm *ZitiManager, 
 	// the reconciler tags every synced identity of an org with the bare #org-<id>
 	// marker, so a tenant can dial only its OWN org's services. Inert when the flag
 	// is off — the install-wide Dial policy above is untouched.
-	if rec.perOrgAttributes && d.OrgID != "" {
+	// Not where the dial is narrowed to an application's people: the grant is
+	// to every identity of the organization. One left behind is removed.
+	if d.RequiresApplication || (binds && d.ApplicationID != "") {
+		if err := zm.deleteEdgeEntityByName(ctx, "service-policies", "openidx-orgdial-"+d.ServiceName); err != nil {
+			rec.logger.Warn("per-org dial policy removal failed",
+				zap.String("svc", d.ServiceName), zap.String("org", d.OrgID), zap.Error(err))
+		}
+	} else if rec.perOrgAttributes && d.OrgID != "" {
 		orgAttr := "#" + orgMarkerAttr(d.OrgID)
 		if _, err := zm.EnsureServicePolicyForOrg(ctx, d.OrgID, "openidx-orgdial-"+d.ServiceName, "Dial",
 			[]string{svcRole}, []string{orgAttr}); err != nil {

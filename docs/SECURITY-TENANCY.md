@@ -277,9 +277,11 @@ gives to an organization is the install's.
 - The reconciler's Dial policy for a route grants `#browzer-users` (BrowZer and
   router-hosted routes) or `#access-proxy-clients` (identity mode), which the
   users or tunnelers of every organization hold. `ZITI_PER_ORG_ATTRIBUTES` adds
-  an organization-only Dial policy beside it and does not remove it; only
-  `ACCESS_ASSIGNMENT_ENFORCE`, for a route with an application behind it,
-  replaces it with the application's marker. Otherwise a route's service is
+  an organization-only Dial policy beside it and does not remove it. Where
+  assignment binds (a published application's route, or
+  `ACCESS_ASSIGNMENT_ENFORCE` for a route with an application behind it) the
+  application's marker replaces the blanket grant, and the organization-only
+  policy is removed. Otherwise a route's service is
   dialable on the overlay by other organizations' users, and the route's own
   sign-in is what keeps them out.
 
