@@ -78,9 +78,32 @@ data:
   REDIS_SENTINEL_MASTER_NAME: {{ .Values.redis.sentinel.masterSet | default "mymaster" | quote }}
   REDIS_SENTINEL_ADDRESSES: {{ printf "%s:%v" (include "openidx.redisHost" .) (dig "service" "ports" "sentinel" 26379 .Values.redis.sentinel) | quote }}
   {{- end }}
-  VITE_API_URL: {{ .Values.config.viteApiUrl | default "" | quote }}
-  VITE_OAUTH_URL: {{ .Values.config.viteOauthUrl | default "" | quote }}
-  VITE_OAUTH_CLIENT_ID: {{ .Values.config.viteOauthClientId | default "admin-console" | quote }}
+  # The console's address. The sign-in page is there, passkeys are bound to its
+  # name, emailed links open it, and it is the origin the services accept the
+  # console's requests and its audit-stream WebSocket from.
+  {{- $console := include "openidx.consoleUrl" . }}
+  {{- $consoleHost := regexReplaceAll ":[0-9]+$" (regexReplaceAll "^https?://" $console "") "" }}
+  PUBLIC_BASE_URL: {{ $console | quote }}
+  OAUTH_LOGIN_URL: {{ printf "%s/login" $console | quote }}
+  WEBAUTHN_RP_ID: {{ $consoleHost | quote }}
+  WEBAUTHN_RP_ORIGINS: {{ $console | quote }}
+  CORS_ALLOWED_ORIGINS: {{ prepend (.Values.config.corsAllowedOrigins | default list) $console | uniq | join "," | quote }}
+  AUDIT_STREAM_ALLOWED_ORIGINS: {{ prepend (.Values.config.corsAllowedOrigins | default list) $console | uniq | join "," | quote }}
+  # Controls a production service refuses to start without. See
+  # config.stepupGate in values.yaml for observing first.
+  STEPUP_GATE: {{ include "openidx.productionGate" (dict "ctx" . "value" .Values.config.stepupGate) | quote }}
+  POSTURE_DEVICE_TRUST_GATE: {{ include "openidx.productionGate" (dict "ctx" . "value" .Values.config.postureDeviceTrustGate) | quote }}
+  PAM_REQUIRE_ZTNA: {{ include "openidx.productionGate" (dict "ctx" . "value" .Values.config.pamRequireZtna) | quote }}
+  {{- if eq (include "openidx.environment" .) "production" }}
+  ACCESS_API_REQUIRE_AUTH: "true"
+  ADMIN_API_REQUIRE_AUTH: "true"
+  {{- end }}
+  {{- with .Values.config.enforcementObserveUntil }}
+  ENFORCEMENT_OBSERVE_UNTIL: {{ . | quote }}
+  {{- end }}
+  {{- if or (include "openidx.bundledRedisTLS" .) (and (not .Values.redis.enabled) (eq (include "openidx.environment" .) "production")) }}
+  REDIS_TLS_ENABLED: "true"
+  {{- end }}
   # Multi-tenancy (v1.6+). TENANT_BASE_DOMAIN enables per-tenant subdomain/issuer
   # resolution. DEFAULT_ORG_FALLBACK MUST stay false for multi-tenant installs
   # (single-tenant installs set it true). See docs/v2-multitenancy-design.md.
@@ -118,7 +141,7 @@ data:
   CELL_ID: {{ .Values.config.cellId | default "" | quote }}
   # Bot gate at the login door (global-scale plan task 1.4): off | observe |
   # enforce. Start in observe and read the bot_gate audit rows before enforce.
-  BOT_GATE: {{ .Values.config.botGate | default "off" | quote }}
+  BOT_GATE: {{ include "openidx.productionGate" (dict "ctx" . "value" .Values.config.botGate) | quote }}
   # Application assignment as a grant (#956): an unassigned user is refused at
   # /oauth/authorize, the access proxy and the Ziti dial. true on a fresh
   # install; an upgrade keeps what the running release has, and a release
@@ -138,7 +161,7 @@ data:
   {{- $fullname := include "openidx.fullname" . }}
   {{- /* opa.yaml names its Service without a prefix. */}}
   {{- $hosts := list "opa" }}
-  {{- range list "access-service" "access-service-apps" "admin-api" "admin-console" "audit-service" "event-relay" "gateway-service" "governance-service" "identity-service" "identity-auth" "identity-admin" "nats" "nats-headless" "oauth-service" "pam-guacd" "pam-guacamole" "pam-guacd-ziti" "pam-guacamole-ziti" "pgcat" "pods" "provisioning-service" "verify-service" "ziti-controller" "ziti-router" }}
+  {{- range list "access-service" "access-service-api" "access-service-apps" "admin-api" "admin-console" "audit-service" "event-relay" "gateway-service" "governance-service" "identity-service" "identity-auth" "identity-admin" "nats" "nats-headless" "oauth-service" "pam-guacd" "pam-guacamole" "pam-guacd-ziti" "pam-guacamole-ziti" "pgcat" "pods" "provisioning-service" "verify-service" "ziti-controller" "ziti-router" }}
   {{- $hosts = append $hosts (printf "%s-%s" $fullname .) }}
   {{- end }}
   {{- $pg := include "openidx.dependencyFullname" (dict "ctx" . "chart" "postgresql") }}

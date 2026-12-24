@@ -10,6 +10,69 @@ Deploy OpenIDX to Kubernetes using the Helm chart.
 - Ingress controller (nginx recommended)
 - cert-manager (for TLS)
 
+## Quick start
+
+A production install on one cluster, with everything on one name and the
+bundled PostgreSQL, Redis and Elasticsearch. It needs about 6 GiB of memory, an
+[ingress-nginx](https://kubernetes.github.io/ingress-nginx/) controller, a DNS
+name that points at it, and a certificate for that name in a Secret
+(`openidx-tls` below; cert-manager can make it).
+
+```bash
+cat > my-values.yaml <<EOF
+secrets:
+  postgresPassword: "$(openssl rand -hex 24)"
+  redisPassword: "$(openssl rand -hex 24)"
+  encryptionKey: "$(openssl rand -hex 16)"
+config:
+  oauthIssuer: https://openidx.example.com
+  trustedProxies: 10.244.0.0/16   # your cluster's pod network
+ingress:
+  hosts:
+    - host: openidx.example.com
+  tls:
+    - secretName: openidx-tls
+      hosts: [openidx.example.com]
+adminConsole:
+  ingress:
+    enabled: true
+    hosts:
+      - host: openidx.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - secretName: openidx-tls
+        hosts: [openidx.example.com]
+EOF
+
+helm install openidx deployments/kubernetes/helm/openidx \
+  --namespace openidx --create-namespace \
+  -f deployments/kubernetes/helm/openidx/values-small.yaml -f my-values.yaml
+```
+
+The services restart a few times until the migrations are done, then the pods
+become ready. Read the administrator's password and sign in as `admin` at your
+name:
+
+```bash
+kubectl -n openidx get secret openidx-initial-admin -o jsonpath='{.data.password}' | base64 -d
+```
+
+Then:
+
+1. Under **My Security**, enrol a second factor, sign out and sign in again.
+   Administrative changes need one verified in the last 15 minutes.
+2. Change the password and delete the `openidx-initial-admin` Secret.
+3. Back up the `openidx-generated-keys` Secret together with the database.
+   Its `VAULT_KEK` seals the credentials in the vault; without it they cannot be
+   read. `helm uninstall` leaves the Secret in place. Keep `my-values.yaml` as
+   safe: it holds the encryption key.
+
+CI installs the chart this way on every chart change and signs in
+(`scripts/kind-signin.sh`). For managed datastores, redundancy and an external
+secret store, start from `values-prod.yaml` instead.
+
 ## Install
 
 Each tagged release publishes the chart to GHCR as a cosign-signed OCI
@@ -142,16 +205,16 @@ config:
 ingress:
   hosts:
     - host: api.example.com
-      paths:
-        - path: /
-          pathType: Prefix
+    - host: auth.example.com   # the issuer
   tls:
     - secretName: api-tls
       hosts:
         - api.example.com
+        - auth.example.com
 
 adminConsole:
   ingress:
+    enabled: true
     hosts:
       - host: admin.example.com
         paths:
@@ -163,9 +226,38 @@ adminConsole:
           - admin.example.com
 ```
 
-Replace `example.com` with your own domain. `config.viteApiUrl` and
-`config.viteOauthUrl` are build-time settings of the console image: the
-published image calls the origin it is served from, so leave them empty.
+Replace `example.com` with your own domain. The console calls the API on the
+address it is served from, so the chart routes the API on the console's hosts
+too. People open the console at `config.consoleUrl`, by default the first
+console host. The sign-in page is there, passkeys are bound to that name, and
+the first install registers it as the console's return address.
+
+### What a production service requires
+
+`global.environment` is `production` unless you change it, and a production
+service refuses to start with an unsafe setting. The chart meets the
+requirements by itself:
+
+| Requirement | What the chart does | To bring your own |
+|---|---|---|
+| TLS between the services | makes a CA and a certificate on the first install, valid for ten years | `serviceTLS.certSecret`, `serviceTLS.caSecret` for mTLS |
+| TLS to PostgreSQL and Redis | the bundled ones serve it with a certificate of the same CA | `database.sslMode`, and `REDIS_URL` as `rediss://`, for external ones |
+| A password on Elasticsearch | generates one; HTTP inside the cluster | `secrets.elasticsearchPassword`, or the external store |
+| Session, audit-chain and vault keys | generates them into `<release>-generated-keys` | `secrets.accessSessionSecret`, `auditChainSecret`, `vaultKek` |
+| Enforced controls | step-up, bot gate, device trust and PAM over the overlay are enforced | `observe` with `config.enforcementObserveUntil`, at most 30 days ahead |
+
+Under Argo CD or Flux the chart is rendered without a cluster, so every render
+would generate new values. Set the keys in the table, `serviceTLS.certSecret`,
+`secrets.internalServiceToken` and the role passwords there, and use external
+datastores.
+
+To renew the certificates the chart made, delete the `<release>-service-tls` and
+`openidx-datastore-tls` Secrets together, run `helm upgrade`, and restart the
+pods.
+
+The overlay (`accessService.ziti.enabled`) is off until you give it a
+controller: set `accessService.ziti.ctrlUrl` and `secrets.zitiAdminPassword`
+with it.
 
 ```bash
 helm install openidx deployments/kubernetes/helm/openidx \
@@ -274,6 +366,12 @@ Store these connection strings under `<remoteKeyPrefix>/`:
 | `database-app-url` | `openidx_app` | `DATABASE_URL` in `<release>-db-app-url`, for the services |
 | `database-bypass-url` | `openidx_bypass` | `DATABASE_BYPASS_URL` in `<release>-db-app-url` |
 | `redis-url` | | `REDIS_URL` |
+| `encryption-key` | | `ENCRYPTION_KEY`, 32 characters |
+| `access-session-secret` | | `ACCESS_SESSION_SECRET`, 32 random characters or more |
+| `audit-chain-secret` | | `AUDIT_CHAIN_SECRET`, 32 random characters or more |
+| `vault-kek` | | `VAULT_KEK`, from `openssl rand -base64 32` |
+| `elasticsearch-username`, `elasticsearch-password` | | with `externalSecrets.elasticsearch: true` |
+| `ziti-admin-password` | | with `accessService.ziti.enabled: true` |
 
 Up to v1.42.0 the services read `database-url`, the owner. Add
 `database-app-url` and `database-bypass-url` before you upgrade. Until both
@@ -317,15 +415,10 @@ With either one disabled, set `config.governanceUrl` or `config.auditUrl` to the
 one you run. Without it, a route that carries a policy refuses its requests
 (governance), and access-proxy audit events are lost (audit).
 
-Policy routes have a further limit. The access service sends governance no
-organization with the question, so a policy decides only for a route of the
-default organization with `config.defaultOrgFallback: true`. Other policy
-routes, and all of them with the fallback off, refuse their requests.
-
 With `serviceTLS.enabled`, these calls and the verification tier's key fetch
-are https. The calling pod's system trust store must trust the certificate, and
-the certificate must carry the Service names. The chart does not add your CA to
-that store.
+are https. A service trusts the `ca.crt` of the certificate's Secret besides
+the system's certificate authorities, and the certificate must carry the Service
+names.
 
 ## Upgrade
 
@@ -372,6 +465,7 @@ helm/openidx/
 ├── Chart.yaml               # Chart metadata and dependencies
 ├── values.yaml              # Default values
 ├── values-prod.yaml         # Production profile (External Secrets, HA)
+├── values-small.yaml        # Production settings on one node
 └── templates/
     ├── _helpers.tpl          # Template helpers
     ├── configmap.yaml        # Service configuration
@@ -381,6 +475,9 @@ helm/openidx/
     ├── hpa.yaml              # Horizontal pod autoscalers
     ├── pdb.yaml              # Pod disruption budgets
     ├── networkpolicy.yaml    # Optional hardened network profile
+    ├── generated-keys.yaml   # Keys made on the first install and kept
+    ├── internal-tls.yaml     # CA and certificates inside the install
+    ├── first-setup-job.yaml  # Console address, first administrator's password
     ├── migrate-job.yaml      # DB migrations (post-install/pre-upgrade hook)
     ├── opa.yaml              # OPA policy engine (Deployment + Service)
     ├── servicemonitor.yaml   # Opt-in Prometheus scraping (all 8 services)

@@ -16,14 +16,14 @@ are reported by the same CI job as the `npm-licenses` artifact and are not liste
 | Licence | Count |
 |---------|-------|
 | Apache-2.0 | 94 |
-| MIT | 71 |
+| MIT | 72 |
 | BSD-3-Clause | 33 |
 | BSD-2-Clause | 7 |
 | Unlicense | 2 |
 | BSD-2-Clause-FreeBSD | 1 |
 | BSL-1.0 | 1 |
 | MPL-2.0 | 1 |
-| **Total** | **210** |
+| **Total** | **211** |
 
 ## Modules and packages
 
@@ -239,3 +239,4 @@ are reported by the same CI job as the `npm-licenses` artifact and are not liste
 | [google.golang.org/genproto/googleapis/rpc](https://pkg.go.dev/google.golang.org/genproto/googleapis/rpc?tab=licenses) | Apache-2.0 |
 | [google.golang.org/grpc](https://pkg.go.dev/google.golang.org/grpc?tab=licenses) | Apache-2.0 |
 | [google.golang.org/protobuf](https://pkg.go.dev/google.golang.org/protobuf?tab=licenses) | BSD-3-Clause |
+| [gopkg.in/yaml.v3](https://pkg.go.dev/gopkg.in/yaml.v3?tab=licenses) | MIT |

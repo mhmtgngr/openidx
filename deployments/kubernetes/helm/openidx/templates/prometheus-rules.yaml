@@ -1,4 +1,10 @@
-{{- if .Values.monitoring.enabled }}
+{{- /*
+Needs the Prometheus Operator's CRDs. In a cluster without them the rules are
+left out, because an unknown kind fails the whole install. A render without a
+cluster has them (only a live cluster lists kinds, such as apps/v1/Deployment).
+*/}}
+{{- $noOperator := and (.Capabilities.APIVersions.Has "apps/v1/Deployment") (not (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PrometheusRule")) }}
+{{- if and (.Values.monitoring.enabled) (not $noOperator) }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:

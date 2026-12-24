@@ -1,0 +1,63 @@
+{{- /*
+Certificates for the connections inside the install, when the operator brings
+none: one CA, a certificate for the services (serviceTLS.certSecret empty) and
+one for the bundled PostgreSQL, Redis and Elasticsearch. Made on the first install, valid for
+ten years, and kept on every upgrade. To renew them, delete both Secrets and
+run `helm upgrade`, then restart the pods.
+
+A renderer that sees no cluster (Argo CD, Flux) would make new ones on every
+render: bring your own there (serviceTLS.certSecret, for example from
+cert-manager, with the names listed below), and turn the bundled datastores off
+or create openidx-datastore-tls yourself.
+*/}}
+{{- $full := include "openidx.fullname" . }}
+{{- $ns := .Release.Namespace }}
+{{- $forServices := and (eq (include "openidx.serviceScheme" .) "https") (not .Values.serviceTLS.certSecret) }}
+{{- $forRedis := include "openidx.bundledRedisTLS" . }}
+{{- $forPostgres := and .Values.postgresql.enabled (dig "tls" "enabled" false .Values.postgresql) }}
+{{- $forSearch := and .Values.elasticsearch.enabled (dig "security" "enabled" false .Values.elasticsearch) }}
+{{- $want := list }}
+{{- if $forServices }}{{- $want = append $want (printf "%s-service-tls" $full) }}{{- end }}
+{{- if or $forRedis $forPostgres $forSearch }}{{- $want = append $want "openidx-datastore-tls" }}{{- end }}
+{{- $live := dict }}
+{{- range $want }}
+{{- $s := lookup "v1" "Secret" $ns . }}
+{{- if and $s (hasKey $s "data") $s.data }}{{- $_ := set $live . $s.data }}{{- end }}
+{{- end }}
+{{- /* Both together: they share the CA, whose key is not kept anywhere. */}}
+{{- $keep := eq (len $live) (len $want) }}
+{{- $ca := genCA (printf "%s internal" $full) 3650 }}
+{{- range $secret := $want }}
+{{- $hosts := list "localhost" }}
+{{- if eq $secret "openidx-datastore-tls" }}
+{{- /* Every pod and Service of the two subcharts, whichever shape they run in. */}}
+{{- range $base := list (include "openidx.postgresHost" $) (include "openidx.postgresReadHost" $) (include "openidx.redisHost" $) (include "openidx.dependencyFullname" (dict "ctx" $ "chart" "redis")) (printf "%s-headless" (include "openidx.dependencyFullname" (dict "ctx" $ "chart" "redis"))) }}
+{{- $hosts = concat $hosts (list $base (printf "%s.%s.svc" $base $ns) (printf "%s.%s.svc.cluster.local" $base $ns) (printf "*.%s.%s.svc.cluster.local" $base $ns)) }}
+{{- end }}
+{{- else }}
+{{- range $svc := list "identity-service" "identity-auth" "identity-admin" "governance-service" "provisioning-service" "audit-service" "admin-api" "oauth-service" "gateway-service" "access-service" "access-service-api" "access-service-apps" }}
+{{- $base := printf "%s-%s" $full $svc }}
+{{- $hosts = concat $hosts (list $base (printf "%s.%s.svc" $base $ns) (printf "%s.%s.svc.cluster.local" $base $ns)) }}
+{{- end }}
+{{- end }}
+{{- $cert := genSignedCert (index $hosts 1 | trunc 63) (list "127.0.0.1") ($hosts | uniq) 3650 $ca }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  labels:
+    {{- include "openidx.labels" $ | nindent 4 }}
+type: kubernetes.io/tls
+data:
+  {{- if $keep }}
+  {{- $data := index $live $secret }}
+  tls.crt: {{ index $data "tls.crt" }}
+  tls.key: {{ index $data "tls.key" }}
+  ca.crt: {{ index $data "ca.crt" }}
+  {{- else }}
+  tls.crt: {{ $cert.Cert | b64enc }}
+  tls.key: {{ $cert.Key | b64enc }}
+  ca.crt: {{ $ca.Cert | b64enc }}
+  {{- end }}
+{{- end }}

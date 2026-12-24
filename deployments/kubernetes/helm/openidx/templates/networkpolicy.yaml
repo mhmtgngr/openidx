@@ -402,7 +402,7 @@ spec:
               app.kubernetes.io/component: apisix
       ports:
         - protocol: TCP
-          port: 80
+          port: 8080
     # Allow ingress controller (nginx)
     - from:
         - namespaceSelector:
@@ -413,7 +413,7 @@ spec:
               app.kubernetes.io/name: ingress-nginx
       ports:
         - protocol: TCP
-          port: 80
+          port: 8080
 {{- end }}
 ---
 ###############################################################################

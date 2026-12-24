@@ -359,10 +359,149 @@ instead of its fullname when global.kibanaEnabled is set.
 
 {{/*
 The scheme the chart's own services serve: https when serviceTLS is on, where
-they serve TLS only.
+they serve TLS only. serviceTLS.enabled left empty follows the environment: a
+service with APP_ENV=production refuses to start without TLS.
 */}}
 {{- define "openidx.serviceScheme" -}}
-{{- ternary "https" "http" (.Values.serviceTLS.enabled | default false) -}}
+{{- $on := .Values.serviceTLS.enabled -}}
+{{- if or (kindIs "invalid" $on) (eq (toString $on) "") -}}
+{{- $on = eq (include "openidx.environment" .) "production" -}}
+{{- end -}}
+{{- ternary "https" "http" (eq (toString $on) "true") -}}
+{{- end }}
+
+{{- define "openidx.environment" -}}
+{{- .Values.global.environment | default "production" -}}
+{{- end }}
+
+{{/*
+A control ValidateProduction requires to be enforced. Empty means enforce in
+production, where a service refuses to start with it off, and off elsewhere.
+Usage: include "openidx.productionGate" (dict "ctx" $ "value" .Values.config.x)
+*/}}
+{{- define "openidx.productionGate" -}}
+{{- .value | default (ternary "enforce" "off" (eq (include "openidx.environment" .ctx) "production")) -}}
+{{- end }}
+
+{{/*
+Where people open the console: config.consoleUrl, else the console's own
+Ingress host, else the issuer's origin (one name for everything). The console
+calls the API on the address it is served from, so this is also the origin the
+services accept its requests from.
+*/}}
+{{- define "openidx.consoleUrl" -}}
+{{- $url := .Values.config.consoleUrl | default "" -}}
+{{- if and (not $url) .Values.adminConsole.enabled .Values.adminConsole.ingress.enabled .Values.adminConsole.ingress.hosts -}}
+{{- with (first .Values.adminConsole.ingress.hosts).host -}}{{- $url = printf "https://%s" . -}}{{- end -}}
+{{- end -}}
+{{- if not $url -}}{{- $url = regexFind "^https?://[^/]+" (.Values.config.oauthIssuer | default "") -}}{{- end -}}
+{{- $url | trimSuffix "/" -}}
+{{- end }}
+
+{{/*
+An OpenIDX image tag: the one set for the service, else the release this chart
+belongs to. Never a floating tag by default: what a cluster runs is then what
+the release signed.
+Usage: include "openidx.imageTag" (dict "ctx" $ "tag" .Values.x.image.tag)
+*/}}
+{{- define "openidx.imageTag" -}}
+{{- .tag | default .ctx.Chart.AppVersion -}}
+{{- end }}
+
+{{/*
+TLS as a service sees it. Three directories, each mounted when it applies:
+  /tls            its own certificate (serviceTLS.certSecret, or the chart's)
+  /tls-ca         serviceTLS.caSecret
+  /datastore-tls  the CA of the bundled Redis and PostgreSQL
+SSL_CERT_DIR adds the CAs found there to the system's, so a service trusts the
+other services' certificates; it does not replace the system bundle.
+*/}}
+{{- define "openidx.serviceTLSSecret" -}}
+{{- .Values.serviceTLS.certSecret | default (printf "%s-service-tls" (include "openidx.fullname" .)) -}}
+{{- end }}
+
+{{- define "openidx.bundledRedisTLS" -}}
+{{- if and .Values.redis.enabled (dig "tls" "enabled" false .Values.redis) -}}true{{- end -}}
+{{- end }}
+
+{{- define "openidx.tlsEnv" -}}
+{{- if eq (include "openidx.serviceScheme" .) "https" }}
+- name: TLS_ENABLED
+  value: "true"
+- name: TLS_CERT_FILE
+  value: "/tls/tls.crt"
+- name: TLS_KEY_FILE
+  value: "/tls/tls.key"
+{{- if .Values.serviceTLS.caSecret }}
+- name: TLS_CA_FILE
+  value: "/tls-ca/ca.crt"
+{{- end }}
+- name: SSL_CERT_DIR
+  value: "/tls:/tls-ca"
+{{- end }}
+{{- if include "openidx.bundledRedisTLS" . }}
+- name: REDIS_TLS_CA_CERT
+  value: "/datastore-tls/ca.crt"
+{{- end }}
+{{- end }}
+
+{{- define "openidx.tlsVolumeMounts" -}}
+{{- if eq (include "openidx.serviceScheme" .) "https" }}
+- name: tls-certs
+  mountPath: /tls
+  readOnly: true
+{{- if .Values.serviceTLS.caSecret }}
+- name: tls-ca
+  mountPath: /tls-ca
+  readOnly: true
+{{- end }}
+{{- end }}
+{{- if include "openidx.bundledRedisTLS" . }}
+- name: datastore-ca
+  mountPath: /datastore-tls
+  readOnly: true
+{{- end }}
+{{- end }}
+
+{{- define "openidx.tlsVolumes" -}}
+{{- if eq (include "openidx.serviceScheme" .) "https" }}
+- name: tls-certs
+  secret:
+    secretName: {{ include "openidx.serviceTLSSecret" . }}
+{{- if .Values.serviceTLS.caSecret }}
+- name: tls-ca
+  secret:
+    secretName: {{ .Values.serviceTLS.caSecret }}
+{{- end }}
+{{- end }}
+{{- if include "openidx.bundledRedisTLS" . }}
+- name: datastore-ca
+  secret:
+    secretName: openidx-datastore-tls
+    items:
+      - key: ca.crt
+        path: ca.crt
+{{- end }}
+{{- end }}
+
+{{/*
+A value the chart generates once and keeps: the operator's, else what the named
+Secret of this release already holds, else a new random one. lookup sees no
+cluster under `helm template`, so a GitOps render gets a new value every time:
+set the values there.
+Usage: include "openidx.keptValue" (dict "ctx" $ "secret" "suffix" "key" "KEY" "value" "" "new" (randAlphaNum 48))
+*/}}
+{{- define "openidx.keptValue" -}}
+{{- if .value -}}
+{{- .value -}}
+{{- else -}}
+{{- $s := lookup "v1" "Secret" .ctx.Release.Namespace .secret -}}
+{{- if and $s (hasKey $s "data") $s.data (hasKey $s.data .key) -}}
+{{- index $s.data .key | b64dec -}}
+{{- else -}}
+{{- .new -}}
+{{- end -}}
+{{- end -}}
 {{- end }}
 
 {{/*

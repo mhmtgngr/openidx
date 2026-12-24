@@ -5,8 +5,10 @@ metadata:
   name: {{ include "openidx.fullname" . }}-api
   labels:
     {{- include "openidx.labels" . | nindent 4 }}
-  {{- if or .Values.ingress.annotations .Values.edge.originVerify.header }}
   annotations:
+    {{- if eq (include "openidx.serviceScheme" .) "https" }}
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
+    {{- end }}
     {{- with .Values.ingress.annotations }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
@@ -23,7 +25,6 @@ metadata:
         return 403;
       }
     {{- end }}
-  {{- end }}
 spec:
   {{- if .Values.ingress.className }}
   ingressClassName: {{ .Values.ingress.className }}
@@ -39,8 +40,15 @@ spec:
     {{- end }}
   {{- end }}
   rules:
-    {{- range .Values.ingress.hosts }}
-    - host: {{ .host | quote }}
+    {{- /* The console calls the API on the address it is served from, so the
+           API is on the console's hosts as well as on its own. */}}
+    {{- $hosts := list }}
+    {{- range .Values.ingress.hosts }}{{- $hosts = append $hosts (.host | default "") }}{{- end }}
+    {{- if and .Values.adminConsole.enabled .Values.adminConsole.ingress.enabled }}
+    {{- range .Values.adminConsole.ingress.hosts }}{{- $hosts = append $hosts (.host | default "") }}{{- end }}
+    {{- end }}
+    {{- range $host := $hosts | uniq }}
+    - host: {{ $host | quote }}
       http:
         paths:
           {{- if $.Values.identityService.enabled }}
@@ -126,40 +134,25 @@ spec:
                   name: edge
           {{- end }}
           {{- if $.Values.adminApi.enabled }}
-          # Admin API
-          - path: /api/v1/dashboard
+          # Admin API: everything under /api that no longer prefix above or
+          # below claims.
+          - path: /api
             pathType: Prefix
             backend:
               service:
                 name: {{ include "openidx.fullname" $ }}-admin-api
                 port:
                   name: http
-          - path: /api/v1/settings
+          {{- end }}
+          {{- if $.Values.accessService.enabled }}
+          # Access Service, through a Service of its own: ingress-nginx keeps
+          # one hash per upstream, and the remote-support Ingress hashes the
+          # access-service Service on the session.
+          - path: /api/v1/access
             pathType: Prefix
             backend:
               service:
-                name: {{ include "openidx.fullname" $ }}-admin-api
-                port:
-                  name: http
-          - path: /api/v1/applications
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ include "openidx.fullname" $ }}-admin-api
-                port:
-                  name: http
-          - path: /api/v1/directories
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ include "openidx.fullname" $ }}-admin-api
-                port:
-                  name: http
-          - path: /api/v1/mfa
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ include "openidx.fullname" $ }}-admin-api
+                name: {{ include "openidx.fullname" $ }}-access-service-api
                 port:
                   name: http
           {{- end }}
@@ -172,31 +165,40 @@ spec:
                 name: {{ include "openidx.fullname" $ }}-oauth-service
                 port:
                   name: http
-          {{- end }}
-          {{- if $.Values.verifyService.enabled }}
-          # The key set, and ONLY the key set, goes to the verification tier.
-          #
-          # Exact beats Prefix in Kubernetes path matching regardless of the
-          # order they appear in, so this takes /.well-known/jwks.json out from
-          # under the rule below while every other well-known document --
-          # openid-configuration, the SSF metadata, the mobile app-association
-          # files -- keeps going to the issuer, which is the only thing that can
-          # produce them. The discovery document's `jwks_uri` needs no change:
-          # it names this same public URL, and what moved is which pod answers.
-          #
-          # Without this rule, verifyService.enabled changes nothing: the tier
-          # renders, comes up, and nothing is ever routed to it.
-          - path: /.well-known/jwks.json
-            pathType: Exact
+          - path: /api/v1/oauth
+            pathType: Prefix
             backend:
               service:
-                name: {{ include "openidx.fullname" $ }}-verify-service
+                name: {{ include "openidx.fullname" $ }}-oauth-service
+                port:
+                  name: http
+          - path: /api/v1/saml
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "openidx.fullname" $ }}-oauth-service
+                port:
+                  name: http
+          - path: /saml
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "openidx.fullname" $ }}-oauth-service
+                port:
+                  name: http
+          - path: /eam
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "openidx.fullname" $ }}-oauth-service
                 port:
                   name: http
           {{- end }}
           {{- if $.Values.oauthService.enabled }}
+          # Not Prefix: ingress-nginx refuses a dot in a Prefix or Exact path
+          # when strict-validate-path-type is on, its default from 1.12.
           - path: /.well-known
-            pathType: Prefix
+            pathType: ImplementationSpecific
             backend:
               service:
                 name: {{ include "openidx.fullname" $ }}-oauth-service
@@ -245,5 +247,55 @@ spec:
                 port:
                   name: http
           {{- end }}
+    {{- end }}
+{{- end }}
+---
+{{- if and .Values.ingress.enabled .Values.verifyService.enabled }}
+# The key set, and ONLY the key set, goes to the verification tier.
+#
+# Exact beats Prefix in Kubernetes path matching regardless of the
+# order they appear in, so this takes /.well-known/jwks.json out from
+# under the rule below while every other well-known document --
+# openid-configuration, the SSF metadata, the mobile app-association
+# files -- keeps going to the issuer, which is the only thing that can
+# produce them. The discovery document's `jwks_uri` needs no change:
+# it names this same public URL, and what moved is which pod answers.
+#
+# Without this rule, verifyService.enabled changes nothing: the tier
+# renders, comes up, and nothing is ever routed to it.
+#
+# An Ingress of its own because it serves plain HTTP: the API Ingress speaks
+# HTTPS to its backends when serviceTLS is on.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "openidx.fullname" . }}-jwks
+  labels:
+    {{- include "openidx.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  rules:
+    {{- $hosts := list }}
+    {{- range .Values.ingress.hosts }}{{- $hosts = append $hosts (.host | default "") }}{{- end }}
+    {{- if and .Values.adminConsole.enabled .Values.adminConsole.ingress.enabled }}
+    {{- range .Values.adminConsole.ingress.hosts }}{{- $hosts = append $hosts (.host | default "") }}{{- end }}
+    {{- end }}
+    {{- range $host := $hosts | uniq }}
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /.well-known/jwks.json
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: {{ include "openidx.fullname" $ }}-verify-service
+                port:
+                  name: http
     {{- end }}
 {{- end }}

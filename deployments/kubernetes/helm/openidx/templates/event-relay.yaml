@@ -67,7 +67,7 @@ spec:
       {{- end }}
       containers:
         - name: event-relay
-          image: "{{ include "openidx.imageRegistry" . }}/{{ .Values.eventRelay.image.repository }}:{{ .Values.eventRelay.image.tag }}"
+          image: "{{ include "openidx.imageRegistry" . }}/{{ .Values.eventRelay.image.repository }}:{{ include "openidx.imageTag" (dict "ctx" . "tag" .Values.eventRelay.image.tag) }}"
           imagePullPolicy: {{ .Values.eventRelay.image.pullPolicy }}
           {{- include "openidx.preStopHook" . | nindent 10 }}
           ports:

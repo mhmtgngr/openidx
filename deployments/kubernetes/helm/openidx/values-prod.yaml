@@ -24,6 +24,10 @@ global:
 #   <remoteKeyPrefix>/database-bypass-url  openidx_bypass (BYPASSRLS): DATABASE_BYPASS_URL,
 #                                          which APP_ENV=production refuses to start without
 #   <remoteKeyPrefix>/redis-url
+#   <remoteKeyPrefix>/access-session-secret  at least 32 random characters
+#   <remoteKeyPrefix>/audit-chain-secret     at least 32 random characters
+#   <remoteKeyPrefix>/vault-kek              openssl rand -base64 32. Seals the
+#                                            vault: keep it as long as the database
 # No service connects as the owner (docs/docs/deployment/kubernetes.md,
 # "Database roles").
 externalSecrets:
@@ -54,6 +58,9 @@ externalSecrets:
   # has to be the one that installs. Turn it on as a follow-on step (see
   # docs/tier3b-cutover-runbook.md §1b).
   readReplica: false
+  # config.elasticsearchUrl below needs its user:
+  #   <remoteKeyPrefix>/elasticsearch-username and /elasticsearch-password
+  elasticsearch: true
   # Task 0.1 (global-scale plan): dedicated Redis per loss profile. Production
   # runs three managed cache endpoints —
   #   <remoteKeyPrefix>/redis-url             session state, noeviction
@@ -81,15 +88,16 @@ config:
   # bucket. `kubectl get pod -n ingress-nginx -o wide` shows the range to
   # cover; the edge PROVIDER's ranges go in edge.* below, not here.
   trustedProxies: "10.0.0.0/8"   # <-- your cluster's pod network CIDR
-  # Task 1.4: observe first. Two weeks of bot_gate audit rows say who WOULD
-  # have been challenged; flip to enforce when the false-positive count is one
-  # you can defend. Never straight to enforce on a live tenant base.
-  botGate: "observe"
+  # Task 1.4: on a live tenant base, observe first. The bot_gate audit rows say
+  # who WOULD have been challenged. Production services refuse to start with a
+  # control that only observes unless a rollout window is declared, at most 30
+  # days ahead, so set both together and remove both when it ends:
+  #   botGate: "observe"
+  #   enforcementObserveUntil: "YYYY-MM-DD"
+  # Left empty, as here, it is enforced.
+  botGate: ""
   elasticsearchUrl: "https://opensearch.prod.internal:9200"
   oauthIssuer: "https://auth.openidx.example.com"
-  oauthJwksUrl: "https://auth.openidx.example.com/.well-known/jwks.json"
-  viteApiUrl: "https://api.openidx.example.com"
-  viteOauthUrl: "https://auth.openidx.example.com"
   # Multi-tenancy: drive per-tenant subdomains off this base domain and fail
   # closed (no implicit default org) when a request can't be resolved to a tenant.
   tenantBaseDomain: "openidx.example.com"
@@ -122,13 +130,14 @@ database:
 networkPolicy:
   enabled: true
 
+# On, because global.environment is production. The chart makes the certificate
+# unless certSecret names yours; set caSecret for mTLS.
 serviceTLS:
-  enabled: false   # set true + provide certSecret/caSecret for inter-service mTLS
+  enabled: true
 
-# Spread replicas and allow horizontal scaling under load. Pin every image to
-# the release being deployed.
+# Spread replicas and allow horizontal scaling under load. Every image
+# runs the chart's own release (appVersion); set <service>.image.tag to run another.
 identityService:
-  image: { tag: "v0.1.0" }
   replicaCount: 3
   autoscaling: { enabled: true, minReplicas: 3, maxReplicas: 12 }
   resources:
@@ -136,7 +145,6 @@ identityService:
     limits: { cpu: "1", memory: 768Mi }
 
 governanceService:
-  image: { tag: "v0.1.0" }
   replicaCount: 3
   autoscaling: { enabled: true, minReplicas: 3, maxReplicas: 10 }
   resources:
@@ -144,7 +152,6 @@ governanceService:
     limits: { cpu: "1", memory: 768Mi }
 
 provisioningService:
-  image: { tag: "v0.1.0" }
   replicaCount: 2
   autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 8 }
   resources:
@@ -152,7 +159,6 @@ provisioningService:
     limits: { cpu: "1", memory: 768Mi }
 
 auditService:
-  image: { tag: "v0.1.0" }
   replicaCount: 3
   autoscaling: { enabled: true, minReplicas: 3, maxReplicas: 10 }
   # Restrict who may open the real-time audit WebSocket stream (CSWSH defense).
@@ -163,7 +169,6 @@ auditService:
     limits: { cpu: "1", memory: 768Mi }
 
 adminApi:
-  image: { tag: "v0.1.0" }
   replicaCount: 2
   autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 8 }
   resources:
@@ -171,7 +176,6 @@ adminApi:
     limits: { cpu: "1", memory: 768Mi }
 
 oauthService:
-  image: { tag: "v0.1.0" }
   replicaCount: 3
   autoscaling: { enabled: true, minReplicas: 3, maxReplicas: 12 }
   resources:
@@ -179,7 +183,6 @@ oauthService:
     limits: { cpu: "1", memory: 768Mi }
 
 gatewayService:
-  image: { tag: "v0.1.0" }
   replicaCount: 3
   autoscaling: { enabled: true, minReplicas: 3, maxReplicas: 12 }
   resources:
@@ -187,7 +190,6 @@ gatewayService:
     limits: { cpu: "1", memory: 1Gi }
 
 accessService:
-  image: { tag: "v0.1.0" }
   replicaCount: 2
   autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 8 }
   resources:
@@ -195,7 +197,6 @@ accessService:
     limits: { cpu: "1", memory: 768Mi }
 
 adminConsole:
-  image: { tag: "v0.1.0" }
   replicaCount: 2
   autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 6 }
   ingress:
@@ -218,13 +219,13 @@ ingress:
   enabled: true
   hosts:
     - host: api.openidx.example.com
-      paths:
-        - path: /
-          pathType: Prefix
+    # config.oauthIssuer: browsers and phones reach discovery and sign-in here.
+    - host: auth.openidx.example.com
   tls:
     - secretName: api-tls
       hosts:
         - api.openidx.example.com
+        - auth.openidx.example.com
 
 # ----- Zero-trust overlay (Ziti fabric) -----
 #

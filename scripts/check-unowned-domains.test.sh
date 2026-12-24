@@ -65,7 +65,7 @@ reintroduce deployments/kubernetes/helm/openidx/values.yaml 's|  oauthIssuer: ""
 run_on 1 "the Helm issuer default is caught"
 reintroduce deployments/kubernetes/helm/openidx/values.yaml '0,/    - host: ""/s//    - host: admin.openidx.io/'
 run_on 1 "an ingress host default is caught"
-reintroduce deployments/kubernetes/helm/openidx/templates/configmap.yaml 's#viteApiUrl | default ""#viteApiUrl | default "https://api.openidx.io"#'
+reintroduce deployments/kubernetes/helm/openidx/templates/configmap.yaml 's#opaUrl | default "http://opa:8281"#opaUrl | default "https://opa.openidx.io"#'
 run_on 1 "a configmap fallback is caught"
 reintroduce internal/admin/handlers/settings.go '0,/SupportEmail:     "",/s//SupportEmail:     "support@openidx.io",/'
 run_on 1 "the console's support address default is caught"

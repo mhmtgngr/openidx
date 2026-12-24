@@ -170,8 +170,12 @@ Edit `deployments/kubernetes/helm/openidx/values-prod.yaml`:
 - `monitoring.serviceMonitor`, `monitoring.alerting` and `backup` are written
   out as `enabled: false` with the reason next to each; turn them on once the
   prometheus-operator CRDs, an alert receiver and a backup destination exist.
-- Pin every `image.tag` to the release you are deploying (a `vX.Y.Z` tag that
-  the image pipeline has published — never `latest` in prod).
+- Images run the chart's own release (`appVersion`). Set a service's `image.tag`
+  only to run another published version.
+- Store the keys a production service refuses to start without, next to the
+  connection strings: `access-session-secret`, `audit-chain-secret`,
+  `vault-kek`, `elasticsearch-username` and `elasticsearch-password`
+  (`docs/docs/deployment/kubernetes.md`, "External Secrets Operator").
 
 Then:
 

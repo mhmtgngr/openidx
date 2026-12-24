@@ -1,0 +1,35 @@
+{{- /*
+Keys a production service refuses to start without, and that nobody has to
+choose. Generated on the first install and kept on every upgrade; read by every
+service before -secrets, so a value kept there (or in the external store behind
+it) wins.
+
+VAULT_KEK seals the credentials in the vault, so losing it loses them. An
+install gets a random one. A release that never had one has sealed with
+ENCRYPTION_KEY, so its upgrade writes that same key here: a new one would make
+what is sealed unreadable.
+With externalSecrets.enabled all three come from the store instead.
+Under a renderer that sees no cluster (Argo CD, Flux) every render would make
+new keys: set secrets.vaultKek, secrets.accessSessionSecret and
+secrets.auditChainSecret there.
+*/}}
+{{- if not .Values.externalSecrets.enabled }}
+{{- $name := printf "%s-generated-keys" (include "openidx.fullname" .) }}
+{{- $kek := include "openidx.keptValue" (dict "ctx" . "secret" $name "key" "VAULT_KEK" "value" .Values.secrets.vaultKek "new" (ternary (randBytes 32) (.Values.secrets.encryptionKey | b64enc) .Release.IsInstall)) }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "openidx.labels" . | nindent 4 }}
+  annotations:
+    # `helm uninstall` leaves it: the database volume it belongs to stays too.
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  ACCESS_SESSION_SECRET: {{ include "openidx.keptValue" (dict "ctx" . "secret" $name "key" "ACCESS_SESSION_SECRET" "value" .Values.secrets.accessSessionSecret "new" (randAlphaNum 48)) | b64enc | quote }}
+  AUDIT_CHAIN_SECRET: {{ include "openidx.keptValue" (dict "ctx" . "secret" $name "key" "AUDIT_CHAIN_SECRET" "value" .Values.secrets.auditChainSecret "new" (randAlphaNum 48)) | b64enc | quote }}
+  {{- if $kek }}
+  VAULT_KEK: {{ $kek | b64enc | quote }}
+  {{- end }}
+{{- end }}

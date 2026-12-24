@@ -13,10 +13,22 @@ NOTE: migrations.enabled=false — run migrations out-of-band (cmd/migrate)
 before the services can become ready.
 {{- end }}
 
-First login: the seed migration creates the initial admin account — see
-docs/GETTING-STARTED.md ("First Login") and rotate the password
-immediately. Production services refuse to start while the seeded
-default still works.
+Open the console at {{ include "openidx.consoleUrl" . }}
+{{- if .Values.firstAdmin.enabled }}
+Sign in as admin. An install on a new database gives it a random password:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "openidx.fullname" . }}-initial-admin -o jsonpath='{.data.password}' | base64 -d
+Delete that Secret once you have changed the password. Enrol a second factor
+under My Security first, then sign out and in again: administrative changes
+need one verified in the last 15 minutes.
+{{- else }}
+The migrations seed the admin account with a published password; production
+services refuse to start until it is changed.
+{{- end }}
+{{- if and (not .Values.externalSecrets.enabled) (not .Values.secrets.vaultKek) }}
+
+Back up the Secret {{ include "openidx.fullname" . }}-generated-keys with the database: without its
+VAULT_KEK the credentials in the vault cannot be read.
+{{- end }}
 
 {{- if and .Values.opa.enabled (not .Values.opa.policyConfigMap) }}
 

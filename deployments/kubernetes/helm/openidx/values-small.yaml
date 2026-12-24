@@ -1,0 +1,47 @@
+# A small production install: one node, about 6 GiB of memory, one replica of
+# everything. Same security settings as the defaults (TLS between the services,
+# enforced controls), no redundancy: a restart of any pod is an outage of what
+# it does. Use it to go live with a small team, or to try the production
+# settings; use values-prod.yaml for a redundant install on managed datastores.
+#
+#   helm install openidx <chart> -n openidx --create-namespace \
+#     -f values-small.yaml -f my-values.yaml
+#
+# my-values.yaml holds what only you know: docs/docs/deployment/kubernetes.md,
+# "Quick start".
+identityService:
+  replicaCount: 1
+governanceService:
+  replicaCount: 1
+provisioningService:
+  replicaCount: 1
+auditService:
+  replicaCount: 1
+adminApi:
+  replicaCount: 1
+oauthService:
+  replicaCount: 1
+gatewayService:
+  replicaCount: 1
+accessService:
+  replicaCount: 1
+adminConsole:
+  replicaCount: 1
+opa:
+  replicas: 1
+redis:
+  architecture: standalone
+elasticsearch:
+  # One node that holds every role.
+  master:
+    replicaCount: 1
+    masterOnly: false
+    heapSize: 512m
+    persistence:
+      size: 10Gi
+  data:
+    replicaCount: 0
+  coordinating:
+    replicaCount: 0
+  ingest:
+    replicaCount: 0

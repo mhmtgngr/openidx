@@ -67,6 +67,9 @@ metadata:
     {{- include "openidx.labels" . | nindent 4 }}
     app.kubernetes.io/component: access-service
   annotations:
+    {{- if eq (include "openidx.serviceScheme" .) "https" }}
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
+    {{- end }}
     {{- with $ah.annotations }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Installs the chart on a kind cluster the way a small production install is
+# made (values-small.yaml, APP_ENV=production, one host name) with the services
+# built from this tree, then signs in through the ingress and calls every
+# service (scripts/lite-smoke.sh). Rendering cannot show a service that exits on
+# its first line, a certificate a caller does not trust, or a route the console
+# needs and the Ingress lacks.
+#
+#   scripts/kind-signin.sh [cluster name]     default: openidx-signin
+#
+# IMAGES_LOADED=1 skips the build, for a cluster that already holds
+# openidx.local/signin/<service>:this-tree.
+#
+# The cluster must exist, with nothing in the namespace. Requires docker, kind,
+# kubectl, helm, go, openssl and what lite-smoke.sh requires.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+CLUSTER="${1:-openidx-signin}"
+CHART=deployments/kubernetes/helm/openidx
+NS=openidx
+HOST=openidx.test
+REGISTRY=openidx.local/signin
+TAG=this-tree
+INGRESS_NGINX="${INGRESS_NGINX:-controller-v1.11.5}"
+SERVICES="identity-service governance-service provisioning-service audit-service admin-api oauth-service gateway-service access-service"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+say() { echo "== $*"; }
+
+if [ -z "${IMAGES_LOADED:-}" ]; then
+say "build the services"
+mkdir -p "$WORK/bin"
+packages=()
+for s in $SERVICES; do packages+=("./cmd/$s"); done
+CGO_ENABLED=0 go build -ldflags '-s -w' -o "$WORK/bin/" "${packages[@]}"
+images=()
+for s in $SERVICES; do
+  # The binary on the service images' base. Those images are built and scanned
+  # by the Docker workflow; building all eight here would take half an hour.
+  docker build -q -t "$REGISTRY/$s:$TAG" -f - "$WORK/bin" >/dev/null <<EOF
+FROM alpine:3.24
+RUN apk add --no-cache ca-certificates tzdata
+COPY $s /app/service
+USER 1000
+ENTRYPOINT ["/app/service"]
+EOF
+  images+=("$REGISTRY/$s:$TAG")
+done
+docker build -q -t "$REGISTRY/tools:$TAG" -f deployments/docker/Dockerfile.tools . >/dev/null
+docker build -q -t "$REGISTRY/admin-console:$TAG" --target production -f deployments/docker/Dockerfile.admin-console . >/dev/null
+images+=("$REGISTRY/tools:$TAG" "$REGISTRY/admin-console:$TAG")
+kind load docker-image --name "$CLUSTER" "${images[@]}"
+fi
+
+say "ingress controller"
+kubectl apply -f "https://raw.githubusercontent.com/kubernetes/ingress-nginx/$INGRESS_NGINX/deploy/static/provider/kind/deploy.yaml" >/dev/null
+kubectl label node --all ingress-ready=true --overwrite >/dev/null
+kubectl -n ingress-nginx rollout status deploy/ingress-nginx-controller --timeout=240s
+
+say "install"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$HOST" -addext "subjectAltName=DNS:$HOST" \
+  -keyout "$WORK/edge.key" -out "$WORK/edge.crt" 2>/dev/null
+kubectl create namespace "$NS"
+kubectl -n "$NS" create secret tls openidx-edge --cert="$WORK/edge.crt" --key="$WORK/edge.key"
+cat > "$WORK/values.yaml" <<EOF
+global:
+  openidxRegistry: $REGISTRY
+secrets:
+  postgresPassword: $(openssl rand -hex 16)
+  redisPassword: $(openssl rand -hex 16)
+  encryptionKey: $(openssl rand -hex 16)
+config:
+  oauthIssuer: https://$HOST
+  trustedProxies: $(kubectl get nodes -o jsonpath='{.items[0].spec.podCIDR}')
+ingress:
+  hosts:
+    - host: $HOST
+  tls:
+    - secretName: openidx-edge
+      hosts: [$HOST]
+adminConsole:
+  ingress:
+    enabled: true
+    hosts:
+      - host: $HOST
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - secretName: openidx-edge
+        hosts: [$HOST]
+migrations:
+  image: {tag: $TAG}
+EOF
+python3 - "$WORK/values.yaml" "$TAG" <<'EOF'
+import sys
+keys = "identityService governanceService provisioningService auditService adminApi oauthService gatewayService accessService".split()
+with open(sys.argv[1], "a") as f:
+    for k in keys:
+        f.write(f"{k}:\n  image: {{tag: {sys.argv[2]}}}\n")
+EOF
+helm install openidx "$CHART" -n "$NS" -f "$CHART/values-small.yaml" -f "$WORK/values.yaml" \
+  --set adminConsole.image.tag="$TAG" --timeout 10m >/dev/null
+
+say "wait for every pod"
+if ! kubectl -n "$NS" wait --for=condition=Available deploy --all --timeout=420s; then
+  kubectl -n "$NS" get pods
+  for d in $SERVICES; do echo "--- $d"; kubectl -n "$NS" logs "deploy/openidx-$d" --tail=5 || true; done
+  exit 1
+fi
+kubectl -n "$NS" rollout status statefulset --timeout=300s -l app.kubernetes.io/name=elasticsearch
+
+say "sign in"
+kubectl -n "$NS" get secret openidx-initial-admin -o jsonpath='{.data.password}' | base64 -d > "$WORK/password"
+address="$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')"
+mkdir "$WORK/curl"
+printf 'resolve = "%s:443:%s"\ncacert = "%s"\n' "$HOST" "$address" "$WORK/edge.crt" > "$WORK/curl/.curlrc"
+CURL_HOME="$WORK/curl" OPENIDX_ADMIN_PASSWORD_FILE="$WORK/password" \
+  bash scripts/lite-smoke.sh "https://$HOST"
+
+say "an unchanged upgrade keeps what was generated"
+digest() {
+  for s in generated-keys service-tls internal-token db-roles initial-admin; do
+    kubectl -n "$NS" get secret "openidx-$s" -o jsonpath='{.data}'
+  done
+  kubectl -n "$NS" get secret openidx-datastore-tls openidx-datastore-auth -o jsonpath='{.items[*].data}'
+}
+before="$(digest | sha256sum)"
+helm upgrade openidx "$CHART" -n "$NS" --reuse-values --timeout 5m >/dev/null
+[ "$before" = "$(digest | sha256sum)" ] || { echo "the upgrade changed a generated Secret"; exit 1; }
+echo "signed in on kind, and an upgrade keeps the generated Secrets"

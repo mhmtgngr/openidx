@@ -1,0 +1,85 @@
+{{- if and .Values.migrations.enabled .Values.oauthService.enabled }}
+{{- /*
+What an install needs after the migrations before anybody can sign in:
+
+  1. The console's address among the redirect addresses of the admin-console
+     client. The migrations register localhost only.
+  2. A password for the first administrator. The migrations seed the account
+     with a published one; on an install it is replaced by a random password,
+     kept in <release>-initial-admin. Only a password nobody has changed is
+     replaced, and an upgrade never sets one.
+
+Runs as the database owner, like the migrations, and right after them.
+*/}}
+{{- $name := printf "%s-initial-admin" (include "openidx.fullname" .) }}
+{{- $pw := "" }}
+{{- if .Values.firstAdmin.enabled }}
+{{- $pw = include "openidx.keptValue" (dict "ctx" . "secret" $name "key" "password" "value" "" "new" (ternary (randAlphaNum 24) "" .Release.IsInstall)) }}
+{{- end }}
+{{- if $pw }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "openidx.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,pre-upgrade
+    "helm.sh/hook-weight": "1"
+    "helm.sh/hook-delete-policy": before-hook-creation
+type: Opaque
+stringData:
+  username: admin
+  password: {{ $pw | quote }}
+{{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "openidx.fullname" . }}-first-setup
+  labels:
+    {{- include "openidx.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    "helm.sh/hook": post-install,pre-upgrade
+    "helm.sh/hook-weight": "2"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: {{ .Values.migrations.backoffLimit | default 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "openidx.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ .Values.serviceAccount.name | default "openidx" }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: first-setup
+          image: "{{ include "openidx.imageRegistry" . }}/{{ .Values.migrations.image.repository }}:{{ include "openidx.imageTag" (dict "ctx" . "tag" .Values.migrations.image.tag) }}"
+          imagePullPolicy: {{ .Values.migrations.image.pullPolicy | default "IfNotPresent" }}
+          env:
+            - name: CONSOLE_URL
+              value: {{ include "openidx.consoleUrl" . | quote }}
+            {{- if $pw }}
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $name }}
+                  key: password
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ include "openidx.fullname" . }}-db-url
+          command:
+            - sh
+            - -c
+            - |
+              psql "$DATABASE_URL" -X -q -v ON_ERROR_STOP=1 <<'SQL'
+              {{- .Files.Get "files/first-setup.sql" | nindent 14 }}
+              SQL
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+{{- end }}
