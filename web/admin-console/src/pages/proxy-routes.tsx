@@ -51,6 +51,8 @@ interface ProxyRoute {
   to_url: string
   preserve_host: boolean
   require_auth: boolean
+  /** A publish made this route: it always asks for sign-in. */
+  requires_application?: boolean
   allowed_roles: string[] | null
   allowed_groups: string[] | null
   policy_ids: string[] | null
@@ -670,6 +672,7 @@ export function ProxyRoutesPage() {
             onSubmit={() => selectedRoute && updateMutation.mutate({ id: selectedRoute.id, data: buildPayload() })}
             isLoading={updateMutation.isPending}
             submitLabel={t('pages.proxyRoutes.editSubmit')}
+            published={!!selectedRoute?.requires_application}
             managedApplication={
               selectedRoute?.application_id
                 ? { id: selectedRoute.application_id, name: selectedRoute.application_name || selectedRoute.application_id }
@@ -827,7 +830,9 @@ function RouteForm({
   isLoading,
   submitLabel,
   managedApplication = null,
+  published = false,
 }: {
+  published?: boolean
   managedApplication?: { id: string; name: string } | null
   formData: {
     name: string
@@ -1153,11 +1158,15 @@ function RouteForm({
       <div className="flex items-center gap-6 flex-wrap">
         <label className="flex items-center gap-2 text-sm">
           <Switch
-            checked={formData.require_auth}
+            checked={published || formData.require_auth}
+            disabled={published}
             onCheckedChange={(checked) => setFormData({ ...formData, require_auth: checked })}
           />
           {t('pages.proxyRoutes.form.requireAuth')}
         </label>
+        {published && (
+          <span className="text-xs text-muted-foreground">{t('pages.proxyRoutes.form.requireAuthPublished')}</span>
+        )}
         <label className="flex items-center gap-2 text-sm">
           <Switch
             checked={formData.require_device_trust}

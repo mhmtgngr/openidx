@@ -137,6 +137,32 @@ describe('ProxyRoutesPage', () => {
     expect(groupsInput).not.toHaveAttribute('readonly')
   })
 
+  it('holds sign-in on for a published application and says why', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockResolvedValue({ routes: [{ ...appBackedRoute, requires_application: true }], total: 1 })
+    render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+    await screen.findByText('confluence')
+    await user.click(screen.getByRole('button', { name: '' }))
+    await user.click(await screen.findByRole('menuitem', { name: /edit/i }))
+    const dialog = await screen.findByRole('dialog')
+    const toggle = within(dialog).getByRole('switch', { name: /require authentication/i })
+    expect(toggle).toBeChecked()
+    expect(toggle).toBeDisabled()
+    expect(within(dialog).getByText(/a published application always asks for sign-in/i)).toBeInTheDocument()
+  })
+
+  it('lets sign-in be switched off on a route no publish made', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockResolvedValue({ routes: [activeRoute], total: 1 })
+    render(<ProxyRoutesPage />, { wrapper: createWrapper() })
+    await screen.findByText('jira')
+    await user.click(screen.getByRole('button', { name: '' }))
+    await user.click(await screen.findByRole('menuitem', { name: /edit/i }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('switch', { name: /require authentication/i })).toBeEnabled()
+    expect(within(dialog).queryByText(/always asks for sign-in/i)).not.toBeInTheDocument()
+  })
+
   it('does not render the annotation, and keeps roles/groups editable, when application_id is absent', async () => {
     const user = userEvent.setup()
     vi.mocked(api.get).mockResolvedValue({ routes: [activeRoute], total: 1 })

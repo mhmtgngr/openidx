@@ -700,18 +700,15 @@ export function AppPublishPage() {
                                   </Select>
                                 </TableCell>
                                 <TableCell className="p-4 text-sm">
-                                  {path.require_auth ? (
-                                    <span className="flex items-center gap-1 text-amber-600">
-                                      <Lock className="h-3 w-3" /> {t('pages.appPublish.authRequired')}
-                                      {path.allowed_roles.length > 0 && (
-                                        <span className="text-xs text-muted-foreground ml-1">
-                                          ({path.allowed_roles.join(', ')})
-                                        </span>
-                                      )}
-                                    </span>
-                                  ) : (
-                                    <span className="text-green-600">{t('pages.appPublish.authPublic')}</span>
-                                  )}
+                                  {/* A published application always asks for sign-in. */}
+                                  <span className="flex items-center gap-1 text-amber-600">
+                                    <Lock className="h-3 w-3" /> {t('pages.appPublish.authRequired')}
+                                    {path.allowed_roles.length > 0 && (
+                                      <span className="text-xs text-muted-foreground ml-1">
+                                        ({path.allowed_roles.join(', ')})
+                                      </span>
+                                    )}
+                                  </span>
                                 </TableCell>
                                 <TableCell className="p-4">
                                   <Badge variant="outline" className="text-xs">
@@ -792,13 +789,11 @@ export function AppPublishPage() {
                                 </Badge>
                               </TableCell>
                               <TableCell className="p-4 text-sm">
-                                {path.require_auth
-                                  ? t('pages.appPublish.authPolicy', {
-                                      roles: path.allowed_roles.length > 0
-                                        ? path.allowed_roles.join(', ')
-                                        : t('pages.appPublish.anyUser'),
-                                    })
-                                  : t('pages.appPublish.authPublic')}
+                                {t('pages.appPublish.authPolicy', {
+                                  roles: path.allowed_roles.length > 0
+                                    ? path.allowed_roles.join(', ')
+                                    : t('pages.appPublish.anyUser'),
+                                })}
                                 {path.require_device_trust && t('pages.appPublish.plusDeviceTrust')}
                               </TableCell>
                               <TableCell className="p-4">
