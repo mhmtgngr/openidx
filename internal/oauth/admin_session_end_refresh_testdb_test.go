@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/access"
@@ -57,6 +58,20 @@ func (f *sessionEndFixture) redisDown(t *testing.T) {
 	t.Cleanup(func() {
 		if err := f.mini.Restart(); err != nil {
 			t.Errorf("restart redis: %v", err)
+			return
+		}
+		// A client whose dials all failed keeps answering with that failure
+		// until its own redial succeeds, about a second after Redis is back.
+		// The next test starts with Redis answering, not merely running.
+		deadline := time.Now().Add(10 * time.Second)
+		for _, c := range []*redis.Client{f.rc.Client, f.rc.RevocationDB()} {
+			for c != nil && c.Ping(context.Background()).Err() != nil {
+				if time.Now().After(deadline) {
+					t.Errorf("redis did not answer again after its restart")
+					return
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
 		}
 	})
 }
