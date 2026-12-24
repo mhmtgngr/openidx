@@ -2092,6 +2092,10 @@ paths:
         cleared. A cookie that names no live session is cleared. Refusing
         sign-in, it redirects to `/access/.auth/login`. When the session or
         the mark cannot be read, the answer is `503` and nothing is forwarded.
+        A route's inline policy is judged on routes that ask for no sign-in
+        too, with no person, and a refusal is `403`. Where the rule reads
+        `request.path`, a path that can be read as another one is `403` with
+        the code `ambiguous_path`.
       operationId: authDecidePost
       requestBody:
         required: true
@@ -2136,6 +2140,10 @@ paths:
         cleared. A cookie that names no live session is cleared. Refusing
         sign-in, it redirects to `/access/.auth/login`. When the session or
         the mark cannot be read, the answer is `503` and nothing is forwarded.
+        A route's inline policy is judged on routes that ask for no sign-in
+        too, with no person, and a refusal is `403`. Where the rule reads
+        `request.path`, a path that can be read as another one is `403` with
+        the code `ambiguous_path`.
       operationId: authDecideGet
       parameters:
         - name: uri

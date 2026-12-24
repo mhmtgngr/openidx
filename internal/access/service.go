@@ -1793,7 +1793,11 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 		"route_type": req.RouteType,
 	})
 
-	c.JSON(http.StatusCreated, gin.H{"id": id, "message": "route created"})
+	answer := gin.H{"id": id, "message": "route created"}
+	if warning := s.registerRouteCallback(c.Request.Context(), req.FromURL, requireAuth, enabled); warning != "" {
+		answer["warning"] = warning
+	}
+	c.JSON(http.StatusCreated, answer)
 }
 
 func (s *Service) handleGetRoute(c *gin.Context) {
@@ -2082,7 +2086,11 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 	// and backfill one for a route created before tiles were auto-created.
 	s.upsertAppTile(c.Request.Context(), id, existing.Name, existing.Description, existing.FromURL, existing.LandingPath, org.ID)
 
-	c.JSON(http.StatusOK, gin.H{"message": "route updated"})
+	answer := gin.H{"message": "route updated"}
+	if warning := s.registerRouteCallback(c.Request.Context(), existing.FromURL, existing.RequireAuth, existing.Enabled); warning != "" {
+		answer["warning"] = warning
+	}
+	c.JSON(http.StatusOK, answer)
 }
 
 func (s *Service) handleDeleteRoute(c *gin.Context) {
@@ -3393,6 +3401,9 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 		"browzer_enabled": req.BrowzerEnabled,
 	})
 
+	if warning := s.registerRouteCallback(c.Request.Context(), fromURL, requireAuth, true); warning != "" {
+		result["warning"] = warning
+	}
 	c.JSON(http.StatusCreated, result)
 }
 

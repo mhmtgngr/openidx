@@ -290,10 +290,33 @@ server {
 
 ### Registering the public callback / redirect URI
 
-The published host must be allowed as an OAuth redirect target. Add
-`https://<host>/access/.auth/callback` (and `https://<host>/login` if the SPA
-login is used) to the redirect URIs of the `access-proxy` and `admin-console`
-OAuth clients, or the gate's `/oauth/authorize` will 400.
+Sign-in on a published host returns to `https://<host>/access/.auth/callback`,
+and `/oauth/authorize` accepts it only if the `access-proxy` OAuth client holds
+it. That is automatic for:
+
+- the publish actions (App Publish), and
+- a route saved through the route API (create, update, quick create, bulk) that
+  is enabled and has `require_auth` on. The address is the host as the proxy
+  matches it, with the port only where `from_url` names one other than the
+  scheme's own.
+
+Nothing is added for a route that is disabled or asks for no sign-in, or for a
+path route on one of OpenIDX's own hosts. If the address cannot be written, the
+route is still saved and the answer carries `warning` (`warnings` for bulk); a
+publish action only logs it.
+
+Deleting a route, or moving it to another host, leaves the old address on the
+client. Remove it from the client's redirect URIs if the host should no longer
+receive sign-ins.
+
+By hand:
+
+- a route written by anything else (the database, discovery imports) needs
+  `https://<host>/access/.auth/callback` added to `access-proxy`, or saving it
+  once through the route API;
+- nothing adds addresses to the `admin-console` client. It matters only if the
+  host serves the OpenIDX console itself, which signs in with that client and
+  returns to `https://<host>/login`.
 
 ## One-Click Publishing (launcher tiles + wildcard subdomains)
 

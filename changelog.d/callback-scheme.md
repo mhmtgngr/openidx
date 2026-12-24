@@ -17,4 +17,5 @@
   stored as `http://` (quick create makes these) keeps working as before, but
   its return address still follows `X-Forwarded-Proto`. Either way
   `https://<host>/access/.auth/callback` must be among the `access-proxy`
-  client's redirect URIs: publishing adds it, editing a route does not.
+  client's redirect URIs: publishing and the route API add it for a route
+  that asks for sign-in.

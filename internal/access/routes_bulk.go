@@ -209,7 +209,7 @@ func (s *Service) handleBulkRoutes(c *gin.Context) {
 	}
 
 	created := 0
-	var nameConflicts []string
+	var nameConflicts, warnings []string
 	for _, r := range list {
 		name := strings.TrimSpace(r.Name)
 		toURL := strings.TrimSpace(r.ToURL)
@@ -242,6 +242,9 @@ func (s *Service) handleBulkRoutes(c *gin.Context) {
 			continue
 		}
 		created++
+		if warning := s.registerRouteCallback(c.Request.Context(), strings.TrimSpace(r.FromURL), true, true); warning != "" {
+			warnings = append(warnings, name+": "+warning)
+		}
 	}
 	if created > 0 {
 		s.enqueueReconcile()
@@ -250,6 +253,9 @@ func (s *Service) handleBulkRoutes(c *gin.Context) {
 	if len(nameConflicts) > 0 {
 		// The routes left out because their Ziti service name is taken.
 		resp["name_conflicts"] = nameConflicts
+	}
+	if len(warnings) > 0 {
+		resp["warnings"] = warnings
 	}
 	s.reconcileApplicationHosts(c.Request.Context())
 	c.JSON(http.StatusOK, resp)
