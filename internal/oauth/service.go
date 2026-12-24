@@ -2041,6 +2041,10 @@ func (s *Service) handleAuthorize(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "invalid_request", "error_description": "redirect_uri not registered for client"})
 		return
 	}
+	// Every answer below, an error included, is sent to the address.
+	if !s.accessProxyAddressAnswers(c, clientID, oauthParams["redirect_uri"]) {
+		return
+	}
 
 	// A request object (OIDC Core §6), by value or by reference, is refused
 	// first: its contents may be the real scope, PKCE challenge or nonce, so

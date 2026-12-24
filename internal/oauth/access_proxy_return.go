@@ -123,9 +123,8 @@ func (s *Service) accessProxyReturnRefused(c *gin.Context, userID, redirectURI s
 // (proxy_route_host: no port, lower case, no trailing dot). A plain http
 // address qualifies on a route only when the route itself is http.
 func (s *Service) accessProxyReturnServed(ctx context.Context, userID, redirectURI string) (bool, error) {
-	u, err := url.Parse(redirectURI)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !accessProxyReturnHost.MatchString(u.Host) ||
-		redirectURI != u.Scheme+"://"+u.Host+accessProxyCallbackPath {
+	u, ok := accessProxyCallback(redirectURI)
+	if !ok {
 		return false, nil
 	}
 	if s.accessProxyOwnHost(u.Hostname()) {
@@ -143,6 +142,72 @@ func (s *Service) accessProxyReturnServed(ctx context.Context, userID, redirectU
 			   AND r.host = proxy_route_host($3)
 			   AND ($4 OR r.from_url ILIKE 'http://%'))`,
 		userID, org.ID, u.Host, u.Scheme == "https").Scan(&served)
+	if err != nil {
+		return false, err
+	}
+	return served, nil
+}
+
+// accessProxyCallback reads redirectURI as the access proxy's callback on a
+// plain host. ok is false for anything else.
+func accessProxyCallback(redirectURI string) (u *url.URL, ok bool) {
+	u, err := url.Parse(redirectURI)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !accessProxyReturnHost.MatchString(u.Host) ||
+		redirectURI != u.Scheme+"://"+u.Host+accessProxyCallbackPath {
+		return nil, false
+	}
+	return u, true
+}
+
+// accessProxyAddressAnswers reports whether /oauth/authorize may send the
+// browser to redirectURI at all. An error answer (login_required for
+// prompt=none, a refused scope) goes to the address as a code does, and it is
+// sent before anyone has signed in. So the address is asked for first: the
+// access proxy's callback on one of OpenIDX's own hosts, or on the host of an
+// enabled route of the organization the request is made in. The rule for a
+// code is asked again, for the person, where the code is issued. false means
+// the refusal has been written and audited.
+func (s *Service) accessProxyAddressAnswers(c *gin.Context, clientID, redirectURI string) bool {
+	if clientID != accessProxyClientID {
+		return true
+	}
+	served, err := s.accessProxyAddressServed(c.Request.Context(), redirectURI)
+	switch {
+	case err != nil:
+		s.accessProxyReturnUnverified(c, err)
+	case !served:
+		s.accessProxyReturnRefused(c, "", redirectURI)
+		c.JSON(http.StatusForbidden, gin.H{
+			"error":             "access_denied",
+			"error_description": "The sign-in return address is not served by an application of this organization.",
+		})
+	default:
+		return true
+	}
+	return false
+}
+
+// accessProxyAddressServed is accessProxyReturnServed before the person is
+// known: the route's organization is the request's.
+func (s *Service) accessProxyAddressServed(ctx context.Context, redirectURI string) (bool, error) {
+	u, ok := accessProxyCallback(redirectURI)
+	if !ok {
+		return false, nil
+	}
+	if s.accessProxyOwnHost(u.Hostname()) {
+		return true, nil
+	}
+	org, err := orgctx.From(ctx)
+	if err != nil {
+		return false, err
+	}
+	var served bool
+	err = s.db.Pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM proxy_routes r
+			 WHERE r.org_id = $1 AND r.enabled AND r.host = proxy_route_host($2)
+			   AND ($3 OR r.from_url ILIKE 'http://%'))`,
+		org.ID, u.Host, u.Scheme == "https").Scan(&served)
 	if err != nil {
 		return false, err
 	}

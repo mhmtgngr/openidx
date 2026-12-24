@@ -14,3 +14,9 @@
   rows whose `sign_in_today` is `off`. To keep something public, unpublish the application and make a route by hand
   with `require_auth: false` (with a rule on it if only some paths may be public). Saving or publishing the route
   again clears the System Health finding.
+- Save, or publish again, each route the report lists as `off` that stays published. A route whose address was
+  changed while sign-in was off has no sign-in return address registered until it is saved, and people cannot sign in
+  on it before that.
+- With `APISIX_EDGE_ENABLED`, a pool-backed published route that was stored with sign-in off now needs
+  `APISIX_FORWARD_AUTH_URI`, as every route that asks for sign-in does. Without it the route is no longer rendered at
+  the edge and its host stops answering.

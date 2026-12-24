@@ -6,8 +6,9 @@
   OpenIDX's own hosts, or on the host of an enabled proxy route of the
   organization the person signing in belongs to. Being on the client's redirect
   URIs is no longer enough. Otherwise no code is issued, the browser is not sent
-  to the address (403, audited as `oauth_access_denied` with reason
-  `return_address_not_served`), and a stored code buys no token. An `http`
+  to the address with a code or with an error answer (403, audited as
+  `oauth_access_denied` with reason `return_address_not_served`), and a stored
+  code buys no token. An `http`
   address qualifies on a route only when its `from_url` is `http`. Other OAuth
   clients are not affected.
 - **Publishing writes only a plain host name to the `access-proxy` client.** A
