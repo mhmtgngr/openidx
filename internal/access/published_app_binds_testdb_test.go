@@ -303,3 +303,71 @@ func TestLosingTheAssignmentEndsAPublishedRoutesConnectionWithTheFlagOff(t *test
 	stays.flowing()
 	plain.flowing()
 }
+
+// With the flag off the route's own conditions ruled a published route before
+// assignment bound there, and they still do: binding adds the application's
+// verdict and takes none of the route's away. The application's conditions row
+// is a copy taken once, so it does not stand in for them.
+func TestAPublishedRouteKeepsItsOwnConditionsWithTheFlagOff(t *testing.T) {
+	p := newProxyFlow(t)
+	setEnforcement(p, false)
+	upstream := newRecordingUpstream(t)
+	host, route, app, _ := boundRoute(t, p, upstream.srv.URL, "conditioned")
+	p.f.liveExec(t, `INSERT INTO resource_conditions (application_id, org_id) VALUES ($1::uuid, $2::uuid)
+		ON CONFLICT (application_id) DO NOTHING`, app, p.f.orgA)
+	cookie := p.proxyCookieAs(t, p.f.userA, "user-a@example.test", host)
+	if r := p.get(t, host, "/", cookie, nil); r.status != http.StatusOK || upstream.count() != 1 {
+		t.Fatalf("an assigned user, no route condition: %d %s, want 200", r.status, r.body)
+	}
+	p.f.liveExec(t, `UPDATE proxy_routes SET require_device_trust = true WHERE id = $1::uuid`, route)
+	if r := p.get(t, host, "/", cookie, http.Header{"Accept": {"application/json"}}); r.status != http.StatusForbidden || !strings.Contains(r.body, "device is not trusted") {
+		t.Errorf("proxy, untrusted device on a route that requires trust: %d %s, want 403", r.status, r.body)
+	}
+	if code, body := p.forwardAuth(t, host, cookie); code != http.StatusForbidden || !strings.Contains(body, "device is not trusted") {
+		t.Errorf("forward-auth: %d %s, want 403 device is not trusted", code, body)
+	}
+	if upstream.count() != 1 {
+		t.Errorf("the upstream received a refused request")
+	}
+}
+
+// An evaluation that fails is not an admission: where assignment binds by the
+// route's mark alone, the request is answered 503.
+func TestAFailedEvaluationRefusesAPublishedRouteWithTheFlagOff(t *testing.T) {
+	p := newProxyFlow(t)
+	setEnforcement(p, false)
+	upstream := newRecordingUpstream(t)
+	host, _, _, _ := boundRoute(t, p, upstream.srv.URL, "unevaluable")
+	cookie := p.proxyCookieAs(t, p.f.userA, "user-a@example.test", host)
+	plain, plainRoute := handMadeRoute(t, p, upstream.srv.URL, "unevaluable-plain", "")
+	linkApplication(t, p, plainRoute)
+	plainCookie := p.proxyCookieAs(t, p.f.userA, "user-a@example.test", plain)
+
+	// Only the evaluation reads the application's conditions; the lookup of a
+	// route's application does not.
+	rename := func(from, to string) {
+		t.Helper()
+		if _, err := p.f.db.Pool.Exec(p.f.ctx, `ALTER TABLE resource_conditions RENAME COLUMN `+from+` TO `+to); err != nil {
+			t.Fatalf("rename %s: %v", from, err)
+		}
+	}
+	rename("require_step_up", "require_step_up_unreadable")
+	t.Cleanup(func() { rename("require_step_up_unreadable", "require_step_up") })
+
+	setEnforcement(p, false)
+	if r := p.get(t, host, "/", cookie, nil); r.status != http.StatusServiceUnavailable || !strings.Contains(r.body, "access could not be verified") {
+		t.Errorf("proxy, published route: %d %s, want 503", r.status, r.body)
+	}
+	if code, body := p.forwardAuth(t, host, cookie); code != http.StatusServiceUnavailable {
+		t.Errorf("forward-auth, published route: %d %s, want 503", code, body)
+	}
+	if upstream.count() != 0 {
+		t.Errorf("a request nothing could be decided about was forwarded")
+	}
+	if r := p.get(t, plain, "/", plainCookie, nil); r.status != http.StatusOK {
+		t.Errorf("hand-made route, flag off: %d %s, want 200", r.status, r.body)
+	}
+	if code, body := p.forwardAuth(t, plain, plainCookie); code != http.StatusOK {
+		t.Errorf("forward-auth, hand-made route, flag off: %d %s, want 200", code, body)
+	}
+}

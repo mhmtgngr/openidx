@@ -115,8 +115,10 @@ func (sit situation) key() string {
 
 // reachDecision evaluates, records and, on a refusal, answers. ok is false
 // when the caller must return. conditionsRuled is true when the resource
-// declared its own conditions and this decision judged them under
-// a binding decision, so the route's pre-229 copy of them must not be judged again.
+// declared its own conditions and ACCESS_ASSIGNMENT_ENFORCE is on, so the
+// route's pre-229 copy of them must not be judged again. A route bound by its
+// mark alone, with the flag off, is held to both: its own columns ruled it
+// before and are still what Proxy Routes edits.
 func (s *Service) reachDecision(c *gin.Context, route *ProxyRoute, session *ProxySession, appID, appOrgID, point string, sit situation) (ok, conditionsRuled bool) {
 	if appID == "" {
 		if !route.RequiresApplication {
@@ -215,7 +217,7 @@ func (s *Service) reachDecision(c *gin.Context, route *ProxyRoute, session *Prox
 			s.logAuditEvent(c, "access.assignment.would_deny", appID, "application", details)
 		}
 	}
-	return true, d.ConditionsDeclared && binds
+	return true, d.ConditionsDeclared && s.config.AccessAssignmentEnforce
 }
 
 // explainReach answers GET /decisions/explain?user=&app= for an
