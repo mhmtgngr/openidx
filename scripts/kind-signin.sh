@@ -72,6 +72,9 @@ secrets:
   encryptionKey: $(openssl rand -hex 16)
 config:
   oauthIssuer: https://$HOST
+  # Off by default, on here: these journeys are what shows that the policy lets
+  # people work and refuses what it should (#980).
+  opaAuthz: enforce
   trustedProxies: $(kubectl get nodes -o jsonpath='{.items[0].spec.podCIDR}')
 ingress:
   hosts:
@@ -116,8 +119,10 @@ kubectl -n "$NS" get secret openidx-initial-admin -o jsonpath='{.data.password}'
 address="$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')"
 mkdir "$WORK/curl"
 printf 'resolve = "%s:443:%s"\ncacert = "%s"\n' "$HOST" "$address" "$WORK/edge.crt" > "$WORK/curl/.curlrc"
-CURL_HOME="$WORK/curl" OPENIDX_ADMIN_PASSWORD_FILE="$WORK/password" \
+export CURL_HOME="$WORK/curl"
+OPENIDX_ADMIN_PASSWORD_FILE="$WORK/password" LITE_SMOKE_TOKEN_OUT="$WORK/token" \
   bash scripts/lite-smoke.sh "https://$HOST"
+ADMIN_TOKEN_FILE="$WORK/token" bash scripts/end-user-smoke.sh "https://$HOST"
 
 say "an unchanged upgrade keeps what was generated"
 digest() {
