@@ -350,7 +350,7 @@ func platformAddrs(names []string) ([]netip.Addr, string) {
 			c.names[name] = e
 		}
 		if isDeclaredOnlyHost(name) {
-			declared.plan(name, e, now)
+			declared.planDeclared(name, e, now)
 			continue
 		}
 		usable := !e.goodAt.IsZero() && now.Sub(e.goodAt) <= denylistMaxAge
@@ -367,7 +367,7 @@ func platformAddrs(names []string) ([]netip.Addr, string) {
 	resolver := publishPlatformResolver
 	c.mu.Unlock()
 
-	declared.start(resolver)
+	declared.startDeclared(resolver)
 	slots := make(chan struct{}, platformLookupWorkers)
 	var wg sync.WaitGroup
 	for i := range due {
@@ -402,7 +402,7 @@ func platformAddrs(names []string) ([]netip.Addr, string) {
 	for _, ch := range wait {
 		<-ch
 	}
-	declared.await()
+	declared.awaitDeclared()
 
 	c.mu.Lock()
 	defer c.mu.Unlock()

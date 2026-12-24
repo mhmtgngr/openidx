@@ -61,10 +61,10 @@ type declaredLookups struct {
 	waits []chan struct{}
 }
 
-// plan decides, with platformAddrCache.mu held, whether name is looked up now
+// planDeclared decides, with platformAddrCache.mu held, whether name is looked up now
 // and whether this judgement waits for it. It waits for a first lookup during
 // the grace period, and for the refresh of a name whose last lookup answered.
-func (d *declaredLookups) plan(name string, e *platformName, now time.Time) {
+func (d *declaredLookups) planDeclared(name string, e *platformName, now time.Time) {
 	first := e.at.IsZero() && e.unanswered(now)
 	answers := !e.at.IsZero() && !e.failed
 	every := publishPlatformTTL
@@ -87,16 +87,16 @@ func (d *declaredLookups) plan(name string, e *platformName, now time.Time) {
 	}
 }
 
-// start runs the lookups. None of them holds the judgement up.
-func (d *declaredLookups) start(r netutil.Resolver) {
+// startDeclared runs the lookups. None of them holds the judgement up.
+func (d *declaredLookups) startDeclared(r netutil.Resolver) {
 	for _, run := range d.due {
 		go run(r)
 	}
 }
 
-// await waits for the lookups this judgement needs, for one lookup's timeout in
+// awaitDeclared waits for the lookups this judgement needs, for one lookup's timeout in
 // all.
-func (d *declaredLookups) await() {
+func (d *declaredLookups) awaitDeclared() {
 	if len(d.waits) == 0 {
 		return
 	}
