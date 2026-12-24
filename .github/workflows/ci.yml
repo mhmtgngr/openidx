@@ -3087,6 +3087,20 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # A file one of them refuses is a container that restarts in a loop
+      # (#1004), which nothing else here would notice in the full stack.
+      - name: Alertmanager and Prometheus load the shipped configurations
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/internal-tls/trust
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=ci \
+            -keyout /dev/null -out /tmp/internal-tls/trust/ca.crt 2>/dev/null
+          docker run --rm --entrypoint amtool -v "$PWD/deployments/docker/alertmanager:/c:ro" \
+            prom/alertmanager:v0.27.0 check-config /c/alertmanager.yml
+          docker run --rm --entrypoint promtool -v "$PWD/deployments/docker/prometheus:/etc/prometheus:ro" \
+            -v /tmp/internal-tls:/internal-tls:ro prom/prometheus:v2.50.0 check config \
+            /etc/prometheus/prometheus.yml /etc/prometheus/prometheus.prod.yml /etc/prometheus/prometheus.lite.yml
+
       - name: Build the lite images from this commit
         run: bash scripts/lite-ci-images.sh "$OPENIDX_IMAGE_REGISTRY" "$OPENIDX_VERSION"
 
