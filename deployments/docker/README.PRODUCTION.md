@@ -94,6 +94,17 @@ Assignment decides who reaches an application published to the overlay. A route
 created under **Proxy Routes** is governed by the roles and groups on the route
 instead: with both empty, everyone who can sign in reaches it.
 
+A second check by policy (OPA, `opa/policies`) of who may call the
+administration, governance and provisioning APIs is off by default. To turn it
+on, add these to `.env` and run `./scripts/prod-up.sh`:
+
+```bash
+ENABLE_OPA_AUTHZ=true
+OPA_AUTHZ_MODE=observe   # logs what it would refuse; then set enforce
+```
+
+Enforcing, those APIs refuse everyone within seconds of OPA going down.
+
 ### Request limits
 
 `RATE_LIMIT_REQUESTS` (600) and `RATE_LIMIT_AUTH_REQUESTS` (20, for sign-in) are
