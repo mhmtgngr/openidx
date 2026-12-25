@@ -3199,6 +3199,17 @@ jobs:
       - name: The core install
         run: ./scripts/lite-up.sh
 
+      # The components come from other registries. One of them answering 502 to
+      # one image is no defect here, and compose gives up on the first.
+      - name: Fetch the components' images
+        run: |
+          set -euo pipefail
+          docker compose --env-file .env -f "$COMPOSE_LITE" --profile '*' config --images | sort -u \
+            | grep -v "^$OPENIDX_IMAGE_REGISTRY/" > /tmp/component-images
+          while read -r image; do
+            bash scripts/ci-retry.sh 4 5 -- docker pull -q "$image" < /dev/null
+          done < /tmp/component-images
+
       - name: elasticsearch -- audit search is backed by it
         env:
           LITE_BUDGET_MIB: "3328"
