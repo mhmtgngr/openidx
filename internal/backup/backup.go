@@ -462,7 +462,8 @@ var ownersDefaults = regexp.MustCompile(`^ALTER DEFAULT PRIVILEGES FOR ROLE (?:"
 
 // forAnyOwner copies a dump and leaves the owner's name out of its default
 // privileges. pg_dump writes it there even with --no-owner, and a server whose
-// database belongs to somebody else refuses the statement. Rows are not touched.
+// database belongs to somebody else refuses the statement. It also leaves out a
+// setting that a newer pg_dump writes. Rows are not touched.
 func forAnyOwner(w io.Writer, dump io.Reader) error {
 	r := bufio.NewReader(dump)
 	rows := false
@@ -473,6 +474,9 @@ func forAnyOwner(w io.Writer, dump io.Reader) error {
 			rows = strings.TrimRight(line, "\r\n") != `\.`
 		case strings.HasPrefix(line, "COPY ") && strings.HasSuffix(strings.TrimRight(line, "\r\n"), " FROM stdin;"):
 			rows = true
+		case strings.HasPrefix(line, "SET transaction_timeout = 0;"):
+			// The default anyway, and a server before version 17 does not know it.
+			line = ""
 		default:
 			line = ownersDefaults.ReplaceAllString(line, "ALTER DEFAULT PRIVILEGES IN SCHEMA public ")
 		}

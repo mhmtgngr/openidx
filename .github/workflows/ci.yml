@@ -1366,6 +1366,20 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # The runner's own client is newer than the server, and what a newer
+      # pg_dump writes an older server refuses. The images ship the server's.
+      - name: Use the server's own version of the client tools
+        run: |
+          mkdir "$RUNNER_TEMP/pg"
+          cat > "$RUNNER_TEMP/pg/pg_dump" <<'EOF'
+          #!/usr/bin/env bash
+          mapfile -t vars < <(compgen -e PG | sed 's/^/--env=/')
+          exec docker run --rm -i --network host --user "$(id -u):$(id -g)" \
+            -v /tmp:/tmp -v "$PWD:$PWD" -w "$PWD" "${vars[@]}" postgres:16-alpine "$(basename "$0")" "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/pg/pg_dump"
+          for tool in pg_restore psql createdb dropdb; do ln -s pg_dump "$RUNNER_TEMP/pg/$tool"; done
+          echo "$RUNNER_TEMP/pg" >> "$GITHUB_PATH"
       - name: Restore every kind of backup
         run: scripts/db-lifecycle-drill.sh restore
       - name: Upgrade the previous release's database

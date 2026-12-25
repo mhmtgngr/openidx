@@ -7,8 +7,8 @@ import (
 
 func TestForAnyOwnerLeavesTheOwnerOutAndTheRowsAlone(t *testing.T) {
 	const tail = " IN SCHEMA public GRANT SELECT ON TABLES TO openidx_app;\n"
-	row := "COPY public.notes (body) FROM stdin;\nALTER DEFAULT PRIVILEGES FOR ROLE openidx" + tail + "\\.\n"
-	in := row + "ALTER DEFAULT PRIVILEGES FOR ROLE openidx" + tail +
+	row := "COPY public.notes (body) FROM stdin;\nSET transaction_timeout = 0;\nALTER DEFAULT PRIVILEGES FOR ROLE openidx" + tail + "\\.\n"
+	in := "SET transaction_timeout = 0;\n" + row + "SET transaction_timeout = 0;\n" + "ALTER DEFAULT PRIVILEGES FOR ROLE openidx" + tail +
 		`ALTER DEFAULT PRIVILEGES FOR ROLE "my ""own"" er"` + tail + "SELECT 1; -- no newline"
 	want := row + strings.Repeat("ALTER DEFAULT PRIVILEGES"+tail, 2) + "SELECT 1; -- no newline"
 

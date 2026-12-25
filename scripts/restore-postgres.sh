@@ -43,6 +43,15 @@ if [ "$CONFIRM" != "yes" ]; then
   exit 0
 fi
 
+# What a newer pg_restore sends, an older server refuses, and by then the
+# database would be gone.
+SERVER="$(psql -X -At -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -c "SELECT current_setting('server_version_num')::int / 10000")"
+CLIENT="$(pg_restore --version | grep -oE '[0-9]+' | head -1)"
+if [ "$CLIENT" -gt "$SERVER" ]; then
+  echo "ERROR: pg_restore is version ${CLIENT} and the server is version ${SERVER}. Use the client tools of version ${SERVER}. Nothing was changed." >&2
+  exit 1
+fi
+
 # The new database keeps the old one's owner: it owns the public schema, and the
 # migrations run as it.
 OWNER="$(psql -X -At -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v db="$PGDATABASE" \

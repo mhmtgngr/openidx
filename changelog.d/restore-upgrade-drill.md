@@ -1,5 +1,8 @@
 ### Fixed
 
+- `scripts/restore-postgres.sh` with client tools newer than the server failed
+  after it had dropped the database. It now refuses before it changes anything.
+  `backup restore` accepts such a dump.
 - `backup restore`, the way back from the Helm chart's backups, reported success
   when it had failed. Over a database that was not empty nearly every statement
   failed and the old rows stayed. It now replaces the whole database in one
