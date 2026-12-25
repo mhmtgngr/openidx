@@ -2,6 +2,7 @@ import axios, { AxiosError, AxiosRequestConfig } from 'axios'
 import { getAccessToken, renewIfDue } from './access-token'
 import type { FactorProof } from './factor-proof'
 import { tokenIsPlatformAdmin } from './platform-admin'
+import { askForStepUp, isStepUpRefusal, type StepUpConfig } from './step-up'
 
 // Registerable session-expiry hook. The auth context registers a handler; the
 // 401 interceptor calls notifyAuthExpired so a dead session surfaces ONE re-login
@@ -243,7 +244,7 @@ axiosInstance.interceptors.request.use(async (config) => {
   // a selection can be left in storage for a token that is not a platform
   // admin's; sending it would turn every request into a 403.
   const orgSlug = localStorage.getItem('selected_org_slug')
-  if (orgSlug && tokenIsPlatformAdmin(token)) {
+  if (orgSlug && tokenIsPlatformAdmin(token) && !(config as StepUpConfig).ownOrganization) {
     config.headers['X-Org-Slug'] = orgSlug
   }
   return config
@@ -264,6 +265,14 @@ axiosInstance.interceptors.response.use(
       // This prevents redirect loops when the backend rejects tokens during auth flow
       console.warn('[API] 401 Unauthorized:', error.config?.url)
       notifyAuthExpired(error.config?.url)
+    }
+
+    // The change needs a fresh second factor: ask for it, then send the change
+    // again. Declining leaves the page with the refusal.
+    const refused = error.config as StepUpConfig | undefined
+    if (refused && !refused._steppedUp && (await isStepUpRefusal(error)) && (await askForStepUp())) {
+      refused._steppedUp = true
+      return axiosInstance(refused)
     }
 
     // 503 temporarily_unavailable: the backend returns this (with a Retry-After
