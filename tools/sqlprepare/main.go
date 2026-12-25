@@ -74,7 +74,7 @@ import (
 
 // Roots swept for SQL. internal/migrations is excluded: it IS the schema, and
 // its DDL is not a prepared statement.
-var defaultRoots = []string{"internal", "cmd", "pkg", "tools"}
+var defaultRoots = []string{"internal", "cmd", "tools"}
 
 var skipDirs = map[string]bool{
 	"migrations":   true,

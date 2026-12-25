@@ -29,6 +29,7 @@ var knownUnread = map[string]string{}
 // GITHUB_TOKEN is Actions'. Each entry says whose it is, so an entry that is
 // really ours has nowhere to hide.
 var knownExternal = map[string]string{
+	"OTEL_RESOURCE_ATTRIBUTES": "read by the OpenTelemetry SDK: resource.Default(), which internal/common/tracing merges into every service's resource",
 	"POSTGRES_PASSWORD": "PostgreSQL's own image variable: the compose stack passes it to the postgres container, " +
 		"which uses it to create the role. OpenIDX reads the credential from DATABASE_URL.",
 	"REDIS_PASSWORD": "Redis's own image variable: the compose stack passes it to the redis container as its " +

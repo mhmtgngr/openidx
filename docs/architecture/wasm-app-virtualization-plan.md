@@ -6,7 +6,7 @@ Virtualization Implementation Plan" draft.
 different efforts. This document splits them:
 
 - **Track A — available now:** app-level virtualization built entirely from
-  components OpenIDX already ships (Guacamole, vault injection, dbproxy,
+  components OpenIDX already has (Guacamole, vault injection, dbproxy,
   Ziti, wasm-ssh). Small, low-risk increments; the first slice (RemoteApp)
   ships with this document.
 - **Track B — separate project:** a browser WASM runtime (WebVM/Wasmer
@@ -55,11 +55,12 @@ in week 1.
    console origin.
 4. **Client-side policy enforcement is not enforcement.** Intercepting SQL
    in xterm.js before send is trivially bypassed (paste, alternative
-   client, raw socket). OpenIDX already enforces at the right altitude:
+   client, raw socket). The right altitude to enforce at is the wire:
    `internal/access/dbproxy/` is a **PostgreSQL wire-protocol broker** that
    injects vault credentials server-side and decodes/audits every
    Query/Parse message. Read-only mode, statement blocking and row limits
-   belong there, not in the terminal widget.
+   belong there, not in the terminal widget. (The broker is written and tested,
+   but no service starts it yet.)
 5. **The `GenerateRDPFile` design is an anti-pattern.** Writing
    vault-decrypted credentials into a downloadable `.rdp` file puts
    plaintext secrets on the user's disk — exactly what the vault exists to
@@ -142,7 +143,7 @@ the components that already exist.
 | Need | Answer | When |
 | --- | --- | --- |
 | SSMS / Windows GUI apps | RemoteApp via existing Guacamole launch | **Now** (this change) |
-| SQL with zero credentials + audit | dbproxy (native psql) | **Shipped**; MySQL next |
+| SQL with zero credentials + audit | dbproxy (native psql) | Written, **not wired** into any service |
 | Browser SSH without Guacamole | `wasm-ssh` renderer | **Shipped** |
 | CLI tools in-browser (kubectl, redis-cli) | Track B, WASIX builds | Separate project |
 | Unmodified x86 Linux apps in-browser | Track B, requires CheerpX license | Separate project |

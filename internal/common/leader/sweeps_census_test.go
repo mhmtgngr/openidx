@@ -187,7 +187,6 @@ var tickerCensus = map[string]sweep{
 
 	// -- Once per process on purpose. Gating any of these would be the defect.
 	"internal/common/leader/leader.go":          {how: coordPerProcess, reason: "this IS the gate: RunPeriodic's own ticker drives the per-tick leader election"},
-	"internal/common/shutdown/graceful.go":      {how: coordPerProcess, reason: "watches THIS process's health while it drains; a leader draining on another pod's behalf is meaningless"},
 	"internal/metrics/prometheus.go":            {how: coordPerProcess, reason: "each replica reports its own metrics; gating would leave every non-leader pod reporting nothing"},
 	"internal/metrics/db.go":                    {how: coordPerProcess, reason: "samples THIS process's pool gauges; the numbers are per-pod by definition"},
 	"internal/audit/stream.go":                  {how: coordPerProcess, reason: "websocket keepalive for one client connection, not a sweep"},

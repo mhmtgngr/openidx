@@ -331,7 +331,6 @@ Native services in Go; no Keycloak — the IdP is OpenIDX's own OAuth/OIDC servi
 openidx/
 ├── cmd/                    # Application entrypoints
 ├── internal/               # Private application code
-├── pkg/                    # Public libraries
 ├── api/                    # API definitions (OpenAPI, protobuf)
 ├── web/                    # Frontend applications
 ├── deployments/            # Deployment configurations

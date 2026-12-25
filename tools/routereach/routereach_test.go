@@ -285,7 +285,7 @@ func TestNoRouteGroupDeclaresAParameter(t *testing.T) {
 // The live tree: every parameterised route resolves to a handler, so the census
 // covers what it claims to cover.
 func TestTheRealTreeHasNoBlindRoutes(t *testing.T) {
-	srcs, fset, err := parseTree([]string{"../../internal", "../../cmd", "../../pkg"})
+	srcs, fset, err := parseTree([]string{"../../internal", "../../cmd"})
 	if err != nil {
 		t.Fatalf("parseTree: %v", err)
 	}
