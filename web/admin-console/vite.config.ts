@@ -99,9 +99,44 @@ function noInlineScript(): Plugin {
   }
 }
 
+// `vite preview` serves the built console under the policy people get, so that
+// what the policy refuses is seen by the browser tests and not first by a user.
+// The browser reports each refusal to /csp-report; e2e/csp.teardown.ts reads
+// them. The policy is the entry document's in the image's nginx config.
+const NGINX_CONF = path.resolve(here, '../../deployments/docker/nginx/admin-console.conf')
+function shippedCSP(): Plugin {
+  return {
+    name: 'openidx-shipped-csp',
+    configurePreviewServer(server) {
+      const conf = fs.readFileSync(NGINX_CONF, 'utf8')
+      const policy = /location = \/index\.html \{[^}]*Content-Security-Policy "([^"]+)"/.exec(conf)?.[1]
+      if (!policy) throw new Error(`${NGINX_CONF}: no Content-Security-Policy for /index.html`)
+      const reports: unknown[] = []
+      server.middlewares.use('/csp-report', (req, res) => {
+        if (req.method !== 'POST') {
+          res.setHeader('Content-Type', 'application/json')
+          res.end(JSON.stringify(reports))
+          return
+        }
+        let body = ''
+        req.on('data', (chunk) => (body += chunk))
+        req.on('end', () => {
+          reports.push(JSON.parse(body)['csp-report'])
+          res.statusCode = 204
+          res.end()
+        })
+      })
+      server.middlewares.use((_req, res, next) => {
+        res.setHeader('Content-Security-Policy', `${policy}; report-uri /csp-report`)
+        next()
+      })
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), openapiSpecs(), noInlineScript()],
+  plugins: [react(), openapiSpecs(), noInlineScript(), shippedCSP()],
   // NOTE: custom manualChunks removed — isolating react/react-dom into a separate
   // chunk from its consumers (radix/router/query/charts/swagger/vendor) caused
   // "Cannot read properties of undefined (reading 'useLayoutEffect')" at runtime

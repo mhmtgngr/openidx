@@ -20,6 +20,9 @@ With no `PLAYWRIGHT_BASE_URL` set, Playwright starts `npm run dev` itself (with
 proxy routes each API prefix to its own service. On any other port the sign-in
 round trip ends at "redirect_uri not registered for client".
 
+With `CI` set the console is served under the Content-Security-Policy of the
+shipped image, and `csp.teardown.ts` fails the run on anything it refused.
+
 ## What CI runs, and what it does not
 
 `suite.txt` is the register: one line per spec file, `run` or
