@@ -721,9 +721,9 @@ opa:
 # for a few seconds on a fresh install until the schema lands — that is the
 # Job racing the Deployments, and it converges. Disable only if you run
 # migrations out-of-band.
-# The first administrator. An install replaces the published password the
-# migrations seed with a random one, kept in the <release>-initial-admin Secret
-# (templates/first-setup-job.yaml). An upgrade never changes a password.
+# The first administrator. The published password the migrations seed is
+# replaced with a random one, kept in the <release>-initial-admin Secret
+# (templates/first-setup-job.yaml). A password somebody has set is never changed.
 firstAdmin:
   enabled: true
 

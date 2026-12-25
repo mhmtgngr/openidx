@@ -1,6 +1,6 @@
 {{- /*
 Certificates for the connections inside the install, when the operator brings
-none: one CA, a certificate for the services (serviceTLS.certSecret empty) and
+none: a CA, a certificate for the services (serviceTLS.certSecret empty) and
 one for the bundled PostgreSQL, Redis and Elasticsearch. Made on the first install, valid for
 ten years, and kept on every upgrade. To renew them, delete both Secrets and
 run `helm upgrade`, then restart the pods.
@@ -18,16 +18,15 @@ or create openidx-datastore-tls yourself.
 {{- $forSearch := and .Values.elasticsearch.enabled (dig "security" "enabled" false .Values.elasticsearch) }}
 {{- $want := list }}
 {{- if $forServices }}{{- $want = append $want (printf "%s-service-tls" $full) }}{{- end }}
-{{- /* With the services' certificate too, wanted yet or not: turning the pooler
-       on later must not replace the CA everything already trusts. */}}
 {{- if or $forServices $forRedis $forPostgres $forSearch .Values.pgcat.enabled }}{{- $want = append $want "openidx-datastore-tls" }}{{- end }}
 {{- $live := dict }}
 {{- range $want }}
 {{- $s := lookup "v1" "Secret" $ns . }}
 {{- if and $s (hasKey $s "data") $s.data }}{{- $_ := set $live . $s.data }}{{- end }}
 {{- end }}
-{{- /* Both together: they share the CA, whose key is not kept anywhere. */}}
-{{- $keep := eq (len $live) (len $want) }}
+{{- /* Each is kept by itself. One added later comes from a CA of its own, whose
+       key is not kept anywhere: replacing the other with it would leave running
+       pods with a certificate nobody trusts. */}}
 {{- $ca := genCA (printf "%s internal" $full) 3650 }}
 {{- range $secret := $want }}
 {{- $hosts := list "localhost" }}
@@ -52,7 +51,7 @@ metadata:
     {{- include "openidx.labels" $ | nindent 4 }}
 type: kubernetes.io/tls
 data:
-  {{- if $keep }}
+  {{- if hasKey $live $secret }}
   {{- $data := index $live $secret }}
   tls.crt: {{ index $data "tls.crt" }}
   tls.key: {{ index $data "tls.key" }}

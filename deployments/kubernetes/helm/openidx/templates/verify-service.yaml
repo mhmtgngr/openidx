@@ -209,6 +209,7 @@ spec:
     - Ingress
     - Egress
   ingress:
+    {{- include "openidx.fromIngressController" (dict "ctx" . "port" 8010) | nindent 4 }}
     - from:
         - podSelector:
             matchLabels:

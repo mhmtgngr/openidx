@@ -5,16 +5,20 @@ What an install needs after the migrations before anybody can sign in:
   1. The console's address among the redirect addresses of the admin-console
      client. The migrations register localhost only.
   2. A password for the first administrator. The migrations seed the account
-     with a published one; on an install it is replaced by a random password,
-     kept in <release>-initial-admin. Only a password nobody has changed is
-     replaced, and an upgrade never sets one.
+     with a published one; it is replaced by a random password, kept in
+     <release>-initial-admin. Only a password nobody has changed is replaced.
+     An upgrade does this in production until the Job below has succeeded once:
+     an install that failed before it would have services that refuse to start.
 
 Runs as the database owner, like the migrations, and right after them.
 */}}
 {{- $name := printf "%s-initial-admin" (include "openidx.fullname" .) }}
 {{- $pw := "" }}
 {{- if .Values.firstAdmin.enabled }}
-{{- $pw = include "openidx.keptValue" (dict "ctx" . "secret" $name "key" "password" "value" "" "new" (ternary (randAlphaNum 24) "" .Release.IsInstall)) }}
+{{- $job := lookup "batch/v1" "Job" .Release.Namespace (printf "%s-first-setup" (include "openidx.fullname" .)) }}
+{{- $done := gt (int (dig "status" "succeeded" 0 ($job | default dict))) 0 }}
+{{- $set := or .Release.IsInstall (and (eq (include "openidx.environment" .) "production") (not $done)) }}
+{{- $pw = include "openidx.keptValue" (dict "ctx" . "secret" $name "key" "password" "value" "" "new" (ternary (randAlphaNum 24) "" $set)) }}
 {{- end }}
 {{- if $pw }}
 apiVersion: v1

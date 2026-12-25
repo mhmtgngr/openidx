@@ -1223,7 +1223,7 @@ jobs:
           for rule in pol["spec"]["ingress"]:
               if any(p["port"] == 8006 for p in rule["ports"]):
                   for src in rule["from"]:
-                      issuer_admits.add(src["podSelector"]["matchLabels"]["app.kubernetes.io/component"])
+                      issuer_admits.add(src["podSelector"]["matchLabels"].get("app.kubernetes.io/component"))
           refused = consumers - issuer_admits
           assert not refused, f"these token verifiers cannot reach the issuer's JWKS: {sorted(refused)}"
           print(f"the issuer admits all {len(consumers)} services that verify against its JWKS: {sorted(consumers)}")

@@ -35,6 +35,9 @@
 - With `database.sslMode: require` the services could not connect through the
   pooler, which served no TLS. It now does, and uses TLS towards PostgreSQL.
   `pgcat.sslMode` had no effect and is gone.
+- With `networkPolicy.enabled`, as in `values-prod.yaml`, the network policies
+  refused the Ingress controller at every service but two, so nobody could sign
+  in through the Ingress.
 - The service monitor scrapes over HTTPS when service TLS is on.
 - The install failed in a cluster without the Prometheus Operator, because of the
   alert rules. They are left out there.

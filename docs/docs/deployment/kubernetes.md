@@ -241,7 +241,7 @@ requirements by itself:
 | Requirement | What the chart does | To bring your own |
 |---|---|---|
 | TLS between the services | makes a CA and a certificate on the first install, valid for ten years | `serviceTLS.certSecret`, `serviceTLS.caSecret` for mTLS |
-| TLS to PostgreSQL and Redis | the bundled ones serve it with a certificate of the same CA | `database.sslMode`, and `REDIS_URL` as `rediss://`, for external ones |
+| TLS to PostgreSQL and Redis | the bundled ones serve it with a certificate the chart makes | `database.sslMode`, and `REDIS_URL` as `rediss://`, for external ones |
 | A password on Elasticsearch | generates one; HTTP inside the cluster | `secrets.elasticsearchPassword`, or the external store |
 | Session, audit-chain and vault keys | generates them into `<release>-generated-keys` | `secrets.accessSessionSecret`, `auditChainSecret`, `vaultKek` |
 | Enforced controls | step-up, bot gate, device trust and PAM over the overlay are enforced | `observe` with `config.enforcementObserveUntil`, at most 30 days ahead |
