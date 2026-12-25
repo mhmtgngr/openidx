@@ -152,6 +152,25 @@ func TestWithoutTheControlPlaneBypassTheBeltRefusesTheWrite(t *testing.T) {
 		"expected the row-level security policy to be what refused it; got: %v", err)
 }
 
+// After migration 231 the policy does not look at the setting the tool takes, so
+// a role it applies to sees an empty directory. The tool says so.
+func TestARoleThatDoesNotSeeTheDirectoryIsToldSo(t *testing.T) {
+	dsn, conn := openDirectoryDB(t)
+	ctx := context.Background()
+	_, err := runCell(t, dsn, "place", "--org", placedOrg, "--cell", "eu-1")
+	require.NoError(t, err)
+
+	var policy string
+	require.NoError(t, conn.QueryRow(ctx, `SELECT policyname FROM pg_policies WHERE tablename = 'org_cells'`).Scan(&policy))
+	_, err = conn.Exec(ctx, `ALTER POLICY `+pgx.Identifier{policy}.Sanitize()+` ON org_cells
+		USING (org_id::text = current_setting('app.org_id', true))
+		WITH CHECK (org_id::text = current_setting('app.org_id', true))`)
+	require.NoError(t, err)
+
+	_, err = runCell(t, dsn, "show", "--org", placedOrg)
+	require.ErrorContains(t, err, "DATABASE_BYPASS_URL")
+}
+
 // A placement with no cell is refused before it reaches the database, so the
 // operator is told which flag is wrong rather than which constraint fired.
 func TestAnEmptyCellIsRefusedByTheTool(t *testing.T) {

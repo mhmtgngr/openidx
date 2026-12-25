@@ -69,7 +69,7 @@ running twice is a no-op.
 ```bash
 # dry-run (default): report what would change, writes nothing
 ENCRYPTION_KEY=... ENCRYPTION_KEYS="1:<old>,2:<new>" ENCRYPTION_ACTIVE_KEK_ID=2 \
-  DATABASE_URL=... go run ./cmd/rekey
+  DATABASE_BYPASS_URL=... go run ./cmd/rekey
 
 # apply
 ... go run ./cmd/rekey -dry-run=false
@@ -77,7 +77,9 @@ ENCRYPTION_KEY=... ENCRYPTION_KEYS="1:<old>,2:<new>" ENCRYPTION_ACTIVE_KEK_ID=2 
 
 Requires keyring mode (`ENCRYPTION_KEYS` + `ENCRYPTION_ACTIVE_KEK_ID`) — it
 refuses to run in single-key mode since there's no active KEK to seal under. It
-sets `app.bypass_rls=on` for a cross-org pass, and skips known-large non-secret
+also refuses a database role that does not see every organization, which includes
+the services' `openidx_app`: use `DATABASE_BYPASS_URL`, or the owner if it has
+`BYPASSRLS`. It skips known-large non-secret
 columns (`audit_events.details`) — extend with `-skip table.col,...`.
 
 ## Status / next

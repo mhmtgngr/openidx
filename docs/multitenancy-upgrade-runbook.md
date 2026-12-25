@@ -61,7 +61,9 @@ the RLS belt (v1.8.0).
 - Any **direct SQL** an operator runs against an org-scoped table will see **no
   rows** unless the session sets scope first:
   - read one org: `SELECT set_config('app.org_id', '<org-uuid>', false);`
-  - cross-org maintenance: `SELECT set_config('app.bypass_rls', 'on', false);`
+  - cross-org maintenance: connect as `openidx_bypass` (`DATABASE_BYPASS_URL`).
+    Before migration 231, or without that role:
+    `SELECT set_config('app.bypass_rls', 'on', false);`
 - Application code never needs to do this — the pool checkout hook derives the
   GUC from `orgctx`; background code opts into bypass via
   `orgctx.WithBypassRLS(ctx)`.

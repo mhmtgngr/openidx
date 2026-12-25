@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -9,19 +10,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// WHAT A REKEY THAT CANNOT SEE ANYTHING LOOKS LIKE.
-//
-// This binary reads and rewrites every tenant's encrypted columns, so it needs
-// to read across tenants. It used to take app.bypass_rls best-effort, with the
-// error discarded and nothing checking it took. Under FORCE ROW LEVEL SECURITY
-// a connection with no tenant scope and no bypass does not fail: it sees ZERO
-// ROWS. A rekey that sees nothing rewrites nothing, prints "0 rekeyed" and
-// exits 0, and the next KEK rotation retires a key that is still decrypting
-// live data.
-//
-// canSeeEveryTenant is the check that turns that into a refusal, and it can
-// only be measured against a real server: whether a role is exempt from RLS,
-// and whether a GUC took, are facts about PostgreSQL and not about Go.
+// This binary rewrites every tenant's encrypted columns. A role that row-level
+// security applies to does not fail at that: it sees no rows, so it would report
+// a successful rekey of nothing, and the next rotation would retire a key that
+// still seals live data. canSeeEveryTenant turns that into a refusal. What a
+// role is exempt from is a fact about PostgreSQL, so this needs a real server.
 func rekeyProbePool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := testsupport.PostgresDSN()
@@ -52,50 +45,38 @@ func TestARekeyThatCannotSeeAcrossTenantsIsDetected(t *testing.T) {
 		"a connection with no tenant scope and no bypass was reported as able to see every tenant")
 }
 
-// THE ONE THAT MEASURES THE ACTUAL BUG. A session GUC belongs to ONE backend,
-// and a pool is many. The old code took the bypass with a single pool.Exec, so
-// the connection that served it carried the setting and every other connection
-// the pool opened did not -- reading zero rows, silently, under FORCE RLS.
-//
-// This forces the second connection into existence by holding the first, which
-// is what the pool does on its own the moment a connection ages out, a health
-// check churns one, or anything runs concurrently.
-func TestEveryConnectionTheRekeyPoolOpensCarriesTheBypass(t *testing.T) {
-	dsn := testsupport.PostgresDSN()
-	if dsn == "" {
-		t.Skip("TEST_POSTGRES_DSN not set; skipping the rekey bypass check (it needs a real Postgres)")
-	}
+// The setting app.bypass_rls is no evidence. Any session may set it, and since
+// migration 231 the policies do not look at it. Accepting it is how a rekey as
+// openidx_app came to report success over rows it could not see.
+func TestTheBypassSettingDoesNotPassForSeeingEveryTenant(t *testing.T) {
+	rekeyProbePool(t)
 	ctx := context.Background()
-
-	pool, err := openRekeyPool(ctx, dsn)
+	cfg, err := pgxpool.ParseConfig(testsupport.PostgresDSN())
+	require.NoError(t, err)
+	cfg.ConnConfig.RuntimeParams["app.bypass_rls"] = "on"
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 
-	held, err := pool.Acquire(ctx)
-	require.NoError(t, err)
-	defer held.Release()
-	second, err := pool.Acquire(ctx)
-	require.NoError(t, err)
-	defer second.Release()
+	require.False(t, canSeeEveryTenant(ctx, pool), "a role under row-level security passed because it had set app.bypass_rls")
+}
 
-	var firstPID, secondPID int
-	require.NoError(t, held.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&firstPID))
-	require.NoError(t, second.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&secondPID))
-	require.NotEqual(t, firstPID, secondPID,
-		"both acquisitions landed on the same backend, so this test is not measuring what it says it is")
-
-	for _, c := range []struct {
-		name string
-		pid  int
-		row  interface{ Scan(...any) error }
-	}{
-		{"first", firstPID, held.QueryRow(ctx, "SELECT COALESCE(current_setting('app.bypass_rls', true),'')")},
-		{"second", secondPID, second.QueryRow(ctx, "SELECT COALESCE(current_setting('app.bypass_rls', true),'')")},
-	} {
-		var bypass string
-		require.NoError(t, c.row.Scan(&bypass))
-		require.Equal(t, "on", bypass,
-			"the %s connection (pid %d) carries no bypass. Every query that lands on it reads zero rows under "+
-				"FORCE RLS, and a rekey reports that as success", c.name, c.pid)
+func TestAnExemptRoleSeesEveryTenant(t *testing.T) {
+	dsn := os.Getenv("TEST_POSTGRES_SUPERUSER_DSN")
+	if dsn == "" {
+		t.Skip("TEST_POSTGRES_SUPERUSER_DSN not set")
 	}
+	pool, err := pgxpool.New(context.Background(), dsn)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	require.True(t, canSeeEveryTenant(context.Background(), pool))
+}
+
+func TestTheBypassAddressComesFirst(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://app")
+	t.Setenv("DATABASE_BYPASS_URL", "")
+	require.Equal(t, "postgres://app", defaultDatabaseURL())
+	t.Setenv("DATABASE_BYPASS_URL", "postgres://bypass")
+	require.Equal(t, "postgres://bypass", defaultDatabaseURL())
 }

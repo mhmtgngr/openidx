@@ -59,7 +59,7 @@ Commands:
   place   Place an organization in a cell (idempotent; re-placing moves it)
   show    Show where an organization lives`,
 	}
-	cmd.PersistentFlags().StringVar(&dbURL, "db-url", "", "Directory database URL (defaults to DATABASE_URL)")
+	cmd.PersistentFlags().StringVar(&dbURL, "db-url", "", "Directory database URL (defaults to DATABASE_BYPASS_URL, then DATABASE_URL)")
 
 	var orgID, cellID, region, residency, status string
 
@@ -168,10 +168,14 @@ func printPlacement(p celldir.Placement) {
 // harmless and starts being a door somebody left open.
 func withDirectory(ctx context.Context, dbURL string, fn func(context.Context, pgx.Tx) error) error {
 	if strings.TrimSpace(dbURL) == "" {
+		// The role that reads every tenant, where the install has one.
+		dbURL = os.Getenv("DATABASE_BYPASS_URL")
+	}
+	if strings.TrimSpace(dbURL) == "" {
 		dbURL = os.Getenv("DATABASE_URL")
 	}
 	if strings.TrimSpace(dbURL) == "" {
-		return errors.New("DATABASE_URL environment variable or --db-url flag is required")
+		return errors.New("DATABASE_BYPASS_URL or DATABASE_URL environment variable or --db-url flag is required")
 	}
 
 	conn, err := pgx.Connect(ctx, dbURL)
@@ -188,6 +192,19 @@ func withDirectory(ctx context.Context, dbURL string, fn func(context.Context, p
 
 	if _, err := tx.Exec(ctx, `SELECT set_config('app.bypass_rls', 'on', true)`); err != nil {
 		return fmt.Errorf("take the control-plane bypass: %w", err)
+	}
+	// The setting only opens a policy that looks at it, and migration 231 takes
+	// it out of them. Without this check a listing would then come back empty,
+	// as if no tenant were placed.
+	var sees bool
+	if err := tx.QueryRow(ctx, `
+		SELECT (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user)
+		    OR EXISTS (SELECT 1 FROM pg_policies
+		                WHERE schemaname = 'public' AND tablename = 'org_cells' AND qual LIKE '%app.bypass_rls%')`).Scan(&sees); err != nil {
+		return fmt.Errorf("check that this role sees the directory: %w", err)
+	}
+	if !sees {
+		return errors.New("this database role does not see the directory; use the services' DATABASE_BYPASS_URL (the role openidx_bypass)")
 	}
 	if err := fn(ctx, tx); err != nil {
 		return err
