@@ -301,7 +301,12 @@ jobs:
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.version != '')
-    timeout-minutes: 10
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      # Keyless signing, as release.yml signs the binaries and the chart.
+      id-token: write
     steps:
       # Same Docker Hub exposure as the build job's bootstrap, and worse
       # consequences: this job is what turns a pushed :<sha> manifest into the
@@ -358,6 +363,26 @@ jobs:
             echo "bare_major_minor=$(echo "$BARE" | cut -d. -f1,2)"
             echo "bare_major=$(echo "$BARE" | cut -d. -f1)"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      # By digest, and --recursive: the signature covers the list and the image
+      # of each platform, whichever of its tags someone pulls. Before the version tags,
+      # so none of them ever names an unsigned image.
+      - name: Sign the images (keyless)
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          for service in identity-service governance-service provisioning-service \
+                         audit-service admin-api oauth-service gateway-service \
+                         access-service event-relay verify-service \
+                         admin-console tools; do
+            digest=$(docker buildx imagetools inspect "$IMAGE_PREFIX/$service:$SHA" --format '{{json .Manifest}}' | jq -r .digest)
+            [[ "$digest" == sha256:* ]] || { echo "::error::no digest for $service:$SHA"; exit 1; }
+            cosign sign --yes --recursive "$IMAGE_PREFIX/$service@$digest"
+          done
 
       # imagetools create points names at an existing manifest, so on the tagged
       # path the three un-prefixed tags are re-pointed at the digest they already

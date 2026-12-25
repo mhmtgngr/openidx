@@ -1,0 +1,64 @@
+name: Verify Release
+
+# Is what a release publishes what its version says? See
+# scripts/verify-release.sh. The chart comes from release.yml and the images from
+# docker.yml, and either can finish last, so each of them starts this and the
+# first one finds the other's half missing and leaves it to the second.
+on:
+  workflow_run:
+    workflows: ["Release", "Docker Build"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release to verify (e.g. v1.54.0)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: The release is what it says
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event != 'pull_request' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.event.workflow_run.head_branch }}
+    steps:
+      # The default branch's script, with every tag to compare against.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: azure/setup-helm@v5
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Are both halves published?
+        id: published
+        run: |
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.].+)?$ ]]; then
+            echo "'$VERSION' is a branch, not a release"
+            exit 0
+          fi
+          registry="ghcr.io/$GITHUB_REPOSITORY"
+          if helm show chart "oci://$registry/charts/openidx" --version "${VERSION#v}" >/dev/null 2>&1 &&
+            docker manifest inspect "$registry/tools:$VERSION" >/dev/null 2>&1; then
+            echo "both=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "::error::$VERSION has no chart or no images"
+            exit 1
+          else
+            echo "::notice::The chart or the images of $VERSION are not published yet; the workflow that publishes them starts this again."
+          fi
+
+      - name: Verify
+        if: steps.published.outputs.both == 'true'
+        run: scripts/verify-release.sh "$VERSION" --signatures
