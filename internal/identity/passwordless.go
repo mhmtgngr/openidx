@@ -480,6 +480,29 @@ func (s *Service) explainUnapprovableQRSession(ctx context.Context, sessionToken
 	return errors.New("session was already approved")
 }
 
+// ErrQRLoginNotSpendable means an approved QR sign-in was already used, or its
+// time is over.
+var ErrQRLoginNotSpendable = errors.New("QR login session was already used or has expired")
+
+// ConsumeQRLoginSession spends an approved QR sign-in and returns the user who
+// approved it. One statement, so of two requests that race one gets the user.
+func (s *Service) ConsumeQRLoginSession(ctx context.Context, sessionToken string) (string, error) {
+	org, err := orgctx.From(ctx)
+	if err != nil {
+		return "", err
+	}
+	var userID string
+	err = s.db.Pool.QueryRow(ctx, `
+		UPDATE qr_login_sessions SET status = 'consumed'
+		WHERE session_token = $1 AND org_id = $2 AND status = 'approved'
+		  AND user_id IS NOT NULL AND expires_at > NOW()
+		RETURNING user_id::text`, sessionToken, org.ID).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrQRLoginNotSpendable
+	}
+	return userID, err
+}
+
 // RejectQRLoginSession rejects a QR login
 func (s *Service) RejectQRLoginSession(ctx context.Context, sessionToken string) error {
 	org, err := orgctx.From(ctx)

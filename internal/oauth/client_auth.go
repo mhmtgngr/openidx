@@ -110,6 +110,29 @@ func (c *OAuthClient) isConfidential() bool {
 	return true
 }
 
+// secretAccepted reports whether the presented secret lets the caller act as
+// this client in a grant that public clients may use too. A client that must
+// keep a secret has to present it; one that cannot keep a secret proves itself
+// with PKCE instead.
+func (c *OAuthClient) secretAccepted(presented string) bool {
+	if !c.isConfidential() && c.Type != "confidential" {
+		return true
+	}
+	return c.ClientSecret != "" && subtle.ConstantTimeCompare([]byte(c.ClientSecret), []byte(presented)) == 1
+}
+
+// mayRedeemCode is secretAccepted for an authorization code. The console mints
+// a secret for every application, single-page ones registered as "web"
+// included, and those redeem their codes with PKCE and no secret. That stays
+// possible: the verifier proves the caller began this sign-in. A wrong secret
+// is refused either way, and so is a code with neither secret nor PKCE.
+func (c *OAuthClient) mayRedeemCode(presented string, pkce bool) bool {
+	if pkce && presented == "" && c.Type != "confidential" {
+		return true
+	}
+	return c.secretAccepted(presented)
+}
+
 // authenticateConfidentialClient authenticates the caller of a grant that only
 // a confidential client may use: token exchange, which mints a user's token
 // for an audience, and client credentials, which mints one for the client

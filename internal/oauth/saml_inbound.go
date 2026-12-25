@@ -57,6 +57,9 @@ func readSAMLInbound(c *gin.Context, param string) (*samlInbound, error) {
 	}
 
 	decoded, err := inflateAndDecode(encoded)
+	if errors.Is(err, errSAMLMessageTooLarge) {
+		return nil, err
+	}
 	if err != nil {
 		decoded, err = base64Decode(encoded)
 		if err != nil {

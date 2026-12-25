@@ -116,6 +116,10 @@ func writeServerOrUnavailable(c *gin.Context, err error) bool {
 		})
 		return true
 	}
+	if errors.Is(err, errUserInactive) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "access_denied", "error_description": "user_inactive"})
+		return false
+	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": ErrorServerError})
 	return false
 }

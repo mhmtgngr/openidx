@@ -42,8 +42,9 @@ func (h *failFirstRead) ProcessPipelineHook(next redis.ProcessPipelineHook) redi
 // published route's assignment binds without it.
 func TestConsentV2RefusesWhenTheRequestCannotBeReadForTheGate(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	svc, _ := ssoSetupDB(t)
+	svc, db := ssoSetupDB(t)
 	x := uuid.New().String()
+	ssoUser(t, db, ssoTestOrg, x)
 
 	hook := &failFirstRead{}
 	svc.redis.Client.AddHook(hook)

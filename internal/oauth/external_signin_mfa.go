@@ -38,6 +38,7 @@ const (
 	externalErrEnrollmentRequired = "sso_mfa_enrollment_required"
 	externalErrHighRisk           = "sso_high_risk_login"
 	externalErrUnavailable        = "sso_sign_in_failed"
+	externalErrInactive           = "account_inactive"
 )
 
 // externalSignInNeedsMore decides whether a sign-in through an external
@@ -77,6 +78,9 @@ func (s *Service) externalSignInNeedsMore(c *gin.Context, userID string, oauthPa
 	if err != nil || user == nil {
 		s.logger.Warn("External sign-in: the user could not be loaded; refusing", zap.Error(err))
 		return refuse(externalErrUnavailable)
+	}
+	if !user.Enabled {
+		return refuse(externalErrInactive)
 	}
 
 	var fingerprint string

@@ -63,6 +63,7 @@ const linkErrors: Record<string, string> = {
   sso_mfa_enrollment_required: 'login.errors.ssoNeedsEnrollment',
   sso_high_risk_login: 'login.errors.ssoRefusedRisk',
   sso_sign_in_failed: 'login.errors.ssoFailed',
+  account_inactive: 'login.errors.accountInactive',
   sso_nonce_mismatch: 'login.errors.ssoNonceMismatch',
   sso_idp_error: 'login.errors.ssoIdpError',
   sso_user_not_found: 'login.errors.ssoUserNotFound',

@@ -4,6 +4,7 @@ package oauth
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -765,8 +766,6 @@ func (s *Service) handleQRLoginPoll(c *gin.Context) {
 		return
 	}
 
-	userID := *qrSession.UserID
-
 	// Retrieve OAuth params from the login session
 	paramsJSON, err := s.redis.Client.Get(ctx, "login_session:"+loginSession).Result()
 	if err != nil {
@@ -777,6 +776,17 @@ func (s *Service) handleQRLoginPoll(c *gin.Context) {
 	var oauthParams map[string]string
 	if err := json.Unmarshal([]byte(paramsJSON), &oauthParams); err != nil {
 		c.JSON(500, gin.H{"error": "server_error", "error_description": "failed to parse login session"})
+		return
+	}
+
+	// One approval, one sign-in.
+	userID, err := s.identityService.ConsumeQRLoginSession(ctx, sessionToken)
+	if errors.Is(err, identity.ErrQRLoginNotSpendable) {
+		c.JSON(404, gin.H{"error": "not_found", "error_description": "QR login session not found or expired"})
+		return
+	}
+	if err != nil {
+		writeServerOrUnavailable(c, err)
 		return
 	}
 

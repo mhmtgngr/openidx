@@ -116,6 +116,7 @@ func ssoSetupDB(t *testing.T) (*Service, *database.PostgresDB) {
 			first_name TEXT,
 			last_name TEXT,
 			email_verified BOOLEAN DEFAULT false,
+			enabled BOOLEAN NOT NULL DEFAULT true,
 			user_type VARCHAR(16) NOT NULL DEFAULT 'internal',
 			vendor_org_id UUID
 		)`,
@@ -179,6 +180,15 @@ func ssoSetupDB(t *testing.T) (*Service, *database.PostgresDB) {
 	return svc, db
 }
 
+// ssoUser makes sure the account exists: no code is issued without one.
+func ssoUser(t *testing.T, db *database.PostgresDB, orgID, userID string) {
+	t.Helper()
+	if _, err := db.Pool.Exec(context.Background(),
+		`INSERT INTO users (id, org_id) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, userID, orgID); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+}
+
 // ssoSession inserts a session row and binds a fresh cookie token to it,
 // returning the token. startedAgo shifts started_at into the past.
 func ssoSession(t *testing.T, svc *Service, db *database.PostgresDB, orgID, userID string, startedAgo, ttl time.Duration, revoked bool) (sessionID, token string) {
@@ -191,6 +201,7 @@ func ssoSession(t *testing.T, svc *Service, db *database.PostgresDB, orgID, user
 	if err != nil {
 		t.Fatalf("insert session: %v", err)
 	}
+	ssoUser(t, db, orgID, userID)
 	token = GenerateRandomToken(32)
 	if err := svc.redis.Client.Set(context.Background(), ssoRedisPrefix+token, sessionID, time.Hour).Err(); err != nil {
 		t.Fatal(err)
@@ -392,6 +403,7 @@ func TestIssueAuthorizationCodeSetsSSOCookieThatAuthorizesNextRequest(t *testing
 	ctx := context.Background()
 	userID := uuid.New().String()
 	sessionID := uuid.New().String()
+	ssoUser(t, db, ssoTestOrg, userID)
 	if _, err := db.Pool.Exec(ctx,
 		`INSERT INTO sessions (id, user_id, expires_at, org_id) VALUES ($1, $2, NOW() + interval '1 hour', $3)`,
 		sessionID, userID, ssoTestOrg); err != nil {

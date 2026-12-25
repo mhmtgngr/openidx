@@ -190,7 +190,7 @@ func (s *Service) handleGetPasswordlessStats(c *gin.Context) {
 	// Count today's approved QR logins
 	var qrLoginsToday int
 	err = s.db.Pool.QueryRow(ctx,
-		"SELECT COUNT(*) FROM qr_login_sessions WHERE created_at >= CURRENT_DATE AND status = 'approved' AND org_id = $1",
+		"SELECT COUNT(*) FROM qr_login_sessions WHERE created_at >= CURRENT_DATE AND status IN ('approved', 'consumed') AND org_id = $1",
 		org.ID,
 	).Scan(&qrLoginsToday)
 	if err != nil {
