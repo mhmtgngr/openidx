@@ -262,7 +262,7 @@ token-free script.
 ## Versioning policy
 
 What a version number promises, how often there is a release and how long it is
-supported: [`docs/docs/deployment/release-policy.md`](docs/deployment/release-policy.md).
+supported: [the release and support policy](https://github.com/mhmtgngr/openidx/blob/main/docs/docs/deployment/release-policy.md).
 
 ## A candidate, and a fix on the LTS line
 
