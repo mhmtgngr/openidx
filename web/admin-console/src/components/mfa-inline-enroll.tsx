@@ -5,7 +5,7 @@ import { AlertCircle, KeyRound, Loader2, MessageSquare, Smartphone } from 'lucid
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
-import { baseURL } from '../lib/api'
+import { signInPost } from '../lib/sign-in-client'
 import {
   decodeCredentialCreationOptions,
   serializeAttestationResponse,
@@ -54,11 +54,7 @@ export function MfaInlineEnroll({ enrollSession, methods, onDone }: Props) {
   const started = useRef(false)
 
   const post = async (path: string, body: Record<string, unknown>) => {
-    const response = await fetch(`${baseURL}/oauth/mfa/enroll/${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enroll_session: enrollSession, ...body }),
-    })
+    const response = await signInPost(`/oauth/mfa/enroll/${path}`, { enroll_session: enrollSession, ...body })
     const data = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(data.error_description || t('login.enroll.failed'))
     return data

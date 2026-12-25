@@ -6,7 +6,7 @@ import { Button } from '../components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
-import { baseURL } from '../lib/api'
+import { signInPost } from '../lib/sign-in-client'
 import { AuthCardFooter, PoweredBy } from '../components/auth-card-footer'
 
 export function ResetPasswordPage() {
@@ -38,11 +38,7 @@ export function ResetPasswordPage() {
     setIsSubmitting(true)
 
     try {
-      const response = await fetch(`${baseURL}/api/v1/identity/users/reset-password`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, password }),
-      })
+      const response = await signInPost('/api/v1/identity/users/reset-password', { token, password })
 
       const data = await response.json()
 
