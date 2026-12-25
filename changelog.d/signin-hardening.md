@@ -12,8 +12,17 @@
 - **Production Compose: Guacamole's `guacadmin` gets the generated
   `GUACAMOLE_ADMIN_PASSWORD`** before Guacamole starts. Until now it kept the
   password of Guacamole's own schema.
+- **Passkey and QR sign-in answer to the MFA policy and the risk decision**, as
+  the password sign-in does. A passkey that checked a PIN or biometric counts as
+  two factors; one that only proved possession counts as one.
+- **Single sign-on and the native sign-in refuse scopes the application is not
+  registered for**, and single sign-on and magic links stop at the consent
+  screen when the application asks for one.
 
 ### Upgrade notes
+- A user with a second factor who signs in by QR code is now asked for it. A
+  user whose only factor is a security key without a PIN signs in with the
+  password and the key, not with the key alone.
 - An application of type `web` or `service` that sends neither its secret nor
   PKCE when it exchanges a code is refused with `invalid_client`. Send either.
 - With `--profile ziti`, sign in to Guacamole as `guacadmin` with the value of

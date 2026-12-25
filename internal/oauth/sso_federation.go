@@ -125,6 +125,11 @@ func (s *Service) handleSSOAuthorize(c *gin.Context, q authorizeParams, idpID st
 		if !s.accessProxyAddressAnswers(c, orig["client_id"], orig["redirect_uri"]) {
 			return
 		}
+		if !scopeAllowedForClient(client, orig["scope"]) {
+			s.redirectAuthorizeError(c, orig["redirect_uri"], orig["state"],
+				ErrorInvalidScope, "one or more requested scopes are not registered for this client")
+			return
+		}
 	}
 
 	// PKCE, before the flow leaves for the external IdP, against the client
@@ -483,6 +488,19 @@ func (s *Service) handleCallback(c *gin.Context) {
 		s.logger.Warn("SSO: could not create the session", zap.Error(serr))
 	}
 
+	sessionID := ""
+	if session != nil {
+		sessionID = session.ID
+		s.recordSessionAuthMethods(ctx, session.ID, methods)
+		s.recordSessionIdP(ctx, session.ID, idp.ID.String())
+	}
+	if s.redirectForConsent(c, pending, user.ID, sessionID) {
+		if loginSession != "" {
+			s.redis.Client.Del(ctx, "login_session:"+loginSession)
+		}
+		return
+	}
+
 	// The PKCE challenge travels with the code: a public client's code
 	// without it is refused at the token endpoint.
 	authCode := &AuthorizationCode{
@@ -502,8 +520,6 @@ func (s *Service) handleCallback(c *gin.Context) {
 		return
 	}
 	if session != nil {
-		s.recordSessionAuthMethods(ctx, session.ID, methods)
-		s.recordSessionIdP(ctx, session.ID, idp.ID.String())
 		s.redis.Client.Set(ctx, "authcode_session:"+authCode.Code, session.ID, 5*time.Minute)
 		if s.nativeClient(ctx, originalParams["client_id"]) == nil {
 			s.setBrowserSessionCookie(c, session.ID)

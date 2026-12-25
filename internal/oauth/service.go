@@ -3225,10 +3225,11 @@ func (s *Service) handleMFAVerify(c *gin.Context) {
 		}
 	}
 	// A federated sign-in (sso_federation.go) proved its first factor at the
-	// upstream provider, not with a password.
+	// upstream provider, a passkey or QR sign-in (passwordless_mfa.go) with a
+	// key or a signed-in phone, not with a password.
 	firstFactor := "pwd"
-	if oauthParams[paramFirstFactor] == "fed" {
-		firstFactor = "fed"
+	if f := oauthParams[paramFirstFactor]; f == "fed" || f == "hwk" || f == "swk" {
+		firstFactor = f
 	}
 	federatedIdP := oauthParams["idp"]
 	delete(oauthParams, paramFirstFactor)

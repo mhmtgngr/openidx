@@ -76,6 +76,10 @@ func TestAPasskeySignInIsMultiFactorOnlyWhenTheAuthenticatorVerifiedThePerson(t 
 	}
 	// signInWithPasskey registers a passkey for a new user, then signs them in
 	// with an assertion carrying flags, and returns the session it opened.
+	const (
+		flagUP = 0x01
+		flagUV = 0x04
+	)
 	signInWithPasskey := func(t *testing.T, name string, flags byte) signIn {
 		t.Helper()
 		u := f.user(name)
@@ -152,6 +156,16 @@ func TestAPasskeySignInIsMultiFactorOnlyWhenTheAuthenticatorVerifiedThePerson(t 
 				},
 			},
 		})
+		if flags&flagUV == 0 {
+			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "mfa_required") {
+				t.Fatalf("a key that proved possession only answered %d, want 403 mfa_required: %s", w.Code, w.Body.String())
+			}
+			var sessions int
+			if err := f.db.Pool.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE user_id = $1::uuid`, u.ID).Scan(&sessions); err != nil || sessions != 0 {
+				t.Errorf("the refused sign-in opened %d sessions (%v)", sessions, err)
+			}
+			return signIn{}
+		}
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "code=") {
 			t.Fatalf("passkey-finish answered %d, want 200 with a code: %s", w.Code, w.Body.String())
 		}
@@ -171,11 +185,6 @@ func TestAPasskeySignInIsMultiFactorOnlyWhenTheAuthenticatorVerifiedThePerson(t 
 		return stepup.Gate(f.orgCtx, f.db, stepup.ModeEnforce, 15*time.Minute,
 			stepup.Caller{UserID: "u", OrgID: f.org, SessionID: s.sessionID})
 	}
-	const (
-		flagUP = 0x01
-		flagUV = 0x04
-	)
-
 	t.Run("with user verification the session is multi-factor and clears step-up", func(t *testing.T) {
 		s := signInWithPasskey(t, "passkey-uv", flagUP|flagUV)
 		if got := strings.Join(s.amr, " "); got != "hwk user mfa" {
@@ -192,16 +201,9 @@ func TestAPasskeySignInIsMultiFactorOnlyWhenTheAuthenticatorVerifiedThePerson(t 
 		}
 	})
 
-	t.Run("with presence only the session is one factor and does not clear step-up", func(t *testing.T) {
-		s := signInWithPasskey(t, "passkey-up", flagUP)
-		if got := strings.Join(s.amr, " "); got != "hwk" {
-			t.Errorf("the session records amr %q, want %q", got, "hwk")
-		}
-		if s.stamped {
-			t.Fatal("a presence-only passkey stamped mfa_verified_at; the column would assert a factor nobody proved")
-		}
-		if d := gate(s); d.Allowed {
-			t.Errorf("the step-up gate let a single-factor passkey session through: %+v", d)
-		}
+	// The user has a second factor enrolled, this key, so a password alone would
+	// not sign them in either, and the same key twice is not two factors.
+	t.Run("with presence only the sign-in is refused", func(t *testing.T) {
+		signInWithPasskey(t, "passkey-up", flagUP)
 	})
 }
