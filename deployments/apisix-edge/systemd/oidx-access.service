@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/home/cmit/oidx-runtime/run-access.sh
+ExecStart=%h/oidx-runtime/run-access.sh
 Restart=always
 RestartSec=5
 

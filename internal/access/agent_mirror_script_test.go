@@ -90,7 +90,7 @@ func TestAgentMirrorScriptInstallsAVerifiedRelease(t *testing.T) {
 	t.Setenv("AGENT_MANIFEST_SIGNING_KEY", string(pemKey))
 	manifestKeyOnce = sync.Once{}
 	t.Cleanup(func() { manifestKeyOnce = sync.Once{}; manifestKey = nil; manifestKeyErr = nil })
-	h := &AgentAPIHandler{logger: zap.NewNop(), zm: &ZitiManager{cfg: &config.Config{AgentDownloadsDir: dest, PublicBaseURL: "https://openidx.tdv.org"}}}
+	h := &AgentAPIHandler{logger: zap.NewNop(), zm: &ZitiManager{cfg: &config.Config{AgentDownloadsDir: dest, PublicBaseURL: "https://openidx.acme.example"}}}
 	if w := serveMirror(h, "stable", "latest.json"); w.Code != http.StatusOK {
 		t.Fatalf("served %d: %s", w.Code, w.Body)
 	}

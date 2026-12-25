@@ -14,9 +14,14 @@ CHECKS='/|200,301,302|restart_nginx
 
 _default_probe() { # <path> -> http code
   curl -s -o /dev/null -w '%{http_code}' -k --max-time 6 \
-    --resolve openidx.tdv.org:443:127.0.0.1 "https://openidx.tdv.org$1" 2>/dev/null || echo 000
+    --resolve "$HOST:443:127.0.0.1" "https://$HOST$1" 2>/dev/null || echo 000
 }
 PROBE="${SH_EDGE_PROBE:-_default_probe}"
+if [ "$PROBE" = _default_probe ]; then
+  # shellcheck source=scripts/lib/site.sh
+  . ../lib/site.sh
+  HOST=$(site_host) || exit 2
+fi
 
 printf '%s\n' "$CHECKS" | while IFS='|' read -r path allowed action; do
   [ -z "$path" ] && continue

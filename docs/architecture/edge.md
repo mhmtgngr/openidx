@@ -15,7 +15,7 @@ to the service ports, with **zero** references to `:8008`; nothing connected to
 
 ## The routing (APISIX → services, direct)
 
-| Path (host `openidx.tdv.org`) | → upstream |
+| Path (host `openidx.acme.example`) | → upstream |
 |---|---|
 | `/api/v1/identity/*` | `127.0.0.1:8001` |
 | `/api/v1/governance/*` | `127.0.0.1:8002` |
@@ -25,7 +25,7 @@ to the service ports, with **zero** references to `:8008`; nothing connected to
 | `/oauth/*`, `/.well-known/*` | `127.0.0.1:8006` |
 | `/api/v1/access/*` (ws) | `127.0.0.1:8007` |
 | `/*` (SPA) | `oidx-nginx:8443` |
-| `*.tdv.org` `/*` (published apps) | `127.0.0.1:8007` (access-proxy) |
+| `*.acme.example` `/*` (published apps) | `127.0.0.1:8007` (access-proxy) |
 
 `gateway-service` (`:8008`) is **not** in this table.
 

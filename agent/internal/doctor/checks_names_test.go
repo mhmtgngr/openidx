@@ -82,9 +82,9 @@ func TestRunListsTheNamesCheckLastAndCountsItInTheSupportCode(t *testing.T) {
 // label's length (a hyphen is part of it), and the question must end with the
 // root label, type A and class IN.
 func TestBuildDNSQuery(t *testing.T) {
-	got := buildDNSQuery(0x4f58, "es-dev.tdv.org")
+	got := buildDNSQuery(0x4f58, "es-dev.acme.example")
 	want := []byte{0x4f, 0x58, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0}
-	want = append(want, 6, 'e', 's', '-', 'd', 'e', 'v', 3, 't', 'd', 'v', 3, 'o', 'r', 'g', 0, 0, 1, 0, 1)
+	want = append(want, 6, 'e', 's', '-', 'd', 'e', 'v', 4, 'a', 'c', 'm', 'e', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0, 0, 1, 0, 1)
 	if !bytes.Equal(got, want) {
 		t.Fatalf("query bytes\n got %v\nwant %v", got, want)
 	}

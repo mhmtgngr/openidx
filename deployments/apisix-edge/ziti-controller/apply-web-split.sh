@@ -17,7 +17,7 @@ set -euo pipefail
 CTR=${ZITI_CTRL_CONTAINER:-oidx-ziti-controller}
 CFG=${ZITI_CTRL_CONFIG:-/ziti-controller/config.yml}
 MGMT_PORT=${MGMT_LOCAL_PORT:-1281}
-BACKUP_DIR=${BACKUP_DIR:-/home/cmit/oidx-runtime/ctrl-config-backup}
+BACKUP_DIR=${BACKUP_DIR:-$HOME/oidx-runtime/ctrl-config-backup}
 TS=$(date +%Y%m%d-%H%M%S)
 
 log() { printf '%s\n' "$*" >&2; }
@@ -60,7 +60,7 @@ options  = base.get('options')
 # Preserve the public address from the base bindPoint.
 bp = base['bindPoints'][0]
 pub_iface = bp['interface']              # 0.0.0.0:1280
-pub_addr  = bp.get('address', pub_iface) # ctrl.tdv.org:1280
+pub_addr  = bp.get('address', pub_iface) # ctrl.acme.example:1280
 host = pub_addr.rsplit(':', 1)[0]
 
 client_public = {

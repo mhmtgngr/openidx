@@ -62,7 +62,7 @@ func TestHandleCreateMagicLink_DoesNotLeakToken(t *testing.T) {
 	}
 
 	// emailService left nil → SendMagicLinkEmail logs and returns nil (no SMTP).
-	s := NewService(db, nil, &config.Config{OAuthIssuer: "https://openidx.tdv.org"}, zap.NewNop())
+	s := NewService(db, nil, &config.Config{OAuthIssuer: "https://openidx.acme.example"}, zap.NewNop())
 
 	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()

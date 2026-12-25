@@ -9,7 +9,7 @@
 # breaks dedup or, worse, the safety envelope.
 set -uo pipefail
 
-SELFHEAL_STATE_DIR="${SELFHEAL_STATE_DIR:-/home/cmit/oidx-runtime/selfheal}"
+SELFHEAL_STATE_DIR="${SELFHEAL_STATE_DIR:-$HOME/oidx-runtime/selfheal}"
 mkdir -p "$SELFHEAL_STATE_DIR" 2>/dev/null || true
 
 # sh_mode: off | observe | tier0 | tier1  (default observe). Read from env or

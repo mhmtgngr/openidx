@@ -9,7 +9,7 @@ import (
 )
 
 // browzerVHostOpts carries the static inputs for the public per-app nginx
-// vhosts. The front nginx (oidx-nginx) TLS-terminates each <app>.tdv.org and
+// vhosts. The front nginx (oidx-nginx) TLS-terminates each <app>.acme.example and
 // forwards to the BrowZer bootstrapper, which serves the clientless overlay.
 type browzerVHostOpts struct {
 	// bootstrapperPass is the upstream the public vhost forwards to (the BrowZer
@@ -51,10 +51,10 @@ func buildBrowZerVHostConfig(routes []browzerRouteInfo, opts browzerVHostOpts) s
 		opts.bootstrapperPass = "https://127.0.0.1:8445"
 	}
 	if opts.sslCert == "" {
-		opts.sslCert = "/etc/nginx/tdv-fullchain.pem"
+		opts.sslCert = "/etc/nginx/tls/fullchain.pem"
 	}
 	if opts.sslKey == "" {
-		opts.sslKey = "/etc/nginx/tdv-key.pem"
+		opts.sslKey = "/etc/nginx/tls/privkey.pem"
 	}
 
 	// Hop port map (only hop-mode routes have a host-side upstream to bypass to).

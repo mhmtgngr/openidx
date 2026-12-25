@@ -39,7 +39,7 @@ func (p *putFailAPISIX) DeleteRoute(_ context.Context, name string) error {
 
 // The desired routes are ALREADY present in APISIX from a prior pass.
 func (p *putFailAPISIX) ListRouteNames(_ context.Context) ([]string, error) {
-	return []string{"browzer-psm-tdv-org", "browzer-psm-tdv-org-oidc"}, nil
+	return []string{"browzer-psm-acme-example", "browzer-psm-acme-example-oidc"}, nil
 }
 
 func TestAPISIXReconcilerKeepsDesiredRoutesWhenPutFails(t *testing.T) {
@@ -49,7 +49,7 @@ func TestAPISIXReconcilerKeepsDesiredRoutesWhenPutFails(t *testing.T) {
 		client: p,
 		opts:   apisixRouteOpts{bootstrapperNode: "127.0.0.1:8445", hopBasePort: 8095, oidcCallbacks: []string{"signin-oidc"}},
 	}
-	desired := []browzerRouteInfo{{hostname: "psm.tdv.org", serviceName: "psm-zt", hostingMode: "hop"}}
+	desired := []browzerRouteInfo{{hostname: "psm.acme.example", serviceName: "psm-zt", hostingMode: "hop"}}
 	objs := buildBrowZerAPISIXRoutes(desired, rec.opts)
 	if err := rec.applyRoutes(context.Background(), objs, prunePrefixes(browzerRoutePrefix)); err != nil {
 		t.Fatalf("applyRoutes: %v", err)
@@ -85,15 +85,15 @@ func TestAPISIXReconcilerApplyAndPrune(t *testing.T) {
 		client: f,
 		opts:   apisixRouteOpts{bootstrapperNode: "127.0.0.1:8445", hopBasePort: 8095, oidcCallbacks: []string{"signin-oidc"}},
 	}
-	desired := []browzerRouteInfo{{hostname: "psm.tdv.org", serviceName: "psm-zt", hostingMode: "hop"}}
+	desired := []browzerRouteInfo{{hostname: "psm.acme.example", serviceName: "psm-zt", hostingMode: "hop"}}
 	objs := buildBrowZerAPISIXRoutes(desired, rec.opts)
 	if err := rec.applyRoutes(context.Background(), objs, prunePrefixes(browzerRoutePrefix, edgeRoutePrefix)); err != nil {
 		t.Fatalf("applyRoutes: %v", err)
 	}
-	if _, ok := f.put["browzer-psm-tdv-org"]; !ok {
+	if _, ok := f.put["browzer-psm-acme-example"]; !ok {
 		t.Fatalf("overlay route not PUT: %v keys", f.put)
 	}
-	if _, ok := f.put["browzer-psm-tdv-org-oidc"]; !ok {
+	if _, ok := f.put["browzer-psm-acme-example-oidc"]; !ok {
 		t.Fatal("oidc route not PUT")
 	}
 	// browzer-old is gone from desired -> deleted; identity-service is left alone.

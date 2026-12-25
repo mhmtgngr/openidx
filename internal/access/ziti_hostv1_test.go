@@ -44,7 +44,7 @@ func TestCreateHostV1ConfigFixedOmitsForwardKeys(t *testing.T) {
 	defer srv.Close()
 
 	zm := newTestZitiManager(t, srv.URL)
-	id, err := zm.CreateHostV1ConfigFixed(context.Background(), "psm-zt-host", "192.168.152.112", 443)
+	id, err := zm.CreateHostV1ConfigFixed(context.Background(), "psm-zt-host", "192.0.2.112", 443)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestCreateHostV1ConfigFixedOmitsForwardKeys(t *testing.T) {
 			t.Fatalf("fixed host.v1 config must omit %q; got %+v", forbidden, data)
 		}
 	}
-	if data["protocol"] != "tcp" || data["address"] != "192.168.152.112" || data["port"].(float64) != 443 {
+	if data["protocol"] != "tcp" || data["address"] != "192.0.2.112" || data["port"].(float64) != 443 {
 		t.Fatalf("fixed target wrong: %+v", data)
 	}
 }
@@ -82,7 +82,7 @@ func TestCreateHostV1ConfigFixedReusesExistingByName(t *testing.T) {
 	}))
 	defer srv.Close()
 	zm := newTestZitiManager(t, srv.URL)
-	id, err := zm.CreateHostV1ConfigFixed(context.Background(), "psm-zt-host", "192.168.152.112", 443)
+	id, err := zm.CreateHostV1ConfigFixed(context.Background(), "psm-zt-host", "192.0.2.112", 443)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

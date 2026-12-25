@@ -32,7 +32,7 @@ run  e2e/ziti-discovery.spec.ts
 run e2e/csp.spec.ts
 
 # --- held: reaches outside the test environment ---
-hold e2e/production-deployment.spec.ts  53 tests drive https://openidx.tdv.org, a live third-party host. A CI suite must not depend on someone's deployment; retarget at the local stack or delete.
+hold e2e/production-deployment.spec.ts  53 tests drive a live deployment (PLAYWRIGHT_BASE_URL). A CI suite must not depend on someone's deployment; retarget at the local stack or delete.
 hold e2e/demo-app-login.spec.ts  needs the sample OIDC client on :8088, which the stack does not start.
 hold e2e/production.spec.ts  asserts production hardening (HSTS, real TLS) that a localhost dev server does not have.
 hold e2e/api.spec.ts  one case simulates ERR_INTERNET_DISCONNECTED against the dev server and one asserts a latency budget; both need a decision about what they are measuring.

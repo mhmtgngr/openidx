@@ -4,7 +4,7 @@ Two views of the same thing:
 
 | Who | Page | Sees |
 | --- | --- | --- |
-| End user | **My Network** | Resources: *"Your browser → wiki.tdv.org:443"*, one button |
+| End user | **My Network** | Resources: *"Your browser → wiki.acme.example:443"*, one button |
 | Admin | **Zero Trust Access** → *How this works* | The real chain, and which link is broken |
 
 Users never need to know the overlay exists. You do — so every user-facing

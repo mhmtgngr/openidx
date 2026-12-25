@@ -266,7 +266,7 @@ type Config struct {
 	AccessProxyDomain    string `mapstructure:"access_proxy_domain"`
 
 	// AccessAppsDomain is the wildcard base domain that one-click published
-	// apps live under (e.g. "apps.tdv.org" → "<slug>.apps.tdv.org"). When set,
+	// apps live under (e.g. "apps.acme.example" → "<slug>.apps.acme.example"). When set,
 	// publishing an app as a one-click tile derives its public host from this.
 	// Empty disables the slug default (a public_host must be given explicitly).
 	AccessAppsDomain string `mapstructure:"access_apps_domain"`
@@ -695,7 +695,7 @@ type Config struct {
 	// second, server-rendered login page that no longer exists — a flag with
 	// one remaining option is dead configuration. The URL is needed because the
 	// SPA is not always served from the issuer's origin: the production nginx
-	// puts both at openidx.tdv.org, but the reference compose stack has the
+	// puts both at openidx.acme.example, but the reference compose stack has the
 	// issuer at oauth.localtest.me:8446 and the console at localhost:3000, so
 	// deriving the login page from the issuer alone would 404 every sign-in
 	// there.
@@ -768,7 +768,7 @@ type Config struct {
 	GuacamoleAdminPassword string `mapstructure:"guacamole_admin_password"`
 	GuacamoleRecordingPath string `mapstructure:"guacamole_recording_path"`
 	// GuacamolePublicURL is the browser-facing base for the direct broker (behind a
-	// reverse proxy, e.g. https://openidx.tdv.org:8443/guacamole). Used only for the
+	// reverse proxy, e.g. https://openidx.acme.example:8443/guacamole). Used only for the
 	// connect URL handed to the client; GuacamoleURL stays the internal REST endpoint.
 	// Falls back to GuacamoleURL when unset.
 	GuacamolePublicURL string `mapstructure:"guacamole_public_url"`
@@ -1049,8 +1049,8 @@ type WebAuthnConfig struct {
 	// iOS/Android bind the native app to this domain for passkeys (WebAuthn) and
 	// universal/app links. All optional; when unset the well-known files are not
 	// served (404), so this is strictly opt-in per deployment.
-	IOSAppID       string `mapstructure:"ios_app_id"`      // "<TEAMID>.<bundleId>", e.g. "ABCDE12345.org.tdv.openidx"
-	AndroidPackage string `mapstructure:"android_package"` // e.g. "org.tdv.openidx"
+	IOSAppID       string `mapstructure:"ios_app_id"`      // "<TEAMID>.<bundleId>", e.g. "ABCDE12345.org.example.openidx"
+	AndroidPackage string `mapstructure:"android_package"` // e.g. "org.example.openidx"
 	AndroidSHA256  string `mapstructure:"android_sha256"`  // signing-cert SHA-256 fingerprint (colon-separated hex)
 }
 
@@ -1448,8 +1448,8 @@ func setDefaults(v *viper.Viper, serviceName string) {
 	v.SetDefault("browzer_router_port", 80)
 	v.SetDefault("ziti_browzer_hop_addr", "127.0.0.1:8095")
 	v.SetDefault("browzer_bootstrapper_addr", "https://127.0.0.1:8445")
-	v.SetDefault("browzer_vhost_ssl_cert", "/etc/nginx/tdv-fullchain.pem")
-	v.SetDefault("browzer_vhost_ssl_key", "/etc/nginx/tdv-key.pem")
+	v.SetDefault("browzer_vhost_ssl_cert", "/etc/nginx/tls/fullchain.pem")
+	v.SetDefault("browzer_vhost_ssl_key", "/etc/nginx/tls/privkey.pem")
 	// Empty by default: when BrowZer's WSS overlay works, its service worker
 	// tunnels the app's external-IdP form_post callback over the overlay, so the
 	// app's session cookie stays in the overlay's context. A direct edge bypass

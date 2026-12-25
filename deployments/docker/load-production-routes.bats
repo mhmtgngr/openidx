@@ -17,7 +17,7 @@ setup() {
   export TEST_TMP_DIR
 
   # Export production domain
-  export PRODUCTION_DOMAIN="openidx.tdv.org"
+  export PRODUCTION_DOMAIN="openidx.acme.example"
   export APISIX_ADMIN_URL="http://localhost:9188"
   export APISIX_ADMIN_KEY="test-admin-key"
 
@@ -66,7 +66,7 @@ teardown() {
 
 @test "script should define PRODUCTION_DOMAIN variable" {
   run grep "PRODUCTION_DOMAIN=" ../deployments/docker/load-production-routes.sh
-  assert_output --partial "openidx.tdv.org"
+  assert_output --partial "PRODUCTION_DOMAIN:?"
   assert_success
 }
 

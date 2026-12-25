@@ -79,7 +79,7 @@ variables:
   # The app selects its certificate and routes by hostname, so TLS/Host must
   # carry its real name even though we connect via the overlay name.
   - name: SECOPS_HOST
-    value: "secops.tdv.org"
+    value: "secops.acme.example"
   # Per-RUN values (e.g. $(Build.Repository.Name)) belong HERE, not in a
   # variable group: groups are static and shared, and a $(...) macro stored
   # inside one is not guaranteed to expand -- it can arrive empty or as the

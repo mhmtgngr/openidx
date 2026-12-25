@@ -7,30 +7,30 @@ import (
 
 func TestBuildBrowZerVHostConfig(t *testing.T) {
 	routes := []browzerRouteInfo{
-		{hostname: "psm.tdv.org", toURL: "https://psm.tdv.org", serviceName: "psm-zt", hostingMode: "hop"},
-		{hostname: "netgraph.tdv.org", toURL: "http://127.0.0.1:8088", serviceName: "openidx-Netgraph", hostingMode: "direct"},
+		{hostname: "psm.acme.example", toURL: "https://psm.acme.example", serviceName: "psm-zt", hostingMode: "hop"},
+		{hostname: "netgraph.acme.example", toURL: "http://127.0.0.1:8088", serviceName: "openidx-Netgraph", hostingMode: "direct"},
 	}
 	opts := browzerVHostOpts{
 		bootstrapperPass: "https://127.0.0.1:8445",
-		sslCert:          "/etc/nginx/tdv-fullchain.pem",
-		sslKey:           "/etc/nginx/tdv-key.pem",
+		sslCert:          "/etc/nginx/tls/fullchain.pem",
+		sslKey:           "/etc/nginx/tls/privkey.pem",
 		hopBasePort:      8095,
 		oidcCallbacks:    []string{"signin-oidc", "signout-callback-oidc"},
 	}
 	cfg := buildBrowZerVHostConfig(routes, opts)
 
-	psm := vhostBlockFor(cfg, "psm.tdv.org")
-	ng := vhostBlockFor(cfg, "netgraph.tdv.org")
+	psm := vhostBlockFor(cfg, "psm.acme.example")
+	ng := vhostBlockFor(cfg, "netgraph.acme.example")
 	if psm == "" || ng == "" {
 		t.Fatalf("missing a server block:\n%s", cfg)
 	}
 
 	// Every app block: TLS-terminate + forward to the bootstrapper by Host.
-	for host, block := range map[string]string{"psm.tdv.org": psm, "netgraph.tdv.org": ng} {
+	for host, block := range map[string]string{"psm.acme.example": psm, "netgraph.acme.example": ng} {
 		if !strings.Contains(block, "listen 443 ssl;") ||
 			!strings.Contains(block, "server_name "+host+";") ||
-			!strings.Contains(block, "ssl_certificate /etc/nginx/tdv-fullchain.pem;") ||
-			!strings.Contains(block, "ssl_certificate_key /etc/nginx/tdv-key.pem;") {
+			!strings.Contains(block, "ssl_certificate /etc/nginx/tls/fullchain.pem;") ||
+			!strings.Contains(block, "ssl_certificate_key /etc/nginx/tls/privkey.pem;") {
 			t.Fatalf("%s block missing tls/server_name:\n%s", host, block)
 		}
 		if !strings.Contains(block, "proxy_pass https://127.0.0.1:8445;") ||

@@ -146,10 +146,10 @@ shows as failed.
     EOF
     install -Dm600 /dev/stdin ~/.config/oidx/backup.env <<'EOF'
     OIDX_BACKUP_OFFBOX_TARGET=offsite:openidx-backups/box1
-    OIDX_BACKUP_AGE_RECIPIENTS=/home/cmit/.config/oidx/backup-recipients.txt
-    OIDX_BACKUP_SIGNING_KEY=/home/cmit/.config/oidx/backup-signing
+    OIDX_BACKUP_AGE_RECIPIENTS=/home/openidx/.config/oidx/backup-recipients.txt
+    OIDX_BACKUP_SIGNING_KEY=/home/openidx/.config/oidx/backup-signing
     OIDX_BACKUP_OFFBOX_RETENTION_DAYS=30
-    OIDX_BACKUP_TEXTFILE_DIR=/home/cmit/oidx-runtime/textfile
+    OIDX_BACKUP_TEXTFILE_DIR=/home/openidx/oidx-runtime/textfile
     EOF
     rclone config                               # create the "offsite" remote
     ```
@@ -176,7 +176,7 @@ scrapes:
 
 ```bash
 podman run -d --name oidx-node-exporter --network host --pid host \
-  -v /home/cmit/oidx-runtime/textfile:/textfile:ro \
+  -v /home/openidx/oidx-runtime/textfile:/textfile:ro \
   docker.io/prom/node-exporter:latest \
   --web.listen-address=127.0.0.1:9100 --collector.textfile.directory=/textfile
 ```

@@ -62,7 +62,7 @@ type MyResource struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
 
-	// From/To/Port state the path in plain words: "Your browser" → "secops.tdv.org".
+	// From/To/Port state the path in plain words: "Your browser" → "secops.acme.example".
 	From string `json:"from"`
 	To   string `json:"to"`
 	Port int    `json:"port"`

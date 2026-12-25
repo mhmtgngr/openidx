@@ -147,7 +147,7 @@ fi
 # 9. Live probe, opt-in: proves the header the browser actually receives,
 #    rather than the one we believe we configured.
 if [ "${LIVE:-0}" = "1" ]; then
-  h="$(curl -sI --max-time 10 https://openidx.tdv.org/guacamole/ 2>/dev/null | grep -i '^content-security-policy' || true)"
+  h="$(curl -sI --max-time 10 "https://$(. "$(dirname "${BASH_SOURCE[0]}")/lib/site.sh"; site_host)/guacamole/" 2>/dev/null | grep -i '^content-security-policy' || true)"
   if [ -z "$h" ]; then chk LIVE_GUAC_CSP "olculemedi" "unsafe-eval" 0
   else
     echo "$h" | grep -qi 'unsafe-eval' && chk LIVE_GUAC_CSP "unsafe-eval VAR" "unsafe-eval" 1 \

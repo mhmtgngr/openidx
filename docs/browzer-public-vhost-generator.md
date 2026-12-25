@@ -12,7 +12,7 @@ block is written to `BROWZER_VHOST_CONFIG_PATH`:
 ```nginx
 server {
     listen 443 ssl;
-    server_name <app>.tdv.org;
+    server_name <app>.acme.example;
     ssl_certificate     <BROWZER_VHOST_SSL_CERT>;
     ssl_certificate_key <BROWZER_VHOST_SSL_KEY>;
 
@@ -49,8 +49,8 @@ configs).
 |-----|---------|---------|
 | `BROWZER_VHOST_CONFIG_PATH` | _(unset → disabled)_ | Where the server blocks are written |
 | `BROWZER_BOOTSTRAPPER_ADDR` | `https://127.0.0.1:8445` | Upstream the `location /` forwards to |
-| `BROWZER_VHOST_SSL_CERT` | `/etc/nginx/tdv-fullchain.pem` | Cert path **as seen by the front nginx** |
-| `BROWZER_VHOST_SSL_KEY` | `/etc/nginx/tdv-key.pem` | Key path **as seen by the front nginx** |
+| `BROWZER_VHOST_SSL_CERT` | `/etc/nginx/tls/fullchain.pem` | Cert path **as seen by the front nginx** |
+| `BROWZER_VHOST_SSL_KEY` | `/etc/nginx/tls/privkey.pem` | Key path **as seen by the front nginx** |
 | `BROWZER_OIDC_CALLBACK_PATHS` | `signin-oidc,signout-callback-oidc` | form_post callback suffixes routed to the hop (hop-mode only) |
 
 Only **hop-mode** routes get the OIDC callback bypass — they own a host-side
@@ -72,12 +72,12 @@ include** and reloads on change.
    (`deployments/docker/oidx-nginx-entrypoint.sh`, mirrors the hop):
    ```sh
    podman run -d --name oidx-nginx --network host \
-     -v /tmp/oidx-tls/tdv-fullchain.pem:/etc/nginx/tdv-fullchain.pem:ro \
-     -v /tmp/oidx-tls/tdv-key.pem:/etc/nginx/tdv-key.pem:ro \
-     -v /home/cmit/openidx/web/admin-console/dist:/usr/share/nginx/html:ro \
+     -v /tmp/oidx-tls/fullchain.pem:/etc/nginx/tls/fullchain.pem:ro \
+     -v /tmp/oidx-tls/key.pem:/etc/nginx/tls/privkey.pem:ro \
+     -v /home/openidx/openidx/web/admin-console/dist:/usr/share/nginx/html:ro \
      -v /tmp/oidx-tls/nginx.conf:/etc/nginx/nginx.conf:ro \
      -v /tmp/oidx-ziti/browzer-config:/shared-config:ro \
-     -v /home/cmit/openidx/deployments/docker/oidx-nginx-entrypoint.sh:/oidx-nginx-entrypoint.sh:ro \
+     -v /home/openidx/openidx/deployments/docker/oidx-nginx-entrypoint.sh:/oidx-nginx-entrypoint.sh:ro \
      --entrypoint /bin/sh docker.io/library/nginx:alpine /oidx-nginx-entrypoint.sh
    ```
 

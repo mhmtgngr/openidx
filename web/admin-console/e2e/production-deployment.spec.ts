@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 
 /**
- * Production Deployment E2E Tests for openidx.tdv.org
+ * Production Deployment E2E Tests
  *
  * These tests verify the production deployment configuration including:
  * - SSL/TLS certificate validation
@@ -14,10 +14,11 @@ import { test, expect } from '@playwright/test'
  * - Performance metrics
  *
  * Run with:
- *   PLAYWRIGHT_BASE_URL=https://openidx.tdv.org npm run test:e2e production-deployment
+ *   PLAYWRIGHT_BASE_URL=https://openidx.example.com npm run test:e2e production-deployment
  */
 
-const PRODUCTION_DOMAIN = 'openidx.tdv.org'
+// The deployment under test: these specs name none.
+const PRODUCTION_DOMAIN = new URL(process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000').hostname
 const PRODUCTION_URL = `https://${PRODUCTION_DOMAIN}`
 
 test.describe('Production Deployment - Infrastructure', () => {
@@ -254,7 +255,7 @@ test.describe('Production Deployment - Admin Console', () => {
     expect(csp).toBeTruthy()
 
     // CSP should include production domain
-    expect(csp).toMatch(/openidx\.tdv\.org/)
+    expect(csp).toContain(PRODUCTION_DOMAIN)
 
     // Should have default-src
     expect(csp).toMatch(/default-src/)

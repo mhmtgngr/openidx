@@ -208,8 +208,8 @@ login UI is, not *whether* to use it. Rollback is a redeploy, not an env var —
 so verify the three flows on staging first.
 
 The flow least likely to work unchanged is BrowZer: it bootstraps its own OIDC
-dance from `browzer.tdv.org`, so the cross-origin bounce to
-`openidx.tdv.org/login` and back needs an explicit end-to-end check **before**
+dance from `browzer.acme.example`, so the cross-origin bounce to
+`openidx.acme.example/login` and back needs an explicit end-to-end check **before**
 the flip, since there is no fallback UI once the server page is gone.
 
 ## Section C — MFA policy

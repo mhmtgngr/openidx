@@ -129,7 +129,7 @@ Expected: PASS (4 tests).
 
 ```bash
 cd web/admin-console && npx tsc --noEmit
-cd /home/cmit/openidx
+cd /home/openidx/openidx
 git add web/admin-console/src/components/query-gate.tsx web/admin-console/src/components/query-gate.test.tsx
 git commit -m "feat(ui): QueryGate — render QueryError on read failure, never mask as empty
 
@@ -287,7 +287,7 @@ Expected: PASS (2 tests).
 
 ```bash
 cd web/admin-console && npx tsc --noEmit
-cd /home/cmit/openidx
+cd /home/openidx/openidx
 git add web/admin-console/src/components/confirm-action.tsx web/admin-console/src/components/confirm-action.test.tsx
 git commit -m "feat(ui): ConfirmAction danger-dialog (optional required reason)
 
@@ -378,7 +378,7 @@ Expected: PASS (2 tests).
 
 ```bash
 cd web/admin-console && npx tsc --noEmit
-cd /home/cmit/openidx
+cd /home/openidx/openidx
 git add web/admin-console/src/components/secret-field.tsx web/admin-console/src/components/secret-field.test.tsx
 git commit -m "feat(ui): SecretField — never prefill stored secrets on edit
 
@@ -492,7 +492,7 @@ Expected: PASS (3 tests).
 
 ```bash
 cd web/admin-console && npx tsc --noEmit
-cd /home/cmit/openidx
+cd /home/openidx/openidx
 git add web/admin-console/src/lib/secret-reveal.ts web/admin-console/src/lib/secret-reveal.test.ts
 git commit -m "feat(ui): useRevealedSecret (auto-clear) + copyWithWarning
 
@@ -674,7 +674,7 @@ Then render the dialog alongside `children` in the provider's returned JSX (the 
 
 ```bash
 cd web/admin-console && npx tsc --noEmit && npm run build
-cd /home/cmit/openidx
+cd /home/openidx/openidx
 git add web/admin-console/src/lib/api.ts web/admin-console/src/lib/api.auth-expired.test.ts \
   web/admin-console/src/lib/auth.tsx \
   web/admin-console/src/components/session-expired-dialog.tsx web/admin-console/src/components/session-expired-dialog.test.tsx
@@ -975,7 +975,7 @@ Run: `cd web/admin-console && npx vitest run src/pages/identity-providers.test.t
 Expected: PASS + no type errors.
 
 ```bash
-cd /home/cmit/openidx
+cd /home/openidx/openidx
 git add web/admin-console/src/pages/identity-providers.tsx
 git commit -m "fix(ui): identity-providers — stop echoing client_secret to the browser
 
@@ -1005,7 +1005,7 @@ import { ConfirmAction } from '../components/confirm-action'
 Run: `cd web/admin-console && npx vitest run src/pages/certificates.test.tsx && npx tsc --noEmit`
 
 ```bash
-cd /home/cmit/openidx
+cd /home/openidx/openidx
 git add web/admin-console/src/pages/certificates.tsx
 git commit -m "fix(ui): certificates — confirm + reason before reverting platform cert
 
@@ -1100,7 +1100,7 @@ Expected: `Q_OK` and `D_OK` (exit 0). If not, a page was missed — fix it befor
 
 ```bash
 cd web/admin-console && npx tsc --noEmit && npm run build && npx vitest run
-cd /home/cmit/openidx
+cd /home/openidx/openidx
 python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml')); print('yaml ok')"
 git add .github/workflows/ci.yml
 git commit -m "ci(ui): enforce UI safety guards (query-error coverage + destructive confirm)

@@ -209,7 +209,7 @@ func (tm *BrowZerTargetManager) SetHopPort(port int) {
 
 // SetHopCert sets the cert/key paths the shared BrowZer hop server presents.
 // When either is empty, GenerateBrowZerHopConfig falls back to the certsPath
-// defaults (certsPath/tdv-fullchain.pem and certsPath/tdv-key.pem).
+// defaults (certsPath/fullchain.pem and certsPath/key.pem).
 func (tm *BrowZerTargetManager) SetHopCert(certPath, keyPath string) {
 	tm.hopCertPath = certPath
 	tm.hopKeyPath = keyPath
@@ -700,7 +700,7 @@ func (tm *BrowZerTargetManager) GenerateBrowZerRouterConfig(ctx context.Context)
 			pathTrimmed := strings.TrimSuffix(pathWithSlash, "/")
 
 			if upstreamPath != "" && upstreamPath != "/" {
-				// Upstream has a non-root path (e.g. https://psm.tdv.org/psm).
+				// Upstream has a non-root path (e.g. https://psm.acme.example/psm).
 				// Pass the URI through as-is — nginx forwards /psm/... to upstream /psm/...
 				// Use variable-based proxy_pass so nginx resolves DNS at request time,
 				// not at startup (prevents crash when external hosts are unreachable).

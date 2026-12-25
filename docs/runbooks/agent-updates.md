@@ -64,10 +64,10 @@ One time:
    `WINDOWS_CERT_PFX_BASE64`). Without it the mirror is not advertised and
    `latest.json` answers 503.
 2. Make sure `PUBLIC_BASE_URL` (or `OAUTH_ISSUER`) is the public origin, e.g.
-   `https://openidx.tdv.org`, and that the edge forwards `/downloads/` to the
+   `https://openidx.acme.example`, and that the edge forwards `/downloads/` to the
    access service.
 3. Set the repository variable `AGENT_CHANNEL_MANIFEST` to
-   `https://openidx.tdv.org/downloads/agent/stable/latest.json`
+   `https://openidx.acme.example/downloads/agent/stable/latest.json`
    (Settings > Secrets and variables > Actions > Variables). Release builds then
    stamp that URL as `DefaultManifestURL` in the exe, the MSI and the install
    script, so even a device that has never fetched `/agent/config` updates from
@@ -89,7 +89,7 @@ the newest three MSIs per channel.
 Check:
 
 ```bash
-curl -s https://openidx.tdv.org/downloads/agent/stable/latest.json | jq .
+curl -s https://openidx.acme.example/downloads/agent/stable/latest.json | jq .
 ```
 
 `url` must name the box, and the agent's `/agent/config` `update.manifest_url`

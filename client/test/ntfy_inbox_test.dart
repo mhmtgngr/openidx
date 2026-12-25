@@ -66,9 +66,9 @@ void main() {
   group('PushConfig', () {
     test('reads the ntfy server and topic the server sends', () {
       final c = PushConfig.fromJson(
-          {'enabled': true, 'base_url': 'https://openidx.tdv.org/ntfy', 'topic': 'oidx-abc'});
+          {'enabled': true, 'base_url': 'https://openidx.acme.example/ntfy', 'topic': 'oidx-abc'});
       expect(c.canListen, isTrue);
-      expect(c.baseUrl, 'https://openidx.tdv.org/ntfy');
+      expect(c.baseUrl, 'https://openidx.acme.example/ntfy');
     });
     test('a server without ntfy gives nothing to listen to', () {
       expect(PushConfig.fromJson({'enabled': false}).canListen, isFalse);
@@ -81,12 +81,12 @@ void main() {
           [msg('m1', click: 'openidx://approve/ch-1'), msg('m2'), msg('m3', click: 'openidx://approve/ch-2')]
               .join('\n'));
       final dio = Dio()..httpClientAdapter = adapter;
-      final p = NtfyTopicPoller(baseUrl: 'https://openidx.tdv.org/ntfy/', topic: 'oidx-abc', dio: dio);
+      final p = NtfyTopicPoller(baseUrl: 'https://openidx.acme.example/ntfy/', topic: 'oidx-abc', dio: dio);
 
       expect(await p.poll(), ['ch-1', 'ch-2']);
       final first = adapter.requests.single;
       expect(first.uri.toString(),
-          'https://openidx.tdv.org/ntfy/oidx-abc/json?poll=1&since=$ntfyCatchUp');
+          'https://openidx.acme.example/ntfy/oidx-abc/json?poll=1&since=$ntfyCatchUp');
       expect(first.headers.containsKey('Authorization'), isFalse);
 
       adapter.body = '';

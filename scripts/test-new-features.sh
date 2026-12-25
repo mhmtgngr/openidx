@@ -8,7 +8,9 @@
 # quick succession can trip "rate limit exceeded" on login (a security control,
 # not a bug) — wait ~60s between runs.
 set -uo pipefail
-HOST=openidx.tdv.org
+# shellcheck source=scripts/lib/site.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/site.sh"
+HOST=$(site_host) || exit 2
 R=(--resolve "$HOST:443:127.0.0.1" -k -s)
 CJ=$(mktemp)
 pass=0; fail=0

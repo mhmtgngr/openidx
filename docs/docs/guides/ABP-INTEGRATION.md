@@ -42,7 +42,7 @@ ABP's web host adds an external login through ASP.NET Core's
 context.Services.AddAuthentication()
     .AddOpenIdConnect("OpenIDX", "OpenIDX", options =>
     {
-        options.Authority = "https://openidx.tdv.org";
+        options.Authority = "https://openidx.acme.example";
         options.ClientId = configuration["OpenIDX:ClientId"];
         options.ClientSecret = configuration["OpenIDX:ClientSecret"]; // confidential clients only
         options.ResponseType = OpenIdConnectResponseType.Code;
@@ -73,7 +73,7 @@ context.Services.AddAuthentication()
 Notes:
 
 - The authority is the issuer. Discovery is at
-  `https://openidx.tdv.org/.well-known/openid-configuration`, and the handler
+  `https://openidx.acme.example/.well-known/openid-configuration`, and the handler
   reads the endpoints and signing keys from it.
 - `roles` and `groups` are always in the ID token, whatever the scope (they
   are authorization facts, not profile claims). Ask for the `roles` or
@@ -197,9 +197,9 @@ exactly.
 
 | Environment | Redirect URI | Post-logout redirect URI |
 | --- | --- | --- |
-| On-premises | `https://app.tdv.local/signin-oidc` | `https://app.tdv.local/signout-callback-oidc` |
+| On-premises | `https://app.acme.local/signin-oidc` | `https://app.acme.local/signout-callback-oidc` |
 | Azure App Service | `https://<app>.azurewebsites.net/signin-oidc` | `https://<app>.azurewebsites.net/signout-callback-oidc` |
-| Azure, custom domain | `https://app.tdv.org/signin-oidc` | `https://app.tdv.org/signout-callback-oidc` |
+| Azure, custom domain | `https://app.acme.example/signin-oidc` | `https://app.acme.example/signout-callback-oidc` |
 
 Behind a reverse proxy or App Service, make ASP.NET Core see the public
 scheme and host (`app.UseForwardedHeaders()` with `XForwardedProto` and

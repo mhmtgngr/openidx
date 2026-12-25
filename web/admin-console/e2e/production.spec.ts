@@ -1,17 +1,17 @@
 import { test, expect } from '@playwright/test'
 
 /**
- * Production-specific E2E tests for openidx.tdv.org deployment
+ * Production-specific E2E tests deployment
  * These tests verify the production environment configuration
  *
  * Run with:
- *   PLAYWRIGHT_BASE_URL=https://openidx.tdv.org npm run test:e2e production
+ *   PLAYWRIGHT_BASE_URL=https://openidx.example.com npm run test:e2e production
  */
 
-const PRODUCTION_DOMAIN = 'openidx.tdv.org'
+// The deployment under test: these specs name none.
+const PRODUCTION_DOMAIN = new URL(process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000').hostname
 const isProduction = process.env.NODE_ENV === 'production' ||
-                     process.env.PLAYWRIGHT_BASE_URL?.includes('openidx.tdv.org') ||
-                     process.env.PLAYWRIGHT_BASE_URL?.includes(PRODUCTION_DOMAIN)
+                     PRODUCTION_DOMAIN !== 'localhost'
 
 test.describe('Production Environment Tests', () => {
   test('should use production domain', async ({ page }) => {
@@ -21,13 +21,13 @@ test.describe('Production Environment Tests', () => {
 
     // Verify we're on the production domain
     const url = new URL(page.url())
-    expect(url.hostname).toBe('openidx.tdv.org')
+    expect(url.hostname).toBe(PRODUCTION_DOMAIN)
   })
 
   test('should have valid SSL certificate', async ({ request }) => {
     test.skip(!isProduction, 'Skipping - not in production environment')
 
-    const baseURL = process.env.PLAYWRIGHT_BASE_URL || 'https://openidx.tdv.org'
+    const baseURL = process.env.PLAYWRIGHT_BASE_URL || `https://${PRODUCTION_DOMAIN}`
 
     const response = await request.get(baseURL)
     expect(response.ok()).toBeTruthy()
@@ -48,7 +48,7 @@ test.describe('Production Environment Tests', () => {
       const url = new URL(request.url())
       if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/oauth/')) {
         apiCallFound = true
-        expect(url.hostname).toBe('openidx.tdv.org')
+        expect(url.hostname).toBe(PRODUCTION_DOMAIN)
         expect(url.protocol).toBe('https:')
       }
     })
@@ -83,7 +83,7 @@ test.describe('Production Environment Tests', () => {
   test('should have proper security headers', async ({ request }) => {
     test.skip(!isProduction, 'Skipping - not in production environment')
 
-    const baseURL = process.env.PLAYWRIGHT_BASE_URL || 'https://openidx.tdv.org'
+    const baseURL = process.env.PLAYWRIGHT_BASE_URL || `https://${PRODUCTION_DOMAIN}`
     const response = await request.get(baseURL)
 
     const headers = response.headers()

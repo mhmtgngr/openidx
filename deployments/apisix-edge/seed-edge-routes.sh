@@ -3,13 +3,18 @@
 # etcd prefix /apisix-oidx). Idempotent (PUT = upsert). Re-run only if the etcd
 # store is reset — these routes normally persist in etcd across reboots.
 #
-# NOTE: the per-app BrowZer routes (browzer-<app>-tdv-org[-oidc]) are NOT here —
+# NOTE: the per-app BrowZer routes (browzer-<app host>[-oidc]) are NOT here —
 # the access-service's APISIX reconciler manages those off proxy_routes.
 set -euo pipefail
 ADMIN=${APISIX_ADMIN_URL:-http://127.0.0.1:9280}
 KEY=${APISIX_ADMIN_KEY:-CHANGE_ME_ADMIN_KEY}
-CERT=${TDV_CERT:-/home/cmit/oidx-runtime/oidx-tls/tdv-fullchain.pem}
-KEYF=${TDV_KEY:-/home/cmit/oidx-runtime/oidx-tls/tdv-key.pem}
+# The public names come from the services' own settings (scripts/lib/site.sh).
+# shellcheck source=scripts/lib/site.sh
+. "${SITE_LIB:-$(dirname "${BASH_SOURCE[0]}")/../../scripts/lib/site.sh}"
+SITE_HOST=$(site_host) || exit 1
+APPS_DOMAIN=$(apps_domain) || exit 1
+CERT=${EDGE_TLS_CERT:-$HOME/oidx-runtime/oidx-tls/fullchain.pem}
+KEYF=${EDGE_TLS_KEY:-$HOME/oidx-runtime/oidx-tls/key.pem}
 
 # Management API allow-list -- SITE SPECIFIC, override per deployment.
 # When the edge is published through a NAT this MUST exclude the LAN gateway
@@ -84,19 +89,24 @@ else
   echo "  (EDGE_ORIGIN_VERIFY_HEADER/VALUE empty: origin accepts any caller the network lets through — correct only for Cloudflare mTLS or a true edge)" >&2
 fi
 
-# --- TLS (wildcard *.tdv.org) ---
+# --- TLS (the apps domain's wildcard) ---
 if [ "$DRY_RUN" != "1" ]; then
-python3 - "$ADMIN" "$KEY" "$CERT" "$KEYF" <<'PY'
+for f in "$CERT" "$KEYF"; do
+  [ -r "$f" ] || { echo "ERROR: $f is not readable; set EDGE_TLS_CERT and EDGE_TLS_KEY" >&2; exit 1; }
+done
+# The id of the certificate object in APISIX. Keep the one an edge already has:
+# two objects for one name leave it to APISIX which certificate is served.
+python3 - "$ADMIN" "$KEY" "$CERT" "$KEYF" "$APPS_DOMAIN" "${EDGE_SSL_ID:-edge-wildcard}" <<'PY'
 import json,sys,urllib.request
-admin,key,certf,keyf=sys.argv[1:5]
-body=json.dumps({"cert":open(certf).read(),"key":open(keyf).read(),"snis":["*.tdv.org","tdv.org"]}).encode()
-r=urllib.request.Request(f"{admin}/apisix/admin/ssls/tdv-wildcard",data=body,method="PUT",
+admin,key,certf,keyf,domain,ssl_id=sys.argv[1:7]
+body=json.dumps({"cert":open(certf).read(),"key":open(keyf).read(),"snis":["*."+domain,domain]}).encode()
+r=urllib.request.Request(f"{admin}/apisix/admin/ssls/{ssl_id}",data=body,method="PUT",
   headers={"X-API-KEY":key,"Content-Type":"application/json"})
-print("  ssl  tdv-wildcard            ->",urllib.request.urlopen(r).status)
+print(f"  ssl  {ssl_id:<24} ->",urllib.request.urlopen(r).status)
 PY
 fi
 
-H='"hosts":["openidx.tdv.org"]'
+H='"hosts":["'"$SITE_HOST"'"]'
 
 # --- Per-source concurrent-connection ceilings (global-scale plan task 0.3) ---
 # A slow-body or long-poll flood spends OPEN connections, not request rate.
@@ -172,8 +182,8 @@ if [ "$DARK_MODE" = "off" ]; then
 fi
 
 # --- infra hosts ---
-put browzer-host '{"hosts":["browzer.tdv.org"],"uri":"/*","priority":20,"enable_websocket":true,"upstream":{"type":"roundrobin","scheme":"https","pass_host":"rewrite","upstream_host":"browzer.tdv.org","nodes":{"127.0.0.1:8445":1},"tls":{"verify":false},"timeout":{"connect":60,"send":86400,"read":86400}}}'
-put ctrl-host    '{"hosts":["ctrl.tdv.org"],"uri":"/*","priority":20,"enable_websocket":true,"upstream":{"type":"roundrobin","scheme":"https","pass_host":"pass","nodes":{"127.0.0.1:1280":1},"tls":{"verify":false},"timeout":{"connect":60,"send":86400,"read":86400}}}'
+put browzer-host '{"hosts":["browzer.'"$APPS_DOMAIN"'"],"uri":"/*","priority":20,"enable_websocket":true,"upstream":{"type":"roundrobin","scheme":"https","pass_host":"rewrite","upstream_host":"browzer.'"$APPS_DOMAIN"'","nodes":{"127.0.0.1:8445":1},"tls":{"verify":false},"timeout":{"connect":60,"send":86400,"read":86400}}}'
+put ctrl-host    '{"hosts":["ctrl.'"$APPS_DOMAIN"'"],"uri":"/*","priority":20,"enable_websocket":true,"upstream":{"type":"roundrobin","scheme":"https","pass_host":"pass","nodes":{"127.0.0.1:1280":1},"tls":{"verify":false},"timeout":{"connect":60,"send":86400,"read":86400}}}'
 
 # Ziti management/console/fabric API: internal networks only.
 #
@@ -202,11 +212,11 @@ put ctrl-host    '{"hosts":["ctrl.tdv.org"],"uri":"/*","priority":20,"enable_web
 #
 # ip-restriction matches on the real TCP source (remote_addr), not on
 # X-Forwarded-For, so it cannot be bypassed by forging a header.
-put ctrl-mgmt-restricted '{"hosts":["ctrl.tdv.org"],"uri":"/edge/management/v1/*","priority":70,"enable_websocket":true,"plugins":{"ip-restriction":{"whitelist":['"${MGMT_ALLOW_CIDRS}"']}},"upstream":{"type":"roundrobin","scheme":"https","pass_host":"pass","nodes":{"127.0.0.1:1281":1},"tls":{"verify":false},"timeout":{"connect":60,"send":86400,"read":86400}}}'
-put ctrl-zac-restricted '{"hosts":["ctrl.tdv.org"],"uris":["/zac","/zac/*","/ziti-console","/ziti-console/*"],"priority":70,"enable_websocket":true,"plugins":{"ip-restriction":{"whitelist":['"${MGMT_ALLOW_CIDRS}"']}},"upstream":{"type":"roundrobin","scheme":"https","pass_host":"pass","nodes":{"127.0.0.1:1281":1},"tls":{"verify":false},"timeout":{"connect":60,"send":86400,"read":86400}}}'
-put ctrl-fabric-restricted '{"hosts":["ctrl.tdv.org"],"uri":"/fabric/v1/*","priority":70,"enable_websocket":true,"plugins":{"ip-restriction":{"whitelist":['"${MGMT_ALLOW_CIDRS}"']}},"upstream":{"type":"roundrobin","scheme":"https","pass_host":"pass","nodes":{"127.0.0.1:1281":1},"tls":{"verify":false},"timeout":{"connect":60,"send":86400,"read":86400}}}'
+put ctrl-mgmt-restricted '{"hosts":["ctrl.'"$APPS_DOMAIN"'"],"uri":"/edge/management/v1/*","priority":70,"enable_websocket":true,"plugins":{"ip-restriction":{"whitelist":['"${MGMT_ALLOW_CIDRS}"']}},"upstream":{"type":"roundrobin","scheme":"https","pass_host":"pass","nodes":{"127.0.0.1:1281":1},"tls":{"verify":false},"timeout":{"connect":60,"send":86400,"read":86400}}}'
+put ctrl-zac-restricted '{"hosts":["ctrl.'"$APPS_DOMAIN"'"],"uris":["/zac","/zac/*","/ziti-console","/ziti-console/*"],"priority":70,"enable_websocket":true,"plugins":{"ip-restriction":{"whitelist":['"${MGMT_ALLOW_CIDRS}"']}},"upstream":{"type":"roundrobin","scheme":"https","pass_host":"pass","nodes":{"127.0.0.1:1281":1},"tls":{"verify":false},"timeout":{"connect":60,"send":86400,"read":86400}}}'
+put ctrl-fabric-restricted '{"hosts":["ctrl.'"$APPS_DOMAIN"'"],"uri":"/fabric/v1/*","priority":70,"enable_websocket":true,"plugins":{"ip-restriction":{"whitelist":['"${MGMT_ALLOW_CIDRS}"']}},"upstream":{"type":"roundrobin","scheme":"https","pass_host":"pass","nodes":{"127.0.0.1:1281":1},"tls":{"verify":false},"timeout":{"connect":60,"send":86400,"read":86400}}}'
 
-# --- *.tdv.org one-click apps -> access-proxy (auth enforced by the proxy itself) ---
-put access-proxy-wildcard '{"hosts":["*.tdv.org"],"uri":"/*","priority":-50,"enable_websocket":true,"upstream":{"type":"roundrobin","scheme":"http","pass_host":"pass","nodes":{"127.0.0.1:8007":1},"timeout":{"connect":60,"send":86400,"read":86400}}}'
+# --- *.$APPS_DOMAIN one-click apps -> access-proxy (auth enforced by the proxy itself) ---
+put access-proxy-wildcard '{"hosts":["*.'"$APPS_DOMAIN"'"],"uri":"/*","priority":-50,"enable_websocket":true,"upstream":{"type":"roundrobin","scheme":"http","pass_host":"pass","nodes":{"127.0.0.1:8007":1},"timeout":{"connect":60,"send":86400,"read":86400}}}'
 
 echo "Edge routes seeded."

@@ -154,7 +154,7 @@ func TestAuthorizeWithoutCookieStillRedirectsToLogin(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	svc := newLoginUITestService(t, "", ssoTestClient())
 	u := locationOf(t, ssoAuthorize(t, svc, "", nil))
-	if u.Host != "openidx.tdv.org" || u.Path != "/login" || u.Query().Get("login_session") == "" {
+	if u.Host != "openidx.acme.example" || u.Path != "/login" || u.Query().Get("login_session") == "" {
 		t.Fatalf("expected the login UI with a login_session, got %s", u)
 	}
 	if clearedSSOCookie(ssoAuthorize(t, svc, "", nil)) {

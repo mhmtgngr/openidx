@@ -42,7 +42,7 @@ set -euo pipefail
 
 CONTAINER="${OIDX_PG_CONTAINER:-oidx-pg}"
 DB_USER="${OIDX_DB_USER:-openidx}"
-BACKUP_DIR="${OIDX_BACKUP_DIR:-/home/cmit/oidx-runtime/backups}"
+BACKUP_DIR="${OIDX_BACKUP_DIR:-$HOME/oidx-runtime/backups}"
 SCRATCH="${OIDX_RESTORE_SCRATCH_DB:-openidx_restore_verify}"
 OFFBOX_TARGET="${OIDX_BACKUP_OFFBOX_TARGET:-}"
 AGE_IDENTITY="${OIDX_BACKUP_AGE_IDENTITY:-}"

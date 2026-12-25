@@ -26,7 +26,7 @@ everything yourself; §1 says what the app does today.
 > - [`docs/mobile/push-mfa-delivery.md`](./mobile/push-mfa-delivery.md) — how push MFA reaches the phone, and what re-adding a provider SDK would take.
 
 Everything below marked **[verified]** was exercised live against
-`https://openidx.tdv.org` while writing this guide.
+`https://openidx.acme.example` while writing this guide.
 
 ---
 
@@ -41,7 +41,7 @@ OpenIDX splits into three planes; the mobile app touches all three but is only e
 | **MFA / authenticator** | Enroll + present factors; approve push challenges by number-match | `identity-service` `/api/v1/identity/mfa/*` |
 | **Access (ZTNA/PAM)** | Enroll the device, report posture, list + open connectable apps | `access-service` `/api/v1/access/*` |
 
-All traffic goes through the gateway host (`https://openidx.tdv.org` on the reference
+All traffic goes through the gateway host (`https://openidx.acme.example` on the reference
 box); the app never talks to a service port directly.
 
 Three build tiers (from `docs/remote-access-lifecycle-scenarios.md:167-199`):
@@ -236,7 +236,7 @@ passkeys aren't supported.
 - **Revoke**: `POST /oauth/revoke` form `token=…`. **Logout**: `POST /oauth/logout`
   (Bearer or `id_token_hint`); **logout everywhere**: `POST /oauth/logout-all`.
 - `.well-known/openid-configuration` **[verified]** returns
-  `issuer=https://openidx.tdv.org`, `code_challenge_methods_supported=["S256","plain"]`
+  `issuer=https://openidx.acme.example`, `code_challenge_methods_supported=["S256","plain"]`
   (use **S256**; `plain` is rejected in production, `service.go:2853-2856`).
 
 ---
@@ -325,7 +325,7 @@ standard `go-webauthn` JSON — pass straight to the platform WebAuthn API.
 **For sign-in use the OAuth `/oauth/passkey-*` endpoints (§3.1), not the identity
 `authenticate/finish`** which returns a bare success object, not a token.
 RP config: `OPENIDX_WEBAUTHN_RP_ID` (must be your associated domain, e.g.
-`openidx.tdv.org`), `OPENIDX_WEBAUTHN_RP_ORIGINS`
+`openidx.acme.example`), `OPENIDX_WEBAUTHN_RP_ORIGINS`
 (`internal/common/config/config.go:350-355`). App code:
 not implemented in the client — passkey enrolment and management happen in the
 console or in the browser the engine opens.
@@ -561,7 +561,7 @@ artifact name and the key that signed it can ever come apart — including if th
 
 ## 10. Recommended path for the new developer
 
-1. **Run the app** against `https://openidx.tdv.org` with a test user; log in, enroll
+1. **Run the app** against `https://openidx.acme.example` with a test user; log in, enroll
    TOTP, register the push device, approve a challenge (poll-based). Everything above is
    already wired — confirm it end to end first.
 2. **Get a distributable build**: the Android upload keystore and the Apple signing
@@ -578,8 +578,8 @@ artifact name and the key that signed it can ever come apart — including if th
 
 ---
 
-*Backend citations verified against the repo at `/home/cmit/openidx`. Flows marked
-**[verified]** were exercised live against `https://openidx.tdv.org` on
+*Backend citations verified against the repo at `/home/openidx/openidx`. Flows marked
+**[verified]** were exercised live against `https://openidx.acme.example` on
 2026-07-17. Known backend gaps to plan around: real push delivery (FCM v1 + APNs
 provider-token) and the native Ziti `dial()` loopback bridge.*
 

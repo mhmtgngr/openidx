@@ -101,7 +101,7 @@ secrets.yaml
 !deployments/kubernetes/helm/**/templates/secrets.yaml
 
 # Archives / data exports (never committed — prevents stray *.zip like
-# tdv.org_*.zip from being swept in by `git add -A`)
+# acme.example_*.zip from being swept in by `git add -A`)
 *.zip
 
 # `make scan-secrets` writes its findings here. The report names the file and

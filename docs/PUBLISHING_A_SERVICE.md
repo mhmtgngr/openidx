@@ -5,15 +5,15 @@
 > applications. This guide describes the BrowZer path as it works today; do not
 > build a new deployment on it.
 
-How to expose any internal/external web service — e.g. `secops.tdv.org` — through
+How to expose any internal/external web service — e.g. `secops.acme.example` — through
 the OpenIDX clientless edge (APISIX + OpenZiti + BrowZer), with **no firewall
 changes, no agent, and no requirement that the backend have a valid TLS cert**.
 
-> TL;DR: pick a `*.tdv.org` hostname, publish the route from the admin console,
+> TL;DR: pick a `*.acme.example` hostname, publish the route from the admin console,
 > turn on **OpenZiti + BrowZer**, choose **hop** mode for anything that's
 > external/HTTPS/Host-routed (this also makes a bad upstream cert a non-issue),
 > register the hostname's redirect_uri on the BrowZer OAuth client, point DNS at
-> the box. The public TLS is the `*.tdv.org` wildcard — automatic for any
+> the box. The public TLS is the `*.acme.example` wildcard — automatic for any
 > subdomain.
 
 ---
@@ -21,21 +21,21 @@ changes, no agent, and no requirement that the backend have a valid TLS cert**.
 ## 1. Architecture (recap)
 
 ```
-                         :443  (APISIX edge — TLS terminate, *.tdv.org wildcard cert)
+                         :443  (APISIX edge — TLS terminate, *.acme.example wildcard cert)
    Browser ──────────────────┬──────────────────────────────────────────────┐
-   (anywhere,                 │ host = secops.tdv.org → native APISIX route   │
-    secops.tdv.org →          ▼                                                │ other hosts
+   (anywhere,                 │ host = secops.acme.example → native APISIX route   │
+    secops.acme.example →          ▼                                                │ other hosts
     the box)        ┌──────────────────┐                                      ▼
-                    │ BrowZer          │   openidx.tdv.org → SPA + APIs        access-proxy :8007
-                    │ bootstrapper:8445│   browzer/ctrl.tdv.org → infra
+                    │ BrowZer          │   openidx.acme.example → SPA + APIs        access-proxy :8007
+                    │ bootstrapper:8445│   browzer/ctrl.acme.example → infra
                     │ (serves WASM)    │
                     └────────┬─────────┘
-        WASM + service worker│ + WSS to the router :3023 (browser-trusted *.tdv.org cert)
+        WASM + service worker│ + WSS to the router :3023 (browser-trusted *.acme.example cert)
                              ▼
    ┌──────────── OpenZiti overlay (controller + edge router) ───────────────────┐
    │  The browser dials a per-app Ziti SERVICE; the edge ROUTER hosts it via a   │
    │  host.v1 config. The user is authenticated to the overlay by BrowZer's own  │
-   │  OIDC (OpenIDX). The app's origin (secops.tdv.org) is preserved end to end. │
+   │  OIDC (OpenIDX). The app's origin (secops.acme.example) is preserved end to end. │
    └───────────────┬──────────────────────────────────┬─────────────────────────┘
         direct mode │ (router → upstream, end-to-end    │ hop mode (external / HTTPS /
         WASM TLS)   ▼  the browser validates the cert)  ▼ Host-routed upstreams)
@@ -60,12 +60,12 @@ Full detail: `docs/OPENIDX_CLIENTLESS_EDGE_ARCHITECTURE.md`.
 
 ---
 
-## 2. Add `secops.tdv.org` — step by step
+## 2. Add `secops.acme.example` — step by step
 
 ### 2.1 Create the proxy route (admin console)
 **Access → Proxy Routes → Add route** (or **Applications → Publish**):
 - **Name:** `secops`
-- **Public host (from_url):** `https://secops.tdv.org`
+- **Public host (from_url):** `https://secops.acme.example`
 - **Upstream (to_url):** the real backend, e.g. `https://192.168.x.y` (HTTPS),
   `http://192.168.x.y:8080` (HTTP), or `http://192.168.x.y:9000` (local/dark). A
   loopback address such as `127.0.0.1` is refused: the access service does not
@@ -83,24 +83,24 @@ which create the Ziti service + the APISIX route + the hop block (if hop mode).
 ### 2.3 Register the redirect_uri on the BrowZer OAuth client
 BrowZer authenticates the user to the overlay via OpenIDX OIDC. Each published
 host must be an allowed redirect target on the **`browzer-client`** OAuth client:
-add `https://secops.tdv.org/` (and the BrowZer callback path it uses). **Admin →
+add `https://secops.acme.example/` (and the BrowZer callback path it uses). **Admin →
 Applications/OAuth clients → `browzer-client` → Redirect URIs.** *(Missing this →
 the BrowZer login bounces.)*
 
 ### 2.4 Point DNS / hosts at the box
-`secops.tdv.org` must resolve to this box for the user's browser:
-- Production: a DNS A/CNAME record for `secops.tdv.org`.
-- Test machine without DNS: `…/etc/hosts` → `<box-ip>  secops.tdv.org`, or Chrome
+`secops.acme.example` must resolve to this box for the user's browser:
+- Production: a DNS A/CNAME record for `secops.acme.example`.
+- Test machine without DNS: `…/etc/hosts` → `<box-ip>  secops.acme.example`, or Chrome
   `--host-resolver-rules`.
 
 ### 2.5 Verify
 ```bash
 # public TLS + bootstrap (expect 200, x-powered-by: BrowZer)
-curl -skI --resolve secops.tdv.org:443:<box-ip> https://secops.tdv.org/ | grep -iE 'HTTP|x-powered-by'
+curl -skI --resolve secops.acme.example:443:<box-ip> https://secops.acme.example/ | grep -iE 'HTTP|x-powered-by'
 # the reconciler created the route:
 curl -s -H "X-API-KEY: <key>" http://127.0.0.1:9280/apisix/admin/routes | grep browzer-secops
 ```
-Then load `https://secops.tdv.org` in a browser → OpenIDX login → the app renders.
+Then load `https://secops.acme.example` in a browser → OpenIDX login → the app renders.
 
 ---
 
@@ -273,7 +273,7 @@ runs it with the rest of the package.
 | App has its **own external OIDC** (form_post callbacks) | Simple app, no nested OIDC |
 
 **Why hop is the safe default:** the BrowZer runtime sends a fixed `Host: unknown`
-and no SNI on overlay requests. The hop rewrites the `Host` to `secops.tdv.org`
+and no SNI on overlay requests. The hop rewrites the `Host` to `secops.acme.example`
 and proxies to the real upstream — and for HTTPS upstreams it uses
 `proxy_ssl_verify off`, so it tolerates **any** upstream certificate state.
 
@@ -284,16 +284,16 @@ and proxies to the real upstream — and for HTTPS upstreams it uses
 There are **two** TLS legs. Keep them separate in your head.
 
 ### Leg A — Browser ⇄ Edge (public)
-Always the real **`*.tdv.org` wildcard** cert, presented by:
+Always the real **`*.acme.example` wildcard** cert, presented by:
 - the **APISIX edge** on `:443`,
 - the **BrowZer bootstrapper** behind it,
 - the **router's WSS listener** on `:3023` (via `transport.wss.identity`).
 
-→ **Any `*.tdv.org` subdomain is automatically covered. No per-app cert, ever.**
-This is why you should publish services under `*.tdv.org`.
+→ **Any `*.acme.example` subdomain is automatically covered. No per-app cert, ever.**
+This is why you should publish services under `*.acme.example`.
 
-*(If you must use a non-`*.tdv.org` name: add that cert to the APISIX `ssl` object
-**and** the router's `transport.wss.identity` — more work; prefer `*.tdv.org`.)*
+*(If you must use a non-`*.acme.example` name: add that cert to the APISIX `ssl` object
+**and** the router's `transport.wss.identity` — more work; prefer `*.acme.example`.)*
 
 ### Leg B — Edge/Hop ⇄ Upstream (the backend's own cert)
 This is where "**the service hasn't got a valid certificate**" matters. Pick by
@@ -335,10 +335,10 @@ reason; only set it as a fallback if the overlay genuinely can't carry the POST.
 | **502** on the app | service SDK-hosted with no `host.v1`, or proxy sent plain HTTP to a `:443` upstream | use **hop** mode; let the reconciler own hosting (don't imperatively host) |
 | Redirect to **`http://unknown:<port>/…`** | upstream emitted an absolute redirect; nginx default `proxy_redirect` rewrote it using `Host: unknown` | hop config already sets `proxy_redirect off` (regenerate if hand-edited) |
 | BrowZer **1007 — No WSS-Enabled Routers** | router has no `wss` edge listener | add the `wss:0.0.0.0:3023` listener (see `deployments/apisix-edge/ziti-router/`) |
-| BrowZer **1016 — certificates issue** on the WSS | router WSS presented the ziti cert, not a browser-trusted one | set `transport.wss.identity` → the `*.tdv.org` cert (not `alt_server_certs`) |
+| BrowZer **1016 — certificates issue** on the WSS | router WSS presented the ziti cert, not a browser-trusted one | set `transport.wss.identity` → the `*.acme.example` cert (not `alt_server_certs`) |
 | App **login loop** after its own IdP login | edge OIDC `form_post` bypass set the session cookie off-overlay | leave `BROWZER_OIDC_CALLBACK_PATHS=""`; let the overlay carry the callback |
 | BrowZer login bounces immediately | host's redirect_uri not on the `browzer-client` OAuth client | add `https://<host>/` to the client's redirect URIs |
-| `secops.tdv.org` doesn't resolve | no DNS/hosts entry | add DNS record or `/etc/hosts` |
+| `secops.acme.example` doesn't resolve | no DNS/hosts entry | add DNS record or `/etc/hosts` |
 
 ---
 
@@ -349,5 +349,5 @@ reason; only set it as a fallback if the overlay genuinely can't carry the POST.
 | Add the proxy route + pick hosting mode | Ziti service + bind/dial/SERP policies + `host.v1` |
 | Toggle OpenZiti + BrowZer | APISIX edge route `browzer-<slug>` + bootstrapper target |
 | Register redirect_uri on `browzer-client` | hop nginx block (hop mode) + landing redirect |
-| DNS/hosts → the box | Public `*.tdv.org` TLS on edge + bootstrapper + WSS |
-| (only if non-`*.tdv.org`) add the app's edge cert | — |
+| DNS/hosts → the box | Public `*.acme.example` TLS on edge + bootstrapper + WSS |
+| (only if non-`*.acme.example`) add the app's edge cert | — |

@@ -517,7 +517,7 @@ const en = {
     title: 'Where do you want to go?',
     description: 'Type the name of a server, an application or a folder. You get only places you may open, why one does not open, and a button that opens it.',
     ask: 'Where do you want to go?',
-    placeholder: 'For example: PRTG, payroll, TDV applications',
+    placeholder: 'For example: PRTG, payroll, HR applications',
     find: 'Find',
     findFailed: 'The search could not be run. Try again in a moment.',
     notFound: 'I could not find a place by that name that you can open. If you need it, ask IT for access.',

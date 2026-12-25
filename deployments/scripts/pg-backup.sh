@@ -19,7 +19,7 @@
 # Env overrides (all optional):
 #   OIDX_PG_CONTAINER            podman container name        (default: oidx-pg)
 #   OIDX_DB / OIDX_DB_USER       database + owner role        (default: openidx / openidx)
-#   OIDX_BACKUP_DIR              host output dir              (default: /home/cmit/oidx-runtime/backups)
+#   OIDX_BACKUP_DIR              host output dir              (default: $HOME/oidx-runtime/backups)
 #   OIDX_BACKUP_RETENTION_DAYS   delete dumps older than N    (default: 14)
 #
 # Off-box copy (all optional; nothing leaves the box unless TARGET is set):
@@ -49,7 +49,7 @@ set -euo pipefail
 CONTAINER="${OIDX_PG_CONTAINER:-oidx-pg}"
 DB="${OIDX_DB:-openidx}"
 DB_USER="${OIDX_DB_USER:-openidx}"
-BACKUP_DIR="${OIDX_BACKUP_DIR:-/home/cmit/oidx-runtime/backups}"
+BACKUP_DIR="${OIDX_BACKUP_DIR:-$HOME/oidx-runtime/backups}"
 RETENTION_DAYS="${OIDX_BACKUP_RETENTION_DAYS:-14}"
 OFFBOX_TARGET="${OIDX_BACKUP_OFFBOX_TARGET:-}"
 AGE_RECIPIENTS="${OIDX_BACKUP_AGE_RECIPIENTS:-}"

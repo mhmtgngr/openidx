@@ -225,7 +225,7 @@ Based on test implementation:
 
 2. **Run tests**:
    ```bash
-   cd /home/cmit/openidx
+   cd /home/openidx/openidx
    go test -v -cover ./internal/apikeys/...
    ```
 

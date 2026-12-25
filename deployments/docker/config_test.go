@@ -115,7 +115,7 @@ func TestProductionReadme(t *testing.T) {
 	if !strings.Contains(contentStr, "./scripts/prod-up.sh --domain") {
 		t.Error("Documentation should start the install with prod-up.sh")
 	}
-	if strings.Contains(contentStr, "tdv.org") {
+	if strings.Contains(contentStr, "acme.example") {
 		t.Error("Documentation should use openidx.example.com, not a real site's name")
 	}
 

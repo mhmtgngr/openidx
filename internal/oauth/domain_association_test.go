@@ -33,7 +33,7 @@ func TestAppleAppSiteAssociation(t *testing.T) {
 	})
 
 	t.Run("serves app id when configured", func(t *testing.T) {
-		appID := "ABCDE12345.org.tdv.openidx"
+		appID := "ABCDE12345.org.example.openidx"
 		s := newAssocService(config.WebAuthnConfig{IOSAppID: appID})
 		r := gin.New()
 		r.GET("/.well-known/apple-app-site-association", s.handleAppleAppSiteAssociation)
@@ -74,8 +74,8 @@ func TestAndroidAssetLinks(t *testing.T) {
 	t.Run("404 without both package and fingerprint", func(t *testing.T) {
 		for _, wa := range []config.WebAuthnConfig{
 			{},
-			{AndroidPackage: "org.tdv.openidx"}, // missing fingerprint
-			{AndroidSHA256: "AA:BB:CC"},         // missing package
+			{AndroidPackage: "org.example.openidx"}, // missing fingerprint
+			{AndroidSHA256: "AA:BB:CC"},             // missing package
 		} {
 			s := newAssocService(wa)
 			r := gin.New()
@@ -89,7 +89,7 @@ func TestAndroidAssetLinks(t *testing.T) {
 	})
 
 	t.Run("serves package + fingerprint when configured", func(t *testing.T) {
-		pkg := "org.tdv.openidx"
+		pkg := "org.example.openidx"
 		fp := "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
 		s := newAssocService(config.WebAuthnConfig{AndroidPackage: pkg, AndroidSHA256: fp})
 		r := gin.New()

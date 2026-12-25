@@ -88,7 +88,7 @@ class PushConfig {
   /// to listen to and push approvals cannot reach this phone.
   final bool enabled;
 
-  /// The ntfy server, e.g. `https://openidx.tdv.org/ntfy`. The server always
+  /// The ntfy server, e.g. `https://openidx.acme.example/ntfy`. The server always
   /// sent it; the app used to drop it, so it never subscribed to anything.
   final String baseUrl;
 

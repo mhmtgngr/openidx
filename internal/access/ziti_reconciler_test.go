@@ -233,7 +233,7 @@ func TestEnsureHostingDirectCreatesHostV1AndRouterBind(t *testing.T) {
 
 	// Explicit direct: an external HTTPS upstream would auto-select hop, so the
 	// mode is set explicitly here to exercise the direct-hosting path.
-	d := DesiredRoute{ServiceName: "psm-zt", ToURL: "https://192.168.152.112:443", BrowZerEnabled: true, HostingMode: HostingModeDirect}
+	d := DesiredRoute{ServiceName: "psm-zt", ToURL: "https://192.0.2.112:443", BrowZerEnabled: true, HostingMode: HostingModeDirect}
 	rec.reconcileRoute(context.Background(), zm, d)
 
 	if !createdConfig {
@@ -302,7 +302,7 @@ func TestEnsureServiceHopUsesHopAddr(t *testing.T) {
 		hostedServices: make(map[string]*hostedService)}
 	rec := &ZitiReconciler{logger: zap.NewNop(), status: map[string]string{}, hopAddr: "127.0.0.1:8095"}
 
-	d := DesiredRoute{ServiceName: "psm-zt", ToURL: "https://psm.tdv.org:443", HostingMode: "hop", HopPort: 8095}
+	d := DesiredRoute{ServiceName: "psm-zt", ToURL: "https://psm.acme.example:443", HostingMode: "hop", HopPort: 8095}
 	rec.reconcileRoute(context.Background(), zm, d)
 
 	if fmt.Sprint(cfgAddr) != "127.0.0.1" {
@@ -339,14 +339,14 @@ func TestEffectiveModeBrowZerAutoSelect(t *testing.T) {
 		d    DesiredRoute
 		want string
 	}{
-		{"external https -> hop", DesiredRoute{BrowZerEnabled: true, HostingMode: HostingModeIdentity, ToURL: "https://secops.tdv.org"}, HostingModeHop},
-		{"external https ip -> hop", DesiredRoute{BrowZerEnabled: true, ToURL: "https://192.168.152.112:443"}, HostingModeHop},
+		{"external https -> hop", DesiredRoute{BrowZerEnabled: true, HostingMode: HostingModeIdentity, ToURL: "https://secops.acme.example"}, HostingModeHop},
+		{"external https ip -> hop", DesiredRoute{BrowZerEnabled: true, ToURL: "https://192.0.2.112:443"}, HostingModeHop},
 		{"local http -> direct", DesiredRoute{BrowZerEnabled: true, HostingMode: HostingModeIdentity, ToURL: "http://127.0.0.1:9000"}, HostingModeDirect},
 		{"loopback https -> direct", DesiredRoute{BrowZerEnabled: true, ToURL: "https://localhost:8443"}, HostingModeDirect},
 		{"explicit hop wins", DesiredRoute{BrowZerEnabled: true, HostingMode: HostingModeHop, ToURL: "http://127.0.0.1:9000"}, HostingModeHop},
-		{"explicit direct honored on external https", DesiredRoute{BrowZerEnabled: true, HostingMode: HostingModeDirect, ToURL: "https://secops.tdv.org"}, HostingModeDirect},
+		{"explicit direct honored on external https", DesiredRoute{BrowZerEnabled: true, HostingMode: HostingModeDirect, ToURL: "https://secops.acme.example"}, HostingModeDirect},
 		{"empty toURL -> direct", DesiredRoute{BrowZerEnabled: true, HostingMode: HostingModeIdentity}, HostingModeDirect},
-		{"non-browzer identity stays identity", DesiredRoute{HostingMode: HostingModeIdentity, ToURL: "https://secops.tdv.org"}, HostingModeIdentity},
+		{"non-browzer identity stays identity", DesiredRoute{HostingMode: HostingModeIdentity, ToURL: "https://secops.acme.example"}, HostingModeIdentity},
 	}
 	for _, c := range cases {
 		if got := c.d.EffectiveMode(); got != c.want {

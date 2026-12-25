@@ -1138,7 +1138,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Run selfheal unit tests
         run: |
-          for t in scripts/selfheal/*.test.sh; do
+          for t in scripts/selfheal/*.test.sh scripts/lib/*.test.sh; do
             echo "== $t =="; bash "$t"
           done
 
@@ -3282,6 +3282,8 @@ jobs:
         if: always()
         working-directory: deployments/docker
         run: |
+          # Who holds a port the edge could not publish.
+          sudo ss -ltnp || true
           docker compose -f docker-compose.yml -f docker-compose.prod.yml ps -a || true
           docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --no-color --tail 60 || true
 

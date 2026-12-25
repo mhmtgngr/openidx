@@ -24,7 +24,7 @@
 # USAGE
 #   scripts/dark-mode.sh --self-test
 #   scripts/dark-mode.sh --verify \
-#       --public-url  https://openidx.tdv.org/api/v1/admin/health \
+#       --public-url  https://openidx.acme.example/api/v1/admin/health \
 #       --overlay-url http://127.0.0.1:8005/health/live
 #   scripts/dark-mode.sh --undark
 #

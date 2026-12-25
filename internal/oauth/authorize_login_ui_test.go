@@ -15,9 +15,9 @@ import (
 // client cannot host a page at openidx://oauth-callback, so sending it there
 // was only ever survivable because the server rendered the form itself.
 func TestLoginRedirectURL(t *testing.T) {
-	got := loginRedirectURL("https://openidx.tdv.org/login", "sess-1", false)
+	got := loginRedirectURL("https://openidx.acme.example/login", "sess-1", false)
 	// resume=1 rides along only when asked for (browser_session.go).
-	if withResume := loginRedirectURL("https://openidx.tdv.org/login", "sess-1", true); withResume != "https://openidx.tdv.org/login?login_session=sess-1&resume=1" {
+	if withResume := loginRedirectURL("https://openidx.acme.example/login", "sess-1", true); withResume != "https://openidx.acme.example/login?login_session=sess-1&resume=1" {
 		t.Fatalf("loginRedirectURL(resume) = %q", withResume)
 	}
 	if strings.Contains(got, "resume") {
@@ -27,7 +27,7 @@ func TestLoginRedirectURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("not a URL: %v", err)
 	}
-	if u.Host != "openidx.tdv.org" || u.Path != "/login" {
+	if u.Host != "openidx.acme.example" || u.Path != "/login" {
 		t.Errorf("want the login page, got %q", got)
 	}
 	if u.Query().Get("login_session") != "sess-1" {
@@ -59,8 +59,8 @@ func TestLoginRedirectURL(t *testing.T) {
 // oauth.localtest.me:8446 and the console at localhost:3000, so an
 // issuer-derived login URL 404s every sign-in there.
 func TestServiceLoginURLDefaultsToIssuer(t *testing.T) {
-	s := &Service{issuer: "https://openidx.tdv.org/"}
-	if got := s.loginURL(); got != "https://openidx.tdv.org/login" {
+	s := &Service{issuer: "https://openidx.acme.example/"}
+	if got := s.loginURL(); got != "https://openidx.acme.example/login" {
 		t.Errorf("loginURL() = %q, want the issuer's /login", got)
 	}
 }

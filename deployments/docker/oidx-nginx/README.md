@@ -1,8 +1,8 @@
 # `oidx-nginx` front-door configuration
 
 `nginx.conf` here is the front-door config for the box that terminates TLS for
-`openidx.tdv.org`. The running container bind-mounts it from
-`/home/cmit/oidx-runtime/oidx-tls/nginx.conf`.
+`openidx.acme.example`. The running container bind-mounts it from
+`/home/openidx/oidx-runtime/oidx-tls/nginx.conf`.
 
 ## Why this directory exists
 
@@ -36,7 +36,9 @@ pretending to have checked. Run it locally on the box after any edit.
 ## Editing
 
 1. Edit **this** file.
-2. `cp deployments/docker/oidx-nginx/nginx.conf /home/cmit/oidx-runtime/oidx-tls/nginx.conf`
+2. Make the same edit in the deployed file. Do not copy this one over it: the
+   `server_name` and `ssl_certificate` lines here are placeholders for the
+   site's own, and `check-nginx-drift.sh` compares everything else.
 3. `podman exec oidx-nginx nginx -t` (syntax) then `podman restart oidx-nginx`.
 
 `restart`, not `reload`: the config is a bind-mounted file, and editors that

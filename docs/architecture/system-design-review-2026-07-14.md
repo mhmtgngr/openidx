@@ -12,7 +12,7 @@
 
 ```
 Browser / API client
-      │  https://*.tdv.org:443
+      │  https://*.acme.example:443
       ▼
 ┌───────────────┐   :443 edge, TLS, routes by path/host
 │  oidx-apisix  │───────────────────────────────────────────────┐

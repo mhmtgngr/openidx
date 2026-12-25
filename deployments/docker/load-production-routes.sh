@@ -1,7 +1,7 @@
 #!/bin/bash
 # ============================================================================
 # OpenIDX Production - APISIX Route Configuration
-# Configures production routes for openidx.tdv.org
+# Configures production routes for $PRODUCTION_DOMAIN
 # ============================================================================
 
 set -e
@@ -9,7 +9,7 @@ set -e
 # Configuration
 ADMIN_API_URL="${APISIX_ADMIN_URL:-http://localhost:9188}"
 ADMIN_KEY="${APISIX_ADMIN_KEY:?Set APISIX_ADMIN_KEY to the APISIX admin_key configured in config.yaml}"
-DOMAIN="${PRODUCTION_DOMAIN:-openidx.tdv.org}"
+DOMAIN="${PRODUCTION_DOMAIN:?Set PRODUCTION_DOMAIN to the public host, e.g. openidx.example.com}"
 
 # Color output
 GREEN='\033[0;32m'

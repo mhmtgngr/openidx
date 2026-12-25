@@ -33,7 +33,7 @@ var ErrSharingUnsupported = errors.New("guacamole: connection sharing not suppor
 type GuacamoleClient struct {
 	baseURL string
 	// publicBaseURL is the browser-facing base for connect URLs handed back to the
-	// client (e.g. https://openidx.tdv.org:8443/guacamole behind a reverse proxy).
+	// client (e.g. https://openidx.acme.example:8443/guacamole behind a reverse proxy).
 	// baseURL stays the server-side/internal endpoint the access service dials for
 	// the REST API. Falls back to baseURL when unset.
 	publicBaseURL string

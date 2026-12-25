@@ -18,14 +18,14 @@ func TestEffectiveHostingModeResolver(t *testing.T) {
 		toURL   string
 		want    string
 	}{
-		{"browzer identity + external https -> hop", "identity", true, "https://es-dev.tdv.org", HostingModeHop},
-		{"browzer empty + external https -> hop", "", true, "https://app.tdv.org", HostingModeHop},
+		{"browzer identity + external https -> hop", "identity", true, "https://es-dev.acme.example", HostingModeHop},
+		{"browzer empty + external https -> hop", "", true, "https://app.acme.example", HostingModeHop},
 		{"browzer identity + local http -> direct", "identity", true, "http://127.0.0.1:9000", HostingModeDirect},
 		{"browzer identity + loopback https -> direct", "identity", true, "https://localhost:8443", HostingModeDirect},
 		{"explicit hop wins", "hop", true, "http://127.0.0.1:9000", HostingModeHop},
-		{"explicit direct honored on external https", "direct", true, "https://app.tdv.org", HostingModeDirect},
-		{"non-browzer identity stays identity", "identity", false, "https://app.tdv.org", HostingModeIdentity},
-		{"non-browzer explicit direct", "direct", false, "https://app.tdv.org", HostingModeDirect},
+		{"explicit direct honored on external https", "direct", true, "https://app.acme.example", HostingModeDirect},
+		{"non-browzer identity stays identity", "identity", false, "https://app.acme.example", HostingModeIdentity},
+		{"non-browzer explicit direct", "direct", false, "https://app.acme.example", HostingModeDirect},
 	}
 	for _, c := range cases {
 		// The resolver and DesiredRoute.EffectiveMode must never disagree — that
@@ -47,16 +47,16 @@ func TestEffectiveHostingModeResolver(t *testing.T) {
 // TLS handshake against the plain-HTTP hop port → 1010.
 func TestBuildBrowZerTargetsHopSchemeIsHTTP(t *testing.T) {
 	routes := []browzerRouteInfo{
-		{hostname: "https://hop-https.tdv.org", toURL: "https://hop-https.tdv.org", serviceName: "openidx-HopHttps", hostingMode: HostingModeHop},
-		{hostname: "https://direct-https.tdv.org", toURL: "https://10.0.0.5", serviceName: "openidx-DirectHttps", hostingMode: HostingModeDirect},
-		{hostname: "https://direct-http.tdv.org", toURL: "http://127.0.0.1:9000", serviceName: "openidx-DirectHttp", hostingMode: HostingModeDirect},
+		{hostname: "https://hop-https.acme.example", toURL: "https://hop-https.acme.example", serviceName: "openidx-HopHttps", hostingMode: HostingModeHop},
+		{hostname: "https://direct-https.acme.example", toURL: "https://10.0.0.5", serviceName: "openidx-DirectHttps", hostingMode: HostingModeDirect},
+		{hostname: "https://direct-http.acme.example", toURL: "http://127.0.0.1:9000", serviceName: "openidx-DirectHttp", hostingMode: HostingModeDirect},
 	}
 	want := map[string]string{
 		"openidx-HopHttps":    "http",  // hop ALWAYS http, even with an https upstream (1010 guard)
 		"openidx-DirectHttps": "https", // direct → end-to-end WASM TLS to the upstream
 		"openidx-DirectHttp":  "http",
 	}
-	for _, tg := range buildBrowZerTargets(routes, "tdv.org", "https://issuer", "browzer-client") {
+	for _, tg := range buildBrowZerTargets(routes, "acme.example", "https://issuer", "browzer-client") {
 		if w, ok := want[tg.Service]; ok && tg.Scheme != w {
 			t.Errorf("%s: target scheme=%q want %q", tg.Service, tg.Scheme, w)
 		}
@@ -72,10 +72,10 @@ func TestReconcilerGeneratorHopSetAgreement(t *testing.T) {
 		svc, raw, toURL string
 	}
 	routes := []route{
-		{"openidx-Es-Dev", "identity", "https://es-dev.tdv.org"}, // auto-promoted -> hop
-		{"openidx-Netgraph", "hop", "http://127.0.0.1:8088"},     // explicit hop
-		{"openidx-PSM", "hop", "https://psm.tdv.org"},            // explicit hop
-		{"openidx-Local", "identity", "http://127.0.0.1:9000"},   // -> direct (not hop)
+		{"openidx-Es-Dev", "identity", "https://es-dev.acme.example"}, // auto-promoted -> hop
+		{"openidx-Netgraph", "hop", "http://127.0.0.1:8088"},          // explicit hop
+		{"openidx-PSM", "hop", "https://psm.acme.example"},            // explicit hop
+		{"openidx-Local", "identity", "http://127.0.0.1:9000"},        // -> direct (not hop)
 	}
 	var reconcilerHop, generatorHop []string
 	for _, r := range routes {

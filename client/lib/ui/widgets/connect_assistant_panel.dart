@@ -194,7 +194,7 @@ class _ConnectAssistantPanelState extends ConsumerState<ConnectAssistantPanel> {
               controller: _query,
               maxLength: 200,
               decoration: const InputDecoration(
-                hintText: 'For example: PRTG, payroll, TDV applications',
+                hintText: 'For example: PRTG, payroll, HR applications',
                 counterText: '',
               ),
               onSubmitted: (_) => _find(),

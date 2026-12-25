@@ -9,10 +9,10 @@
 #
 # Prerequrisites already satisfied on this box:
 #   - pam-broker-net podman network + pam-guac-db (postgres, user 'guacamole')
-#   - controller advertises ctrl.tdv.org (Z1) so the tunnel identity's JWT points
+#   - controller advertises ctrl.acme.example (Z1) so the tunnel identity's JWT points
 #     at a resolvable FQDN
 #   - enrolled #pam-broker-dialers identity at
-#     /home/cmit/oidx-runtime/oidx-ziti/pam-broker-identity/pam-broker.json
+#     $HOME/oidx-runtime/oidx-ziti/pam-broker-identity/pam-broker.json
 #   - guac_ziti database seeded with the Guacamole schema and its 'guacadmin'
 #     password set to $GUAC_ZITI_ADMIN_PASSWORD (below)
 #   - access-service run-access.sh exports GUACAMOLE_ZITI_URL/USER/PASSWORD
@@ -22,7 +22,7 @@
 set -euo pipefail
 
 NET=pam-broker-net
-ZITI_ID_DIR=/home/cmit/oidx-runtime/oidx-ziti/pam-broker-identity
+ZITI_ID_DIR=$HOME/oidx-runtime/oidx-ziti/pam-broker-identity
 GUAC_ZITI_PORT=10091
 DB_PASS="$(podman inspect pam-guac-db --format '{{range .Config.Env}}{{println .}}{{end}}' | grep POSTGRES_PASSWORD | cut -d= -f2)"
 GUAC_ZITI_ADMIN_PASSWORD="${GUAC_ZITI_ADMIN_PASSWORD:?set GUAC_ZITI_ADMIN_PASSWORD in the environment (do not hardcode secrets)}"
@@ -64,7 +64,7 @@ echo "guacadmin REST login -> ${login} (expect 200)"
 echo
 echo "Done. Restart access-service so it picks up GUACAMOLE_ZITI_URL, then verify:"
 echo "  systemctl --user restart oidx-access.service"
-echo "  curl -sk -H 'Authorization: Bearer <admin>' https://openidx.tdv.org/api/v1/access/pam/broker/status"
+echo "  curl -sk -H 'Authorization: Bearer <admin>' https://openidx.acme.example/api/v1/access/pam/broker/status"
 echo "Expect: {\"ziti_broker\":true,\"reach_modes\":[\"direct\",\"ziti\"]}"
 echo
 echo "NOTE: enabling reach_mode=ziti on a PAM entry (admin) provisions a per-entry"

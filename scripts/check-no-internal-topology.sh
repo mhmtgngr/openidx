@@ -12,7 +12,7 @@
 #   - This gates NEW changes (--staged / PR diffs). It does NOT claim the
 #     existing tree is exhaustively clean; the repo carries many legitimate
 #     placeholder addresses in UI hints, docs and fixtures.
-#   - It checks internal ADDRESSES, not domain names. Whether this project's
+#   - It checks internal ADDRESSES and home directories, not domain names. Whether this project's
 #     own domain belongs in a public repo is a separate decision.
 #   - It is a heuristic. It is deliberately biased toward silence: a checker
 #     that fires on every 192.168.1.1 placeholder gets disabled within a week,
@@ -55,6 +55,10 @@ PATTERN='(^|[^0-9.])(192\.168\.[0-9]{1,3}\.[0-9]{1,3}|10\.[0-9]{1,3}\.[0-9]{1,3}
 # choice for tests and examples.
 ALLOW='192\.168\.[01]\.[0-9]{1,3}|10\.0\.0\.[0-9]{1,3}|10\.0\.2\.2|172\.(1[6-9]|2[0-9]|3[01])\.0\.[0-9]{1,3}|[0-9]{1,3}\.[0-9]{1,3}\.0\.0/[0-9]{1,2}'
 
+# A person's home directory, which names an account on somebody's machine and is
+# wrong on every other. Use $HOME, %h in a unit, or one of the made-up accounts.
+HOME_PATTERN='/home/(?!(openidx|user|runner|node|vscode|ada|ziggy|you|example)\b)[a-z_][a-z0-9_-]*'
+
 mode="${1:---staged}"
 
 EXCL=(':!vendor/**' ':!**/node_modules/**' ':!**/*.lock' ':!**/package-lock.json')
@@ -72,7 +76,7 @@ elif [ "$mode" = "--range" ]; then
   raw=$(git diff -U0 --diff-filter=ACM "$base"...HEAD -- . "${EXCL[@]}" 2>/dev/null \
         | grep '^+' | grep -vE '^\+\+\+' || true)
 else
-  raw=$(git grep -PnI "$PATTERN" -- . "${EXCL[@]}" 2>/dev/null || true)
+  raw=$(git grep -PnI -e "$PATTERN" -e "$HOME_PATTERN" -- . "${EXCL[@]}" 2>/dev/null || true)
 fi
 
 hits=""
@@ -82,19 +86,21 @@ while IFS= read -r line; do
   # Keep the line only if it contains a private address that is NOT one of the
   # conventional examples.
   found=$(printf '%s' "$line" | grep -Po "$PATTERN" 2>/dev/null | grep -Pv "($ALLOW)" || true)
+  printf '%s' "$line" | grep -Pq "$HOME_PATTERN" && found=home
   [ -n "$found" ] && hits="${hits}${line}"$'\n'
 done <<< "$raw"
 
 hits=$(printf '%s' "$hits" | sed '/^$/d')
 
 if [ -n "$hits" ]; then
-  echo "FAIL: site-specific internal address in a public repository:"
+  echo "FAIL: site-specific address or home directory in a public repository:"
   printf '%s\n' "$hits" | sed 's/^/  /'
   cat <<'EOF'
 
   These are not secrets, which is exactly why scanners miss them.
 
-  Fix by either:
+  A home directory: use $HOME (%h in a systemd unit), or /home/openidx in docs.
+  An address: fix by either:
     - moving the value to an environment variable with a generic default
       (see MGMT_ALLOW_CIDRS in deployments/apisix-edge/seed-edge-routes.sh), or
     - using an RFC5737 documentation range in tests/examples:

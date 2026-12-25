@@ -56,7 +56,7 @@ gated so only the overlay-terminated path reaches them.
 ## Prerequisites still open
 
 - **Z1 (controller FQDN):** advertise the Ziti controller under a
-  phone/off-box-resolvable name (`ctrl.tdv.org`) instead of `localtest.me`
+  phone/off-box-resolvable name (`ctrl.acme.example`) instead of `localtest.me`
   (which resolves to 127.0.0.1 everywhere), plus the DNS record. Without this,
   remote overlay clients cannot reach the controller to enroll/dial.
 - **Z3 (PAM over Ziti):** the PAM ziti-broker/tunnel must be running on the box

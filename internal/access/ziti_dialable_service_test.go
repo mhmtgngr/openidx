@@ -107,7 +107,7 @@ func TestProvisionDialableService(t *testing.T) {
 	// No InterceptAddress / DialIdentityRoles → must default to <name>.ziti and #<name>-clients.
 	id, err := zm.ProvisionDialableService(context.Background(), DialableServiceSpec{
 		Name:       "secops",
-		TargetHost: "192.168.152.113",
+		TargetHost: "192.0.2.113",
 		TargetPort: 443,
 	})
 	if err != nil {
@@ -122,7 +122,7 @@ func TestProvisionDialableService(t *testing.T) {
 
 	// host.v1 → target
 	host := createdConfigs["secops-host"]
-	if host == nil || host["address"] != "192.168.152.113" {
+	if host == nil || host["address"] != "192.0.2.113" {
 		t.Fatalf("host.v1 config missing/wrong: %+v", host)
 	}
 	// intercept.v1 → default <name>.ziti

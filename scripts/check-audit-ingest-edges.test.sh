@@ -24,6 +24,7 @@ trap 'rm -rf "$TMP"' EXIT
 stage() {
   T="$TMP/root"; rm -rf "$T"; mkdir -p "$T/internal/gateway/routes"
   cp -r "$ROOT/deployments" "$T/"
+  mkdir -p "$T/scripts" && cp -r "$ROOT/scripts/lib" "$T/scripts/"
   cp "$ROOT/internal/gateway/routes/audit.go" "$T/internal/gateway/routes/"
 }
 edit() { # edit <file under $T> <python statements on s>

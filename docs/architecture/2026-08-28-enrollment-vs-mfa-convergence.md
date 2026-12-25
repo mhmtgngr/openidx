@@ -62,7 +62,7 @@ Both phases are **additive** to the risk engine: we never bypass deny decisions 
 ## Prerequisites / known blockers
 
 - **Real push needs a Firebase project** (FCM HTTP v1) that is not yet provisioned; the existing **ntfy** fallback lets us demo the convergence today.
-- **Device-bound passkeys need** `/.well-known/assetlinks.json` (Android) and `/.well-known/apple-app-site-association` (iOS) hosted for `openidx.tdv.org`.
+- **Device-bound passkeys need** `/.well-known/assetlinks.json` (Android) and `/.well-known/apple-app-site-association` (iOS) hosted for `openidx.acme.example`.
 
 ## Bottom line
 

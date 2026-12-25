@@ -9,11 +9,11 @@ void main() {
   group('OpenidxDeepLink.parse', () {
     test('parses openidx://enroll?code=…&server=…', () {
       final link = OpenidxDeepLink.parse(
-          Uri.parse('openidx://enroll?code=abc123&server=https://openidx.tdv.org'));
+          Uri.parse('openidx://enroll?code=abc123&server=https://openidx.acme.example'));
       expect(link, isA<EnrollLink>());
       final e = link! as EnrollLink;
       expect(e.code, 'abc123');
-      expect(e.server, 'https://openidx.tdv.org');
+      expect(e.server, 'https://openidx.acme.example');
     });
 
     test('enroll link without server keeps server empty', () {

@@ -514,7 +514,7 @@ const tr: typeof en = {
     title: 'Nereye bağlanmak istiyorsunuz?',
     description: 'Bir sunucunun, uygulamanın ya da klasörün adını yazın. Yalnızca açabileceğiniz yerleri, açılmıyorsa nedenini ve onu açan bir düğme görürsünüz.',
     ask: 'Nereye bağlanmak istiyorsunuz?',
-    placeholder: 'Örneğin: PRTG, bordro, TDV uygulamaları',
+    placeholder: 'Örneğin: PRTG, bordro, İK uygulamaları',
     find: 'Bul',
     findFailed: 'Arama yapılamadı. Birazdan tekrar deneyin.',
     notFound: 'Bu adla açabileceğiniz bir yer bulamadım. Gerekiyorsa BT\'den erişim isteyin.',

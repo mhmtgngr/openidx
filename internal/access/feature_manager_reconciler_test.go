@@ -11,7 +11,7 @@ import (
 // When the Ziti reconciler owns controller-side mutations, the feature-manager
 // (the admin-console one-click toggle) must NOT imperatively provision Ziti.
 // Doing so double-hosts the service (SDK edge terminator + router tunnel
-// terminator) and produces the 502 we chased on psm.tdv.org. The reconciler
+// terminator) and produces the 502 we chased on psm.acme.example. The reconciler
 // path must instead return only the proxy_routes marker and never touch the
 // controller — proven here by leaving zitiProvider nil (the imperative path
 // would nil-deref on fm.ziti()).

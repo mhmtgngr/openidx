@@ -12,14 +12,14 @@ func TestDeepLinkToArgs(t *testing.T) {
 		wantOK   bool
 	}{
 		{
-			"openidx://enroll?code=abc123&server=https://openidx.tdv.org",
-			[]string{"enroll", "--code", "abc123", "--server", "https://openidx.tdv.org"},
+			"openidx://enroll?code=abc123&server=https://openidx.acme.example",
+			[]string{"enroll", "--code", "abc123", "--server", "https://openidx.acme.example"},
 			true,
 		},
 		{"openidx://enroll?code=abc123", []string{"enroll", "--code", "abc123"}, true},
 		{"openidx://enroll?server=https://x", nil, false}, // no code
 		{"openidx://other?code=abc", nil, false},          // wrong host
-		{"https://openidx.tdv.org", nil, false},           // not our scheme
+		{"https://openidx.acme.example", nil, false},      // not our scheme
 		{"::::not a url", nil, false},
 	}
 	for _, tt := range tests {

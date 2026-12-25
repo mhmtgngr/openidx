@@ -725,9 +725,9 @@ func TestRoutesProductionDomain(t *testing.T) {
 		t.Error("Missing PRODUCTION_DOMAIN variable")
 	}
 
-	// Validate default domain
-	if !strings.Contains(contentStr, "openidx.tdv.org") {
-		t.Error("Should default to openidx.tdv.org")
+	// No site is assumed: the domain has to be given.
+	if !strings.Contains(contentStr, "${PRODUCTION_DOMAIN:?") {
+		t.Error("Should refuse to run without PRODUCTION_DOMAIN")
 	}
 
 	// The domain variable feeds CORS in exactly one place — the global
