@@ -606,20 +606,15 @@ func (s *Service) checkCountryBlock(ctx context.Context, clientIP, userID, usern
 
 	for _, blocked := range blockedCountries {
 		if strings.EqualFold(blocked, geo.CountryCode) {
-			// Log audit event in background with timeout
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				s.logAuditEvent(ctx, "authentication", "security",
-					"login_blocked_country", "failure", userID, clientIP, userID, "user",
-					map[string]interface{}{
-						"username":     username,
-						"country_code": geo.CountryCode,
-						"country":      geo.Country,
-						"city":         geo.City,
-						"reason":       "country_blocked",
-					})
-			}()
+			s.logAuditEvent(ctx, "authentication", "security",
+				"login_blocked_country", "failure", userID, clientIP, userID, "user",
+				map[string]interface{}{
+					"username":     username,
+					"country_code": geo.CountryCode,
+					"country":      geo.Country,
+					"city":         geo.City,
+					"reason":       "country_blocked",
+				})
 
 			s.logger.Warn("Login blocked: country restriction",
 				zap.String("user_id", userID),
@@ -2344,12 +2339,8 @@ func (s *Service) handleLogin(c *gin.Context) {
 			if dec.Challenge && enforced {
 				status = "denied"
 			}
-			go func(ip string) {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				s.logAuditEvent(ctx, "authentication", "security", "bot_gate", status,
-					"", ip, "", "user", meta)
-			}(c.ClientIP())
+			s.logAuditEvent(c.Request.Context(), "authentication", "security", "bot_gate", status,
+				"", c.ClientIP(), "", "user", meta)
 			if dec.Challenge && enforced {
 				c.Header("Cache-Control", "no-store")
 				c.JSON(403, challengeRefusal(s.botGate, dec.Reason))
@@ -2381,15 +2372,10 @@ func (s *Service) handleLogin(c *gin.Context) {
 	user, err := s.identityService.AuthenticateUser(
 		identity.ContextWithActor(c.Request.Context(), "", clientIP), req.Username, req.Password)
 	if err != nil {
-		// Log failed login audit event in background with timeout
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			s.logAuditEvent(ctx, "authentication", "security", "login_failed", "failure",
-				req.Username, clientIP, "", "user",
-				map[string]interface{}{"reason": err.Error(), "user_agent": userAgent,
-					"identifier_kind": loginIdentifierKind(req.Username)})
-		}()
+		s.logAuditEvent(c.Request.Context(), "authentication", "security", "login_failed", "failure",
+			req.Username, clientIP, "", "user",
+			map[string]interface{}{"reason": err.Error(), "user_agent": userAgent,
+				"identifier_kind": loginIdentifierKind(req.Username)})
 
 		// login.failed has been a declared webhook event type with no publisher:
 		// the audit row above was written and nothing was ever delivered, so an
@@ -2425,14 +2411,9 @@ func (s *Service) handleLogin(c *gin.Context) {
 		s.botGate.RecordSuccess(orgctx.Detached(c.Request.Context()), botOrgID, req.Username)
 	}
 
-	// Log successful login audit event in background with timeout
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		s.logAuditEvent(ctx, "authentication", "security", "login", "success",
-			user.ID, clientIP, user.ID, "user",
-			map[string]interface{}{"username": user.UserName, "email": user.GetEmail(), "user_agent": userAgent})
-	}()
+	s.logAuditEvent(c.Request.Context(), "authentication", "security", "login", "success",
+		user.ID, clientIP, user.ID, "user",
+		map[string]interface{}{"username": user.UserName, "email": user.GetEmail(), "user_agent": userAgent})
 
 	// Country-based login blocking
 	if err := s.checkCountryBlock(c.Request.Context(), clientIP, user.ID, user.UserName); err != nil {
@@ -2646,14 +2627,9 @@ func (s *Service) handleLogin(c *gin.Context) {
 			zap.String("user_id", user.ID),
 			zap.String("fingerprint", fingerprint),
 		)
-		// Log audit event in background with timeout
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			s.logAuditEvent(ctx, "authentication", "security", "mfa_skipped", "success",
-				user.ID, clientIP, user.ID, "user",
-				map[string]interface{}{"reason": "trusted_browser", "fingerprint": fingerprint})
-		}()
+		s.logAuditEvent(c.Request.Context(), "authentication", "security", "mfa_skipped", "success",
+			user.ID, clientIP, user.ID, "user",
+			map[string]interface{}{"reason": "trusted_browser", "fingerprint": fingerprint})
 	}
 
 	// Deny access if risk assessment says so (or legacy: high risk + no MFA)
@@ -3195,14 +3171,9 @@ func (s *Service) handleMFAVerify(c *gin.Context) {
 	}
 
 	if verifyErr != nil || !valid {
-		// Log failed MFA attempt in background with timeout
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			s.logAuditEvent(ctx, "authentication", "security", "mfa_failed", "failure",
-				userID, clientIP, userID, "user",
-				map[string]interface{}{"method": req.Method, "error": verifyErr})
-		}()
+		s.logAuditEvent(c.Request.Context(), "authentication", "security", "mfa_failed", "failure",
+			userID, clientIP, userID, "user",
+			map[string]interface{}{"method": req.Method, "error": verifyErr})
 
 		c.JSON(401, gin.H{"error": "invalid_mfa_code", "error_description": "Invalid verification code"})
 		return
@@ -3211,14 +3182,9 @@ func (s *Service) handleMFAVerify(c *gin.Context) {
 	// MFA verified — delete session
 	s.redis.Client.Del(c.Request.Context(), "mfa_session:"+req.MFASession)
 
-	// Log MFA verification audit event in background with timeout
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		s.logAuditEvent(ctx, "authentication", "security", "mfa_verified", "success",
-			userID, clientIP, userID, "user",
-			map[string]interface{}{"method": req.Method, "trust_browser": req.TrustBrowser})
-	}()
+	s.logAuditEvent(c.Request.Context(), "authentication", "security", "mfa_verified", "success",
+		userID, clientIP, userID, "user",
+		map[string]interface{}{"method": req.Method, "trust_browser": req.TrustBrowser})
 
 	// Handle trusted browser request
 	var trustedBrowserID string
@@ -3678,6 +3644,7 @@ func (s *Service) handleToken(c *gin.Context) {
 	}
 
 	grantType := c.PostForm("grant_type")
+	defer func() { countTokenGrant(grantType, c.Writer.Status()) }()
 
 	switch grantType {
 	case "authorization_code":
@@ -5065,18 +5032,10 @@ func (s *Service) handleLogout(c *gin.Context) {
 		}
 		s.logger.Info("Single-session logout for user", zap.String("user_id", userID))
 
-		// Log audit event in background with timeout
-		// gin pools the Context and resets it for the next request as soon as
-		// the handler returns, so a detached goroutine must read the address
-		// before it starts -- see TestNoDetachedGoroutineReadsAGinContext.
 		clientIP := c.ClientIP()
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			s.logAuditEvent(ctx, "authentication", "security", "logout", "success",
-				userID, clientIP, userID, "user",
-				map[string]interface{}{"method": "logout_endpoint"})
-		}()
+		s.logAuditEvent(c.Request.Context(), "authentication", "security", "logout", "success",
+			userID, clientIP, userID, "user",
+			map[string]interface{}{"method": "logout_endpoint"})
 	}
 
 	// Only redirect to a destination registered for the client that issued the
@@ -5137,15 +5096,10 @@ func (s *Service) handleLogoutAll(c *gin.Context) {
 
 	s.logger.Info("Logout-all for user", zap.String("user_id", userID))
 
-	// Log audit event in background with timeout
 	clientIP := c.ClientIP()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		s.logAuditEvent(ctx, "authentication", "security", "logout_all", "success",
-			userID, clientIP, userID, "user",
-			map[string]interface{}{"method": "logout_all_endpoint"})
-	}()
+	s.logAuditEvent(c.Request.Context(), "authentication", "security", "logout_all", "success",
+		userID, clientIP, userID, "user",
+		map[string]interface{}{"method": "logout_all_endpoint"})
 
 	c.JSON(200, gin.H{"status": "all_sessions_revoked"})
 }

@@ -3,7 +3,6 @@
 package oauth
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -145,14 +144,9 @@ func (s *Service) handleMFASendOTP(c *gin.Context) {
 		return
 	}
 
-	// Log audit event in background with timeout
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		s.logAuditEvent(ctx, "authentication", "security", "mfa_otp_sent", "success",
-			userID, clientIP, userID, "user",
-			map[string]interface{}{"method": req.Method})
-	}()
+	s.logAuditEvent(c.Request.Context(), "authentication", "security", "mfa_otp_sent", "success",
+		userID, clientIP, userID, "user",
+		map[string]interface{}{"method": req.Method})
 
 	c.JSON(200, gin.H{"message": fmt.Sprintf("Verification code sent via %s", req.Method)})
 }
@@ -387,14 +381,9 @@ func (s *Service) handlePasskeyFinish(c *gin.Context) {
 	s.redis.Client.Del(ctx, "login_session:"+req.LoginSession)
 	s.redis.Client.Del(ctx, "passkey_session:"+req.LoginSession)
 
-	// Log audit event in background with timeout
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		s.logAuditEvent(ctx, "authentication", "security", "passkey_login", "success",
-			userID, clientIP, userID, "user",
-			map[string]interface{}{"method": "passkey", "user_verified": userVerified})
-	}()
+	s.logAuditEvent(c.Request.Context(), "authentication", "security", "passkey_login", "success",
+		userID, clientIP, userID, "user",
+		map[string]interface{}{"method": "passkey", "user_verified": userVerified})
 
 	s.issueAuthorizationCode(c, oauthParams, userID)
 }
@@ -498,14 +487,9 @@ func (s *Service) handleOAuthMagicLink(c *gin.Context) {
 		s.logger.Info("DEBUG: Magic link verify URL", zap.String("url", verifyURL))
 	}
 
-	// Log audit event in background with timeout
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		s.logAuditEvent(ctx, "authentication", "security", "magic_link_sent", "success",
-			"", clientIP, req.Email, "email",
-			map[string]interface{}{"purpose": "login"})
-	}()
+	s.logAuditEvent(c.Request.Context(), "authentication", "security", "magic_link_sent", "success",
+		"", clientIP, req.Email, "email",
+		map[string]interface{}{"purpose": "login"})
 
 	// Always return the same response regardless of whether the email was found
 	c.JSON(200, gin.H{"message": "If an account exists with that email, a magic link has been sent."})
@@ -640,14 +624,9 @@ func (s *Service) handleMagicLinkVerify(c *gin.Context) {
 	}
 	redirectURL.RawQuery = query.Encode()
 
-	// Log audit event in background with timeout
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		s.logAuditEvent(ctx, "authentication", "security", "magic_link_login", "success",
-			userID, clientIP, userID, "user",
-			map[string]interface{}{"method": "magic_link"})
-	}()
+	s.logAuditEvent(c.Request.Context(), "authentication", "security", "magic_link_login", "success",
+		userID, clientIP, userID, "user",
+		map[string]interface{}{"method": "magic_link"})
 
 	c.Redirect(302, redirectURL.String())
 }
@@ -817,14 +796,9 @@ func (s *Service) handleQRLoginPoll(c *gin.Context) {
 	s.redis.Client.Del(ctx, "login_session:"+loginSession)
 	s.redis.Client.Del(ctx, "qr_oauth:"+sessionToken)
 
-	// Log audit event in background with timeout
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		s.logAuditEvent(ctx, "authentication", "security", "qr_login", "success",
-			userID, clientIP, userID, "user",
-			map[string]interface{}{"method": "qr_code"})
-	}()
+	s.logAuditEvent(c.Request.Context(), "authentication", "security", "qr_login", "success",
+		userID, clientIP, userID, "user",
+		map[string]interface{}{"method": "qr_code"})
 
 	s.issueAuthorizationCode(c, oauthParams, userID)
 }
