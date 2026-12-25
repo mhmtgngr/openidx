@@ -14,7 +14,7 @@
   changes** where `STEPUP_GATE` is `enforce`, the default of the production
   Compose install and of the Helm chart in production. Without one verified
   within `STEPUP_MAX_AGE` (15 minutes), the change answers `403
-  step_up_required`: enrol a factor, then sign in again. A script that uses an
+  step_up_required`: enrol a factor; the console then asks for it. A script that uses an
   administrator's own token for these APIs needs one from such a sign-in; an
   identity provider that calls the SCIM server with its client credential
   carries on as before.

@@ -26,7 +26,7 @@
 #      branch, the images are built from wherever the branch has moved to:
 #      v1.40.0's were built from the merge after the tagged commit), and
 #   5. docker.yml's stamping job is actually reachable from that hand-off,
-#   6. …and it stamps the same names the tagged path publishes,
+#   6. …and the names come from scripts/release-tags.sh on both paths,
 #   7. and it hands off to client-mobile-release.yml on the tag it created,
 #      which must be dispatchable and gate its uploads on the tag ref, not the
 #      event. The same asymmetry one workflow over: v1.36.0 (2026-09-18) was
@@ -104,17 +104,26 @@ fi
 grep -q "github.event_name == 'workflow_dispatch' && inputs.version != ''" <<<"$dbody" ||
   finding "docker.yml's release-tag job is not reachable from a dispatch carrying a version"
 
-# 6. …and it has to stamp the same NAMES, which is a second asymmetry hiding
-#    behind the first. On a pushed tag the build job's metadata-action already
-#    publishes the un-prefixed 1.2.3 / 1.2 / 1 through type=semver -- the form
-#    RELEASING.md tells consumers to pull and a chart values.yaml pins. A
-#    dispatch has no tag ref, type=semver matches nothing, and the retag job is
-#    then the only thing that could create them. Stamping only vX.Y.Z there
-#    reaches the job and still ships a release the documented pull misses.
-for out in bare bare_major_minor bare_major; do
-  grep -q "steps.version.outputs.$out" <<<"$dbody" ||
-    finding "docker.yml's retag step does not stamp \$$out; a dispatched release would publish v1.2.3 but not the 1.2.3 the docs tell consumers to pull"
+# 6. …and the names have to come from scripts/release-tags.sh, on every path.
+#    It gives both spellings (2.0.0 is the one RELEASING.md tells consumers to
+#    pull) and keeps a candidate, or a fix on an older line, off `stable`, `2`
+#    and GitHub's "latest". A second place that decides them, such as
+#    metadata-action's type=semver, moves `2` back when v2.0.5 follows v2.1.0.
+grep -q 'scripts/release-tags.sh "\$VERSION"' <<<"$dbody" ||
+  finding "docker.yml does not take the version tags from scripts/release-tags.sh"
+if grep -qE '^ +type=semver|^ +--tag .*:(stable|latest)' <<<"$dbody"; then
+  finding "docker.yml stamps a version tag outside scripts/release-tags.sh, which a candidate or an older line's fix would move"
+fi
+grep -q 'flavor: latest=false' <<<"$dbody" ||
+  finding "docker.yml lets metadata-action move 'latest' to a tag; it follows main"
+for body in "$rbody" "$mbody"; do
+  if [ "$(grep -c 'uses: softprops/action-gh-release' <<<"$body")" != "$(grep -cE '^ +make_latest: \$\{\{ steps\.' <<<"$body")" ] ||
+    [ "$(grep -c 'uses: softprops/action-gh-release' <<<"$body")" != "$(grep -cE '^ +prerelease: \$\{\{' <<<"$body")" ]; then
+    finding "a step writes the GitHub Release without saying whether it is a candidate and whether it is the latest"
+  fi
 done
+grep -q 'scripts/release-notes.sh "\$RELEASE_VERSION"' <<<"$rbody" ||
+  finding "release.yml does not run scripts/release-notes.sh, so a release without notes or an upgrade page goes out"
 
 # 7. The mobile artifacts. client-mobile-release.yml attaches the APK and the
 #    IPA on a pushed tag; the dispatch path's token-created tag starts it no

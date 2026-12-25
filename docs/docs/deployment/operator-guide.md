@@ -236,9 +236,10 @@ console without a row in this table is a defect to wire or remove.
 
 ## 6. Upgrade and rollback
 
-Versioning: MAJOR for incompatible API, configuration or migration changes;
-MINOR for compatible features; PATCH for fixes. Migrations are forward-only
-in operation. Take a database snapshot before a MAJOR upgrade.
+[Upgrading](upgrading.md) has the steps for every install, and
+[the release policy](release-policy.md) what a version number promises.
+Migrations are forward-only in operation. Take a database snapshot before
+every upgrade.
 
 ```bash
 # bump image.tag in values-prod.yaml to the new vX.Y.Z, then

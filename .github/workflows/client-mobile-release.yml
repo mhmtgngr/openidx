@@ -49,6 +49,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the tags, for scripts/release-tags.sh
 
       - uses: actions/setup-go@v5
         with:
@@ -279,10 +281,22 @@ jobs:
           name: openidx-android-apk-${{ github.ref_name }}
           path: dist/*.apk
 
+      # On a pushed tag this can create the Release before release.yml does, so it
+      # must know as well that a candidate or an older line's fix is not "latest".
+      - name: Is this the newest release
+        id: newest
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          names="$(git tag --list 'v*' | scripts/release-tags.sh "$GITHUB_REF_NAME")"
+          echo "latest=$(grep -qx stable <<<"$names" && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
       - name: Attach APK to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ steps.newest.outputs.latest }}
           files: |
             dist/openidx-agent-android-${{ github.ref_name }}${{ steps.apk.outputs.suffix }}.apk
             dist/openidx-agent-android${{ steps.apk.outputs.suffix }}.apk
@@ -299,6 +313,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the tags, for scripts/release-tags.sh
 
       - uses: actions/setup-go@v5
         with:
@@ -364,10 +380,22 @@ jobs:
           name: openidx-ios-ipa-${{ github.ref_name }}
           path: dist/*.ipa
 
+      # On a pushed tag this can create the Release before release.yml does, so it
+      # must know as well that a candidate or an older line's fix is not "latest".
+      - name: Is this the newest release
+        id: newest
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          names="$(git tag --list 'v*' | scripts/release-tags.sh "$GITHUB_REF_NAME")"
+          echo "latest=$(grep -qx stable <<<"$names" && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
       - name: Attach the .ipa to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ steps.newest.outputs.latest }}
           files: |
             dist/openidx-agent-ios-${{ github.ref_name }}-unsigned.ipa
             dist/SHA256SUMS-ios.txt

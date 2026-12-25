@@ -44,6 +44,17 @@ jobs:
             exit 1
           fi
 
+      # Before anything is built or published: a release without its notes, its
+      # CHANGELOG section or its upgrade page stops here.
+      - name: Release notes, and whether this is the newest release
+        id: notes
+        run: |
+          set -euo pipefail
+          scripts/release-notes.sh "$RELEASE_VERSION" > "$RUNNER_TEMP/notes.md"
+          names="$(git tag --list 'v*' | scripts/release-tags.sh "$RELEASE_VERSION")"
+          echo "latest=$(grep -qx stable <<<"$names" && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$([[ "$RELEASE_VERSION" == *-* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
@@ -111,45 +122,53 @@ jobs:
       - name: Compute chart version
         run: echo "CHART_VERSION=${RELEASE_VERSION#v}" >> "$GITHUB_ENV"
 
+      - name: Add how to verify and install to the notes
+        run: |
+          cat >> "$RUNNER_TEMP/notes.md" <<'EOF'
+
+          ### Verify the binaries
+
+          ```sh
+          cosign verify-blob \
+            --certificate SHA256SUMS.pem --signature SHA256SUMS.sig \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github.com/${{ github.repository }}/\.github/workflows/release\.yml@' \
+            SHA256SUMS
+          sha256sum --ignore-missing -c SHA256SUMS
+          ```
+
+          ### Install the Helm chart
+
+          The chart for this release is published to GHCR as an OCI artifact
+          (chart version = release version) and signed with the same keyless
+          identity:
+
+          ```sh
+          cosign verify \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github.com/${{ github.repository }}/\.github/workflows/release\.yml@' \
+            ghcr.io/${{ github.repository }}/charts/openidx:${{ env.CHART_VERSION }}
+          helm install openidx oci://ghcr.io/${{ github.repository }}/charts/openidx \
+            --version ${{ env.CHART_VERSION }} --namespace openidx --create-namespace \
+            -f my-values.yaml
+          ```
+
+          `my-values.yaml` holds your install's own settings. The chart refuses
+          to render without `config.oauthIssuer`, the public URL of your OAuth
+          service (for example `https://auth.example.com`), and without the
+          bundled datastores' `secrets.*`; see docs/docs/deployment/kubernetes.md.
+          EOF
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_VERSION }}
           target_commitish: ${{ github.event_name == 'workflow_dispatch' && github.sha || '' }}
-          generate_release_notes: true
+          # A candidate, or a fix on an older line, is not GitHub's "latest".
+          prerelease: ${{ steps.notes.outputs.prerelease }}
+          make_latest: ${{ steps.notes.outputs.latest }}
           append_body: true
-          body: |
-            ### Verify the binaries
-
-            ```sh
-            cosign verify-blob \
-              --certificate SHA256SUMS.pem --signature SHA256SUMS.sig \
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-              --certificate-identity-regexp '^https://github.com/${{ github.repository }}/\.github/workflows/release\.yml@' \
-              SHA256SUMS
-            sha256sum --ignore-missing -c SHA256SUMS
-            ```
-
-            ### Install the Helm chart
-
-            The chart for this release is published to GHCR as an OCI artifact
-            (chart version = release version) and signed with the same keyless
-            identity:
-
-            ```sh
-            cosign verify \
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-              --certificate-identity-regexp '^https://github.com/${{ github.repository }}/\.github/workflows/release\.yml@' \
-              ghcr.io/${{ github.repository }}/charts/openidx:${{ env.CHART_VERSION }}
-            helm install openidx oci://ghcr.io/${{ github.repository }}/charts/openidx \
-              --version ${{ env.CHART_VERSION }} --namespace openidx --create-namespace \
-              -f my-values.yaml
-            ```
-
-            `my-values.yaml` holds your install's own settings. The chart refuses
-            to render without `config.oauthIssuer`, the public URL of your OAuth
-            service (for example `https://auth.example.com`), and without the
-            bundled datastores' `secrets.*`; see docs/docs/deployment/kubernetes.md.
+          body_path: ${{ runner.temp }}/notes.md
           files: dist/*
 
   # Publishes the Helm chart as an OCI artifact alongside the binaries. Runs
