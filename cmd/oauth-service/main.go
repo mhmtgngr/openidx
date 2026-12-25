@@ -343,7 +343,14 @@ func main() {
 	// authenticated surfaces (client-management API, and the flow endpoints
 	// outside development).
 	apiKeyService := apikeys.NewService(db, redis, log)
-	authMW := middleware.AuthWithAPIKey(cfg.OAuthJWKSURL, apiKeyService.MiddlewareValidator())
+	// A verified signature does not say whether the token was revoked since.
+	refuseRevoked := middleware.RefuseRevokedTokens(redis.RevocationDB(), log)
+	verify := middleware.AuthWithAPIKey(cfg.OAuthJWKSURL, apiKeyService.MiddlewareValidator())
+	authMW := func(c *gin.Context) {
+		if refuseRevoked(c); !c.IsAborted() {
+			verify(c)
+		}
+	}
 	var flowAuth []gin.HandlerFunc
 	if cfg.Environment != "development" {
 		flowAuth = append(flowAuth, authMW)

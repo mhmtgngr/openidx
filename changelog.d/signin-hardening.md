@@ -18,8 +18,13 @@
 - **Single sign-on and the native sign-in refuse scopes the application is not
   registered for**, and single sign-on and magic links stop at the consent
   screen when the application asks for one.
+- **Every API refuses a revoked access token.** Signing out, a password reset or
+  disabling an account ended a token only where it was introspected; the
+  management APIs accepted it until it expired.
 
 ### Upgrade notes
+- The management APIs now read the revocation Redis on each request with an
+  access token and answer 503 while it is unreachable.
 - A user with a second factor who signs in by QR code is now asked for it. A
   user whose only factor is a security key without a PIN signs in with the
   password and the key, not with the key alone.
