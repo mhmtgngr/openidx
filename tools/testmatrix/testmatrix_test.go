@@ -198,9 +198,7 @@ func TestEveryTestedPackageIsRunBySomeJob(t *testing.T) {
 			continue
 		}
 		t.Errorf("%s holds tests and no named job runs them: it is in neither the test-unit matrix in %s nor the "+
-			"register in known.go. Only `go test -race ./...` reaches it, so a failure there arrives twenty minutes "+
-			"in under a check named \"Race Detector\" -- which is how seven red production-config tests in cmd/ went "+
-			"unnoticed across several pushes.", pkg, workflowPath)
+			"register in known.go.", pkg, workflowPath)
 	}
 }
 
