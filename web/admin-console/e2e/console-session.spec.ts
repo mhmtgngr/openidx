@@ -28,4 +28,30 @@ test.describe('Console session', () => {
     await page.goto('/dashboard')
     await expect(page).toHaveURL(/\/login/)
   })
+
+  test('the live audit stream opens with a ticket, not with the token', async ({ page, context }) => {
+    // Playwright does not show a WebSocket's request headers; the browser does.
+    const cdp = await context.newCDPSession(page)
+    await cdp.send('Network.enable')
+    const handshake = new Promise<string>((resolve) => {
+      cdp.on('Network.webSocketWillSendHandshakeRequest', (e) => {
+        const text = JSON.stringify(e.request.headers)
+        // The dev server has a WebSocket of its own.
+        if (text.includes('ticket.') || text.includes('eyJ')) resolve(text)
+      })
+    })
+    const opened = new Promise<number>((resolve) => {
+      cdp.on('Network.webSocketHandshakeResponseReceived', (e) => {
+        if (JSON.stringify(e.response.headers).includes('ticket.')) resolve(e.response.status)
+      })
+    })
+    // The page connects by itself.
+    await page.goto('/audit/dashboard')
+
+    const headers = await handshake
+    expect(headers).toMatch(/"ticket\.[\w-]{43}"/)
+    expect(headers).not.toContain('eyJ')
+    expect(await opened).toBe(101)
+    await expect(page.getByRole('button', { name: /disconnect/i }).first()).toBeVisible()
+  })
 })

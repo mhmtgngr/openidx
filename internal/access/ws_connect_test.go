@@ -1,15 +1,22 @@
 package access
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	goredis "github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/ssh"
+
+	"github.com/openidx/openidx/internal/common/database"
+	"github.com/openidx/openidx/internal/wsticket"
 )
 
 // TestBuildSSHClientConfigPassword: a non-key secret becomes a password auth
@@ -62,45 +69,64 @@ func TestSSHConfigAuthNonEmpty(t *testing.T) {
 	}
 }
 
-func TestPromoteWebSocketBearer(t *testing.T) {
+func TestAWebSocketHandshakeIsAuthenticatedByItsTicket(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	run := func(upgrade, existingAuth, proto string) (string, string) {
-		r := httptest.NewRequest("GET", "/api/v1/access/pam/entries/x/ws", nil)
-		if upgrade != "" {
-			r.Header.Set("Upgrade", upgrade)
+	m := miniredis.RunT(t)
+	rdb := goredis.NewClient(&goredis.Options{Addr: m.Addr()})
+	defer rdb.Close()
+	s := &Service{redis: &database.RedisClient{Client: rdb}}
+	const path = "/api/v1/access/pam/entries/x/ws"
+	issue := func() string {
+		ticket, err := wsticket.Issue(context.Background(), rdb, "abc123", path)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if existingAuth != "" {
-			r.Header.Set("Authorization", existingAuth)
-		}
-		if proto != "" {
-			r.Header.Set("Sec-WebSocket-Protocol", proto)
+		return "ticket." + ticket
+	}
+	// run answers what the bearer middleware behind it would see.
+	run := func(path, upgrade, auth, proto string) (seen, selected string, code int) {
+		r := gin.New()
+		r.Use(s.redeemWebSocketTicket)
+		r.GET("/*any", func(c *gin.Context) {
+			seen, selected = c.GetHeader("Authorization"), wsUpgradeHeader(c).Get("Sec-WebSocket-Protocol")
+			c.Status(http.StatusNoContent)
+		})
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		for name, v := range map[string]string{"Upgrade": upgrade, "Authorization": auth, "Sec-WebSocket-Protocol": proto} {
+			if v != "" {
+				req.Header.Set(name, v)
+			}
 		}
 		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
-		c.Request = r
-		promoteWebSocketBearer(c)
-		return c.Request.Header.Get("Authorization"), c.GetString("ws_bearer_subprotocol")
+		r.ServeHTTP(w, req)
+		return seen, selected, w.Code
 	}
 
-	// WS upgrade + bearer.<jwt> subprotocol -> promoted to Authorization.
-	if auth, sub := run("websocket", "", "bearer.abc123"); auth != "Bearer abc123" || sub != "bearer.abc123" {
-		t.Errorf("ws bearer not promoted: auth=%q sub=%q", auth, sub)
+	ticket := issue()
+	if auth, sub, _ := run(path, "websocket", "", ticket); auth != "Bearer abc123" || sub != ticket {
+		t.Errorf("a ticket: auth=%q subprotocol=%q", auth, sub)
 	}
-	// access_token_<jwt> form also promoted.
-	if auth, _ := run("websocket", "", "access_token_zzz"); auth != "Bearer zzz" {
-		t.Errorf("access_token form not promoted: auth=%q", auth)
+	if auth, _, code := run(path, "websocket", "", ticket); auth != "" || code != http.StatusUnauthorized {
+		t.Errorf("a used ticket: auth=%q %d", auth, code)
 	}
-	// NON-websocket request must NOT be touched (no header injection off a plain GET).
-	if auth, _ := run("", "", "bearer.abc123"); auth != "" {
-		t.Errorf("non-ws request must not get an Authorization header, got %q", auth)
+	if auth, _, code := run("/api/v1/access/pam/entries/y/ws", "websocket", "", issue()); auth != "" || code != http.StatusUnauthorized {
+		t.Errorf("a ticket at another path: auth=%q %d", auth, code)
 	}
-	// Existing Authorization header is never overwritten.
-	if auth, _ := run("websocket", "Bearer real", "bearer.fake"); auth != "Bearer real" {
-		t.Errorf("existing auth must be preserved, got %q", auth)
+	if auth, _, _ := run(path, "", "", issue()); auth != "" {
+		t.Errorf("a request that is no handshake got %q", auth)
 	}
-	// Unknown subprotocol is ignored.
-	if auth, _ := run("websocket", "", "chat"); auth != "" {
-		t.Errorf("unknown subprotocol must not promote, got %q", auth)
+	if auth, _, _ := run(path, "websocket", "Bearer real", issue()); auth != "Bearer real" {
+		t.Errorf("an Authorization header was replaced: %q", auth)
+	}
+	// The token itself is no longer accepted in the handshake.
+	for _, proto := range []string{"bearer.abc123", "access_token_abc123", "chat"} {
+		if auth, _, _ := run(path, "websocket", "", proto); auth != "" {
+			t.Errorf("%s authenticated the handshake: %q", proto, auth)
+		}
+	}
+	m.Close()
+	if _, _, code := run(path, "websocket", "", "ticket.x"); code != http.StatusServiceUnavailable {
+		t.Errorf("without Redis: %d", code)
 	}
 }
 

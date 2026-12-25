@@ -2871,13 +2871,58 @@ paths:
               schema:
                 $ref: '#/components/schemas/PamExclusivityConflict'
 
+  /api/v1/access/ws-tickets:
+    post:
+      tags: [PAM Launch]
+      summary: Get a ticket for a WebSocket
+      description: >
+        A browser cannot set an Authorization header on a WebSocket. It asks
+        here for a ticket and offers it as the subprotocol `ticket.<value>`.
+        The ticket opens one WebSocket, at the path it was asked for, within 30
+        seconds, with the authority of the caller's own token.
+      operationId: createWebSocketTicket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path:
+                  type: string
+                  maxLength: 512
+                  description: The WebSocket's path, without its query string.
+                  example: /api/v1/access/pam/entries/5f0c2f2e-6f0b-4c43-8a39-0d9a4e7a5c11/ws
+      responses:
+        '200':
+          description: The ticket
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket, expires_in]
+                properties:
+                  ticket:
+                    type: string
+                  expires_in:
+                    type: integer
+                    description: Seconds until the ticket can no longer be used.
+        '400':
+          description: No path, or one this service does not serve
+        '401':
+          description: Not signed in
+        '503':
+          description: Tickets cannot be stored right now
+
   /api/v1/access/pam/entries/{id}/ws:
     get:
       tags: [PAM Launch]
       summary: Clientless SSH relay (WebSocket)
       description: >
         WebSocket upgrade for the in-browser wasm-ssh terminal
-        (`?proto=ssh`). Same grant and approval gates as connect.
+        (`?proto=ssh`). Same grant and approval gates as connect. A browser
+        authenticates with a ticket from `/api/v1/access/ws-tickets`.
       operationId: pamEntryWebSocket
       parameters:
         - $ref: '#/components/parameters/IdPath'

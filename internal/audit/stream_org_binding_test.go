@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
@@ -12,17 +13,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
+	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/middleware"
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/wsticket"
 )
 
 // The audit stream authenticates its WebSocket itself, from the
-// access_token_<jwt> subprotocol, with middleware.VerifyBearerToken rather than
+// a one-use ticket, with middleware.VerifyBearerToken rather than
 // behind middleware.Auth like the service's other routes. So it has to hold the
 // token to the organization the request resolved to, as middleware.Auth does:
 // organization A's token does not open organization B's stream, it opens its
@@ -55,6 +59,9 @@ func TestTheAuditStreamBindsATokenToItsOrganization(t *testing.T) {
 
 	es := NewEventStreamerWithConfig(zap.NewNop(), nil, DefaultStreamConfig())
 	es.SetJWKSURL(jwksSrv.URL)
+	tickets := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	defer tickets.Close()
+	es.SetTicketStore(tickets)
 
 	// sign mints an administrator's access token of the console, an
 	// application allowed to call OpenIDX's APIs, in org, or naming no
@@ -90,7 +97,11 @@ func TestTheAuditStreamBindsATokenToItsOrganization(t *testing.T) {
 		r.GET("/api/v1/audit/stream", es.handleWebSocketStream)
 		srv := httptest.NewServer(r)
 		defer srv.Close()
-		dialer := websocket.Dialer{Subprotocols: []string{"access_token_" + bearer}}
+		ticket, err := wsticket.Issue(context.Background(), tickets, bearer, "/api/v1/audit/stream")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dialer := websocket.Dialer{Subprotocols: []string{"ticket." + ticket}}
 		conn, resp, err := dialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/audit/stream", nil)
 		if conn != nil {
 			conn.Close()

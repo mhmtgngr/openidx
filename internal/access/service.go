@@ -38,6 +38,7 @@ import (
 	"github.com/openidx/openidx/internal/vault"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
+	"github.com/openidx/openidx/internal/wsticket"
 )
 
 // ProxyRoute represents a configured proxy route
@@ -488,12 +489,10 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 
 	// Admin API for route management (requires auth)
 	api := router.Group("/api/v1/access")
-	// WebSocket auth promotion MUST run before the bearer auth middleware:
-	// browsers cannot set an Authorization header on a WebSocket, so the token
-	// rides as a `bearer.<jwt>` subprotocol. This copies it into the header so the
-	// standard auth middleware validates it exactly like any other request (and
-	// makes WS auth independent of edge/APISIX behavior).
-	api.Use(promoteWebSocketBearer)
+	// A browser cannot set an Authorization header on a WebSocket, so its
+	// handshake carries a one-use ticket. This has to run before the bearer
+	// middleware, which then validates the token the ticket was issued to.
+	api.Use(svc.redeemWebSocketTicket)
 	if len(authMiddleware) > 0 {
 		api.Use(authMiddleware...)
 	}
@@ -506,6 +505,10 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		// (role_tiers.go). They check roles only.
 		operatorTier := svc.requireOperatorTier()
 		auditTier := svc.requireAuditTier()
+
+		// Any signed-in caller: a ticket carries the caller's own token, and
+		// the socket it opens applies its own gates.
+		api.POST("/ws-tickets", wsticket.Handler(svc.ticketRedis, "/api/v1/access/"))
 
 		// The proxy route table and the proxy sessions are administration,
 		// reads included. A route decides who may reach which upstream, with
