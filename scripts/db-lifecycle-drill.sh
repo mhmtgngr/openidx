@@ -5,6 +5,7 @@
 #                                            back up, damage, restore, compare
 #   scripts/db-lifecycle-drill.sh upgrade    the previous release's database,
 #                                            brought to this tree by its migrations
+#                                            (DRILL_FROM=vX.Y.Z: that release's)
 #
 # It CREATES AND DROPS databases and roles, so point it at a server that holds
 # nothing: DRILL_DSN, a superuser's address without a database name, e.g.
@@ -203,7 +204,8 @@ SQL
 }
 
 upgrade_drill() {
-  local previous="${DRILL_FROM:-$(git tag --list 'v[0-9]*' --sort=-v:refname | head -1)}"
+  # A finished release: git sorts v2.0.0-rc.1 after v2.0.0.
+  local previous="${DRILL_FROM:-$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9.]+$' | head -1)}"
   [ -n "$previous" ] || { echo "no release tag here; fetch the tags"; exit 1; }
   echo "== $previous to this tree"
   previous_tree="$work/previous"

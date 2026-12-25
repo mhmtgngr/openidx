@@ -28,11 +28,18 @@ A release is cut by pushing a `vX.Y.Z` git tag — everything else is automated.
    `[Unreleased]` reading as unshipped, and the compare links stopped at
    v1.17.0. If you do only one thing here, do this one. A release whose
    `changelog.d/` still holds fragments after it is tagged has skipped it.
-4. `VERSION` matches the tag you are about to push, and
+4. A minor or major release has its page, `vX.Y.md` under `docs/docs/releases/`, in the
+   navigation of `docs/mkdocs.yml`: what is new, **Before you upgrade**, what may
+   stop working. Write it from the fragments' `### Upgrade notes` and check it
+   against the code; it becomes the text of the GitHub Release. `release.yml` runs
+   `scripts/release-notes.sh` first and stops when the page or the `CHANGELOG.md`
+   section is missing, or when `changelog.d/` still holds fragments. Read the
+   result: `scripts/release-notes.sh vX.Y.Z`.
+5. `VERSION` matches the tag you are about to push, and
    `bash scripts/check-version-sync.sh --enforce` is green — it holds the
    console, the Helm chart's `appVersion`, the Flutter client and the seven
    OpenAPI specs under `api/openapi/` to that number.
-5. The lite install pins the release it pulls: set the `OPENIDX_VERSION`
+6. The lite install pins the release it pulls: set the `OPENIDX_VERSION`
    default in `deployments/docker/docker-compose.lite.yml` (every
    `${OPENIDX_VERSION:-vX.Y.Z}`) and in `docs/GETTING-STARTED.md#lite-install`
    to the tag you are about to push. No guard holds it yet.
@@ -76,13 +83,9 @@ Because the hand-off then ran on the branch, the v1.40.0 images were built from
 that later merge, and their `VERSION` build argument was a commit sha. On the tag,
 the images are built from exactly the released commit, as on a pushed tag.
 
-The parity is *by name*, not just by job. On a pushed tag `docker/metadata-action`
-already publishes the un-prefixed `X.Y.Z` / `X.Y` / `X` through `type=semver`;
-that matches a tag ref and nothing else, so a build on any other ref creates
-none of them and `docker pull …:1.34.0` would 404 after an apparently complete
-release. The retag job therefore stamps both spellings on both paths — on the
-tagged path the un-prefixed three are re-pointed at the digest they already
-name, which `imagetools create` does idempotently.
+The names are the same on both paths, because one job creates them all: the
+`release-tag` job of `docker.yml`, from `scripts/release-tags.sh`, in both
+spellings (`2.0.0` and `v2.0.0`).
 
 The mobile artifacts have the same asymmetry and the same answer.
 `client-mobile-release.yml` attaches the APK and the IPA on a pushed tag; a
@@ -105,16 +108,15 @@ input.
 
 - **`release.yml`** — runs the test suite, builds version-stamped Linux
   binaries (`-ldflags "-X main.Version=vX.Y.Z -X main.CommitHash=<sha>"`), and
-  creates a GitHub Release with auto-generated notes and the binaries attached.
+  creates a GitHub Release with the notes and the binaries attached.
   A follow-on job packages the Helm chart (`--version X.Y.Z --app-version
   vX.Y.Z` — the committed `Chart.yaml` version is only the development
   version) and pushes it to `oci://ghcr.io/mhmtgngr/openidx/charts/openidx`,
   cosign-signed by digest.
 - **`docker.yml`** — builds multi-arch (amd64/arm64) images, stamps the version
   via the `VERSION` build-arg, and the `release-tag` job re-tags each image
-  `ghcr.io/mhmtgngr/openidx/<service>` with `X.Y.Z`, `X.Y`, `X`, `vX.Y.Z`,
-  `vX.Y`, `vX` and `stable` — both spellings, pointing at one manifest. Pull
-  either; `X.Y.Z` is the one this document and the chart use.
+  `ghcr.io/mhmtgngr/openidx/<service>`. The newest release takes `X.Y.Z`,
+  `X.Y`, `X`, `vX.Y.Z`, `vX.Y`, `vX` and `stable`; see below for the others.
 - **`client-mobile-release.yml`** — builds the mobile client and attaches
   `openidx-agent-android-vX.Y.Z[-debugsigned].apk` and
   `openidx-agent-ios-vX.Y.Z-unsigned.ipa` to the Release. The `-debugsigned`
@@ -259,9 +261,24 @@ token-free script.
 
 ## Versioning policy
 
-- **MAJOR** — incompatible API or config changes, or breaking DB migrations.
-- **MINOR** — backwards-compatible features.
-- **PATCH** — backwards-compatible bug/security fixes.
+What a version number promises, how often there is a release and how long it is
+supported: [`docs/docs/deployment/release-policy.md`](docs/deployment/release-policy.md).
 
-Database migrations are forward-only; take an RDS snapshot before a MAJOR
-upgrade (see `docs/DEPLOYMENT.md`).
+## A candidate, and a fix on the LTS line
+
+`scripts/release-tags.sh` decides which names a release takes, and
+`docker.yml`, `release.yml` and `client-mobile-release.yml` all ask it:
+
+| Release | Image tags | GitHub "latest" |
+|---|---|---|
+| `v2.0.0-rc.1` | `2.0.0-rc.1` only | no, marked as a pre-release |
+| `v2.1.0`, the newest | `2.1.0`, `2.1`, `2`, `stable` | yes |
+| `v2.0.5` after `v2.1.0` | `2.0.5`, `2.0` | no |
+
+**A candidate** is cut from `main` like a release, without assembling the
+changelog: `v2.0.0-rc.1`.
+
+**A fix on the LTS line** is made on `main` first. Then create `release/2.0` from
+the last `v2.0.x` tag if it does not exist, cherry-pick the fix with its changelog
+fragment, assemble the changelog there and tag that commit. Copy the new
+`CHANGELOG.md` section to `main`.

@@ -121,7 +121,8 @@ scope, an ADR.
    or a company? This decides which metrics beyond the North Star matter.
 2. **Reference:** may the organization running the live deployment be named
    as a reference?
-3. **Release cadence:** monthly minor releases, with v2.0 as the first LTS?
+3. **Release cadence:** decided in the [release and support policy](docs/docs/deployment/release-policy.md):
+   monthly minor releases, with v2.0 as the first LTS.
 4. **Documentation language:** English first, with Turkish translations?
 5. **Contact domain:** register a project domain for contact addresses, or
    stay GitHub-only?

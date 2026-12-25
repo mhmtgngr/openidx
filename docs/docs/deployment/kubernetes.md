@@ -422,6 +422,8 @@ names.
 
 ## Upgrade
 
+Read [Upgrading](upgrading.md) and the release notes first.
+
 ```bash
 helm upgrade openidx deployments/kubernetes/helm/openidx \
   --namespace openidx \

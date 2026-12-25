@@ -61,7 +61,8 @@ HOME_PATTERN='/home/(?!(openidx|user|runner|node|vscode|ada|ziggy|you|example)\b
 
 mode="${1:---staged}"
 
-EXCL=(':!vendor/**' ':!**/node_modules/**' ':!**/*.lock' ':!**/package-lock.json')
+# The archived changelog is history moved from CHANGELOG.md, not new text.
+EXCL=(':!docs/archive/CHANGELOG-1.x.md' ':!vendor/**' ':!**/node_modules/**' ':!**/*.lock' ':!**/package-lock.json')
 
 if [ "$mode" = "--staged" ]; then
   raw=$(git diff --cached -U0 --diff-filter=ACM -- . "${EXCL[@]}" 2>/dev/null \

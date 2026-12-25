@@ -13,8 +13,9 @@ not on offer, so that nobody sends a report to a channel that does not exist.
 | 0.x | :x: |
 
 Security fixes ship in the next release of the current line. They are not
-backported to earlier 1.x releases. A long-term-support line is planned; see
-[ROADMAP.md](ROADMAP.md).
+backported to earlier 1.x releases. v2.0 will be the first long-term-support
+line, with security fixes for 12 months; 1.x gets none once it is out. See the
+[release and support policy](docs/docs/deployment/release-policy.md).
 
 ## Reporting a vulnerability
 
