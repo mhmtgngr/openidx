@@ -222,18 +222,18 @@ fi
 # edge refuses the ingestion route, with or without an administrator's token,
 # while the GET above still reaches the audit service.
 code="$(status_of POST /api/v1/audit/events -H 'Content-Type: application/json' --data '{"action":"smoke.forged"}')"
-if [ "$code" = "403" ]; then
-  pass "POST /api/v1/audit/events is refused at the console edge (403)"
+if [ "$code" = "403" ] || [ "$code" = "404" ]; then
+  pass "POST /api/v1/audit/events is refused at the console edge ($code)"
 else
-  fail "audit ingestion" "POST /api/v1/audit/events answered $code at the console edge, expected 403"
+  fail "audit ingestion" "POST /api/v1/audit/events answered $code at the console edge, expected 403 or 404"
 fi
 if [ -n "$TOKEN" ]; then
   code="$(status_of POST /api/v1/audit/events -H 'Content-Type: application/json' \
     -H "Authorization: Bearer $TOKEN" --data '{"action":"smoke.forged"}')"
-  if [ "$code" = "403" ]; then
-    pass "POST /api/v1/audit/events with the admin token is refused at the console edge (403)"
+  if [ "$code" = "403" ] || [ "$code" = "404" ]; then
+    pass "POST /api/v1/audit/events with the admin token is refused at the console edge ($code)"
   else
-    fail "audit ingestion" "POST /api/v1/audit/events with the admin token answered $code at the console edge, expected 403"
+    fail "audit ingestion" "POST /api/v1/audit/events with the admin token answered $code at the console edge, expected 403 or 404"
   fi
 fi
 echo

@@ -189,6 +189,7 @@ dump.rdb
 /zeroanswer
 /deadservice
 /testmatrix
+/chartstart
 /silentwrite
 
 # Binaries built from tools/ by a plain `go build ./tools/<name>` — the tools are

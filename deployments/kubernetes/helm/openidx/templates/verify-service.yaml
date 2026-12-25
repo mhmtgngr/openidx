@@ -75,7 +75,7 @@ spec:
       {{- end }}
       containers:
         - name: verify-service
-          image: "{{ include "openidx.imageRegistry" . }}/{{ .Values.verifyService.image.repository }}:{{ .Values.verifyService.image.tag }}"
+          image: "{{ include "openidx.imageRegistry" . }}/{{ .Values.verifyService.image.repository }}:{{ include "openidx.imageTag" (dict "ctx" . "tag" .Values.verifyService.image.tag) }}"
           imagePullPolicy: {{ .Values.verifyService.image.pullPolicy }}
           {{- include "openidx.preStopHook" . | nindent 10 }}
           ports:
@@ -95,6 +95,10 @@ spec:
             # nothing that answers.
             - name: OAUTH_JWKS_URL
               value: {{ $jwksURL | quote }}
+            {{- if hasPrefix "https://" $jwksURL }}
+            - name: SSL_CERT_DIR
+              value: /internal-ca
+            {{- end }}
             {{- with .Values.verifyService.jwksTtl }}
             - name: JWKS_TTL
               value: {{ . | quote }}
@@ -128,6 +132,23 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
             {{- toYaml .Values.verifyService.resources | nindent 12 }}
+          {{- if hasPrefix "https://" $jwksURL }}
+          volumeMounts:
+            - name: internal-ca
+              mountPath: /internal-ca
+              readOnly: true
+      volumes:
+        # The public CA certificate the issuer's Service is checked against, and
+        # nothing else of that Secret. Optional: a certificate from a public CA
+        # has none.
+        - name: internal-ca
+          secret:
+            secretName: {{ include "openidx.serviceTLSSecret" . }}
+            optional: true
+            items:
+              - key: ca.crt
+                path: ca.crt
+          {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -188,6 +209,7 @@ spec:
     - Ingress
     - Egress
   ingress:
+    {{- include "openidx.fromIngressController" (dict "ctx" . "port" 8010) | nindent 4 }}
     - from:
         - podSelector:
             matchLabels:

@@ -108,6 +108,39 @@ def names_in(o):
         for v in o:
             yield from names_in(v)
 
+# What an Ingress sends traffic to lets the Ingress controller in. A pod that a
+# NetworkPolicy selects refuses what none of its rules names.
+def of(kind):
+    return [d for d in docs if d["kind"] == kind]
+
+pods = [d["spec"]["template"] for k in ("Deployment", "StatefulSet") for d in of(k)]
+backends = {(b["service"]["name"], b["service"]["port"].get("name") or b["service"]["port"].get("number"))
+            for i in of("Ingress") for r in i["spec"]["rules"] for b in [p["backend"] for p in r["http"]["paths"]]}
+CONTROLLER = {"app.kubernetes.io/name": "ingress-nginx"}
+for name, port in sorted(backends, key=str):
+    svc = next(d for d in of("Service") if d["metadata"]["name"] == name)["spec"]
+    target = next(p.get("targetPort", p["port"]) for p in svc["ports"] if port in (p.get("name"), p["port"]))
+    for pod in pods:
+        labels = pod["metadata"]["labels"]
+        if not svc["selector"].items() <= labels.items():
+            continue
+        numbers = {p["containerPort"] for c in pod["spec"]["containers"] for p in c.get("ports", [])
+                   if target in (p.get("name"), p["containerPort"])}
+        rules = [n["spec"] for n in of("NetworkPolicy")
+                 if n["spec"]["podSelector"].get("matchLabels", {}).items() <= labels.items()
+                 and "Ingress" in n["spec"]["policyTypes"]]
+        assert not rules or any(
+            peer.get("podSelector", {}).get("matchLabels") == CONTROLLER and p["port"] in numbers | {target}
+            for spec in rules for rule in spec.get("ingress", [])
+            for peer in rule.get("from", []) for p in rule.get("ports", [])
+        ), f"an Ingress sends to {name}:{target}, which refuses the Ingress controller"
+
+# One remote-support session stays on one pod on every host that serves it.
+hosts = {i["metadata"]["name"].rsplit("openidx-", 1)[-1]: {r["host"] for r in i["spec"]["rules"]} for i in of("Ingress")}
+if "remote-support" in hosts and "api" in hosts:
+    missing = hosts["api"] - hosts["remote-support"]
+    assert not missing, f"remote support is not routed by session on {sorted(missing)}"
+
 for want in wants:
     if want.startswith("!"):
         assert not values(want[1:]), f"{want[1:]} is rendered: {values(want[1:])}"
@@ -172,7 +205,7 @@ PATH_JWKS=/.well-known/jwks.json
 
 # addresses <fullname> <postgres base> <redis base> <elasticsearch> [scheme]
 addresses() {
-  local f="$1" pg="$2" rd="$3" es="$4" s="${5:-http}"
+  local f="$1" pg="$2" rd="$3" es="$4" s="${5:-https}"
   printf '%s;' "OAUTH_JWKS_URL=$s://$f-oauth-service:8006$PATH_JWKS" \
     "GOVERNANCE_URL=$s://$f-governance-service:8002" \
     "AUDIT_URL=$s://$f-audit-service:8004" \
@@ -200,26 +233,36 @@ for release in openidx acme-id; do
   expect_render "$release with the plane roles" "$release" \
     "DATABASE_URL_ADMIN~@$release-postgresql:5432/" "${PLANES[@]}"
   expect_render "$release with every part on and fullnameOverride" "$release" \
-    "PGHOST=$release-postgresql-primary;OAUTH_JWKS_URL=http://idp-oauth-service:8006$PATH_JWKS" \
+    "PGHOST=$release-postgresql-primary;OAUTH_JWKS_URL=https://idp-oauth-service:8006$PATH_JWKS" \
     "${EVERY[@]}" --set fullnameOverride=idp
 done
 expect_render "moved Service ports are followed" acme-id \
-  "OAUTH_JWKS_URL=http://acme-id-openidx-oauth-service:9443$PATH_JWKS;GOVERNANCE_URL=http://acme-id-openidx-governance-service:9002;AUDIT_URL=http://acme-id-openidx-audit-service:9004" \
+  "OAUTH_JWKS_URL=https://acme-id-openidx-oauth-service:9443$PATH_JWKS;GOVERNANCE_URL=https://acme-id-openidx-governance-service:9002;AUDIT_URL=https://acme-id-openidx-audit-service:9004" \
   --set oauthService.service.port=9443 --set governanceService.service.port=9002 \
   --set auditService.service.port=9004
-expect_render "service TLS makes the addresses https" openidx \
-  "$(addresses openidx openidx-postgresql openidx-redis openidx-elasticsearch https)" \
-  --set serviceTLS.enabled=true --set serviceTLS.certSecret=openidx-service-tls
+expect_render "without service TLS the addresses are http" openidx \
+  "$(addresses openidx openidx-postgresql openidx-redis openidx-elasticsearch http)" \
+  --set serviceTLS.enabled=false
+expect_render "a development install has no service TLS unless asked" openidx \
+  "$(addresses openidx openidx-postgresql openidx-redis openidx-elasticsearch http)" \
+  --set global.environment=development
+expect_render "service TLS with the operator's certificate" openidx \
+  "$(addresses openidx openidx-postgresql openidx-redis openidx-elasticsearch)" \
+  --set global.environment=development --set serviceTLS.enabled=true --set serviceTLS.certSecret=openidx-service-tls
 expect_render "service TLS reaches the verification tier's address" openidx \
   "OAUTH_JWKS_URL=https://openidx-oauth-service:8006$PATH_JWKS" \
   --set serviceTLS.enabled=true --set serviceTLS.certSecret=openidx-service-tls \
   --set verifyService.enabled=true
 
+expect_render "values-prod: the Ingress controller reaches every service behind it" openidx "" \
+  -f "$CHART/values-prod.yaml" --set verifyService.enabled=true \
+  --set edge.originVerify.value=render-only-not-a-credential
+
 # The gateway's own defaults are localhost ports, the gateway pod itself.
 expect_render "the gateway is given every service's address" acme-id \
-  "IDENTITY_SERVICE_URL=http://acme-id-openidx-identity-service:8001;OAUTH_SERVICE_URL=http://acme-id-openidx-oauth-service:8006;GOVERNANCE_SERVICE_URL=http://acme-id-openidx-governance-service:8002;AUDIT_SERVICE_URL=http://acme-id-openidx-audit-service:8014;ADMIN_SERVICE_URL=http://acme-id-openidx-admin-api:8005"
+  "IDENTITY_SERVICE_URL=https://acme-id-openidx-identity-service:8001;OAUTH_SERVICE_URL=https://acme-id-openidx-oauth-service:8006;GOVERNANCE_SERVICE_URL=https://acme-id-openidx-governance-service:8002;AUDIT_SERVICE_URL=https://acme-id-openidx-audit-service:8014;ADMIN_SERVICE_URL=https://acme-id-openidx-admin-api:8005"
 expect_render "the gateway's identity address follows the plane split" openidx \
-  "IDENTITY_SERVICE_URL=http://openidx-identity-admin:8001" --set identityService.planeSplit.enabled=true
+  "IDENTITY_SERVICE_URL=https://openidx-identity-admin:8001" --set identityService.planeSplit.enabled=true
 expect_render "Sentinel mode: the services ask the Sentinels" acme-id \
   "REDIS_SENTINEL_ADDRESSES=acme-id-redis:26379;REDIS_URL~@acme-id-redis:6379;REDIS_SENTINEL_MASTER_NAME=other;REDIS_SENTINEL_PASSWORD=render-only-not-a-credential" \
   --set redis.architecture=replication --set redis.sentinel.enabled=true --set redis.sentinel.masterSet=other
@@ -245,7 +288,7 @@ expect_render "Elasticsearch off keeps an explicit address" openidx \
 expect_render "Elasticsearch with its own TLS is reached over https" openidx \
   "ELASTICSEARCH_URL=https://openidx-elasticsearch:9200" \
   --set elasticsearch.security.enabled=true --set elasticsearch.security.elasticPassword=render-only-not-a-credential \
-  --set elasticsearch.security.tls.autoGenerated=true
+  --set elasticsearch.security.tls.autoGenerated=true --set elasticsearch.security.tls.restEncryption=true
 expect_render "Elasticsearch without REST encryption stays on http" openidx \
   "ELASTICSEARCH_URL=http://openidx-elasticsearch:9200" \
   --set elasticsearch.security.enabled=true --set elasticsearch.security.elasticPassword=render-only-not-a-credential \
@@ -268,7 +311,8 @@ expect_render "services that are off have no Ingress backend and no gateway addr
   --set provisioningService.enabled=false --set auditService.enabled=false --set adminApi.enabled=false
 expect_render "accessService.ziti.enabled=false stays false" openidx \
   "ZITI_ENABLED=false" --set accessService.ziti.enabled=false
-expect_render "accessService.ziti.enabled defaults to true" openidx "ZITI_ENABLED=true"
+expect_render "accessService.ziti.enabled defaults to false" openidx "ZITI_ENABLED=false"
+expect_render "accessService.ziti.enabled can be turned on" openidx "ZITI_ENABLED=true" --set accessService.ziti.enabled=true
 expect_render "pdb.enabled=false renders no budget" openidx \
   "-PodDisruptionBudget/-oauth-service" --set oauthService.pdb.enabled=false
 

@@ -367,7 +367,8 @@ jobs:
         run: |
           for service in identity-service governance-service provisioning-service \
                          audit-service admin-api oauth-service gateway-service \
-                         access-service admin-console tools; do
+                         access-service event-relay verify-service \
+                         admin-console tools; do
             echo "Tagging $service ${{ steps.version.outputs.version }}..."
             docker buildx imagetools create \
               --tag "${{ env.IMAGE_PREFIX }}/$service:${{ steps.version.outputs.version }}" \

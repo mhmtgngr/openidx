@@ -31,9 +31,26 @@ spec:
           - oauth-service
           - gateway-service
           - access-service
+      # Second Services over the same pods; scraping them would count twice.
+      - key: openidx-upstream-only
+        operator: DoesNotExist
   endpoints:
     - port: http
       path: /metrics
+      {{- if eq (include "openidx.serviceScheme" .) "https" }}
+      scheme: https
+      tlsConfig:
+        {{- if .Values.monitoring.serviceMonitor.tlsConfig }}
+        {{- toYaml .Values.monitoring.serviceMonitor.tlsConfig | nindent 8 }}
+        {{- else }}
+        # Prometheus connects to pod addresses, which no certificate names.
+        serverName: {{ include "openidx.fullname" . }}-identity-service
+        ca:
+          secret:
+            name: {{ include "openidx.serviceTLSSecret" . }}
+            key: ca.crt
+        {{- end }}
+      {{- end }}
       interval: {{ .Values.monitoring.serviceMonitor.interval | default "30s" }}
       scrapeTimeout: {{ .Values.monitoring.serviceMonitor.scrapeTimeout | default "10s" }}
 {{- end }}

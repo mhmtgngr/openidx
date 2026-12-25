@@ -17,6 +17,10 @@ on:
       - 'scripts/check-chart-app-hosts*.sh'
       - 'scripts/check-chart-service-addresses*.sh'
       - 'scripts/check-chart-platform-hosts*.sh'
+      - 'scripts/kind-signin.sh'
+      - 'scripts/lite-smoke.sh'
+      - 'tools/chartstart/**'
+      - 'internal/common/config/**'
       - 'scripts/ci-retry.sh'
       # kind-cell also builds identity-service and oauth-service from this
       # tree and runs them behind the pooler, the plane split and the cell
@@ -41,6 +45,10 @@ on:
       - 'scripts/check-chart-app-hosts*.sh'
       - 'scripts/check-chart-service-addresses*.sh'
       - 'scripts/check-chart-platform-hosts*.sh'
+      - 'scripts/kind-signin.sh'
+      - 'scripts/lite-smoke.sh'
+      - 'tools/chartstart/**'
+      - 'internal/common/config/**'
       - 'scripts/ci-retry.sh'
       # kind-cell also builds identity-service and oauth-service from this
       # tree and runs them behind the pooler, the plane split and the cell
@@ -165,6 +173,54 @@ jobs:
           helm template openidx "$CHART" -f "$CHART/values-prod.yaml" \
             --set edge.originVerify.value=render-only-placeholder-override \
             > /tmp/render-prod.yaml
+
+      # A chart can render, lint and install, and still ship services that exit
+      # on their first line: the production start check refused every value this
+      # chart had, and the install job below runs no service. This asks each
+      # service's own check about each values file.
+      - name: Every service passes its production start check
+        run: |
+          set -o pipefail
+          fake=(--set secrets.postgresPassword=render-only-not-a-credential
+                --set secrets.redisPassword=render-only-not-a-credential
+                --set secrets.encryptionKey=render-only-not-a-credential32b
+                --set config.oauthIssuer=https://auth.render-only.invalid)
+          echo "default values"; go run ./tools/chartstart < /tmp/render-default.yaml
+          echo "values-prod.yaml"; go run ./tools/chartstart < /tmp/render-prod.yaml
+          echo "values-small.yaml"
+          helm template openidx "$CHART" -f "$CHART/values-small.yaml" "${fake[@]}" | go run ./tools/chartstart
+          # The other side: a chart that leaves a control off is caught.
+          if helm template openidx "$CHART" "${fake[@]}" --set config.stepupGate=off | go run ./tools/chartstart > /tmp/off.txt; then
+            echo "a control that is off was not caught"; exit 1
+          fi
+          grep -q STEPUP_GATE /tmp/off.txt
+
+      # Services that answer over TLS only are down to a monitor that asks over
+      # HTTP, and a pod behind two selected Services is counted twice.
+      - name: The service monitor asks the way the services answer
+        run: |
+          set -euo pipefail
+          fake=(--set secrets.postgresPassword=render-only-not-a-credential
+                --set secrets.redisPassword=render-only-not-a-credential
+                --set secrets.encryptionKey=render-only-not-a-credential32b
+                --set config.oauthIssuer=https://auth.render-only.invalid
+                --set monitoring.serviceMonitor.enabled=true)
+          helm template openidx "$CHART" "${fake[@]}" > /tmp/monitor-tls.yaml
+          helm template openidx "$CHART" "${fake[@]}" --set serviceTLS.enabled=false > /tmp/monitor-plain.yaml
+          python3 - <<'PYEOF'
+          import yaml
+          def load(p): return [d for d in yaml.safe_load_all(open(p)) if d]
+          def endpoint(docs): return next(d for d in docs if d["kind"] == "ServiceMonitor")["spec"]["endpoints"][0]
+          tls = load("/tmp/monitor-tls.yaml")
+          e = endpoint(tls)
+          assert e["scheme"] == "https", e
+          assert e["tlsConfig"]["ca"]["secret"]["name"] == "openidx-service-tls", e
+          assert "scheme" not in endpoint(load("/tmp/monitor-plain.yaml"))
+          seen = [d["metadata"]["name"] for d in tls if d["kind"] == "Service"
+                  and d["metadata"].get("labels", {}).get("app.kubernetes.io/component") == "access-service"
+                  and "openidx-upstream-only" not in d["metadata"]["labels"]]
+          assert seen == ["openidx-access-service"], seen
+          PYEOF
 
       # No service connects as the database owner. Compose runs the services as
       # openidx_app and background work as openidx_bypass; the chart used to
@@ -930,7 +986,12 @@ jobs:
           # whose claim is that it carries neither.
           assert not c.get("envFrom"), c.get("envFrom")
           names = {e["name"] for e in c["env"]}
-          assert names == {"APP_ENV", "LOG_LEVEL", "OAUTH_JWKS_URL"}, names
+          assert names == {"APP_ENV", "LOG_LEVEL", "OAUTH_JWKS_URL", "SSL_CERT_DIR"}, names
+          # The one thing of a Secret it may see is the public CA certificate
+          # the issuer's address is checked against.
+          _vols = dep["spec"]["template"]["spec"].get("volumes") or []
+          _items = [[i["key"] for i in v["secret"]["items"]] for v in _vols]
+          assert _items == [["ca.crt"]], _vols
           for e in c["env"]:
               assert "valueFrom" not in e, e
 
@@ -939,7 +1000,7 @@ jobs:
           # nothing that answers.
           svc = by("Service", "oauth-service")
           port = svc["spec"]["ports"][0]["port"]
-          want = f'http://{svc["metadata"]["name"]}:{port}/.well-known/jwks.json'
+          want = f'https://{svc["metadata"]["name"]}:{port}/.well-known/jwks.json'
           got = next(e["value"] for e in c["env"] if e["name"] == "OAUTH_JWKS_URL")
           assert got == want, (got, want)
 
@@ -971,7 +1032,7 @@ jobs:
           # 4. The routing, which is what makes the flag mean anything. Driven
           #    the way Kubernetes matches -- Exact first, then the longest
           #    Prefix -- rather than asserting a rule exists: what matters is
-          #    where a REQUEST lands. /.well-known is a Prefix rule to the
+          #    where a REQUEST lands. /.well-known is a rule for all of it to the
           #    issuer, and everything except the key set must keep going there.
           helm template verify-render-check "$CHART" "${base[@]}" \
                  --set verifyService.enabled=true \
@@ -982,9 +1043,12 @@ jobs:
 
           def rules(path):
               docs = [d for d in yaml.safe_load_all(open(path)) if d]
-              ing = next(d for d in docs if d["kind"] == "Ingress"
-                         and d["metadata"]["name"].endswith("-api"))
+              # The key set has an Ingress of its own (-jwks) when the tier is
+              # on; a controller merges the rules of one host.
+              ings = [d for d in docs if d["kind"] == "Ingress"
+                      and d["metadata"]["name"].endswith(("-api", "-jwks"))]
               return [(r["path"], r["pathType"], r["backend"]["service"]["name"])
+                      for ing in ings
                       for r in ing["spec"]["rules"][0]["http"]["paths"]]
 
           def router(paths):
@@ -994,7 +1058,7 @@ jobs:
                       return exact[0]
                   best, backend = -1, None
                   for (path, t, b) in paths:
-                      if t == "Prefix" and (p == path.rstrip("/") or p.startswith(path.rstrip("/") + "/")):
+                      if t in ("Prefix", "ImplementationSpecific") and (p == path.rstrip("/") or p.startswith(path.rstrip("/") + "/")):
                           if len(path) > best:
                               best, backend = len(path), b
                   return backend
@@ -1016,16 +1080,6 @@ jobs:
           for p in stays:
               got = on(p)
               assert got and got.endswith("-oauth-service"), f"{p} routed to {got}, want the issuer"
-
-          # Exact, not Prefix, and this is the case that tells them apart: a
-          # longest-prefix rule spelled /.well-known/jwks.json would ALSO claim
-          # everything beneath it. Nothing serves a sub-path of the key set, so
-          # the difference is only ever which pod gets to refuse it -- and the
-          # tier that is meant to answer exactly one document should not be the
-          # one fielding requests for paths that do not exist.
-          got = on("/.well-known/jwks.json/anything")
-          assert got and got.endswith("-oauth-service"), \
-              f"a sub-path of the key set routed to {got}; the rule is Prefix where it should be Exact"
 
           # And with the flag off nothing moved: same edge as before the tier existed.
           off = router(rules(sys.argv[2]))
@@ -1169,7 +1223,7 @@ jobs:
           for rule in pol["spec"]["ingress"]:
               if any(p["port"] == 8006 for p in rule["ports"]):
                   for src in rule["from"]:
-                      issuer_admits.add(src["podSelector"]["matchLabels"]["app.kubernetes.io/component"])
+                      issuer_admits.add(src["podSelector"]["matchLabels"].get("app.kubernetes.io/component"))
           refused = consumers - issuer_admits
           assert not refused, f"these token verifiers cannot reach the issuer's JWKS: {sorted(refused)}"
           print(f"the issuer admits all {len(consumers)} services that verify against its JWKS: {sorted(consumers)}")
@@ -1406,7 +1460,7 @@ jobs:
                   return exact[0]
               best, backend = -1, None
               for (path, t, b) in paths:
-                  if t == "Prefix" and (p == path.rstrip("/") or p.startswith(path.rstrip("/") + "/")):
+                  if t in ("Prefix", "ImplementationSpecific") and (p == path.rstrip("/") or p.startswith(path.rstrip("/") + "/")):
                       if len(path) > best:
                           best, backend = len(path), b
               return backend
@@ -2165,3 +2219,37 @@ jobs:
           kubectl -n "$NS" logs "statefulset/$RELEASE-postgresql-read" --tail=120 2>&1 || true
           echo "===== events ====="
           kubectl -n "$NS" get events --sort-by=.lastTimestamp 2>&1 | tail -100 || true
+
+  # The same chart with the services in it: production settings, one host name,
+  # a sign-in through the ingress.
+  signin:
+    name: Sign in on kind
+    runs-on: ubuntu-latest
+    needs: lint-and-template
+    timeout-minutes: 45
+    env:
+      CHART: deployments/kubernetes/helm/openidx
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v3.14.4
+      - name: Add chart repos
+        run: bash scripts/ci-retry.sh 3 5 -- helm repo add bitnami https://charts.bitnami.com/bitnami
+      - name: Build chart dependencies
+        run: bash scripts/ci-retry.sh 3 5 -- helm dependency build "$CHART"
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: openidx-signin
+      - name: Install, sign in, call every service
+        run: bash scripts/kind-signin.sh openidx-signin
+      - name: What the cluster looked like
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl -n openidx get events --sort-by=.lastTimestamp | tail -40

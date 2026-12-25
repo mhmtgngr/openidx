@@ -39,6 +39,9 @@ metadata:
     {{- include "openidx.labels" . | nindent 4 }}
     app.kubernetes.io/component: access-service
   annotations:
+    {{- if eq (include "openidx.serviceScheme" .) "https" }}
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
+    {{- end }}
     nginx.ingress.kubernetes.io/use-regex: "true"
     nginx.ingress.kubernetes.io/upstream-hash-by: "$remote_support_session"
     {{- with $sticky.annotations }}
@@ -66,8 +69,9 @@ spec:
     {{- end }}
   {{- end }}
   rules:
-    {{- range .Values.ingress.hosts }}
-    - host: {{ .host | quote }}
+    {{- /* The console opens its sessions on its own address. */}}
+    {{- range $host := include "openidx.apiHosts" . | fromJsonArray }}
+    - host: {{ $host | quote }}
       http:
         paths:
           # One session: /api/v1/access/remote-support/sessions/<id>/...,

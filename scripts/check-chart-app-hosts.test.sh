@@ -32,7 +32,7 @@ AH=(
   --set ingress.appHosts.enabled=true
   --set ingress.appHosts.domain=apps.example.test
   --set ingress.appHosts.tlsSecretName=apps-example-test-tls
-  --set accessService.ziti.identitySecret=openidx-ziti-identity
+  --set accessService.ziti.enabled=true --set accessService.ziti.identitySecret=openidx-ziti-identity
 )
 
 # The checks live in Python so they read the manifests as data, not as text.
@@ -102,6 +102,12 @@ elif case == "header-limit":
     # buffers (4 KiB per line by default) are raised on this host's server block.
     s = app_ingress()["metadata"]["annotations"].get("nginx.ingress.kubernetes.io/server-snippet", "")
     assert "client_header_buffer_size 4k;" in s and "large_client_header_buffers 4 64k;" in s, s
+elif case == "no-overlay":
+    app_ingress()
+    pod = access_deployment()["spec"]["template"]["spec"]
+    env = {e["name"]: e.get("value") for e in pod["containers"][0]["env"]}
+    assert env["ZITI_ENABLED"] == "false", env["ZITI_ENABLED"]
+    assert not [v for v in pod.get("volumes") or [] if v["name"] == "ziti-identity"]
 elif case == "org-header":
     s = snippet(app_ingress())
     assert CLEAR in s, s
@@ -195,7 +201,9 @@ expect_render "default render has no application-host Ingress" absent
 expect_render "default render carries no organization-header removal" no-app-hosts-no-clear
 render "$WORK/explicit-off.yaml" --set ingress.appHosts.enabled=false
 render "$WORK/default.yaml"
-if cmp -s "$WORK/default.yaml" "$WORK/explicit-off.yaml"; then ok "explicit enabled=false renders byte-for-byte the default"; else bad "explicit enabled=false differs from the default render"; fi
+# The generated Secrets are new in every render without a cluster.
+no_secrets() { python3 -c 'import sys,yaml; print(yaml.safe_dump([d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] != "Secret"]))' "$1"; }
+if cmp -s <(no_secrets "$WORK/default.yaml") <(no_secrets "$WORK/explicit-off.yaml"); then ok "explicit enabled=false renders the default, Secrets aside"; else bad "explicit enabled=false differs from the default render"; fi
 
 # 2. On: one wildcard rule to the access service, with TLS from its own secret.
 expect_render "wildcard rule reaches the access service on http" rule "${AH[@]}"
@@ -211,8 +219,8 @@ expect_render "the apps upstream is a Service on the access-service pods" apps-s
 expect_render "no path is refused on application hosts" no-path-refused "${AH[@]}"
 expect_render "network policy admits ingress-nginx to the access service with application hosts and no sticky Ingress" netpol-admits-ingress-nginx "${AH[@]}" \
   --set networkPolicy.enabled=true --set accessService.remoteSupport.stickyIngress.enabled=false
-expect_render "network policy stays closed to ingress-nginx with neither rule on" netpol-no-ingress-nginx \
-  --set networkPolicy.enabled=true --set accessService.remoteSupport.stickyIngress.enabled=false
+expect_render "network policy stays closed to ingress-nginx without an Ingress" netpol-no-ingress-nginx \
+  --set networkPolicy.enabled=true --set ingress.enabled=false
 expect_render "overlay identity is the operator's Secret" identity-secret "${AH[@]}"
 expect_render "the access service is told the apps domain" apps-domain "${AH[@]}"
 expect_render "with application hosts off the access service gets no apps domain" no-apps-domain
@@ -229,6 +237,9 @@ expect_refused "a missing TLS secret name is refused" "ingress.appHosts.tlsSecre
   --set ingress.appHosts.enabled=true --set ingress.appHosts.domain=apps.example.test \
   --set accessService.ziti.identitySecret=openidx-ziti-identity
 expect_refused "an overlay identity that is not a Secret is refused" "accessService.ziti.identitySecret is required" \
+  --set ingress.appHosts.enabled=true --set ingress.appHosts.domain=apps.example.test \
+  --set ingress.appHosts.tlsSecretName=apps-example-test-tls --set accessService.ziti.enabled=true
+expect_render "application hosts work without the overlay" no-overlay \
   --set ingress.appHosts.enabled=true --set ingress.appHosts.domain=apps.example.test \
   --set ingress.appHosts.tlsSecretName=apps-example-test-tls
 

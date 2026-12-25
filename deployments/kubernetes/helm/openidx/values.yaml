@@ -45,6 +45,17 @@ secrets:
   # the chart is rendered without a cluster (GitOps), or when a service
   # outside this release must present the same value.
   internalServiceToken: ""
+  # Keys a production service refuses to start without. Empty generates each on
+  # the first install and keeps it (templates/generated-keys.yaml). vaultKek is
+  # 32 random bytes in base64 and seals the credentials in the vault: back it up
+  # with the database. Set all three when the chart is rendered without a cluster.
+  accessSessionSecret: ""
+  auditChainSecret: ""
+  vaultKek: ""
+  # The Ziti controller's administrator, needed with accessService.ziti.enabled.
+  zitiAdminPassword: ""
+  # `elastic` on the bundled Elasticsearch. Empty generates and keeps one.
+  elasticsearchPassword: ""
 
 # ----- External Secrets Operator -----
 # Enable this to pull secrets from AWS Secrets Manager, HashiCorp Vault, etc.
@@ -64,6 +75,10 @@ externalSecrets:
   # their own instances (see redis.roles below and design §4.4.2). Off by
   # default; a missing role aliases REDIS_URL.
   redisRoles: false
+  # When true, also pull <remoteKeyPrefix>/elasticsearch-username and
+  # /elasticsearch-password, which production requires with
+  # config.elasticsearchUrl set.
+  elasticsearch: false
 
 global:
   # Image namespace for OpenIDX's OWN images. Matches the GHCR pipeline in
@@ -118,9 +133,23 @@ config:
   # Build-time settings of the console image. The published image calls the
   # origin it is served from and does not read these at runtime; they are
   # passed through for an image built with them. Empty means same origin.
-  viteApiUrl: ""
-  viteOauthUrl: ""
-  viteOauthClientId: "admin-console"
+  # Where people open the console, for example https://openidx.example.com. Empty
+  # uses the first adminConsole.ingress host, then the origin of oauthIssuer. The
+  # simplest install puts everything on one name. The console calls the API on
+  # the address it is served from, passkeys are bound to this name, and the
+  # services accept the console's requests from this origin only.
+  consoleUrl: ""
+  # Further origins whose pages may call the API, besides the console's.
+  corsAllowedOrigins: []
+  # Controls a production service refuses to start without: off | observe |
+  # enforce. Empty is enforce when global.environment is production, off
+  # otherwise. To watch one first, set it to observe together with
+  # enforcementObserveUntil: "YYYY-MM-DD", at most 30 days ahead. botGate below
+  # is the fourth.
+  stepupGate: ""
+  postureDeviceTrustGate: ""
+  pamRequireZtna: ""
+  enforcementObserveUntil: ""
   # Multi-tenancy. Leave tenantBaseDomain empty for single-tenant installs (and
   # set defaultOrgFallback: true). Multi-tenant installs set the base domain and
   # keep defaultOrgFallback: false so unresolved requests fail closed.
@@ -171,7 +200,7 @@ config:
   # and a token minted in another cell gets 421 with X-OpenIDX-Cell naming this
   # one. It is a backstop behind the edge's routing decision, not the routing.
   cellId: ""
-  botGate: "off"
+  botGate: ""
   # Application assignment as a grant (#956). Empty means true on a fresh
   # install and unchanged on upgrade. Set true or false to decide it
   # explicitly, which you must do when the chart is rendered with
@@ -256,7 +285,7 @@ identityService:
   replicaCount: 2
   image:
     repository: identity-service
-    tag: latest
+    tag: ""
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
@@ -284,7 +313,7 @@ governanceService:
   replicaCount: 2
   image:
     repository: governance-service
-    tag: latest
+    tag: ""
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
@@ -312,7 +341,7 @@ provisioningService:
   replicaCount: 2
   image:
     repository: provisioning-service
-    tag: latest
+    tag: ""
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
@@ -340,7 +369,7 @@ auditService:
   replicaCount: 2
   image:
     repository: audit-service
-    tag: latest
+    tag: ""
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
@@ -383,7 +412,7 @@ adminApi:
   replicaCount: 2
   image:
     repository: admin-api
-    tag: latest
+    tag: ""
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
@@ -411,7 +440,7 @@ oauthService:
   replicaCount: 2
   image:
     repository: oauth-service
-    tag: latest
+    tag: ""
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
@@ -439,7 +468,7 @@ gatewayService:
   replicaCount: 2
   image:
     repository: gateway-service
-    tag: latest
+    tag: ""
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
@@ -467,14 +496,17 @@ accessService:
   replicaCount: 2
   image:
     repository: access-service
-    tag: latest
+    tag: ""
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
     port: 8007
   # Ziti (OpenZiti) configuration for zero-trust network access
+  # Off until it is given a controller: a production service refuses to start
+  # with the controller's published default password. With it on, set ctrlUrl
+  # and secrets.zitiAdminPassword.
   ziti:
-    enabled: true
+    enabled: false
     ctrlUrl: ""
     # If set, mount this Secret as the Ziti identity directory (/ziti).
     # When empty an emptyDir is used (suitable for dynamic enrollment).
@@ -630,7 +662,7 @@ adminConsole:
   replicaCount: 2
   image:
     repository: admin-console
-    tag: latest
+    tag: ""
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
@@ -689,11 +721,17 @@ opa:
 # for a few seconds on a fresh install until the schema lands — that is the
 # Job racing the Deployments, and it converges. Disable only if you run
 # migrations out-of-band.
+# The first administrator. The published password the migrations seed is
+# replaced with a random one, kept in the <release>-initial-admin Secret
+# (templates/first-setup-job.yaml). A password somebody has set is never changed.
+firstAdmin:
+  enabled: true
+
 migrations:
   enabled: true
   image:
     repository: tools
-    tag: latest
+    tag: ""
     pullPolicy: IfNotPresent
   backoffLimit: 6
   resources:
@@ -741,7 +779,7 @@ backup:
   retentionCount: 7
   image:
     repository: tools
-    tag: latest
+    tag: ""
     pullPolicy: IfNotPresent
   pvc:
     create: true
@@ -765,9 +803,9 @@ backup:
 # Database connection options (applied to the generated DATABASE_URL secret)
 database:
   # TLS mode for the PostgreSQL connection: disable | require | verify-ca | verify-full.
-  # Defaults to 'disable' for in-cluster dev. Production MUST set 'require' or stronger —
-  # services started with APP_ENV=production refuse to boot when this is 'disable'.
-  sslMode: disable
+  # The bundled PostgreSQL serves TLS (postgresql.tls below), and services started
+  # with APP_ENV=production refuse to boot when this is 'disable'.
+  sslMode: require
   # Availability tuning (Tier 1). Left empty to use the in-code defaults; set to
   # override fleet-wide. Both are Go durations (e.g. "5s", "30s").
   #   connectTimeout   bounds a single dial so an RDS/Patroni failover fails fast
@@ -899,6 +937,13 @@ postgresql:
   # this chart builds follows that rename through the openidx.postgresHost
   # helper. Point the services' read pool at the replicas with
   # database.bundledReadReplica.
+  # TLS, with the certificate of templates/internal-tls.yaml. The name is fixed
+  # because subchart values cannot be templated.
+  tls:
+    enabled: true
+    certificatesSecret: openidx-datastore-tls
+    certFilename: tls.crt
+    certKeyFilename: tls.key
   architecture: standalone
   primary:
     persistence:
@@ -925,6 +970,14 @@ redis:
     # generate one, and REDIS_URL would then carry a different one.
     existingSecret: openidx-datastore-auth
     existingSecretPasswordKey: redis-password
+  # As for postgresql. Clients authenticate with the password, not a certificate.
+  tls:
+    enabled: true
+    authClients: false
+    existingSecret: openidx-datastore-tls
+    certFilename: tls.crt
+    certKeyFilename: tls.key
+    certCAFilename: ca.crt
   master:
     persistence:
       size: 5Gi
@@ -963,6 +1016,22 @@ elasticsearch:
   # The kernel-settings init container is a separate image with the same fate.
   sysctlImage:
     repository: bitnamilegacy/os-shell
+  # A password for `elastic`, which production requires. TLS is between the
+  # nodes only: the services reach it over HTTP inside the cluster.
+  security:
+    enabled: true
+    existingSecret: openidx-datastore-auth
+    tls:
+      restEncryption: false
+      # The nodes share the certificate of templates/internal-tls.yaml. The
+      # subchart's own (autoGenerated) ends after a year and restarts every
+      # node on each upgrade. "certificate" checks the CA, not the node's name.
+      verificationMode: certificate
+      usePemCerts: true
+      master: {existingSecret: openidx-datastore-tls}
+      data: {existingSecret: openidx-datastore-tls}
+      ingest: {existingSecret: openidx-datastore-tls}
+      coordinating: {existingSecret: openidx-datastore-tls}
   replicas: 3
   minimumMasterNodes: 2
   volumeClaimTemplate:
@@ -981,6 +1050,11 @@ monitoring:
     enabled: false
     interval: 30s
     scrapeTimeout: 10s
+    # With service TLS on, how Prometheus checks the services' certificate. Empty
+    # suits the certificate the chart makes, and one of yours that names the
+    # identity Service and comes with ca.crt. Otherwise set the ServiceMonitor's
+    # tlsConfig here, for example {serverName: ..., ca: {...}}.
+    tlsConfig: {}
     # Extra labels for Prometheus instance selection (e.g. release: kube-prometheus-stack)
     labels: {}
 
@@ -1230,11 +1304,6 @@ pgcat:
   # a scanner (or a reader) to take at face value. Supply them with --set or a
   # values file:
   #   --set pgcat.password=... --set pgcat.adminPassword=...
-  # Client -> pooler, inside the cluster. pgcat here terminates no TLS, so this
-  # is "disable" and not database.sslMode: a "require" that nothing serves is a
-  # fleet that cannot connect. Give the pooler a certificate first, then raise
-  # this.
-  sslMode: disable
   image:
     # v1.2.0 is the only released tag in this registry -- everything else is a
     # commit SHA or a branch. Verified against the registry, because a tag that
@@ -1276,7 +1345,7 @@ verifyService:
   replicaCount: 2
   image:
     repository: verify-service
-    tag: latest
+    tag: ""
     pullPolicy: IfNotPresent
   # Empty means "the oauth-service this chart ships", which requires
   # oauthService.enabled. Point it at an external issuer's JWKS endpoint to run
@@ -1307,7 +1376,7 @@ eventRelay:
   replicaCount: 2
   image:
     repository: event-relay
-    tag: latest
+    tag: ""
     pullPolicy: IfNotPresent
   # Empty means "the broker this chart ships", which requires nats.enabled.
   # Point it at an external NATS to run the relay against a broker the chart
@@ -1462,9 +1531,6 @@ ingress:
   # empty; with an empty host, vendor-access links are refused until one is set.
   hosts:
     - host: ""
-      paths:
-        - path: /
-          pathType: Prefix
   tls: []
   # Application hosts (templates/app-hosts-ingress.yaml): *.<domain> is routed to
   # the access service, the proxy that serves the applications published through
@@ -1570,8 +1636,12 @@ networkPolicy:
 
 # TLS for inter-service communication (opt-in)
 serviceTLS:
-  enabled: false
-  # Secret containing tls.crt and tls.key for service certificates
+  # Empty: on when global.environment is production, where a service refuses to
+  # start without it, and off otherwise.
+  enabled: ""
+  # Secret containing tls.crt and tls.key for service certificates (ca.crt too,
+  # when its CA is private). Empty: the chart makes a CA and a certificate on the
+  # first install and keeps them (templates/internal-tls.yaml).
   certSecret: ""
   # Secret containing ca.crt for CA certificate (enables mTLS verification)
   caSecret: ""
