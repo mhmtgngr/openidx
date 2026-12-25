@@ -29,16 +29,14 @@ class MockWebSocket {
   static CLOSED = 3
 
   url: string
-  protocols: string[] | undefined
   readyState: number = MockWebSocket.CONNECTING
   onopen: ((event: Event) => void) | null = null
   onmessage: ((event: MessageEvent) => void) | null = null
   onerror: ((event: Event) => void) | null = null
   onclose: ((event: CloseEvent) => void) | null = null
 
-  constructor(url: string, protocols?: string[]) {
+  constructor(url: string) {
     this.url = url
-    this.protocols = protocols
 
     // Track this instance
     mockWebSocketInstances.push(this)
@@ -84,8 +82,13 @@ class MockWebSocket {
   }
 }
 
-// Use vi.stubGlobal to mock WebSocket
+// The store opens its socket through TicketedSocket, which has its own tests.
 vi.stubGlobal('WebSocket', MockWebSocket)
+vi.mock('@/lib/ticketed-socket', () => ({
+  get TicketedSocket() {
+    return MockWebSocket
+  },
+}))
 
 // Import store AFTER WebSocket is mocked
 import { useAuditStreamStore } from './audit-stream'
@@ -595,49 +598,6 @@ describe('Audit Stream Store', () => {
       })
 
       expect(result.current.events).toHaveLength(0)
-    })
-  })
-
-  describe('Token Authentication', () => {
-    it('should include token as subprotocol', async () => {
-      const { result } = renderHook(() => useAuditStreamStore())
-
-      const initialCount = mockWebSocketInstances.length
-
-      act(() => {
-        result.current.connect('wss://example.com/audit/stream', 'test-token-123')
-      })
-
-      // Wait for connection
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      })
-
-      // Check that WebSocket was created with the token protocol
-      expect(mockWebSocketInstances.length).toBe(initialCount + 1)
-      const ws = mockWebSocketInstances[mockWebSocketInstances.length - 1]
-      expect(ws.protocols).toEqual(['access_token_test-token-123'])
-    })
-
-    it('should connect without token when not provided', async () => {
-      const { result } = renderHook(() => useAuditStreamStore())
-
-      const initialCount = mockWebSocketInstances.length
-
-      act(() => {
-        result.current.connect('wss://example.com/audit/stream')
-      })
-
-      // Wait for connection
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      })
-
-      // Check that WebSocket was created without protocols
-      expect(mockWebSocketInstances.length).toBe(initialCount + 1)
-      const ws = mockWebSocketInstances[mockWebSocketInstances.length - 1]
-      // When no token, protocols array is empty
-      expect(ws.protocols).toEqual([])
     })
   })
 

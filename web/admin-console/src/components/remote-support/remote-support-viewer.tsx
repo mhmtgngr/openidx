@@ -6,6 +6,7 @@ import { Badge } from '../ui/badge'
 import { Circle, Maximize, Square, WifiOff } from 'lucide-react'
 import { api } from '../../lib/api'
 import { getAccessToken } from '@/lib/access-token'
+import { TicketedSocket } from '@/lib/ticketed-socket'
 
 /**
  * Admin-side WebRTC peer for a remote-support session.
@@ -55,7 +56,7 @@ export function RemoteSupportViewer({
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const liveStreamRef = useRef<MediaStream | null>(null)
   const overlayRef = useRef<HTMLDivElement | null>(null)
-  const wsRef = useRef<WebSocket | null>(null)
+  const wsRef = useRef<TicketedSocket | null>(null)
   const pcRef = useRef<RTCPeerConnection | null>(null)
   const inputChannelRef = useRef<RTCDataChannel | null>(null)
   const controlActiveRef = useRef<boolean>(mode === 'interactive')
@@ -78,7 +79,7 @@ export function RemoteSupportViewer({
   const gotVideoRef = useRef(false)
 
   useEffect(() => {
-    const ws = openSignalingSocket(wsUrl)
+    const ws = new TicketedSocket(wsUrl)
     wsRef.current = ws
 
     const pc = new RTCPeerConnection({ iceServers })
@@ -732,15 +733,4 @@ const ANDROID_KEYCODES: Record<string, number> = {
   PageDown: 93,    // KEYCODE_PAGE_DOWN
   Home: 122,       // KEYCODE_MOVE_HOME
   End: 123,        // KEYCODE_MOVE_END
-}
-
-function openSignalingSocket(url: string): WebSocket {
-  // Attach the OAuth bearer via subprotocol so the browser supplies it on
-  // upgrade. The server broker doesn't read it, but APISIX upstream might.
-  const token = getAccessToken()
-  try {
-    return token ? new WebSocket(url, [`bearer.${token}`]) : new WebSocket(url)
-  } catch {
-    return new WebSocket(url)
-  }
 }

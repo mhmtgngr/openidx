@@ -5,13 +5,10 @@ import { Button } from '../ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card'
 import { LoadingSpinner } from '../ui/loading-spinner'
 import { AlertCircle, CheckCircle, Plug, Unplug, RefreshCw, Shield, XCircle } from 'lucide-react'
-import { getAccessToken } from '@/lib/access-token'
 
 interface AuditStreamProps {
   /** WebSocket URL for the audit stream endpoint */
   wsUrl?: string
-  /** Optional auth token for WebSocket connection */
-  token?: string
   /** Whether to auto-connect on mount */
   autoConnect?: boolean
   /** Event handlers */
@@ -62,7 +59,6 @@ const CONNECTION_STATUS_CONFIG: Record<
 
 export function AuditStream({
   wsUrl,
-  token,
   autoConnect = false,
   onStateChange,
   onError,
@@ -131,9 +127,7 @@ export function AuditStream({
   }
 
   function handleConnect() {
-    // The console's own token if none is provided
-    const authToken = token || getAccessToken() || undefined
-    connect(wsUrlRef.current, authToken)
+    connect(wsUrlRef.current)
   }
 
   function handleDisconnect() {

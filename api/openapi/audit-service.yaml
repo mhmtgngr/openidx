@@ -248,6 +248,184 @@ paths:
         '500':
           description: The verification could not run
 
+  /api/v1/audit/stream:
+    get:
+      tags: [Audit Events]
+      summary: Follow audit events live (WebSocket)
+      description: >
+        A WebSocket that carries each audit event as it is written. A browser
+        authenticates with a ticket from `/api/v1/audit/stream/ticket`, offered
+        as the subprotocol `ticket.<value>`; other clients send an
+        Authorization header.
+      operationId: streamEvents
+      responses:
+        '101':
+          description: Switching protocols
+        '401':
+          description: Not signed in, or a ticket that is used, expired or for another path
+        '403':
+          description: The caller may not read the audit trail
+
+  /api/v1/audit/stream/subscribe:
+    post:
+      tags: [Audit Events]
+      summary: Check stream filters
+      description: Accepts the filters a client wants and names the WebSocket to open.
+      operationId: subscribeStream
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                client_id:
+                  type: string
+                filters:
+                  $ref: '#/components/schemas/StreamFilters'
+      responses:
+        '200':
+          description: Accepted
+        '400':
+          description: Not JSON
+        '401':
+          description: Not signed in
+        '403':
+          description: The caller may not read the audit trail
+
+  /api/v1/audit/webhooks:
+    get:
+      tags: [Audit Events]
+      summary: List audit webhooks
+      description: The organization's webhook subscriptions, without their secrets. Administrators only.
+      operationId: listAuditWebhooks
+      responses:
+        '200':
+          description: The subscriptions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AuditWebhook'
+        '401':
+          description: Not signed in
+        '403':
+          description: Not an administrator
+    post:
+      tags: [Audit Events]
+      summary: Register an audit webhook
+      description: >
+        Has the organization's audit events delivered to a URL. An address
+        inside the platform's network is refused. Administrators only.
+      operationId: createAuditWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url:
+                  type: string
+                  format: uri
+                secret:
+                  type: string
+                  description: Signs each delivery
+                enabled:
+                  type: boolean
+                filters:
+                  $ref: '#/components/schemas/StreamFilters'
+      responses:
+        '201':
+          description: Registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditWebhook'
+        '400':
+          description: Not JSON, no URL, or a URL that is refused
+        '401':
+          description: Not signed in
+        '403':
+          description: Not an administrator
+
+  /api/v1/audit/webhooks/{id}:
+    delete:
+      tags: [Audit Events]
+      summary: Delete an audit webhook
+      operationId: deleteAuditWebhook
+      parameters:
+        - $ref: '#/components/parameters/AuditWebhookID'
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          description: Not signed in
+        '403':
+          description: Not an administrator
+
+  /api/v1/audit/webhooks/{id}/test:
+    post:
+      tags: [Audit Events]
+      summary: Send a test event to an audit webhook
+      operationId: testAuditWebhook
+      parameters:
+        - $ref: '#/components/parameters/AuditWebhookID'
+      responses:
+        '200':
+          description: Delivered
+        '401':
+          description: Not signed in
+        '403':
+          description: Not an administrator
+        '404':
+          description: No such webhook
+        '500':
+          description: The receiver did not accept it
+
+  /api/v1/audit/stream/ticket:
+    post:
+      tags: [Audit Events]
+      summary: Get a ticket for the live stream
+      description: >
+        Issues a ticket that opens one WebSocket, at the path it was asked for,
+        within 30 seconds, with the authority of the caller's own token.
+      operationId: createStreamTicket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path:
+                  type: string
+                  example: /api/v1/audit/stream
+      responses:
+        '200':
+          description: The ticket
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket, expires_in]
+                properties:
+                  ticket:
+                    type: string
+                  expires_in:
+                    type: integer
+        '400':
+          description: No path, or one this service does not serve
+        '401':
+          description: Not signed in
+        '403':
+          description: The caller may not read the audit trail
+        '503':
+          description: Tickets cannot be stored right now
+
   /api/v1/audit/statistics:
     get:
       tags: [Statistics]
@@ -396,7 +574,7 @@ paths:
 
   /api/v1/audit/events/search:
     get:
-      tags: [Events]
+      tags: [Audit Events]
       summary: Search events
       operationId: searchEvents
       x-openidx-handler: internal/audit.(*Service).handleSearchEvents
@@ -594,6 +772,12 @@ components:
       description: INTERNAL_SERVICE_TOKEN, held by the OpenIDX services that write audit events.
 
   parameters:
+    AuditWebhookID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
     IdPath:
       name: id
       in: path
@@ -602,6 +786,42 @@ components:
         type: string
 
   schemas:
+    StreamFilters:
+      type: object
+      description: Which events; an empty list means all of them
+      properties:
+        event_types:
+          type: array
+          items:
+            type: string
+        categories:
+          type: array
+          items:
+            type: string
+        actor_id:
+          type: string
+        outcome:
+          type: string
+    AuditWebhook:
+      type: object
+      properties:
+        id:
+          type: string
+        url:
+          type: string
+          format: uri
+        enabled:
+          type: boolean
+        filters:
+          $ref: '#/components/schemas/StreamFilters'
+        created_at:
+          type: string
+          format: date-time
+        last_delivery:
+          type: string
+          format: date-time
+        failure_count:
+          type: integer
     Error:
       type: object
       properties:
