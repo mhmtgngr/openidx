@@ -30,6 +30,16 @@ describe('TicketedSocket', () => {
     vi.unstubAllGlobals()
   })
 
+  it('resolves a path against the page', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ ticket: 't-0' })
+    new TicketedSocket('/api/v1/access/remote-support/sessions/s1/ws?view=1')
+    await vi.waitFor(() => expect(FakeSocket.made).toHaveLength(1))
+    expect(post).toHaveBeenCalledWith('/api/v1/access/ws-tickets', { path: '/api/v1/access/remote-support/sessions/s1/ws' })
+    expect(FakeSocket.made[0].url).toBe(
+      `${window.location.origin.replace(/^http/, 'ws')}/api/v1/access/remote-support/sessions/s1/ws?view=1`,
+    )
+  })
+
   it('offers a ticket for the path it opens, and nothing else', async () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue({ ticket: 't-1' })
     const socket = new TicketedSocket('wss://idp.test/api/v1/access/pam/entries/e1/ws?proto=ssh')

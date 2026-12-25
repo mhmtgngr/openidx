@@ -14,8 +14,8 @@ npm install
 npx playwright install --with-deps chromium
 ```
 
-With no `PLAYWRIGHT_BASE_URL` set, Playwright starts `npm run dev` itself on
-**:3000** and points the suite at it. That port is not arbitrary: the seeded
+With no `PLAYWRIGHT_BASE_URL` set, Playwright starts `npm run dev` itself (with
+`CI` set, the built console) on **:3000** and points the suite at it. That port is not arbitrary: the seeded
 `admin-console` OAuth client registers `http://localhost:3000/login`, and Vite's
 proxy routes each API prefix to its own service. On any other port the sign-in
 round trip ends at "redirect_uri not registered for client".

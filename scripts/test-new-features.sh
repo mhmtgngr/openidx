@@ -62,7 +62,7 @@ if [ -n "$SID" ]; then
   # dev-mode boxes admit and hit ssh -> 502). Either way it must not 200.
   WSC=$(curl "${R[@]}" -o /dev/null -w '%{http_code}' --max-time 8 \
     -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
-    -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H "Sec-WebSocket-Protocol: bearer.$AT" \
+    -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "${AUTHZ[@]}" \
     "https://$HOST/api/v1/access/pam/entries/$SID/ws?proto=ssh" 2>/dev/null)
   [ "$WSC" = "502" ] && ok "SSH relay reached the target and auth-failed on bad creds (502 = full path works)" \
     || echo "  INFO  ws relay returned $WSC (101=connected, 401/403=gated, 502=reached+auth-fail)"
@@ -82,7 +82,7 @@ at, sid = sys.argv[1], sys.argv[2]
 key = base64.b64encode(os.urandom(16)).decode()
 req = (f"GET /api/v1/access/remote-support/sessions/{sid}/ws HTTP/1.1\r\nHost: 127.0.0.1:8007\r\n"
        f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
-       f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: bearer.{at}\r\n\r\n")
+       f"Sec-WebSocket-Version: 13\r\nAuthorization: Bearer {at}\r\n\r\n")
 s = socket.create_connection(("127.0.0.1", 8007), timeout=6); s.sendall(req.encode()); s.settimeout(5)
 print(s.recv(64).split(b" ")[1].decode(errors="replace")); s.close()
 PY

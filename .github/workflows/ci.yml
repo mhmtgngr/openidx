@@ -3456,7 +3456,7 @@ jobs:
           exit 1
 
       # PLAYWRIGHT_BASE_URL is deliberately NOT set: that is the signal for
-      # playwright.config.ts to start `npm run dev` itself on :3000, so the
+      # playwright.config.ts to build and serve the console itself on :3000, so the
       # console reaches every service through Vite's proxy (which mirrors the
       # deployed edge route table) rather than sending the whole API surface to
       # one of them.
