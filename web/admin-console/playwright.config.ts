@@ -61,8 +61,14 @@ export default defineConfig({
   webServer: process.env.PLAYWRIGHT_BASE_URL
     ? undefined
     : {
-        command: 'npm run dev',
+        // CI tests what people get, the built console. The development server
+        // also serves the API documentation page as hundreds of modules, which
+        // under four workers takes about as long as an assertion waits.
+        command: process.env.CI
+          ? 'npm run build && npm run preview -- --port 3000 --strictPort'
+          : 'npm run dev',
         url: 'http://localhost:3000',
+        timeout: 180_000,
         reuseExistingServer: !process.env.CI,
       },
 })
