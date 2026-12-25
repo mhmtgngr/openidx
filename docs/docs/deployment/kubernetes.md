@@ -110,9 +110,9 @@ hook Job runs the database migrations (`helm install` waits for it to
 complete — if the install errors, inspect it with
 `kubectl -n openidx logs job/openidx-migrate`), and the chart deploys
 OPA with the policy it ships, or with the ConfigMap `opa.policyConfigMap`
-names. The services consult OPA only when `ENABLE_OPA_AUTHZ=true`, which
-is off by default and not ready to turn on yet
-([#980](https://github.com/mhmtgngr/openidx/issues/980)).
+names. The services consult it when `config.opaAuthz` is `observe` or
+`enforce`; the default is `off`. See
+[Configuration](configuration.md#opa).
 
 ## Configuration
 

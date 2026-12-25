@@ -155,6 +155,10 @@ type Config struct {
 	// OPA configuration
 	OPAURL         string `mapstructure:"opa_url"`
 	EnableOPAAuthz bool   `mapstructure:"enable_opa_authz"`
+	// OPAAuthzMode is what OPA's answer does once ENABLE_OPA_AUTHZ puts it in
+	// the request path: "enforce" (the default) refuses what the policy does
+	// not grant, "observe" logs it and refuses nothing.
+	OPAAuthzMode string `mapstructure:"opa_authz_mode"`
 
 	// PublicBaseURL is the externally reachable origin of the end-user web app
 	// — the base for links mailed to users (password reset, email verification,
@@ -1290,6 +1294,7 @@ func setDefaults(v *viper.Viper, serviceName string) {
 	v.SetDefault("pam_require_ztna", "off")
 	v.SetDefault("abac_enforce", "off")
 	v.SetDefault("access_request_barrier", "observe")
+	v.SetDefault("opa_authz_mode", "enforce")
 	v.SetDefault("stepup_gate", "off")
 	v.SetDefault("mfa_inline_enrollment", true)
 	v.SetDefault("saml_idp_enabled", false)
@@ -1710,6 +1715,7 @@ func bindEnvVars(v *viper.Viper) {
 		"apisix_bootstrapper_node":            "APISIX_BOOTSTRAPPER_NODE",
 		"apisix_forward_auth_uri":             "APISIX_FORWARD_AUTH_URI",
 		"enable_opa_authz":                    "ENABLE_OPA_AUTHZ",
+		"opa_authz_mode":                      "OPA_AUTHZ_MODE",
 		"encryption_key":                      "ENCRYPTION_KEY",
 		"vault_kek":                           "VAULT_KEK",
 		"vault_keks":                          "VAULT_KEKS",
@@ -1862,6 +1868,9 @@ func validate(cfg *Config) error {
 	if err := validateRequestBarrier(cfg); err != nil {
 		return err
 	}
+	if err := validateOPAAuthzMode(cfg); err != nil {
+		return err
+	}
 	if _, ok := assistConnectModes[normalizedAssistConnect(cfg.AssistConnect)]; !ok {
 		return fmt.Errorf("unrecognised value for ASSIST_CONNECT=%q: must be off, observe or on", cfg.AssistConnect)
 	}
@@ -1954,6 +1963,23 @@ func validateRequestBarrier(cfg *Config) error {
 		return nil
 	}
 	return fmt.Errorf("unrecognised value for ACCESS_REQUEST_BARRIER=%q: must be observe or enforce", cfg.AccessRequestBarrier)
+}
+
+// validateOPAAuthzMode accepts observe and enforce, and an empty value, which
+// is the setting left unset and means enforce.
+func validateOPAAuthzMode(cfg *Config) error {
+	switch strings.ToLower(strings.TrimSpace(cfg.OPAAuthzMode)) {
+	case "", "observe", "enforce":
+		return nil
+	}
+	return fmt.Errorf("unrecognised value for OPA_AUTHZ_MODE=%q: must be observe or enforce", cfg.OPAAuthzMode)
+}
+
+// OPADecides reports whether OPA's answer is enforced. A service's own check
+// that steps aside for the policy asks this, not EnableOPAAuthz: while OPA only
+// observes, nothing else would decide.
+func (c *Config) OPADecides() bool {
+	return c != nil && c.EnableOPAAuthz && !strings.EqualFold(strings.TrimSpace(c.OPAAuthzMode), "observe")
 }
 
 // ListenAddr is the address the HTTP server binds. An empty BindAddr yields
@@ -2451,6 +2477,8 @@ func (c *Config) ReportModeGates() []string {
 	}
 	if !c.EnableOPAAuthz {
 		open = append(open, "ENABLE_OPA_AUTHZ=false — OPA is not in the request path")
+	} else if !c.OPADecides() {
+		open = append(open, "OPA_AUTHZ_MODE=observe — what the OPA policy would refuse is logged, not refused")
 	}
 	if !strings.EqualFold(strings.TrimSpace(c.PAMSessionRiskGate), "enforce") {
 		open = append(open, "PAM_SESSION_RISK_GATE="+valueOrOff(c.PAMSessionRiskGate)+" — risky privileged sessions are scored but never terminated")

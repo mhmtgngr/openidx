@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -34,6 +35,9 @@ type UserContext struct {
 	Groups        []string `json:"groups,omitempty"`
 	TenantID      string   `json:"tenant_id,omitempty"`
 	Authenticated bool     `json:"authenticated"`
+	// Machine is true for a credential that stands for no user: an access
+	// token an application got for itself, or a service account's API key.
+	Machine bool `json:"machine,omitempty"`
 }
 
 // ResourceContext describes the resource being accessed.
@@ -199,4 +203,50 @@ func (c *Client) Authorize(ctx context.Context, input Input) (*Decision, error) 
 	}
 
 	return &opaResp.Result, nil
+}
+
+// CheckPolicy asks for a decision the way Authorize does and fails unless the
+// server answers with one. OPA's /health is 200 with no policy loaded, and an
+// empty OPA answers every query with nothing, which reads as a refusal: a
+// service that started against it would refuse every request.
+func (c *Client) CheckPolicy(ctx context.Context) error {
+	fullURL := c.baseURL + c.policyPath
+	if err := c.ssrfValidator.ValidateURL(fullURL); err != nil {
+		return fmt.Errorf("SSRF validation failed for OPA URL: %w", err)
+	}
+	body, err := json.Marshal(map[string]any{"input": Input{Method: http.MethodGet, Path: "/"}})
+	if err != nil {
+		return fmt.Errorf("marshal OPA input: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("create OPA request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	// Not the circuit breaker's client: a service waiting for OPA at start
+	// would open the breaker for its own first requests.
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		return fmt.Errorf("OPA request: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("OPA returned status %d", resp.StatusCode)
+	}
+	var answer struct {
+		Result struct {
+			Allow *bool    `json:"allow"`
+			Deny  []string `json:"deny"` // decoded so that a shape Authorize cannot read fails here
+		} `json:"result"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil {
+		return fmt.Errorf("decode OPA response: %w", err)
+	}
+	if answer.Result.Allow == nil {
+		return errors.New("OPA is running without the openidx.authz policy: it has no answer for allow")
+	}
+	if *answer.Result.Allow {
+		return errors.New("the openidx.authz policy allows a request from nobody")
+	}
+	return nil
 }

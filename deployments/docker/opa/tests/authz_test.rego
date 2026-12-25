@@ -58,14 +58,40 @@ test_an_auditor_reads_events_but_writes_none if {
 	not authz.allow with input as caller(["auditor"], "POST", "/api/v1/events", "event")
 }
 
-test_self_service_needs_an_authenticated_caller if {
-	authz.allow with input as caller(["user"], "GET", "/api/v1/portal/apps", "")
+test_a_signed_in_user_reaches_the_catalogue_and_nobody_does_not if {
+	route := "/api/v1/applications"
+	authz.allow with input as on_route(["user"], "GET", route, route)
+	not authz.allow with input as on_route(["user"], "POST", route, route)
 	not authz.allow with input as {
 		"user": {"id": "", "roles": ["user"], "authenticated": false},
 		"method": "GET",
-		"path": "/api/v1/portal/apps",
-		"resource": {"type": ""},
+		"path": route,
+		"resource": {"type": "application", "route": route},
 	}
+}
+
+test_the_path_a_caller_writes_opens_nothing if {
+	not authz.allow with input as on_route(["user"], "GET", "/api/v1/users/notifications", "/api/v1/users/:id")
+}
+
+# A service account's key and an application's own token carry no user.
+machine(method, route) := {
+	"user": {"id": "", "roles": ["service_account"], "authenticated": true, "machine": true},
+	"method": method,
+	"path": route,
+	"resource": {"type": "User", "route": route},
+}
+
+test_an_identity_provider_provisions_and_a_person_does_not if {
+	authz.allow with input as machine("POST", "/scim/v2/Users")
+	authz.allow with input as machine("DELETE", "/scim/v2/Groups/:id")
+	not authz.allow with input as on_route(["user"], "POST", "/scim/v2/Users", "/scim/v2/Users")
+	not authz.allow with input as machine("POST", "/api/v1/users")
+}
+
+test_a_service_evaluates_a_policy_but_does_not_change_one if {
+	authz.allow with input as machine("POST", "/api/v1/governance/policies/:id/evaluate")
+	not authz.allow with input as machine("PUT", "/api/v1/governance/policies/:id")
 }
 
 test_separation_of_duties_denies_conflicting_roles if {
@@ -145,4 +171,11 @@ test_the_reviewer_rule_needs_an_authenticated_caller if {
 
 test_the_reviewer_rule_reads_the_route_not_the_path if {
 	not authz.allow with input as on_route(["user"], "POST", "/api/v1/governance/reviews/v-1/items/i-1/decision", "/api/v1/governance/policies")
+}
+
+# The services decode deny as a list. count() works on an object too, so the
+# tests above would pass with one.
+test_deny_is_a_set_the_services_can_read if {
+	is_set(authz.deny) with input as caller(["admin"], "GET", "/api/v1/users", "user")
+	is_set(authz.deny) with input as caller(["approver", "requester"], "GET", "/api/v1/reviews", "review")
 }

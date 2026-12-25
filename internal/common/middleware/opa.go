@@ -30,9 +30,25 @@ import (
 // If OPA is unreachable and devMode is true, requests are allowed through.
 // In production (devMode=false), unreachable OPA results in 403.
 func OPAAuthz(client *opa.Client, logger *zap.Logger, devMode bool) gin.HandlerFunc {
+	return opaAuthz(client, logger, devMode, false)
+}
+
+// OPAObserve asks OPA about every request as OPAAuthz does, logs the ones it
+// would refuse, and refuses none.
+func OPAObserve(client *opa.Client, logger *zap.Logger) gin.HandlerFunc {
+	return opaAuthz(client, logger, false, true)
+}
+
+func opaAuthz(client *opa.Client, logger *zap.Logger, devMode, observe bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		userID, _ := c.Get("user_id")
+		// The authentication middleware sets user_id for every token it
+		// accepts, to "" for one that stands for no user, and
+		// service_account_id for a service account's API key.
+		userID, signedIn := c.Get("user_id")
 		uid, _ := userID.(string)
+		if c.GetString("service_account_id") != "" {
+			signedIn = true
+		}
 
 		rolesRaw, _ := c.Get("roles")
 		roles, _ := rolesRaw.([]string)
@@ -56,7 +72,8 @@ func OPAAuthz(client *opa.Client, logger *zap.Logger, devMode bool) gin.HandlerF
 				Roles:         roles,
 				Groups:        groups,
 				TenantID:      tid,
-				Authenticated: uid != "",
+				Authenticated: signedIn,
+				Machine:       signedIn && uid == "",
 			},
 			Resource: opa.ResourceContext{
 				Type:  resourceType,
@@ -73,7 +90,7 @@ func OPAAuthz(client *opa.Client, logger *zap.Logger, devMode bool) gin.HandlerF
 				logsafe.String("path", c.Request.URL.Path),
 				zap.String("user_id", uid),
 			)
-			if devMode {
+			if devMode || observe {
 				// In development, allow through if OPA is unreachable
 				c.Next()
 				return
@@ -86,13 +103,22 @@ func OPAAuthz(client *opa.Client, logger *zap.Logger, devMode bool) gin.HandlerF
 
 		// Deny overrides allow, matching the policy's own final_allow rule.
 		if !decision.Allow || len(decision.Deny) > 0 {
-			logger.Info("OPA denied request",
+			verdict := "OPA denied request"
+			if observe {
+				verdict = "OPA would deny request (observe)"
+			}
+			logger.Info(verdict,
+				logsafe.String("route", c.FullPath()),
 				logsafe.String("path", c.Request.URL.Path),
 				logsafe.String("method", c.Request.Method),
 				zap.String("user_id", uid),
 				zap.Bool("allow", decision.Allow),
 				zap.Strings("deny_reasons", decision.Deny),
 			)
+			if observe {
+				c.Next()
+				return
+			}
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 				"error":   "access denied by policy",
 				"reasons": decision.Deny,

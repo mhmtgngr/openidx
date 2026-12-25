@@ -418,6 +418,8 @@ services:
       - REDIS_RATELIMIT_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-ratelimit:6379
       - REDIS_REVOCATION_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-revocation:6379
       - OPA_URL=http://opa:8281
+      - ENABLE_OPA_AUTHZ=${ENABLE_OPA_AUTHZ:-false}
+      - OPA_AUTHZ_MODE=${OPA_AUTHZ_MODE:-enforce}
       - OAUTH_ISSUER=https://${DOMAIN}
       - OAUTH_JWKS_URL=https://oauth-service:8006/.well-known/jwks.json
       - LOG_LEVEL=${LOG_LEVEL:-info}
@@ -510,6 +512,8 @@ services:
       # provisioning-service wires OPA like admin-api and governance-service,
       # and without this it asked localhost:8281, where nothing listens (#980).
       - OPA_URL=http://opa:8281
+      - ENABLE_OPA_AUTHZ=${ENABLE_OPA_AUTHZ:-false}
+      - OPA_AUTHZ_MODE=${OPA_AUTHZ_MODE:-enforce}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_ENDPOINT:-jaeger:4317}
       - OTEL_SERVICE_NAME=provisioning-service
       - TRACING_ENABLED=${TRACING_ENABLED:-false}
@@ -683,6 +687,8 @@ services:
       - REDIS_RATELIMIT_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-ratelimit:6379
       - REDIS_REVOCATION_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis-revocation:6379
       - OPA_URL=http://opa:8281
+      - ENABLE_OPA_AUTHZ=${ENABLE_OPA_AUTHZ:-false}
+      - OPA_AUTHZ_MODE=${OPA_AUTHZ_MODE:-enforce}
       - OAUTH_ISSUER=https://${DOMAIN}
       - OAUTH_JWKS_URL=https://oauth-service:8006/.well-known/jwks.json
       # Empty: no mail is sent.

@@ -66,9 +66,9 @@ func TestGovernanceProgramWritesNeedAnAdministratorWithoutOPA(t *testing.T) {
 		}
 		return signed
 	}
-	engine := func(opa bool) *gin.Engine {
+	engine := func(opa bool, mode ...string) *gin.Engine {
 		svc := NewService(&database.PostgresDB{}, &database.RedisClient{},
-			&config.Config{OAuthIssuer: issuer, EnableOPAAuthz: opa}, zap.NewNop())
+			&config.Config{OAuthIssuer: issuer, EnableOPAAuthz: opa, OPAAuthzMode: strings.Join(mode, "")}, zap.NewNop())
 		svc.jwksCachedKey = &key.PublicKey
 		svc.jwksCacheExpiry = time.Now().Add(time.Hour)
 		r := gin.New()
@@ -94,7 +94,7 @@ func TestGovernanceProgramWritesNeedAnAdministratorWithoutOPA(t *testing.T) {
 		return strings.Join(parts, "/")
 	}
 
-	withoutOPA, withOPA := engine(false), engine(true)
+	withoutOPA, withOPA, observing := engine(false), engine(true), engine(true, "observe")
 	writes := 0
 	for _, ri := range withoutOPA.Routes() {
 		if ri.Method == http.MethodGet || !strings.HasPrefix(ri.Path, "/api/v1/governance/") {
@@ -110,6 +110,9 @@ func TestGovernanceProgramWritesNeedAnAdministratorWithoutOPA(t *testing.T) {
 		}
 		writes++
 		for _, roles := range [][]string{{"user"}, {"operator"}, {"auditor"}, {}} {
+			if g, code := gated(observing, ri.Method, path, token(roles...)); !g {
+				t.Errorf("while OPA only observes, %s let a caller with roles %v past the admin gate (%d)", key, roles, code)
+			}
 			if g, code := gated(withoutOPA, ri.Method, path, token(roles...)); !g {
 				t.Errorf("without OPA, %s let a caller with roles %v past the admin gate (%d); a governance write "+
 					"that is not on openToSignedInUsers needs an administrator", key, roles, code)
@@ -179,9 +182,9 @@ func TestGovernanceProgramReadsNeedAReaderWithoutOPA(t *testing.T) {
 		}
 		return signed
 	}
-	engine := func(opa bool) *gin.Engine {
+	engine := func(opa bool, mode ...string) *gin.Engine {
 		svc := NewService(&database.PostgresDB{}, &database.RedisClient{},
-			&config.Config{OAuthIssuer: issuer, EnableOPAAuthz: opa}, zap.NewNop())
+			&config.Config{OAuthIssuer: issuer, EnableOPAAuthz: opa, OPAAuthzMode: strings.Join(mode, "")}, zap.NewNop())
 		svc.jwksCachedKey = &key.PublicKey
 		svc.jwksCacheExpiry = time.Now().Add(time.Hour)
 		r := gin.New()
@@ -196,7 +199,7 @@ func TestGovernanceProgramReadsNeedAReaderWithoutOPA(t *testing.T) {
 		r.ServeHTTP(w, req)
 		return w.Code == http.StatusForbidden && strings.Contains(w.Body.String(), `"reader_required"`), w.Code
 	}
-	withoutOPA, withOPA := engine(false), engine(true)
+	withoutOPA, withOPA, observing := engine(false), engine(true), engine(true, "observe")
 	gatedReads := 0
 	for _, ri := range withoutOPA.Routes() {
 		if ri.Method != http.MethodGet || !strings.HasPrefix(ri.Path, "/api/v1/governance/") {
@@ -212,6 +215,9 @@ func TestGovernanceProgramReadsNeedAReaderWithoutOPA(t *testing.T) {
 		}
 		gatedReads++
 		for _, roles := range [][]string{{"user"}, {}} {
+			if g, code := refused(observing, path, token(roles...)); !g {
+				t.Errorf("while OPA only observes, %s let a caller with roles %v past the reader gate (%d)", key, roles, code)
+			}
 			if g, code := refused(withoutOPA, path, token(roles...)); !g {
 				t.Errorf("without OPA, %s let a caller with roles %v read it (%d)", key, roles, code)
 			}

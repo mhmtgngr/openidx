@@ -1785,8 +1785,8 @@ func (e *ServiceError) Error() string {
 }
 
 // requireAdminWithoutOPA gates a write that runs the governance program
-// itself. With OPA in the request path (ENABLE_OPA_AUTHZ=true) its role table
-// decides, as it always has, and this passes the request on. Without OPA,
+// itself. With OPA enforcing (ENABLE_OPA_AUTHZ=true, and
+// OPA_AUTHZ_MODE not observe) its role table decides, as it always has, and this passes the request on. Without OPA,
 // which is the default, nothing else decided: any signed-in user, an external
 // (vendor) user included, could write an approval policy, an ABAC policy, a
 // campaign or a review. An approval policy whose auto-approve condition the
@@ -1797,7 +1797,7 @@ func (e *ServiceError) Error() string {
 // are not gated here; their handlers decide who may do each.
 func (s *Service) requireAdminWithoutOPA() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if s.config != nil && s.config.EnableOPAAuthz {
+		if s.config.OPADecides() {
 			c.Next()
 			return
 		}
@@ -1824,7 +1824,7 @@ func (s *Service) requireAdminWithoutOPA() gin.HandlerFunc {
 // access reviews (read by their reviewer), are not gated here.
 func (s *Service) requireProgramReaderWithoutOPA() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if s.config != nil && s.config.EnableOPAAuthz {
+		if s.config.OPADecides() {
 			c.Next()
 			return
 		}
