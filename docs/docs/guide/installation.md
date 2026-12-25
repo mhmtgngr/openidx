@@ -15,7 +15,7 @@ Install OpenIDX on your system or infrastructure.
 
 ### Software Requirements
 
-- **Go**: 1.26 (for development; `go.mod` pins the `go1.26.8` toolchain)
+- **Go**: 1.27 (for development; `go.mod` pins the `go1.27.5` toolchain)
 - **Node.js**: 20 (for the admin console)
 - **Docker**: 24.0+ (for containerized deployment)
 - **PostgreSQL**: 16+
