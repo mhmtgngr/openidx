@@ -318,3 +318,25 @@ func TestTheGateFailsClosedWhenTheSessionCannotBeRead(t *testing.T) {
 		t.Fatalf("status = %d, want 403 — a failed lookup came open under enforce", w.Code)
 	}
 }
+
+// TestAPlatformAdministratorElsewhereAnswersWithTheirOwnSession: an
+// administrator of the install works in another organization, and the session
+// that says how fresh their factor is stays in their own.
+func TestAPlatformAdministratorElsewhereAnswersWithTheirOwnSession(t *testing.T) {
+	const (
+		freshSID = "11111111-2222-3333-4444-555555555541"
+		staleSID = "11111111-2222-3333-4444-555555555542"
+		userID   = "11111111-2222-3333-4444-5555555555bb"
+	)
+	svc, ctx, cleanup := stepupService(t, "enforce", 15*time.Minute)
+	defer cleanup()
+	seedSession(t, svc, ctx, freshSID, userID, time.Minute)
+	seedSession(t, svc, ctx, staleSID, userID, 2*time.Hour)
+	elsewhere := orgctx.With(context.Background(), orgctx.Org{ID: "11111111-2222-3333-4444-5555555555cc"})
+	for sid, want := range map[string]int{freshSID: http.StatusOK, staleSID: http.StatusForbidden} {
+		w := driveGate(svc, elsewhere, http.MethodPost, map[string]any{"user_id": userID, "org_id": stepupOrg, "session_id": sid})
+		if w.Code != want {
+			t.Errorf("session %s: %d %s, want %d", sid, w.Code, w.Body, want)
+		}
+	}
+}

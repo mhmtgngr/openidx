@@ -337,10 +337,14 @@ func (s *Service) handleCreatePushChallenge(c *gin.Context) {
 		return
 	}
 
+	// The number to match on the phone goes to the screen that raised the
+	// prompt, as the sign-in's own push does; reading the challenge back does
+	// not show it.
 	c.JSON(http.StatusCreated, gin.H{
-		"challenge_id": challenge.ID,
-		"expires_at":   challenge.ExpiresAt,
-		"status":       challenge.Status,
+		"challenge_id":   challenge.ID,
+		"challenge_code": challenge.ChallengeCode,
+		"expires_at":     challenge.ExpiresAt,
+		"status":         challenge.Status,
 	})
 }
 

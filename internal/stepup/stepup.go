@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"github.com/openidx/openidx/internal/common/database"
+	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
 // Mode is the tri-state STEPUP_GATE, the same shape as ABAC_ENFORCE,
@@ -131,7 +132,9 @@ type Decision struct {
 // is the part most likely to be got wrong by a future call site, and naming
 // the fields makes an omission visible.
 type Caller struct {
-	UserID    string
+	UserID string
+	// OrgID is the organization the credential was issued in, which is where
+	// its session is. The request may be for another one.
 	OrgID     string
 	SessionID string
 	// AuthMethod is the auth middleware's "auth_method" — "api_key" for a
@@ -168,7 +171,9 @@ func Freshness(ctx context.Context, db *database.PostgresDB, orgID, sessionID st
 		return time.Time{}, false, nil
 	}
 	var verified *time.Time
-	if err := db.Pool.QueryRow(ctx,
+	// The session's organization, not the request's: a platform administrator
+	// works in others, and the row is read under the organization named here.
+	if err := db.Pool.QueryRow(orgctx.With(ctx, orgctx.Org{ID: orgID}),
 		`SELECT mfa_verified_at FROM sessions WHERE id = $1 AND org_id = $2`,
 		sessionID, orgID).Scan(&verified); err != nil {
 		return time.Time{}, false, err
