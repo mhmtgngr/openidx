@@ -2,6 +2,7 @@
 package backup
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -10,11 +11,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -62,8 +66,7 @@ type BackupConfig struct {
 	EncryptionKey    string // AES-256 encryption key (optional)
 
 	// Database settings
-	DatabaseURL  string // PostgreSQL connection string
-	DatabaseName string // Database name (for pg_dump)
+	DatabaseURL string // PostgreSQL connection string
 
 	// Schedule settings
 	ScheduleEnabled bool
@@ -105,10 +108,10 @@ func (m *Manager) Create(ctx context.Context, name string) (*Backup, error) {
 	tmpFile := filepath + ".tmp"
 
 	// Execute pg_dump
+	defer os.Remove(tmpFile)
 	if err := m.runPgDump(ctx, tmpFile); err != nil {
 		return nil, fmt.Errorf("pg_dump failed: %w", err)
 	}
-	defer os.Remove(tmpFile)
 
 	// Read and optionally compress/encrypt
 	data, err := os.ReadFile(tmpFile)
@@ -391,152 +394,174 @@ type VerifyResult struct {
 
 // runPgDump executes pg_dump to create a database dump
 func (m *Manager) runPgDump(ctx context.Context, outfile string) error {
-	// Parse database URL to get connection details
-	// pg_dump format: pg_dump [options] dbname
-
-	args := []string{
-		"--format=plain",
-		"--no-owner",
-		"--no-acl",
-		"--verbose",
-	}
-
-	// Add connection string from DATABASE_URL
-	// We need to parse it to extract dbname for pg_dump
-	dbName := m.config.DatabaseName
-	if dbName == "" && m.config.DatabaseURL != "" {
-		// Try to extract dbname from URL
-		parts := strings.Split(m.config.DatabaseURL, "/")
-		if len(parts) > 0 {
-			lastPart := parts[len(parts)-1]
-			if idx := strings.Index(lastPart, "?"); idx >= 0 {
-				dbName = lastPart[:idx]
-			} else {
-				dbName = lastPart
-			}
-		}
-	}
-
-	if dbName == "" {
-		return fmt.Errorf("database name not configured")
-	}
-
-	args = append(args, dbName)
-
-	// Set PGPASSWORD environment variable for authentication
-	cmd := exec.CommandContext(ctx, "pg_dump", args...)
-	cmd.Env = append(os.Environ(), m.getEnvVars()...)
-
-	// Redirect output to file
-	out, err := os.Create(outfile)
+	conn, err := libpqEnv(m.config.DatabaseURL)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
 
+	// The grants stay in the dump: without them a restored database has every
+	// row and a service role that may read none of them.
+	cmd := exec.CommandContext(ctx, "pg_dump", "--format=plain", "--no-owner")
+	cmd.Env = append(os.Environ(), conn...)
+
+	// The dump is not encrypted yet, so nobody else may read it.
+	out, err := os.OpenFile(outfile, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
 	cmd.Stdout = out
-	cmd.Stderr = os.Stderr // Show progress
-
-	m.logger.Debug("Running pg_dump", zap.Strings("args", args))
-
-	return cmd.Run()
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
-// runPgRestore executes psql to restore a database dump
-func (m *Manager) runPgRestore(ctx context.Context, infile string) error {
-	// psql format: psql [options] dbname
+// restorePrologue empties the database. The rows it held are replaced, not
+// merged with the backup's. The locks it takes wait for whatever still uses the
+// database, so it gives up instead of hanging behind a running service.
+const restorePrologue = `SET lock_timeout = '30s';
+SET client_min_messages = warning;
+DROP SCHEMA IF EXISTS public CASCADE;
+CREATE SCHEMA public;
+GRANT USAGE ON SCHEMA public TO PUBLIC;
+COMMENT ON SCHEMA public IS 'standard public schema';
+DO $$
+BEGIN
+  -- As PostgreSQL 14 and later create it.
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pg_database_owner') THEN
+    ALTER SCHEMA public OWNER TO pg_database_owner;
+  END IF;
+END
+$$;
+`
 
-	dbName := m.config.DatabaseName
-	if dbName == "" && m.config.DatabaseURL != "" {
-		parts := strings.Split(m.config.DatabaseURL, "/")
-		if len(parts) > 0 {
-			lastPart := parts[len(parts)-1]
-			if idx := strings.Index(lastPart, "?"); idx >= 0 {
-				dbName = lastPart[:idx]
-			} else {
-				dbName = lastPart
-			}
+// restoreEpilogue gives the services' role the grants migration 53 gives it when
+// the backup has none. Backups taken before the grants were kept are like that.
+const restoreEpilogue = `
+RESET search_path;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'openidx_app')
+     AND to_regclass('public.users') IS NOT NULL
+     AND NOT has_table_privilege('openidx_app', 'public.users', 'SELECT') THEN
+    GRANT USAGE ON SCHEMA public TO openidx_app;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO openidx_app;
+    GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO openidx_app;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public
+      GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO openidx_app;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public
+      GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO openidx_app;
+  END IF;
+END
+$$;
+`
+
+var ownersDefaults = regexp.MustCompile(`^ALTER DEFAULT PRIVILEGES FOR ROLE (?:"(?:[^"]|"")+"|[^ "]+) IN SCHEMA public `)
+
+// forAnyOwner copies a dump and leaves the owner's name out of its default
+// privileges. pg_dump writes it there even with --no-owner, and a server whose
+// database belongs to somebody else refuses the statement. It also leaves out a
+// setting that a newer pg_dump writes. Rows are not touched.
+func forAnyOwner(w io.Writer, dump io.Reader) error {
+	r := bufio.NewReader(dump)
+	rows := false
+	for {
+		line, err := r.ReadString('\n')
+		switch {
+		case rows:
+			rows = strings.TrimRight(line, "\r\n") != `\.`
+		case strings.HasPrefix(line, "COPY ") && strings.HasSuffix(strings.TrimRight(line, "\r\n"), " FROM stdin;"):
+			rows = true
+		case strings.HasPrefix(line, "SET transaction_timeout = 0;"):
+			// The default anyway, and a server before version 17 does not know it.
+			line = ""
+		default:
+			line = ownersDefaults.ReplaceAllString(line, "ALTER DEFAULT PRIVILEGES IN SCHEMA public ")
+		}
+		if _, werr := io.WriteString(w, line); werr != nil {
+			return werr
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
 		}
 	}
+}
 
-	if dbName == "" {
-		return fmt.Errorf("database name not configured")
+// runPgRestore replaces the database's contents with the dump in infile, or
+// changes nothing: it is one transaction, and the first error ends it.
+func (m *Manager) runPgRestore(ctx context.Context, infile string) error {
+	conn, err := libpqEnv(m.config.DatabaseURL)
+	if err != nil {
+		return err
 	}
 
-	args := []string{dbName}
-
-	cmd := exec.CommandContext(ctx, "psql", args...)
-	cmd.Env = append(os.Environ(), m.getEnvVars()...)
-
-	// Open input file
 	in, err := os.Open(infile)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
 
-	cmd.Stdin = in
-	cmd.Stdout = os.Stdout
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	dump, w := io.Pipe()
+	defer dump.Close()
+	go func() {
+		err := forAnyOwner(w, in)
+		if err != nil {
+			// psql commits at the end of its input, so it must not see an end.
+			cancel()
+		}
+		w.CloseWithError(err)
+	}()
+
+	cmd := exec.CommandContext(ctx, "psql",
+		"--no-psqlrc", "--quiet", "--single-transaction", "--set=ON_ERROR_STOP=1", "--file=-")
+	cmd.Env = append(os.Environ(), conn...)
+	cmd.Stdin = io.MultiReader(strings.NewReader(restorePrologue), dump, strings.NewReader(restoreEpilogue))
 	cmd.Stderr = os.Stderr
-
-	m.logger.Debug("Running psql restore", zap.Strings("args", args))
-
-	return cmd.Run()
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("the database was left as it was: %w (stop the services first; on a new server run the migrations first, they create the roles the backup grants to)", err)
+	}
+	return nil
 }
 
-// getEnvVars extracts database connection environment variables from DATABASE_URL
-func (m *Manager) getEnvVars() []string {
-	if m.config.DatabaseURL == "" {
-		return nil
+// libpqEnv is the database address as the environment pg_dump and psql read.
+// The password stays out of the process list, and what the address says about
+// TLS applies to the backup too.
+func libpqEnv(databaseURL string) ([]string, error) {
+	u, err := url.Parse(databaseURL)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		// The parse error would quote the address, password included.
+		return nil, errors.New("DATABASE_URL is not a postgres:// address")
 	}
-
-	var envs []string
-
-	// Parse PostgreSQL URL: postgres://user:pass@host:port/dbname?sslmode=...
-	url := m.config.DatabaseURL
-
-	// Remove protocol prefix
-	if strings.HasPrefix(url, "postgres://") {
-		url = strings.TrimPrefix(url, "postgres://")
-	} else if strings.HasPrefix(url, "postgresql://") {
-		url = strings.TrimPrefix(url, "postgresql://")
+	name := strings.TrimPrefix(u.Path, "/")
+	if name == "" {
+		return nil, errors.New("DATABASE_URL names no database")
 	}
-
-	// Split user:pass@host:port/dbname
-	atIdx := strings.Index(url, "@")
-	if atIdx > 0 {
-		credentials := url[:atIdx]
-		rest := url[atIdx+1:]
-
-		// Parse user:pass
-		if colonIdx := strings.Index(credentials, ":"); colonIdx > 0 {
-			user := credentials[:colonIdx]
-			pass := credentials[colonIdx+1:]
-			envs = append(envs, fmt.Sprintf("PGUSER=%s", user))
-			envs = append(envs, fmt.Sprintf("PGPASSWORD=%s", pass))
-		}
-
-		// Parse host:port/dbname
-		slashIdx := strings.Index(rest, "/")
-		if slashIdx > 0 {
-			hostPort := rest[:slashIdx]
-			// Parse host:port
-			if colonIdx := strings.Index(hostPort, ":"); colonIdx > 0 {
-				host := hostPort[:colonIdx]
-				port := hostPort[colonIdx+1:]
-				// Remove query params from port
-				if qIdx := strings.Index(port, "?"); qIdx > 0 {
-					port = port[:qIdx]
-				}
-				envs = append(envs, fmt.Sprintf("PGHOST=%s", host))
-				envs = append(envs, fmt.Sprintf("PGPORT=%s", port))
-			} else {
-				envs = append(envs, fmt.Sprintf("PGHOST=%s", hostPort))
-			}
+	env := []string{"PGDATABASE=" + name}
+	add := func(key, value string) {
+		if value != "" {
+			env = append(env, key+"="+value)
 		}
 	}
-
-	return envs
+	add("PGHOST", u.Hostname())
+	add("PGPORT", u.Port())
+	if u.User != nil {
+		add("PGUSER", u.User.Username())
+		password, _ := u.User.Password()
+		add("PGPASSWORD", password)
+	}
+	q := u.Query()
+	add("PGSSLMODE", q.Get("sslmode"))
+	add("PGSSLROOTCERT", q.Get("sslrootcert"))
+	add("PGSSLCERT", q.Get("sslcert"))
+	add("PGSSLKEY", q.Get("sslkey"))
+	return env, nil
 }
 
 // compress compresses data using gzip
@@ -739,64 +764,4 @@ func (m *Manager) GetSchedule() *ScheduleInfo {
 		Enabled: m.config.ScheduleEnabled,
 		Cron:    m.config.ScheduleCron,
 	}
-}
-
-// ParseDatabaseURL extracts database name and connection details from URL
-func ParseDatabaseURL(dbURL string) (dbname string, host string, port string, user string, err error) {
-	if dbURL == "" {
-		return "", "", "", "", fmt.Errorf("empty database URL")
-	}
-
-	url := dbURL
-
-	// Remove protocol prefix
-	if strings.HasPrefix(url, "postgres://") {
-		url = strings.TrimPrefix(url, "postgres://")
-	} else if strings.HasPrefix(url, "postgresql://") {
-		url = strings.TrimPrefix(url, "postgresql://")
-	}
-
-	// Split user:pass@host:port/dbname
-	atIdx := strings.Index(url, "@")
-	if atIdx <= 0 {
-		return "", "", "", "", fmt.Errorf("invalid database URL format")
-	}
-
-	credentials := url[:atIdx]
-	rest := url[atIdx+1:]
-
-	// Parse user:pass
-	if colonIdx := strings.Index(credentials, ":"); colonIdx > 0 {
-		user = credentials[:colonIdx]
-	}
-
-	// Parse host:port/dbname
-	slashIdx := strings.Index(rest, "/")
-	if slashIdx <= 0 {
-		return "", "", "", "", fmt.Errorf("invalid database URL format")
-	}
-
-	hostPort := rest[:slashIdx]
-	dbPart := rest[slashIdx+1:]
-
-	// Remove query params from dbname
-	if qIdx := strings.Index(dbPart, "?"); qIdx > 0 {
-		dbname = dbPart[:qIdx]
-	} else {
-		dbname = dbPart
-	}
-
-	// Parse host:port
-	if colonIdx := strings.Index(hostPort, ":"); colonIdx > 0 {
-		host = hostPort[:colonIdx]
-		port = hostPort[colonIdx+1:]
-		// Remove query params from port
-		if qIdx := strings.Index(port, "?"); qIdx > 0 {
-			port = port[:qIdx]
-		}
-	} else {
-		host = hostPort
-	}
-
-	return dbname, host, port, user, nil
 }

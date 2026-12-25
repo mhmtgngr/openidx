@@ -1244,6 +1244,7 @@ jobs:
       frontend_changed: ${{ steps.changes.outputs.frontend_changed }}
       lite_changed: ${{ steps.changes.outputs.lite_changed }}
       lite_files_changed: ${{ steps.changes.outputs.lite_files_changed }}
+      db_scripts_changed: ${{ steps.changes.outputs.db_scripts_changed }}
     steps:
       # fetch-depth: 0 is REQUIRED — the change detection below diffs two
       # arbitrary commits, and the default shallow (depth-1) checkout
@@ -1276,6 +1277,7 @@ jobs:
             echo "frontend_changed=true" >> "$GITHUB_OUTPUT"
             echo "lite_changed=true" >> "$GITHUB_OUTPUT"
             echo "lite_files_changed=true" >> "$GITHUB_OUTPUT"
+            echo "db_scripts_changed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -1305,6 +1307,13 @@ jobs:
             echo "frontend_changed=false" >> "$GITHUB_OUTPUT"
           fi
 
+          # What the backup and restore drill runs.
+          if echo "$CHANGED_FILES" | grep -qE '^scripts/(backup-postgres|restore-postgres|db-lifecycle-drill)\.sh$'; then
+            echo "db_scripts_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "db_scripts_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
           # The files that make up the lite install itself: its compose file
           # and the configs, scripts and images it uses, and this workflow.
           LITE_FILES='^deployments/docker/|^deployments/ci/lite/|^scripts/(lite-|generate-secrets\.sh|ci-retry\.sh)|^\.github/workflows/ci\.yml$'
@@ -1320,6 +1329,57 @@ jobs:
           else
             echo "lite_changed=false" >> "$GITHUB_OUTPUT"
           fi
+
+  # A backup nobody has restored and an upgrade nobody has run are wishes. Both
+  # run here against a real server: scripts/db-lifecycle-drill.sh.
+  db-lifecycle:
+    name: Restore a backup, upgrade the previous release
+    needs: detect-changes
+    if: needs.detect-changes.outputs.go_changed == 'true' || needs.detect-changes.outputs.lite_files_changed == 'true' || needs.detect-changes.outputs.db_scripts_changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test_secret
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DRILL_DSN: postgres://postgres:test_secret@127.0.0.1:5433
+      APP_ENV: development
+    steps:
+      # The whole history: the upgrade starts from the last release's tag.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      # The runner's own client is newer than the server, and what a newer
+      # pg_dump writes an older server refuses. The images ship the server's.
+      - name: Use the server's own version of the client tools
+        run: |
+          mkdir "$RUNNER_TEMP/pg"
+          cat > "$RUNNER_TEMP/pg/pg_dump" <<'EOF'
+          #!/usr/bin/env bash
+          mapfile -t vars < <(compgen -e PG | sed 's/^/--env=/')
+          exec docker run --rm -i --network host --user "$(id -u):$(id -g)" \
+            -v /tmp:/tmp -v "$PWD:$PWD" -w "$PWD" "${vars[@]}" postgres:16-alpine "$(basename "$0")" "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/pg/pg_dump"
+          for tool in pg_restore psql createdb dropdb; do ln -s pg_dump "$RUNNER_TEMP/pg/$tool"; done
+          echo "$RUNNER_TEMP/pg" >> "$GITHUB_PATH"
+      - name: Restore every kind of backup
+        run: scripts/db-lifecycle-drill.sh restore
+      - name: Upgrade the previous release's database
+        run: scripts/db-lifecycle-drill.sh upgrade
 
   # Build matrix for different Go versions
   build-matrix:
@@ -3514,6 +3574,7 @@ jobs:
       - build-matrix
       - ci-resilience-guards
       - dco
+      - db-lifecycle
       - deadconfig
       - deadservice
       - detect-changes
