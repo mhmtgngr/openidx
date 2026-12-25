@@ -47,7 +47,7 @@ new_database() {
 SET client_min_messages = warning;
 DROP DATABASE IF EXISTS $DB WITH (FORCE);
 DO \$\$
-DECLARE r text;
+DECLARE r record;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'openidx_drill_owner') THEN
     CREATE ROLE openidx_drill_owner LOGIN PASSWORD 'dr@ill' NOSUPERUSER NOCREATEROLE CREATEDB BYPASSRLS;
@@ -58,10 +58,12 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'openidx_bypass') THEN
     CREATE ROLE openidx_bypass LOGIN NOSUPERUSER BYPASSRLS NOCREATEDB NOCREATEROLE INHERIT IN ROLE openidx_app;
   END IF;
-  FOREACH r IN ARRAY ARRAY['openidx_issue', 'openidx_admin', 'openidx_event'] LOOP
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
-      EXECUTE format('CREATE ROLE %I LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE INHERIT IN ROLE openidx_app', r);
+  FOR r IN SELECT * FROM (VALUES ('openidx_issue', '2s', '60s'), ('openidx_admin', '10s', '120s'), ('openidx_event', '30s', '300s')) AS t(rolename, stmt_timeout, idle_timeout) LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.rolename) THEN
+      EXECUTE format('CREATE ROLE %I LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE INHERIT IN ROLE openidx_app', r.rolename);
     END IF;
+    EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', r.rolename, r.stmt_timeout);
+    EXECUTE format('ALTER ROLE %I SET idle_in_transaction_session_timeout = %L', r.rolename, r.idle_timeout);
   END LOOP;
 END
 \$\$;
