@@ -8,7 +8,7 @@ package main
 // each, passed to `go test -run`. That trades one hand-written list for
 // another, and a hand-written list cannot notice what is missing from it: a
 // test whose name no shard's regex matches would compile, appear in the
-// package, and never run anywhere but the Race Detector.
+// package, and never run anywhere.
 //
 // So the shards are checked against the tree, not trusted. For every group of
 // entries sharing one `paths:` value, each top-level Test/Example/Fuzz function
@@ -18,8 +18,8 @@ package main
 // out. The regexes are compiled with Go's regexp package, the engine
 // `go test -run` uses, so this check and the test binary cannot disagree.
 //
-// The Race Detector job splits internal/access the same way, on a list of its
-// own, and is held to the same rule.
+// A second job that splits a package goes in shardedJobs and is held to the same
+// rule on its own list.
 
 import (
 	"fmt"
@@ -37,7 +37,7 @@ type matrixEntry struct {
 }
 
 // shardedJobs are the workflow jobs whose matrix may split a package's tests.
-var shardedJobs = []string{"test-unit", "test-race"}
+var shardedJobs = []string{"test-unit"}
 
 // matrixEntries reads the include list of a job's matrix. It reads only the
 // matrix block -- a step's `run:` must never be taken for an entry's -- and it

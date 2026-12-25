@@ -11,9 +11,7 @@ package main
 // were renamed or deleted is worse than no register: it reads as coverage and
 // is not.
 //
-// "test-race runs the whole module" is NOT a reason to put a package here.
-// That is true of every package in the tree, so accepting it would empty the
-// gate. The register is for tests a job runs *deliberately* and by name.
+// The register is for tests a job runs *deliberately* and by name.
 var elsewhere = map[string]string{
 	"test/integration": `Run by the "Integration Tests" job, which is the only ` +
 		`one that can: these files are behind the "integration" build tag, so ` +

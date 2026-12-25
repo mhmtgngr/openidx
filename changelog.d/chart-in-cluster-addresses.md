@@ -23,17 +23,6 @@
   switches: the rendered changes are the Elasticsearch address, the two new
   settings `GOVERNANCE_URL` and `AUDIT_URL`, and the order of
   `PUBLISH_PLATFORM_HOSTS`.
-- Routes that carry a policy are decided by that policy only for the default
-  organization, with `config.defaultOrgFallback=true` (the chart's default).
-  The access service sends governance no organization with the question, so
-  routes of other organizations, and every policy route with the fallback off
-  (as in `values-prod.yaml`), are still refused.
-- With `serviceTLS.enabled=true` the access service's calls to governance and
-  audit, and the verification tier's key fetch, are https. They succeed only if
-  the calling pod's system trust store trusts the certificate and the
-  certificate carries the Service names. The chart does not add your CA to that
-  store. Without that trust, policy routes and key fetches fail and
-  access-proxy audit events are lost.
 - With `pamBroker.enabled=true`, `postgresql.enabled=false` and no
   `pamBroker.db.hostname`, the chart now refuses to render. Set the hostname
   before upgrading; `openidx-postgresql` keeps the old behaviour.

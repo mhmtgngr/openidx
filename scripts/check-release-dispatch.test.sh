@@ -90,14 +90,25 @@ stage
 sed -i 's/^      version:$/      unused:/' "$WD/docker.yml"
 expect red "docker.yml takes no version input"
 
-# 7. The job is reachable from a dispatch but stamps only the v-prefixed names.
-#    This is the second asymmetry, and the one that survives every case above:
-#    on a pushed tag metadata-action's type=semver publishes 1.2.3 / 1.2 / 1,
-#    on a dispatch nothing does, so `docker pull …:1.34.0` -- the pull
-#    RELEASING.md documents -- would 404 after a dispatched release.
+# 7. The names are decided somewhere else than scripts/release-tags.sh.
 stage
-sed -i '/outputs\.bare/d' "$WD/docker.yml"
-expect red "retag stamps v1.2.3 but not the documented 1.2.3"
+sed -i 's#scripts/release-tags.sh "$VERSION"#echo "$VERSION"#' "$WD/docker.yml"
+expect red "docker.yml makes up its own version tags"
+stage
+sed -i 's/^            type=ref,event=branch$/&\n            type=semver,pattern={{major}}/' "$WD/docker.yml"
+expect red "metadata-action stamps the major tag as well"
+stage
+sed -i '/flavor: latest=false/d' "$WD/docker.yml"
+expect red "a release tag moves latest"
+stage
+sed -i '/make_latest:/d' "$WD/client-mobile-release.yml"
+expect red "the mobile workflow makes a candidate the latest release"
+stage
+sed -i '/prerelease: /d' "$WD/release.yml"
+expect red "a candidate is not marked as one"
+stage
+sed -i 's#scripts/release-notes.sh "$RELEASE_VERSION"#echo#' "$WD/release.yml"
+expect red "a release goes out without its notes"
 
 # 8. The mobile hand-off is dropped: the shape v1.36.0 was released in.
 stage

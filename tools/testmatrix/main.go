@@ -10,12 +10,6 @@
 // setting, all seven went red and stayed red across several pushes. Nothing on
 // the pull request said so.
 //
-// They were not unverified: test-race runs `go test -race ./...` and covers the
-// whole module. But it arrives twenty minutes in, under a check named "Race
-// Detector", and a red tick with that name reads as a concurrency problem, not
-// as "your config gate is broken in seven services". A signal that arrives late
-// under the wrong name is most of the way to no signal.
-//
 // The deeper shape is the one this branch has met repeatedly: a hand-maintained
 // allow-list cannot notice what is missing from it. tools/orgscope had it (a
 // table nobody listed was invisible to the lint), and the fix there was to
@@ -136,9 +130,7 @@ match exactly one of the group's run: regexes. Widen or narrow a regex in
 		fmt.Printf("  %s\n", f)
 	}
 	fmt.Print(`
-Each of these compiles and its tests pass or fail in silence: only
-` + "`go test -race ./...`" + ` in the Race Detector job touches them, so a failure
-arrives late under a name that describes something else.
+Each of these compiles, and nothing runs its tests.
 
 Fix it in one of two ways, never by ignoring it:
 

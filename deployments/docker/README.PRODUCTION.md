@@ -396,7 +396,7 @@ For issues and questions:
 
 1. **Never commit** `.env` to version control
 2. **Rotate secrets** periodically
-3. **Keep software updated**: `git pull`, then `oidx up -d --build`
+3. **Keep software updated**: read [Upgrading](../../docs/docs/deployment/upgrading.md), check out the release's tag, then `oidx up -d --build`
 4. **Review access logs** regularly: `docker compose logs nginx-proxy`
 5. **Enable firewall** and restrict SSH access
 6. **Use fail2ban** for brute force protection

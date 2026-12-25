@@ -6,6 +6,8 @@ on:
     tags: ['v*']
   pull_request:
     branches: [main]
+    # A documentation change has nothing for this workflow to read (#967).
+    paths-ignore: ['docs/**', '**/*.md', '**/*.txt']
   # `version` is what makes this dispatch a release stamp rather than a plain
   # rebuild. release.yml passes it on its own dispatch path, where the tag is
   # created by action-gh-release under GITHUB_TOKEN and therefore starts no
@@ -38,42 +40,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # A pull request that changes only documentation builds no image (#967):
-  # every image is built from the repository, and docs/, *.md and *.txt go
-  # into none of them. The jobs report "skipped", which a required check
-  # accepts, and Docker Build Status below passes on that skip.
-  changes:
-    name: Image inputs changed
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      images: ${{ steps.changes.outputs.images }}
-    steps:
-      # Full history: the diff below compares two arbitrary commits.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: Detect what changed
-        id: changes
-        run: |
-          # Only a pull request is filtered. A push, a tag, a schedule or a
-          # manual run always runs everything, as does a diff base that
-          # cannot be resolved: over-running is safe, under-running is not.
-          if [[ "${{ github.event_name }}" != "pull_request" ]] ||
-             ! git cat-file -e "${{ github.event.pull_request.base.sha }}^{commit}" 2>/dev/null; then
-            echo "images=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          files=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}")
-          if echo "$files" | grep -qvE '^docs/|\.(md|txt)$'; then
-            echo "images=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "images=false" >> "$GITHUB_OUTPUT"
-          fi
-
   build:
-    needs: [changes]
-    if: needs.changes.outputs.images == 'true'
     name: build (${{ matrix.service }})
     runs-on: ubuntu-latest
     strategy:
@@ -181,11 +148,12 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.IMAGE_PREFIX }}/${{ matrix.service }}
+          # Branches and commits only. The version tags are release-tag's: this
+          # step cannot tell a fix on an older line from the newest release, and
+          # by default it would also move `latest`, which follows main.
+          flavor: latest=false
           tags: |
             type=ref,event=branch
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
             type=sha,prefix=,format=long
             type=raw,value=latest,enable={{is_default_branch}}
           labels: |
@@ -333,36 +301,28 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the tags, for scripts/release-tags.sh
+
       # The dispatch input wins when present; otherwise the pushed tag. On a
       # push `inputs` is empty, so the fallback is the only value there.
       #
-      # Both spellings are derived, and the un-prefixed one is not decoration.
-      # On a pushed tag the build job's metadata-action has ALREADY published
-      # 1.34.0 / 1.34 / 1 via type=semver -- that is the form RELEASING.md tells
-      # consumers to pull and the form a chart values.yaml pins. type=semver
-      # fires on a tag ref and nothing else, so a dispatch on any other ref
-      # creates none of those three names. release.yml now dispatches on the
-      # tag, but parity does not rest on that: this job stamps the same NAMES
-      # whatever ref it runs on.
+      # scripts/release-tags.sh says which names the release takes, in both
+      # spellings: 2.0.0 is the form RELEASING.md tells consumers to pull and a
+      # chart values.yaml pins. A candidate takes only its own name, and a fix on
+      # an older line leaves `stable` where it is. This job is the only place
+      # that creates them, whatever ref it runs on.
       - name: Resolve the version being stamped
         id: version
         env:
           DISPATCH_VERSION: ${{ inputs.version }}
         run: |
           VERSION="${DISPATCH_VERSION:-${GITHUB_REF#refs/tags/}}"
-          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.].+)?$ ]]; then
-            echo "::error::refusing to stamp images with '$VERSION' -- expected vX.Y.Z"
-            exit 1
-          fi
-          BARE="${VERSION#v}"
-          {
-            echo "version=${VERSION}"
-            echo "major_minor=$(echo "$VERSION" | cut -d. -f1,2)"
-            echo "major=$(echo "$VERSION" | cut -d. -f1)"
-            echo "bare=${BARE}"
-            echo "bare_major_minor=$(echo "$BARE" | cut -d. -f1,2)"
-            echo "bare_major=$(echo "$BARE" | cut -d. -f1)"
-          } >> "$GITHUB_OUTPUT"
+          TAGS="$(git tag --list 'v*' | scripts/release-tags.sh "$VERSION" | paste -sd' ')"
+          echo "$VERSION takes: $TAGS"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
 
       - name: Install cosign
         uses: sigstore/cosign-installer@v3
@@ -384,41 +344,34 @@ jobs:
             cosign sign --yes --recursive "$IMAGE_PREFIX/$service@$digest"
           done
 
-      # imagetools create points names at an existing manifest, so on the tagged
-      # path the three un-prefixed tags are re-pointed at the digest they already
-      # name -- idempotent, and it keeps one code path rather than a conditional
-      # that only the rarer trigger exercises.
+      # imagetools create points names at an existing manifest, so a second run
+      # of the same release changes nothing.
       - name: Re-tag images with version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAGS: ${{ steps.version.outputs.tags }}
+          SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
           for service in identity-service governance-service provisioning-service \
                          audit-service admin-api oauth-service gateway-service \
                          access-service event-relay verify-service \
                          admin-console tools; do
-            echo "Tagging $service ${{ steps.version.outputs.version }}..."
-            docker buildx imagetools create \
-              --tag "${{ env.IMAGE_PREFIX }}/$service:${{ steps.version.outputs.version }}" \
-              --tag "${{ env.IMAGE_PREFIX }}/$service:${{ steps.version.outputs.major_minor }}" \
-              --tag "${{ env.IMAGE_PREFIX }}/$service:${{ steps.version.outputs.major }}" \
-              --tag "${{ env.IMAGE_PREFIX }}/$service:${{ steps.version.outputs.bare }}" \
-              --tag "${{ env.IMAGE_PREFIX }}/$service:${{ steps.version.outputs.bare_major_minor }}" \
-              --tag "${{ env.IMAGE_PREFIX }}/$service:${{ steps.version.outputs.bare_major }}" \
-              --tag "${{ env.IMAGE_PREFIX }}/$service:stable" \
-              "${{ env.IMAGE_PREFIX }}/$service:${{ github.sha }}"
+            echo "Tagging $service $VERSION..."
+            names=()
+            for tag in $TAGS; do names+=(--tag "$IMAGE_PREFIX/$service:$tag"); done
+            docker buildx imagetools create "${names[@]}" "$IMAGE_PREFIX/$service:$SHA"
           done
 
   docker-status-check:
     name: Docker Build Status
     runs-on: ubuntu-latest
-    needs: [changes, build]
+    needs: [build]
     if: always()
     timeout-minutes: 5
     steps:
       - name: Check build result
         run: |
-          if [[ "${{ needs.changes.outputs.images }}" == "false" && "${{ needs.build.result }}" == "skipped" ]]; then
-            echo "Documentation-only change: no image to build"
-            exit 0
-          fi
           if [[ "${{ needs.build.result }}" != "success" ]]; then
             echo "Docker builds failed"
             exit 1

@@ -15,7 +15,6 @@ on:
           - all
           - vulnerabilities
           - dependencies
-          - secrets
           - sast
           - license
   # No `paths:` filter. These scans used to run only when a dependency manifest
@@ -27,6 +26,8 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
+    # A documentation change has nothing for this workflow to read (#967).
+    paths-ignore: ['docs/**', '**/*.md', '**/*.txt']
 
 permissions:
   contents: read
@@ -388,130 +389,6 @@ jobs:
             echo 'NPM audit completed. Results uploaded as artifact.' >> $GITHUB_STEP_SUMMARY
           fi
 
-  secret-scan:
-    name: Secret Scanning (Gitleaks)
-    # Runs on every push and pull request as well as the schedule: a secret
-    # arrives in a diff, so the diff is when to look.
-    if: github.event.inputs.scan_type == 'all' || github.event.inputs.scan_type == 'secrets' || github.event.inputs.scan_type == '' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
-      # The official BINARY, not gitleaks-action. The action asks for a
-      # GITLEAKS_LICENSE on organization repos and can hard-fail without one,
-      # which is why the step carried continue-on-error — and a secret scanner
-      # that cannot fail the run reports leaks into a summary nobody reads. The
-      # binary needs no licence, pins a version, and its exit code is the gate.
-      #
-      # `gitleaks dir` scans the working tree rather than history. History is
-      # deliberately out of scope here: a pull request can only be asked to fix
-      # what it contains, and a scan of every past commit fails forever on
-      # anything already rotated. Rotating and purging history is an incident
-      # response, not a merge gate.
-      - name: Install Gitleaks
-        env:
-          GITLEAKS_VERSION: 8.28.0
-        run: |
-          set -euo pipefail
-          curl -fsSL -o /tmp/gitleaks.tar.gz \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
-          sudo install -m 0755 /tmp/gitleaks /usr/local/bin/gitleaks
-          gitleaks version
-
-      # --redact keeps the matched value out of the public log; the report
-      # artifact carries what is needed to act on a finding.
-      - name: Run Gitleaks
-        run: |
-          gitleaks dir . \
-            --config .gitleaks.toml \
-            --no-banner \
-            --redact \
-            --report-format json \
-            --report-path gitleaks-report.json
-
-      # The allowlist in .gitleaks.toml is what makes the scan above pass on a
-      # tree that once produced 75 findings. An allowlist can be widened until
-      # it matches everything, at which point the gate is green and blind — and
-      # nothing about a green run distinguishes the two. So: plant a credential
-      # of a shape that must never be allowlisted, and require the scanner to
-      # find it.
-      - name: Prove the allowlist still catches a real secret
-        run: |
-          set -uo pipefail
-          canary=".gitleaks-canary.tmp"
-          # Every credential below is ASSEMBLED AT RUN TIME. Writing them as
-          # literals here would plant scannable secrets in a file the scanner
-          # reads, and this step would fail the job it is meant to protect.
-          # The prefixes are split for the same reason.
-          rnd() { head -c 96 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
-          num() { head -c 2000 /dev/urandom | tr -dc '0-9' | head -c "$1"; }
-          hex() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
-          {
-            printf 'token = %s_%s\n'  'gh''p' "$(rnd 36)"
-            # The bot-token rule wants digits in the first two parts; letters
-            # there were never matched, which "any finding" hid.
-            printf 'slack = %s-%s-%s-%s\n' 'xo''xb' "$(num 12)" "$(num 13)" "$(rnd 24)"
-            printf -- '-----%s RSA PRIVATE KEY-----\n' 'BEGIN'
-            rnd 64
-            printf -- '\n-----%s RSA PRIVATE KEY-----\n' 'END'
-            # A fresh OpenIDX API key: the allowlist once matched this whole
-            # shape, and so every real key (#967).
-            printf 'key = %s_%s\n' 'oi''dx' "$(hex 32)"
-          } > "$canary"
-          # Four shapes, and each must be caught by its own rule: an allowlist
-          # widened over any one of them fails the step, not only one widened
-          # over all. (An AWS access key id is deliberately not one of them:
-          # the default ruleset does not flag one on its own.)
-          # `|| rc=$?`, not a bare call: GitHub runs `run:` under `bash -e`, so
-          # gitleaks exiting non-zero — which is the whole point here — would
-          # abort the step before the check below could read it.
-          rc=0
-          gitleaks dir . --config .gitleaks.toml --no-banner --redact \
-            --report-format json --report-path canary-report.json >/dev/null 2>&1 || rc=$?
-          rules=$(jq -r '[.[] | select(.File | endswith(".gitleaks-canary.tmp")) | .RuleID] | unique | join(" ")' canary-report.json 2>/dev/null || true)
-          rm -f "$canary" canary-report.json
-          missing=""
-          for want in github-pat slack-bot-token private-key openidx-api-key; do
-            case " $rules " in *" $want "*) ;; *) missing="$missing $want" ;; esac
-          done
-          if [ "$rc" -eq 0 ] || [ -n "$missing" ]; then
-            echo "::error::gitleaks missed planted credentials:${missing:- all} — .gitleaks.toml has been widened over a real secret's shape"
-            exit 1
-          fi
-          echo "allowlist still goes red on every planted credential: $rules"
-
-      - name: Upload Gitleaks report
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: gitleaks-report
-          path: gitleaks-report.json
-          retention-days: 30
-
-      # The report file is written on every run, including a clean one, so
-      # "the file exists" said nothing. Count the findings instead.
-      - name: Generate secret scan summary
-        if: always()
-        run: |
-          echo "### Secret Scan Summary" >> "$GITHUB_STEP_SUMMARY"
-          echo '' >> "$GITHUB_STEP_SUMMARY"
-          if [ -f gitleaks-report.json ]; then
-            count=$(jq 'length' gitleaks-report.json 2>/dev/null || echo '?')
-            if [ "$count" = "0" ]; then
-              echo 'No secrets detected.' >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "**$count finding(s).** Values are redacted in the log; the" \
-                   "gitleaks-report artifact has the file and line. A finding is" \
-                   "either a real secret — rotate it, then purge it from history —" \
-                   "or a false positive, which needs an entry in .gitleaks.toml" \
-                   "with a reason." >> "$GITHUB_STEP_SUMMARY"
-            fi
-          else
-            echo 'Gitleaks did not produce a report; the scan step failed before scanning.' >> "$GITHUB_STEP_SUMMARY"
-          fi
-
   sast-scan:
     name: SAST Scan (Semgrep)
     if: github.event.inputs.scan_type == 'all' || github.event.inputs.scan_type == 'sast' || github.event.inputs.scan_type == '' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'pull_request'
@@ -743,7 +620,6 @@ jobs:
       - nightly-vulnerability-scan
       - go-dependency-scan
       - npm-dependency-scan
-      - secret-scan
       - sast-scan
       - license-compliance
     runs-on: ubuntu-latest

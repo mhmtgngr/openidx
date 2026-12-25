@@ -383,6 +383,8 @@ A true multi-tenant (subdomain-per-org) deploy intentionally leaves
 
 ## Upgrades and rollback
 
+Start with [Upgrading](docs/deployment/upgrading.md) and the notes of the release.
+
 ```bash
 # Upgrade to a new release tag
 helm upgrade openidx . -n openidx -f values-prod.yaml   # after bumping image.tag

@@ -280,6 +280,10 @@ jobs:
         run: bash scripts/check-required-checks.test.sh
       - name: Every CI job must be required or declared informational
         run: bash scripts/check-required-checks.sh
+      - name: Verify the docs-only job count can go red
+        run: bash scripts/check-docs-only-jobs.test.sh
+      - name: A documentation change runs fewer than ten jobs
+        run: bash scripts/check-docs-only-jobs.sh
       - name: Verify the version-sync guard can go red
         run: bash scripts/check-version-sync.test.sh
       - name: Every artifact declares the version in VERSION
@@ -296,6 +300,10 @@ jobs:
         run: bash scripts/check-release-dispatch.test.sh
       - name: A dispatched release must stamp images like a tagged one
         run: bash scripts/check-release-dispatch.sh --enforce
+      - name: A candidate or an older line's fix leaves `stable` alone
+        run: bash scripts/release-tags.test.sh
+      - name: A release without its notes is refused
+        run: bash scripts/release-notes.test.sh
       # PRs write changelog.d/<slug>.md instead of CHANGELOG.md's [Unreleased]
       # (two PRs in flight always conflicted there). The release step folds the
       # fragments in; a malformed one is caught on its own PR, not at release.
@@ -356,6 +364,8 @@ jobs:
   # invisible because no job exercised the path.
   first-run:
     name: The documented first run works
+    needs: detect-changes
+    if: needs.detect-changes.outputs.code_changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -370,6 +380,8 @@ jobs:
   # RLS -- as a superuser every assertion would pass with the belt cut.
   rls-isolation:
     name: Tenant isolation (RLS_MODE=session and local)
+    needs: detect-changes
+    if: needs.detect-changes.outputs.code_changed == 'true'
     runs-on: ubuntu-latest
     # Twenty, not ten: this job compiles and runs two dozen named suites in
     # series, and on a slow runner the sum passes ten minutes while every step
@@ -1097,6 +1109,8 @@ jobs:
 
   ui-safety-guards:
     name: UI safety guards
+    needs: detect-changes
+    if: needs.detect-changes.outputs.code_changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1132,6 +1146,8 @@ jobs:
   # CI before it can ever touch a running service.
   selfheal:
     name: Self-heal loop tests
+    needs: detect-changes
+    if: needs.detect-changes.outputs.ops_changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1151,6 +1167,8 @@ jobs:
   # anywhere the `opa test` line below does not name.
   opa-policy:
     name: The OPA policy parses and its tests pass
+    needs: detect-changes
+    if: needs.detect-changes.outputs.code_changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1172,9 +1190,10 @@ jobs:
   # pipeline's error handling could rot silently. It needs no Ziti, no network
   # and no secrets -- it drives the REAL pipeline step (extracted from the
   # Azure YAML) against a local fake origin -- so it belongs in CI.
-  # Deliberately outside the docs-only skip: this file is the thing it guards.
   fault-matrix:
     name: Pipeline reacts correctly to every failure
+    needs: detect-changes
+    if: needs.detect-changes.outputs.ops_changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1208,6 +1227,8 @@ jobs:
   # would let a regression through in the gap between them.
   field-fix-scoreboard:
     name: Field fixes still hold
+    needs: detect-changes
+    if: needs.detect-changes.outputs.ops_changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -1239,7 +1260,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      skip_ci: ${{ steps.changes.outputs.skip_ci }}
+      code_changed: ${{ steps.changes.outputs.code_changed }}
+      ops_changed: ${{ steps.changes.outputs.ops_changed }}
       go_changed: ${{ steps.changes.outputs.go_changed }}
       frontend_changed: ${{ steps.changes.outputs.frontend_changed }}
       lite_changed: ${{ steps.changes.outputs.lite_changed }}
@@ -1273,7 +1295,8 @@ jobs:
           ZERO="0000000000000000000000000000000000000000"
           if [[ -z "$BASE" || "$BASE" == "$ZERO" ]] || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             echo "Diff base '$BASE' is unavailable — running full CI"
-            echo "skip_ci=false" >> "$GITHUB_OUTPUT"
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+            echo "ops_changed=true" >> "$GITHUB_OUTPUT"
             echo "go_changed=true" >> "$GITHUB_OUTPUT"
             echo "frontend_changed=true" >> "$GITHUB_OUTPUT"
             echo "lite_changed=true" >> "$GITHUB_OUTPUT"
@@ -1287,12 +1310,23 @@ jobs:
           echo "Changed files:"
           echo "$CHANGED_FILES"
 
-          # Run CI unless every changed path is docs-only (.github/, docs/,
-          # or a *.md / *.txt file anywhere). -q so we don't echo matches.
-          if echo "$CHANGED_FILES" | grep -qvE '^(\.github/|docs/)|\.(md|txt)$'; then
-            echo "skip_ci=false" >> "$GITHUB_OUTPUT"
+          # Anything but documentation? The README counts as code: its quick
+          # start is run by first-run. What still runs for a documentation
+          # change is held under ten jobs by scripts/check-docs-only-jobs.sh.
+          if echo "$CHANGED_FILES" | grep -vE '^docs/|\.(md|txt)$' | grep -q . ||
+             echo "$CHANGED_FILES" | grep -qx 'README.md'; then
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "skip_ci=true" >> "$GITHUB_OUTPUT"
+            echo "code_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          # The scripts one deployment is operated with, and the pipeline that
+          # reaches it. They ship in the repository but in no artifact, so only a
+          # change to them runs their tests.
+          if echo "$CHANGED_FILES" | grep -qE '^(deployments/ci/|scripts/(selfheal|lib)/|scripts/(field-fix-score|check-shell-prose)\.sh$|docs/ci-over-ziti-overlay\.md$|\.github/workflows/ci\.yml$)'; then
+            echo "ops_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ops_changed=false" >> "$GITHUB_OUTPUT"
           fi
 
           # Go code changed?
@@ -1390,6 +1424,12 @@ jobs:
       - name: Restore every kind of backup
         run: scripts/db-lifecycle-drill.sh restore
       - name: Upgrade the previous release's database
+        run: scripts/db-lifecycle-drill.sh upgrade
+      # The oldest release the upgrade guide promises a direct upgrade from
+      # (docs/docs/deployment/upgrading.md).
+      - name: Upgrade the oldest supported release's database
+        env:
+          DRILL_FROM: v1.34.0
         run: scripts/db-lifecycle-drill.sh upgrade
 
   # Build matrix for different Go versions
@@ -1660,15 +1700,15 @@ jobs:
           # long time, which meant test-unit reported success no matter what —
           # and since test-unit is one of the Required Checks (see the gate job
           # at the bottom of this file), the whole per-package matrix was a
-          # green light that could never turn red. Only test-race, which runs
-          # the whole repo without these service containers, was a real gate.
+          # green light that could never turn red.
           #
-          # Keep this a hard failure: it is the fast, per-package signal, and
-          # it is the only job that runs with the Postgres/Redis services
-          # attached, so it covers tests test-race cannot.
-          # -timeout for the same reason test-race carries one: Go's default
-          # ten minutes per package is a bound for uninstrumented tests, and
-          # under -race it stops distinguishing a hang from a slow runner.
+          # Keep this a hard failure. This is also the race detector: every
+          # package with tests is in this matrix (tools/testmatrix fails when one
+          # is not), so a second job running `go test -race ./...` without the
+          # services proved nothing more and is gone (#967).
+          # -timeout is explicit because Go's default ten minutes per package is a
+          # bound for uninstrumented tests; under -race it stops distinguishing a
+          # hang from a slow runner.
           #
           # 30 minutes, up from 20. internal/access grew with the Windows
           # client work, which added a Postgres container per new DB-backed
@@ -2399,12 +2439,6 @@ jobs:
   # went red and stayed red across several pushes with nothing on the pull
   # request to say so.
   #
-  # They were not unverified — test-race runs `go test -race ./...` over the
-  # whole module — but that arrives twenty minutes in under a check named "Race
-  # Detector", and a red tick with that name reads as a concurrency problem, not
-  # as "the config gate is broken in seven services". A signal that late and
-  # that misnamed is most of the way to no signal.
-  #
   # The gate also refuses to accept coverage that compiles nothing: cmd/rekey
   # sits under ./cmd/... and its only test file is behind `//go:build
   # integration`, so it had gone through CI its whole life as an empty package —
@@ -2750,7 +2784,7 @@ jobs:
   # status-check: informational — uploads to an external service, so its
   # result depends on codecov being reachable rather than on this repository
   # being correct. The tests it summarises are required jobs in their own
-  # right (test-unit, test-race).
+  # right (test-unit).
   coverage-report:
     name: Coverage Report
     runs-on: ubuntu-latest
@@ -2831,122 +2865,6 @@ jobs:
           flags: frontend
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-
-  # Race detector — enforces that `go test -race ./...` is clean. The test-unit
-  # job runs -race per package but swallows failures with `|| true` (it exists
-  # for coverage collection), so it can't catch races; this job does.
-  #
-  # THE TIMEOUT IS EXPLICIT ON PURPOSE, and it is the fix for a red tick that
-  # said "Race Detector" and meant something else. This job failed with:
-  #
-  #   FAIL github.com/openidx/openidx/internal/access  600.077s
-  #
-  # 600s is Go's DEFAULT per-package timeout, not a race report. There was no
-  # `WARNING: DATA RACE` anywhere in the log — just the panic dump `go test`
-  # prints when a package runs out of time, some fifty goroutines deep, of
-  # which forty-eight were parked in `testing.(*T).Parallel` behind the one
-  # serial test still running. The commit it landed on changed no Go code at
-  # all (two shell scripts, three workflows and a doc paragraph), and the same
-  # package was green under -race on the commit before it.
-  #
-  # That default is calibrated for uninstrumented tests. Under -race everything
-  # costs several times more, and internal/access starts a fresh Postgres
-  # container per database-backed test on top of that; the same run measured
-  # internal/identity at 379s and internal/admin at 283s, so the package that
-  # crossed the line was simply the one closest to it. With a ten-minute bound,
-  # "this runner was slow" and "this test hung" produce the identical failure,
-  # and the check reports the diagnosis it did not make.
-  #
-  # 20m keeps a genuine hang catchable -- more than three times the slowest
-  # legitimate package here -- while removing the false signal, and the job's
-  # own timeout-minutes remains the outer bound. The underlying cost (a
-  # container per test rather than per package) is worth attacking separately;
-  # it is not what makes this check lie.
-  #
-  # AND IT LIED A SECOND TIME, IN MEMORY RATHER THAN IN TIME. On run 2448 this
-  # job ended:
-  #
-  #   ok  github.com/openidx/openidx/internal/health  1.032s
-  #   ##[error]The runner has received a shutdown signal.
-  #   ##[error]Process completed with exit code 143.
-  #
-  # No FAIL, no WARNING: DATA RACE, neither timeout reached -- the runner died.
-  # `./...` includes ./tools/..., and two gates there load and type-check the
-  # whole module. Measured on a 4-CPU / 16 GB machine, the runner's own shape:
-  # deadconfig peaks at 8.04 GB under -race, deadservice at 13.03 GB, and the
-  # two together (which -p 4 permits, and which is chance, not design) reached
-  # 14.22 GB before the OOM killer took both test binaries. That is why the
-  # crash landed at a package boundary with no failing test near it, and why
-  # the same command passes locally under -p 1.
-  #
-  # The fix is in the tests, not here: both skip their whole-module half when
-  # the race detector is compiled in, and tools/racecost derives from `go list`
-  # which test binaries must do that, so a third analyzer is named before this
-  # job has to die for it. Nothing stops being proven -- the deadconfig and
-  # deadservice jobs below run the same analysis uninstrumented as a hard gate
-  # on every push, and both are in the Required Checks list.
-  #
-  # AND A THIRD TIME, IN TIME AGAIN, BUT HONESTLY. internal/access alone grew
-  # to 2200s, then 2316s, of the 45m (2700s) bound, and on run 46380371451 it
-  # ran out with the test it was in two seconds old -- no hang, no race, just
-  # the slowest package sharing four CPUs with every other package in ./...
-  # So internal/access runs on its own runners, and the rest of the module on
-  # another. It outgrew one runner too: at 2700 s it hit the bound with the
-  # test it was in one second old, so it is split four ways, by the same
-  # regexes as its entries in test-unit's matrix. All of them are the one
-  # `test-race` job to Required Checks, so a red in any is a red Race
-  # Detector; nothing is dropped from ./... -- the rest shard is ./... minus
-  # exactly that one package, and tools/testmatrix checks that the four match
-  # every test in it exactly once.
-  test-race:
-    name: Race Detector (${{ matrix.package }})
-    runs-on: ubuntu-latest
-    needs: detect-changes
-    if: needs.detect-changes.outputs.go_changed == 'true'
-    # Both bounds raised with release.yml's, and for its reason: this job ran
-    # the identical command in 17m41s the day the release died on the same
-    # test code, so 20m/30m was a coin toss on a busy runner rather than a
-    # margin. See the note above `Run tests` in release.yml for the evidence.
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - package: internal/access (1/4)
-            paths: ./internal/access/
-            run: '^Test(A[A-Za-m]|[B-D])'
-          - package: internal/access (2/4)
-            paths: ./internal/access/
-            run: '^Test(A([^A-Za-m]|$)|[E-L])'
-          - package: internal/access (3/4)
-            paths: ./internal/access/
-            run: '^Test[M-S]'
-          - package: internal/access (4/4)
-            paths: ./internal/access/
-            run: '^Test([T-Z]|[^A-Z]|$)|^Example|^Fuzz'
-          # No paths: it is every other package of the module, listed below.
-          - package: rest
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Run race detector
-        env:
-          PATHS: ${{ matrix.paths }}
-          RUN_FILTER: ${{ matrix.run }}
-        run: |
-          pkgs=$PATHS
-          if [ -z "$pkgs" ]; then
-            pkgs=$(go list ./... | grep -v '^github.com/openidx/openidx/internal/access$')
-            [ -n "$pkgs" ] || { echo "no packages listed"; exit 1; }
-          fi
-          # shellcheck disable=SC2086 # pkgs is a word list on purpose
-          go test -race -timeout 45m ${RUN_FILTER:+-run "$RUN_FILTER"} $pkgs
 
   # The Definition of Done's §6.1 exit test, which nothing had ever run.
   #
@@ -3664,7 +3582,6 @@ jobs:
       - tablewriters
       - test-frontend
       - test-integration
-      - test-race
       - test-unit
       - testmatrix
       - ui-safety-guards
