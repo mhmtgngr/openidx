@@ -229,11 +229,11 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(openidx_active_sessions)",
+          "expr": "sum(rate(openidx_auth_attempts_total{outcome=\"success\"}[5m])) * 300",
           "refId": "A"
         }
       ],
-      "title": "Active Sessions",
+      "title": "Successful sign-ins (5 min)",
       "type": "stat"
     },
     {

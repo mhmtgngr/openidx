@@ -17,6 +17,7 @@ spec:
           labels:
             severity: critical
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#servicedown"
             summary: "Service {{ "{{ $labels.job }}" }} is down"
             description: "{{ "{{ $labels.job }}" }} has been unreachable for more than 1 minute."
 
@@ -26,6 +27,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#servicehighrestartrate"
             summary: "Service {{ "{{ $labels.job }}" }} is restarting frequently"
             description: "{{ "{{ $labels.job }}" }} has restarted {{ "{{ $value }}" }} times in the last 15 minutes."
 
@@ -42,6 +44,7 @@ spec:
           labels:
             severity: critical
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxratelimitonlocalfallback"
             summary: "Rate limiter on local fallback for {{ "{{ $labels.service }}" }}"
             description: "The rate-limit Redis has not answered for {{ "{{ $value }}" }}s; auth requests are being limited per replica and will fail closed at RATE_LIMIT_LOCAL_FALLBACK_MAX."
         # The edge-cidr-sync Job is fail-safe: on any bad feed it keeps the
@@ -55,6 +58,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxedgecidrsyncfailed"
             summary: "Edge CIDR sync is failing in {{ "{{ $labels.namespace }}" }}"
             description: "The edge provider address list has not been refreshed; services keep trusting the last good list. Check the Job logs: a feed change, network egress, or RBAC."
 
@@ -66,6 +70,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#highrequestlatency"
             summary: "High p95 latency on {{ "{{ $labels.service }}" }}"
             description: "p95 request latency for {{ "{{ $labels.service }}" }} exceeds 2 seconds."
 
@@ -80,6 +85,7 @@ spec:
           labels:
             severity: critical
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#higherrorrate"
             summary: "High 5xx error rate on {{ "{{ $labels.service }}" }}"
             description: "{{ "{{ $labels.service }}" }} has a {{ "{{ $value | humanizePercentage }}" }} server error rate."
 
@@ -94,6 +100,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#highclienterrorrate"
             summary: "High 4xx error rate on {{ "{{ $labels.service }}" }}"
             description: "{{ "{{ $labels.service }}" }} has a {{ "{{ $value | humanizePercentage }}" }} client error rate."
 
@@ -105,6 +112,7 @@ spec:
           labels:
             severity: critical
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#highauthfailurerate"
             summary: "High authentication failure rate"
             description: "Auth method {{ "{{ $labels.method }}" }} is seeing {{ "{{ $value | humanize }}" }}/min failures."
 
@@ -120,6 +128,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#forwardedclientipdiscarded"
             summary: "Client IPs are being discarded at an untrusted hop"
             description: "{{ "{{ $value | humanize }}" }}/min requests arrive with X-Forwarded-For from a hop absent from OIDX_TRUSTED_PROXIES. Set config.trustedProxies to the ingress controller's pod CIDR; the services' logs name each hop."
 
@@ -129,17 +138,30 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#tokenrefreshfailures"
             summary: "Token refresh failures elevated"
             description: "Token refresh failures are at {{ "{{ $value | humanize }}" }}/min."
 
     - name: openidx.infrastructure
       rules:
+        - alert: PostgresConnectionFailure
+          expr: |
+            sum(rate(openidx_http_requests_total{path=~"/health|/health/ready|/ready",status=~"5.."}[2m])) by (service) > 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#postgresconnectionfailure"
+            summary: "{{ "{{ $labels.service }}" }} reports that it is not ready"
+            description: "The readiness check of {{ "{{ $labels.service }}" }} fails, which usually means that it cannot reach its database or Redis."
+
         - alert: HighMemoryUsage
           expr: process_resident_memory_bytes{job=~".*openidx.*"} / 1024 / 1024 > 400
           for: 5m
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#highmemoryusage"
             summary: "High memory usage on {{ "{{ $labels.job }}" }}"
             description: "{{ "{{ $labels.job }}" }} is using {{ "{{ $value | humanize }}" }}MB of memory."
 
@@ -149,6 +171,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#highrequestsinflight"
             summary: "High concurrent requests on {{ "{{ $labels.service }}" }}"
             description: "{{ "{{ $labels.service }}" }} has {{ "{{ $value }}" }} requests in flight."
 
@@ -158,6 +181,7 @@ spec:
           labels:
             severity: critical
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#circuitbreakeropen"
             summary: "Circuit breaker {{ "{{ $labels.name }}" }} is open"
             description: "Circuit breaker {{ "{{ $labels.name }}" }} has been open for more than 1 minute."
 
@@ -174,6 +198,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#jwksrefreshfailing"
             summary: "JWKS refresh is failing"
             description: "The OAuth JWKS endpoint (and the database behind it) has been unreachable for 10m. Token verification is still up via the cached key set, but new signing keys will not propagate. Investigate the issuer/DB."
 
@@ -183,6 +208,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#jwksservingstale"
             summary: "Token verification is riding a stale JWKS cache"
             description: "Services are validating tokens from a past-TTL JWKS cache because refresh is failing. Availability is preserved, but fix the issuer before the max-stale window (JWKS_MAX_STALE) is exceeded."
 
@@ -194,6 +220,7 @@ spec:
           labels:
             severity: critical
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#jwksstalenearexpiry"
             summary: "JWKS cache close to max-stale — verification will start failing"
             description: "The served JWKS key set is {{ "{{ $value | humanizeDuration }}" }} stale, approaching JWKS_MAX_STALE. Once exceeded, valid tokens will be rejected. Restore the OAuth/JWKS issuer immediately."
 
@@ -219,6 +246,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#deploymentnoredundancy"
             summary: "{{ "{{ $labels.deployment }}" }} has no redundancy left"
             description: "Only {{ "{{ $value }}" }} replica is available. The service is still up, but the next pod loss, node drain or rollout becomes an outage."
 
@@ -231,6 +259,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#deploymentreplicasunavailable"
             summary: "{{ "{{ $labels.deployment }}" }} cannot bring up all replicas"
             description: "{{ "{{ $value }}" }} replica(s) unavailable for 15m. Check probe failures, image pulls, or unsatisfiable scheduling constraints."
 
@@ -243,6 +272,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#poddisruptionbudgetatlimit"
             summary: "{{ "{{ $labels.poddisruptionbudget }}" }} allows no disruptions"
             description: "A node drain will block on this budget. Maintenance is stuck until capacity is restored."
 
@@ -255,6 +285,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#podsnotspreadacrosszones"
             summary: "{{ "{{ $labels.deployment }}" }} is confined to one zone"
             description: "All replicas are in a single availability zone. A zone outage takes the whole service down."
 
@@ -267,6 +298,7 @@ spec:
           labels:
             severity: critical
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#ziticontrollerquorumatrisk"
             summary: "Ziti controller quorum at risk"
             description: "Only {{ "{{ $value }}" }} controller replica(s) ready. Below a majority the overlay control plane stops issuing sessions and dark applications become unreachable."
 
@@ -278,6 +310,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#zitirouternoredundancy"
             summary: "Ziti data plane has no redundancy"
             description: "Only {{ "{{ $value }}" }} edge router available. Losing it takes every overlay-published application offline at once."
 
@@ -297,6 +330,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxreadreplicaoffloadlost"
             summary: "Read offload lost on {{ "{{ $labels.service }}" }}"
             description: "The read replica has not answered for 5m, so {{ "{{ $labels.service }}" }} is serving its read-mostly queries from the primary. Requests are fine; the offload is not. Check the replica and openidx_db_replica_fallback_total."
 
@@ -309,8 +343,33 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxreadreplicaflapping"
             summary: "Read replica is flapping on {{ "{{ $labels.service }}" }}"
             description: "{{ "{{ $value | humanize }}" }} reads/s are failing on the replica and being retried on the primary. Each one costs a failed connection attempt on the request path. Investigate the replica rather than waiting for the breaker."
+
+{{- if .Values.backup.enabled }}
+    - name: openidx.backups
+      rules:
+        - alert: OpenIDXBackupFailing
+          expr: max by (namespace) (kube_job_status_failed{job_name=~"{{ include "openidx.fullname" . }}-backup-.*"}) > 0
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxbackupfailing"
+            summary: "A database backup failed in {{ "{{ $labels.namespace }}" }}"
+            description: "The backup Job did not finish. Its log says why."
+
+        - alert: OpenIDXBackupStale
+          expr: time() - max by (namespace) (kube_cronjob_status_last_successful_time{cronjob="{{ include "openidx.fullname" . }}-backup"}) > 26 * 3600
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxbackupstale"
+            summary: "No database backup has succeeded for over a day"
+            description: "The last successful backup in {{ "{{ $labels.namespace }}" }} was {{ "{{ $value | humanizeDuration }}" }} ago."
+{{- end }}
 
 {{- if .Values.pgcat.enabled }}
     # The pooler becomes the fleet's connection bottleneck the moment it is
@@ -331,6 +390,7 @@ spec:
           labels:
             severity: warning
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxpoolerclientswaiting"
             summary: "Requests are queueing for a database connection"
             description: "{{ "{{ $value }}" }} client(s) waiting on pool {{ "{{ $labels.pool }}" }}/{{ "{{ $labels.user }}" }} for 5m. Raise pgcat.poolSize (and Postgres max_connections to match), or find the slow query holding backends."
 
@@ -342,6 +402,7 @@ spec:
           labels:
             severity: critical
           annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxpoolernoredundancy"
             summary: "The transaction pooler has no redundancy"
             description: "Only {{ "{{ $value }}" }} pgcat replica available. Losing it takes every service's database access with it."
 {{- end }}
