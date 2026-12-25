@@ -687,3 +687,36 @@ Usage: include "openidx.dbRolePassword" (dict "ctx" $ "key" "app-password" "valu
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Every host the API is on: its own, and the console's, because the console calls
+the API on the address it is served from. A JSON list.
+*/}}
+{{- define "openidx.apiHosts" -}}
+{{- $hosts := list }}
+{{- range .Values.ingress.hosts }}{{- $hosts = append $hosts (.host | default "") }}{{- end }}
+{{- if and .Values.adminConsole.enabled .Values.adminConsole.ingress.enabled }}
+{{- range .Values.adminConsole.ingress.hosts }}{{- $hosts = append $hosts (.host | default "") }}{{- end }}
+{{- end }}
+{{- $hosts | uniq | toJson -}}
+{{- end }}
+
+{{/*
+A NetworkPolicy rule that lets the Ingress controller reach a port. A service
+behind an Ingress needs one: every pod refuses what no rule names.
+Usage: include "openidx.fromIngressController" (dict "ctx" . "port" 8001)
+*/}}
+{{- define "openidx.fromIngressController" -}}
+{{- if .ctx.Values.ingress.enabled }}
+- from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: ingress-nginx
+  ports:
+    - protocol: TCP
+      port: {{ .port }}
+{{- end }}
+{{- end }}

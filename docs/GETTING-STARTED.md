@@ -22,7 +22,7 @@
 ### Prerequisites
 
 - Go 1.26+
-- Node.js 20+
+- Node.js 22.13+
 - Docker & Docker Compose
 - PostgreSQL 16 (or use Docker)
 - Make (optional, for convenience)

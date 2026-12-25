@@ -724,9 +724,9 @@ opa:
 # for a few seconds on a fresh install until the schema lands — that is the
 # Job racing the Deployments, and it converges. Disable only if you run
 # migrations out-of-band.
-# The first administrator. An install replaces the published password the
-# migrations seed with a random one, kept in the <release>-initial-admin Secret
-# (templates/first-setup-job.yaml). An upgrade never changes a password.
+# The first administrator. The published password the migrations seed is
+# replaced with a random one, kept in the <release>-initial-admin Secret
+# (templates/first-setup-job.yaml). A password somebody has set is never changed.
 firstAdmin:
   enabled: true
 
@@ -1307,11 +1307,6 @@ pgcat:
   # a scanner (or a reader) to take at face value. Supply them with --set or a
   # values file:
   #   --set pgcat.password=... --set pgcat.adminPassword=...
-  # Client -> pooler, inside the cluster. pgcat here terminates no TLS, so this
-  # is "disable" and not database.sslMode: a "require" that nothing serves is a
-  # fleet that cannot connect. Give the pooler a certificate first, then raise
-  # this.
-  sslMode: disable
   image:
     # v1.2.0 is the only released tag in this registry -- everything else is a
     # commit SHA or a branch. Verified against the registry, because a tag that

@@ -7,7 +7,7 @@ import { Button } from '../components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
-import { baseURL } from '../lib/api'
+import { signInPost } from '../lib/sign-in-client'
 import { AuthCardFooter, PoweredBy } from '../components/auth-card-footer'
 
 // The page an invitation email links to (/accept-invite?token=...). The token
@@ -33,11 +33,7 @@ export function AcceptInvitePage() {
   const [error, setError] = useState('')
 
   const post = async (path: string, body: unknown) => {
-    const response = await fetch(`${baseURL}/api/v1/identity/invitations/${encodeURIComponent(token)}/${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
+    const response = await signInPost(`/api/v1/identity/invitations/${encodeURIComponent(token)}/${path}`, body)
     const data = await response.json().catch(() => ({}))
     return { ok: response.ok, data }
   }

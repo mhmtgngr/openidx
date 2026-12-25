@@ -40,14 +40,7 @@ spec:
     {{- end }}
   {{- end }}
   rules:
-    {{- /* The console calls the API on the address it is served from, so the
-           API is on the console's hosts as well as on its own. */}}
-    {{- $hosts := list }}
-    {{- range .Values.ingress.hosts }}{{- $hosts = append $hosts (.host | default "") }}{{- end }}
-    {{- if and .Values.adminConsole.enabled .Values.adminConsole.ingress.enabled }}
-    {{- range .Values.adminConsole.ingress.hosts }}{{- $hosts = append $hosts (.host | default "") }}{{- end }}
-    {{- end }}
-    {{- range $host := $hosts | uniq }}
+    {{- range $host := include "openidx.apiHosts" . | fromJsonArray }}
     - host: {{ $host | quote }}
       http:
         paths:

@@ -15,7 +15,7 @@ before the services can become ready.
 
 Open the console at {{ include "openidx.consoleUrl" . }}
 {{- if .Values.firstAdmin.enabled }}
-Sign in as admin. An install on a new database gives it a random password:
+Sign in as admin. Unless somebody has already changed its password, it is:
   kubectl -n {{ .Release.Namespace }} get secret {{ include "openidx.fullname" . }}-initial-admin -o jsonpath='{.data.password}' | base64 -d
 Delete that Secret once you have changed the password. Enrol a second factor
 under My Security first, then sign out and in again: administrative changes

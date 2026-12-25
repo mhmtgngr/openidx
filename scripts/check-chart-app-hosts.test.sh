@@ -219,8 +219,8 @@ expect_render "the apps upstream is a Service on the access-service pods" apps-s
 expect_render "no path is refused on application hosts" no-path-refused "${AH[@]}"
 expect_render "network policy admits ingress-nginx to the access service with application hosts and no sticky Ingress" netpol-admits-ingress-nginx "${AH[@]}" \
   --set networkPolicy.enabled=true --set accessService.remoteSupport.stickyIngress.enabled=false
-expect_render "network policy stays closed to ingress-nginx with neither rule on" netpol-no-ingress-nginx \
-  --set networkPolicy.enabled=true --set accessService.remoteSupport.stickyIngress.enabled=false
+expect_render "network policy stays closed to ingress-nginx without an Ingress" netpol-no-ingress-nginx \
+  --set networkPolicy.enabled=true --set ingress.enabled=false
 expect_render "overlay identity is the operator's Secret" identity-secret "${AH[@]}"
 expect_render "the access service is told the apps domain" apps-domain "${AH[@]}"
 expect_render "with application hosts off the access service gets no apps domain" no-apps-domain

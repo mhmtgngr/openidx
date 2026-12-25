@@ -9,6 +9,7 @@ import { Label } from '../components/ui/label'
 import { Checkbox } from '../components/ui/checkbox'
 import { useAuth, generateCodeVerifier, generateCodeChallenge } from '../lib/auth'
 import { api, baseURL, IdentityProvider } from '../lib/api'
+import { signInGet, signInPost } from '../lib/sign-in-client'
 import { getProviderIcon } from '../components/icons/social-providers'
 import { decodeCredentialRequestOptions, serializeAssertionResponse, type PublicKeyCredentialRequestOptionsJSON } from '../lib/webauthn'
 import { QRCodeSVG } from 'qrcode.react'
@@ -544,11 +545,7 @@ export function LoginPage() {
     setResuming(true)
     ;(async () => {
       try {
-        const response = await fetch(`${baseURL}/oauth/login/resume`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ login_session: loginSession }),
-        })
+        const response = await signInPost('/oauth/login/resume', { login_session: loginSession })
         const data = await response.json()
         if (response.ok) {
           finishAuth(data)
@@ -569,13 +566,9 @@ export function LoginPage() {
     setError('')
     setConsentSubmitting(true)
     try {
-      const response = await fetch(`${baseURL}/oauth/consent`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          consent_session: consentChallenge.consent_session,
-          approve,
-        }),
+      const response = await signInPost('/oauth/consent', {
+        consent_session: consentChallenge.consent_session,
+        approve,
       })
       const data = await response.json()
       if (!response.ok || !finishAuth(data)) {
@@ -637,11 +630,7 @@ export function LoginPage() {
     if (!email.includes('@') || discoveredFor.current === email) return
     discoveredFor.current = email
     try {
-      const response = await fetch(`${baseURL}/api/v1/identity/federation/discover`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
-      })
+      const response = await signInPost('/api/v1/identity/federation/discover', { email })
       if (!response.ok) return
       const data = await response.json()
       if (!data?.found || !data.provider_id) {
@@ -697,17 +686,11 @@ export function LoginPage() {
     setIsSubmitting(true)
 
     try {
-      const response = await fetch(`${baseURL}/oauth/login`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          username,
-          password,
-          login_session: loginSession,
-          ...(challengeToken ? { challenge_token: challengeToken } : {}),
-        }),
+      const response = await signInPost('/oauth/login', {
+        username,
+        password,
+        login_session: loginSession,
+        ...(challengeToken ? { challenge_token: challengeToken } : {}),
       })
 
       const data = await response.json()
@@ -795,13 +778,9 @@ export function LoginPage() {
   // Send OTP for SMS/Email methods
   const sendOTP = async (session: string, method: string) => {
     try {
-      const response = await fetch(`${baseURL}/oauth/mfa-send-otp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mfa_session: session,
-          method: method,
-        }),
+      const response = await signInPost('/oauth/mfa-send-otp', {
+        mfa_session: session,
+        method: method,
       })
 
       if (response.ok) {
@@ -823,11 +802,7 @@ export function LoginPage() {
 
     try {
       // Step 1: Get WebAuthn options from server
-      const response = await fetch(`${baseURL}/oauth/mfa-webauthn-begin`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mfa_session: session }),
-      })
+      const response = await signInPost('/oauth/mfa-webauthn-begin', { mfa_session: session })
 
       if (!response.ok) {
         const data = await response.json()
@@ -848,15 +823,11 @@ export function LoginPage() {
       // Step 3: Serialize and send to mfa-verify
       const assertionJSON = serializeAssertionResponse(credential)
 
-      const verifyResponse = await fetch(`${baseURL}${mfaVerifyPath()}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mfa_session: session,
-          code: assertionJSON,
-          method: 'webauthn',
-          trust_browser: trustBrowserRef.current,
-        }),
+      const verifyResponse = await signInPost(mfaVerifyPath(), {
+        mfa_session: session,
+        code: assertionJSON,
+        method: 'webauthn',
+        trust_browser: trustBrowserRef.current,
       })
 
       const verifyData = await verifyResponse.json()
@@ -880,11 +851,7 @@ export function LoginPage() {
 
     try {
       // Step 1: Create push challenge
-      const response = await fetch(`${baseURL}/oauth/mfa-push-begin`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mfa_session: session }),
-      })
+      const response = await signInPost('/oauth/mfa-push-begin', { mfa_session: session })
 
       if (!response.ok) {
         const data = await response.json()
@@ -898,7 +865,7 @@ export function LoginPage() {
       // Step 2: Start polling for approval
       const pollInterval = setInterval(async () => {
         try {
-          const statusResponse = await fetch(`${baseURL}/oauth/mfa-push-status/${data.challenge_id}`)
+          const statusResponse = await signInGet(`/oauth/mfa-push-status/${data.challenge_id}`)
           const statusData = await statusResponse.json()
 
           if (statusData.status === 'approved') {
@@ -906,15 +873,11 @@ export function LoginPage() {
             pushPollingRef.current = null
 
             // Step 3: Complete MFA verify with challenge_id
-            const verifyResponse = await fetch(`${baseURL}${mfaVerifyPath()}`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                mfa_session: session,
-                code: data.challenge_id,
-                method: 'push',
-                trust_browser: trustBrowserRef.current,
-              }),
+            const verifyResponse = await signInPost(mfaVerifyPath(), {
+              mfa_session: session,
+              code: data.challenge_id,
+              method: 'push',
+              trust_browser: trustBrowserRef.current,
             })
 
             const verifyData = await verifyResponse.json()
@@ -993,15 +956,11 @@ export function LoginPage() {
     setIsSubmitting(true)
 
     try {
-      const response = await fetch(`${baseURL}${mfaVerifyPath()}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mfa_session: mfaSession,
-          code: mfaCode,
-          method: selectedMfaMethod || 'totp',
-          trust_browser: trustBrowserRef.current,
-        }),
+      const response = await signInPost(mfaVerifyPath(), {
+        mfa_session: mfaSession,
+        code: mfaCode,
+        method: selectedMfaMethod || 'totp',
+        trust_browser: trustBrowserRef.current,
       })
 
       const data = await response.json()
@@ -1054,13 +1013,9 @@ export function LoginPage() {
 
   const handleForceLogin = async (terminateSessionId: string) => {
     try {
-      const response = await fetch(`${baseURL}/oauth/force-login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          terminate_session_id: terminateSessionId,
-          login_session: pendingLoginSession,
-        }),
+      const response = await signInPost('/oauth/force-login', {
+        terminate_session_id: terminateSessionId,
+        login_session: pendingLoginSession,
       })
       const data = await response.json()
       if (!finishAuth(data)) {
@@ -1142,11 +1097,7 @@ export function LoginPage() {
     setError('')
 
     try {
-      const beginResp = await fetch(`${baseURL}/oauth/passkey-begin`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ login_session: loginSession }),
-      })
+      const beginResp = await signInPost('/oauth/passkey-begin', { login_session: loginSession })
       if (!beginResp.ok) {
         const d = await beginResp.json()
         throw new Error(d.error_description || t('login.errors.passkeyNone'))
@@ -1159,13 +1110,9 @@ export function LoginPage() {
       if (!credential) throw new Error(t('login.errors.passkeyCancelled'))
 
       const assertionJSON = serializeAssertionResponse(credential)
-      const finishResp = await fetch(`${baseURL}/oauth/passkey-finish`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          login_session: loginSession,
-          credential: JSON.parse(assertionJSON),
-        }),
+      const finishResp = await signInPost('/oauth/passkey-finish', {
+        login_session: loginSession,
+        credential: JSON.parse(assertionJSON),
       })
       const finishData = await finishResp.json()
       if (!finishResp.ok) throw new Error(finishData.error_description || t('login.errors.passkeyVerify'))
@@ -1191,11 +1138,7 @@ export function LoginPage() {
     setPushLoading(true)
     setError('')
     try {
-      const resp = await fetch(`${baseURL}/oauth/passwordless/phone/init`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: username.trim(), login_session: loginSession }),
-      })
+      const resp = await signInPost('/oauth/passwordless/phone/init', { username: username.trim(), login_session: loginSession })
       const data = await resp.json()
       if (!resp.ok) {
         setError(data.error_description || t('login.errors.phoneUnavailable'))
@@ -1219,11 +1162,7 @@ export function LoginPage() {
     setMagicLinkLoading(true)
     setError('')
     try {
-      await fetch(`${baseURL}/oauth/magic-link`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: magicLinkEmail, login_session: loginSession }),
-      })
+      await signInPost('/oauth/magic-link', { email: magicLinkEmail, login_session: loginSession })
       setMagicLinkSent(true)
     } catch {
       setError(t('login.errors.magicLinkFailed'))
@@ -1239,11 +1178,7 @@ export function LoginPage() {
     setError('')
 
     try {
-      const resp = await fetch(`${baseURL}/oauth/qr-login/create`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ login_session: loginSession }),
-      })
+      const resp = await signInPost('/oauth/qr-login/create', { login_session: loginSession })
       if (!resp.ok) throw new Error('Failed to create QR session')
       const data = await resp.json()
       setQrSession(data)
@@ -1252,7 +1187,7 @@ export function LoginPage() {
       if (qrPollingRef2.current) clearInterval(qrPollingRef2.current)
       qrPollingRef2.current = setInterval(async () => {
         try {
-          const pollResp = await fetch(`${baseURL}/oauth/qr-login/poll?session_token=${data.session_token}&login_session=${loginSession}`)
+          const pollResp = await signInGet(`/oauth/qr-login/poll?session_token=${data.session_token}&login_session=${loginSession}`)
           const pollData = await pollResp.json()
           if (pollData.status === 'expired') {
             if (qrPollingRef2.current) clearInterval(qrPollingRef2.current)

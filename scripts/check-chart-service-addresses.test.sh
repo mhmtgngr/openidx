@@ -108,6 +108,39 @@ def names_in(o):
         for v in o:
             yield from names_in(v)
 
+# What an Ingress sends traffic to lets the Ingress controller in. A pod that a
+# NetworkPolicy selects refuses what none of its rules names.
+def of(kind):
+    return [d for d in docs if d["kind"] == kind]
+
+pods = [d["spec"]["template"] for k in ("Deployment", "StatefulSet") for d in of(k)]
+backends = {(b["service"]["name"], b["service"]["port"].get("name") or b["service"]["port"].get("number"))
+            for i in of("Ingress") for r in i["spec"]["rules"] for b in [p["backend"] for p in r["http"]["paths"]]}
+CONTROLLER = {"app.kubernetes.io/name": "ingress-nginx"}
+for name, port in sorted(backends, key=str):
+    svc = next(d for d in of("Service") if d["metadata"]["name"] == name)["spec"]
+    target = next(p.get("targetPort", p["port"]) for p in svc["ports"] if port in (p.get("name"), p["port"]))
+    for pod in pods:
+        labels = pod["metadata"]["labels"]
+        if not svc["selector"].items() <= labels.items():
+            continue
+        numbers = {p["containerPort"] for c in pod["spec"]["containers"] for p in c.get("ports", [])
+                   if target in (p.get("name"), p["containerPort"])}
+        rules = [n["spec"] for n in of("NetworkPolicy")
+                 if n["spec"]["podSelector"].get("matchLabels", {}).items() <= labels.items()
+                 and "Ingress" in n["spec"]["policyTypes"]]
+        assert not rules or any(
+            peer.get("podSelector", {}).get("matchLabels") == CONTROLLER and p["port"] in numbers | {target}
+            for spec in rules for rule in spec.get("ingress", [])
+            for peer in rule.get("from", []) for p in rule.get("ports", [])
+        ), f"an Ingress sends to {name}:{target}, which refuses the Ingress controller"
+
+# One remote-support session stays on one pod on every host that serves it.
+hosts = {i["metadata"]["name"].rsplit("openidx-", 1)[-1]: {r["host"] for r in i["spec"]["rules"]} for i in of("Ingress")}
+if "remote-support" in hosts and "api" in hosts:
+    missing = hosts["api"] - hosts["remote-support"]
+    assert not missing, f"remote support is not routed by session on {sorted(missing)}"
+
 for want in wants:
     if want.startswith("!"):
         assert not values(want[1:]), f"{want[1:]} is rendered: {values(want[1:])}"
@@ -220,6 +253,10 @@ expect_render "service TLS reaches the verification tier's address" openidx \
   "OAUTH_JWKS_URL=https://openidx-oauth-service:8006$PATH_JWKS" \
   --set serviceTLS.enabled=true --set serviceTLS.certSecret=openidx-service-tls \
   --set verifyService.enabled=true
+
+expect_render "values-prod: the Ingress controller reaches every service behind it" openidx "" \
+  -f "$CHART/values-prod.yaml" --set verifyService.enabled=true \
+  --set edge.originVerify.value=render-only-not-a-credential
 
 # The gateway's own defaults are localhost ports, the gateway pod itself.
 expect_render "the gateway is given every service's address" acme-id \
