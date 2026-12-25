@@ -1522,8 +1522,6 @@ jobs:
             paths: ./internal/identity/...
           - package: internal/metrics
             paths: ./internal/metrics/...
-          - package: internal/middleware
-            paths: ./internal/middleware/...
           - package: internal/migrations
             paths: ./internal/migrations/...
           - package: internal/notifications
@@ -1542,8 +1540,6 @@ jobs:
             paths: ./internal/server/...
           - package: internal/webhooks
             paths: ./internal/webhooks/...
-          - package: pkg/
-            paths: ./pkg/...
           # Every service's main package. Each carries a
           # *_ProductionConfigValidation test that is the only automated proof
           # that that service accepts a correctly configured production start
@@ -2213,7 +2209,7 @@ jobs:
       - name: Run inerttests (hard gate)
         run: |
           set +e
-          go run ./tools/inerttests -fail ./internal ./cmd ./pkg ./tools ./test ./deploy > inert.out 2> inert.err
+          go run ./tools/inerttests -fail ./internal ./cmd ./tools ./test ./deploy > inert.out 2> inert.err
           rc=$?
           set -e
           {
@@ -2269,7 +2265,7 @@ jobs:
       - name: Run routereach (hard gate)
         run: |
           set +e
-          go run ./tools/routereach -fail ./internal ./cmd ./pkg > rr.out 2> rr.err
+          go run ./tools/routereach -fail ./internal ./cmd > rr.out 2> rr.err
           rc=$?
           set -e
           {
@@ -2496,7 +2492,7 @@ jobs:
       - name: Run tablewriters (hard gate)
         run: |
           set +e
-          go run ./tools/tablewriters -fail ./internal ./cmd ./pkg > tw.out 2> tw.err
+          go run ./tools/tablewriters -fail ./internal ./cmd > tw.out 2> tw.err
           rc=$?
           set -e
           {

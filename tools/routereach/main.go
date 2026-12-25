@@ -81,7 +81,7 @@ func main() {
 
 	dirs := flag.Args()
 	if len(dirs) == 0 {
-		dirs = []string{"./internal", "./cmd", "./pkg"}
+		dirs = []string{"./internal", "./cmd"}
 	}
 
 	srcs, fset, err := parseTree(dirs)

@@ -117,8 +117,6 @@ any *what* against the code before relying on it.
   [production-audit-2026-07-16.md](./production-audit-2026-07-16.md),
   [architecture-and-ha-review.md](./architecture-and-ha-review.md).
 - **Contributor references**:
-  [DESIGN_PATTERNS.md](./DESIGN_PATTERNS.md),
-  [PATTERN_EXAMPLES.md](./PATTERN_EXAMPLES.md),
   [FRONTEND_NAVIGATION.md](./FRONTEND_NAVIGATION.md),
   [SCIM-FEATURES-LOCATION.md](./SCIM-FEATURES-LOCATION.md).
 
