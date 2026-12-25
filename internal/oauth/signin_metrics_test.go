@@ -17,6 +17,11 @@ func TestSignInMetricCountsAttemptsOnly(t *testing.T) {
 		{"security", "login", "success", "password", "success"},
 		{"security", "mfa_failed", "failure", "mfa", "failure"},
 		{"social_login", "login", "success", "social", "success"},
+		{"security", "step_up_failed", "failure", "mfa", "failure"},
+		{"security", "eam.mfa_failed", "failure", "mfa", "failure"},
+		{"security", "login_blocked_country", "failure", "country", "failure"},
+		{"sso", "sso_login", "failure", "sso", "failure"},
+		{"sso", "sso_nonce_mismatch", "failure", "sso", "failure"},
 		// Not attempts.
 		{"security", "mfa_otp_sent", "success", "", ""},
 		{"security", "logout", "success", "", ""},

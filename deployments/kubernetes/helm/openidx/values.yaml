@@ -738,6 +738,9 @@ migrations:
 backup:
   enabled: false
   schedule: "0 3 * * *"
+  # Alert when no backup has succeeded for this long. Raise it with a schedule
+  # less frequent than daily.
+  staleAfterHours: 26
   retentionCount: 7
   image:
     repository: tools

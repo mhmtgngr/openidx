@@ -351,7 +351,13 @@ spec:
     - name: openidx.backups
       rules:
         - alert: OpenIDXBackupFailing
-          expr: max by (namespace) (kube_job_status_failed{job_name=~"{{ include "openidx.fullname" . }}-backup-.*"}) > 0
+          # A failed Job stays listed after a later one has succeeded.
+          expr: |
+            max by (namespace) (kube_job_status_start_time{job_name=~"{{ include "openidx.fullname" . }}-backup-.*"} and on (namespace, job_name) kube_job_status_failed > 0)
+            unless on (namespace) (
+              max by (namespace) (kube_cronjob_status_last_successful_time{cronjob="{{ include "openidx.fullname" . }}-backup"})
+              > max by (namespace) (kube_job_status_start_time{job_name=~"{{ include "openidx.fullname" . }}-backup-.*"} and on (namespace, job_name) kube_job_status_failed > 0)
+            )
           for: 15m
           labels:
             severity: critical
@@ -361,14 +367,18 @@ spec:
             description: "The backup Job did not finish. Its log says why."
 
         - alert: OpenIDXBackupStale
-          expr: time() - max by (namespace) (kube_cronjob_status_last_successful_time{cronjob="{{ include "openidx.fullname" . }}-backup"}) > 26 * 3600
+          expr: |
+            time() - (
+              max by (namespace) (kube_cronjob_status_last_successful_time{cronjob="{{ include "openidx.fullname" . }}-backup"})
+              or max by (namespace) (kube_cronjob_created{cronjob="{{ include "openidx.fullname" . }}-backup"})
+            ) > {{ .Values.backup.staleAfterHours }} * 3600
           for: 15m
           labels:
             severity: critical
           annotations:
             runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxbackupstale"
-            summary: "No database backup has succeeded for over a day"
-            description: "The last successful backup in {{ "{{ $labels.namespace }}" }} was {{ "{{ $value | humanizeDuration }}" }} ago."
+            summary: "No database backup has succeeded for over {{ .Values.backup.staleAfterHours }} hours"
+            description: "In {{ "{{ $labels.namespace }}" }} the last backup succeeded, or if none has, the schedule was created, {{ "{{ $value | humanizeDuration }}" }} ago."
 {{- end }}
 
 {{- if .Values.pgcat.enabled }}

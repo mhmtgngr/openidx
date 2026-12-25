@@ -229,11 +229,11 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(openidx_auth_attempts_total{outcome=\"success\"}[5m])) * 300",
+          "expr": "sum(rate(openidx_auth_attempts_total{outcome=\"success\",method!=\"mfa\"}[5m])) * 300",
           "refId": "A"
         }
       ],
-      "title": "Successful sign-ins (5 min)",
+      "title": "Successful first factors (5 min)",
       "type": "stat"
     },
     {

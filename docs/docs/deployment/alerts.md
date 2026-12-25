@@ -169,7 +169,7 @@ a full volume, S3 credentials and the database password. Then take one by hand:
 
 ### OpenIDXBackupStale
 
-No backup has succeeded for 26 hours. As
+No backup has succeeded for `backup.staleAfterHours` (26 by default). As
 [OpenIDXBackupFailing](#openidxbackupfailing); also check that the schedule is
 not suspended. On a systemd install:
 `journalctl --user -u oidx-pg-backup.service`.

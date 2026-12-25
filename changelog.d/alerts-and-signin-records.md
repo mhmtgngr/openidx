@@ -12,7 +12,7 @@
 - Every alert links to a section that says what to do, and there are four
   service objectives with a dashboard:
   [Alerts and service objectives](https://mhmtgngr.github.io/openidx/deployment/alerts/).
-- The Helm chart alerts when a backup fails or none has succeeded for a day.
+- The Helm chart alerts when a backup fails or none has succeeded for `backup.staleAfterHours`.
 
 ### Upgrade notes
 
