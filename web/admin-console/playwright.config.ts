@@ -10,6 +10,9 @@ const authFile = 'e2e/.auth/user.json'
 
 export default defineConfig({
   testDir: './e2e',
+  // The built console runs under the policy it ships with. Nothing in the suite
+  // may trip it.
+  globalTeardown: process.env.CI && !process.env.PLAYWRIGHT_BASE_URL ? './e2e/csp.teardown.ts' : undefined,
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
