@@ -537,7 +537,7 @@ curl http://localhost:8003/scim/v2/ServiceProviderConfig
 # Test user creation
 curl -X POST http://localhost:8001/api/v1/identity/users \
   -H "Content-Type: application/json" \
-  -d '{"username": "test", "email": "test@example.com"}'
+  -d '{"userName": "test", "emails": [{"value": "test@example.com", "primary": true}], "enabled": true}'
 ```
 
 ---
@@ -609,10 +609,9 @@ docker system prune -a --volumes
 curl -X POST http://localhost:8001/api/v1/identity/users \
   -H "Content-Type: application/json" \
   -d '{
-    "username": "john.doe",
-    "email": "john.doe@example.com",
-    "first_name": "John",
-    "last_name": "Doe",
+    "userName": "john.doe",
+    "name": {"givenName": "John", "familyName": "Doe"},
+    "emails": [{"value": "john.doe@example.com", "primary": true}],
     "enabled": true
   }'
 ```

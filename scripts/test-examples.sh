@@ -132,10 +132,10 @@ CREATE_RESPONSE=$(curl -s -X POST "$BASE_URL/api/v1/identity/users" \
     -H "Authorization: Bearer $TOKEN" \
     -H "Content-Type: application/json" \
     -d "{
-        \"email\": \"$TEST_EMAIL\",
-        \"first_name\": \"Test\",
-        \"last_name\": \"User\",
-        \"password\": \"TestUser123!\"
+        \"userName\": \"$TEST_EMAIL\",
+        \"name\": {\"givenName\": \"Test\", \"familyName\": \"User\"},
+        \"emails\": [{\"value\": \"$TEST_EMAIL\", \"primary\": true}],
+        \"enabled\": true
     }")
 
 if echo "$CREATE_RESPONSE" | grep -q "id"; then

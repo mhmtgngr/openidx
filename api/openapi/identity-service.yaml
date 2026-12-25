@@ -280,6 +280,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/User'
+        '400':
+          description: The body is malformed, or has no `userName` (`name_required`).
 
   /api/v1/identity/users/search:
     get:
@@ -375,6 +377,8 @@ paths:
       responses:
         '200':
           description: User updated
+        '400':
+          description: The body is malformed, or has no `userName` (`name_required`).
     delete:
       tags: [Users]
       summary: Delete user
@@ -651,8 +655,9 @@ paths:
           description: Group created
         '400':
           description: >-
-            The body is malformed, or `attributes.maxMembers` is not a positive
-            whole number (`invalid_max_members`).
+            The body is malformed, has no `displayName` (`name_required`), or
+            `attributes.maxMembers` is not a positive whole number
+            (`invalid_max_members`).
         '409':
           description: A group of that name already exists (`group_exists`).
 
@@ -692,8 +697,9 @@ paths:
           description: Group updated
         '400':
           description: >-
-            The body is malformed, or `attributes.maxMembers` is not a positive
-            whole number (`invalid_max_members`).
+            The body is malformed, has no `displayName` (`name_required`), or
+            `attributes.maxMembers` is not a positive whole number
+            (`invalid_max_members`).
         '404':
           description: No such group in the caller's organization.
         '409':
@@ -5860,50 +5866,73 @@ components:
           description: Operator-facing detail, when the handler has one
     User:
       type: object
+      description: A user as the identity service returns it, in SCIM's shape.
       properties:
         id:
           type: string
-        username:
+        userName:
           type: string
-        email:
-          type: string
-          format: email
-        first_name:
-          type: string
-        last_name:
-          type: string
+        name:
+          type: object
+          properties:
+            givenName:
+              type: string
+            familyName:
+              type: string
+        emails:
+          type: array
+          items:
+            type: object
+            properties:
+              value:
+                type: string
+                format: email
+              primary:
+                type: boolean
+        active:
+          type: boolean
         enabled:
           type: boolean
-        email_verified:
+        emailVerified:
           type: boolean
-        mfa_enabled:
-          type: boolean
-        created_at:
+        createdAt:
           type: string
           format: date-time
-        updated_at:
+        updatedAt:
           type: string
           format: date-time
 
     UserCreate:
       type: object
-      required: [username, email, first_name, last_name]
+      description: >-
+        A field with another name is ignored. There is no password field: set
+        one afterwards with `POST /api/v1/identity/users/{id}/set-password`.
+      required: [userName, emails, enabled]
       properties:
-        username:
+        userName:
           type: string
-        email:
-          type: string
-          format: email
-        first_name:
-          type: string
-        last_name:
-          type: string
-        password:
-          type: string
-          minLength: 12
+        name:
+          type: object
+          properties:
+            givenName:
+              type: string
+            familyName:
+              type: string
+        emails:
+          type: array
+          items:
+            type: object
+            properties:
+              value:
+                type: string
+                format: email
+              primary:
+                type: boolean
         enabled:
           type: boolean
-          default: true
+          description: An account created without it is disabled.
+        emailVerified:
+          type: boolean
 
     FactorProof:
       type: object
@@ -5974,15 +6003,33 @@ components:
 
     UserUpdate:
       type: object
+      description: >-
+        The whole record. A field left out is cleared, and an update without
+        `enabled` disables the account and ends its sessions.
+      required: [userName, emails, enabled, emailVerified]
       properties:
-        email:
+        userName:
           type: string
-          format: email
-        first_name:
-          type: string
-        last_name:
-          type: string
+        name:
+          type: object
+          properties:
+            givenName:
+              type: string
+            familyName:
+              type: string
+        emails:
+          type: array
+          items:
+            type: object
+            properties:
+              value:
+                type: string
+                format: email
+              primary:
+                type: boolean
         enabled:
+          type: boolean
+        emailVerified:
           type: boolean
 
     Role:

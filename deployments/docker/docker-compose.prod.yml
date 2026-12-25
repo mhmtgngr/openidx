@@ -1013,8 +1013,10 @@ services:
       - certbot_webroot:/var/www/certbot:ro
       - certbot_certs:/etc/letsencrypt:ro
     ports:
-      - "80:80"
-      - "443:443"
+      # Every address of the machine, unless EDGE_BIND_ADDRESS names one: for a
+      # machine where something else already has port 80 or 443 on another address.
+      - "${EDGE_BIND_ADDRESS:+$EDGE_BIND_ADDRESS:}80:80"
+      - "${EDGE_BIND_ADDRESS:+$EDGE_BIND_ADDRESS:}443:443"
     command: /bin/sh /etc/openidx/edge-entrypoint.prod.sh
     healthcheck:
       test: ["CMD", "curl", "-fsSk", "-o", "/dev/null", "--resolve", "${DOMAIN}:443:127.0.0.1", "https://${DOMAIN}/health"]

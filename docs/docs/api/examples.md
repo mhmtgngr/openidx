@@ -92,26 +92,30 @@ curl -X POST "$IDENTITY_BASE_URL/api/v1/identity/users" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "username": "jdoe",
-    "email": "jane.doe@example.com",
-    "first_name": "Jane",
-    "last_name": "Doe",
-    "password": "SecurePassword123!",
-    "groups": ["developers"]
+    "userName": "jdoe",
+    "name": {"givenName": "Jane", "familyName": "Doe"},
+    "emails": [{"value": "jane.doe@example.com", "primary": true}],
+    "enabled": true
   }'
+
+# Set the password, with the id from the response
+curl -X POST "$IDENTITY_BASE_URL/api/v1/identity/users/USER_ID/set-password" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"password": "SecurePassword123!"}'
 ```
 
-Response:
+Response to the first request:
 
 ```json
 {
   "id": "user-123",
-  "username": "jdoe",
-  "email": "jane.doe@example.com",
-  "first_name": "Jane",
-  "last_name": "Doe",
-  "created_at": "2024-01-15T10:30:00Z",
-  "updated_at": "2024-01-15T10:30:00Z"
+  "userName": "jdoe",
+  "name": {"givenName": "Jane", "familyName": "Doe"},
+  "emails": [{"value": "jane.doe@example.com", "primary": true}],
+  "enabled": true,
+  "createdAt": "2024-01-15T10:30:00Z",
+  "updatedAt": "2024-01-15T10:30:00Z"
 }
 ```
 
@@ -143,14 +147,19 @@ curl "$IDENTITY_BASE_URL/api/v1/identity/users/user-123" \
 
 ### Update User
 
+An update writes the whole record: send every field, or the ones left out are
+cleared. Without `enabled` the account is disabled.
+
 ```bash
 curl -X PUT "$IDENTITY_BASE_URL/api/v1/identity/users/user-123" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "first_name": "Jane",
-    "last_name": "Smith",
-    "email": "jane.smith@example.com"
+    "userName": "jdoe",
+    "name": {"givenName": "Jane", "familyName": "Smith"},
+    "emails": [{"value": "jane.smith@example.com", "primary": true}],
+    "enabled": true,
+    "emailVerified": true
   }'
 ```
 
