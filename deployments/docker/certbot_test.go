@@ -118,7 +118,8 @@ func TestCertbotEntrypointMount(t *testing.T) {
 	}
 
 	// Validate entrypoint script is mounted
-	if !strings.Contains(certbotSection, "/scripts/certbot-entrypoint.sh") {
+	// The mount, not the entrypoint line, which names the same path.
+	if !strings.Contains(certbotSection, ":/scripts/certbot-entrypoint.sh") {
 		t.Error("Certbot entrypoint script should be mounted")
 	}
 }
