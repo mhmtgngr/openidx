@@ -1150,6 +1150,12 @@ services:
       - logging
 
   prometheus:
+    depends_on:
+      internal-certgen:
+        condition: service_completed_successfully
+    volumes:
+      - ./prometheus/prometheus.prod.yml:/etc/prometheus/prometheus.yml:ro
+      - internal_tls:/internal-tls:ro
     ports: !override
       - "127.0.0.1:9090:9090"
     restart: "no"

@@ -68,9 +68,15 @@ func TestServiceSpecsCoverEveryRoute(t *testing.T) {
 			mount: func(r *gin.Engine) { governance.RegisterRoutes(r, &governance.Service{}) },
 		},
 		{
-			name:  "audit",
-			spec:  "audit-service.yaml",
-			mount: func(r *gin.Engine) { audit.RegisterRoutes(r, &audit.Service{}) },
+			// The event stream is registered beside the service, as
+			// cmd/audit-service does.
+			name: "audit",
+			spec: "audit-service.yaml",
+			mount: func(r *gin.Engine) {
+				svc := &audit.Service{}
+				audit.RegisterRoutes(r, svc)
+				audit.NewEventStreamer(zap.NewNop(), svc, nil).RegisterRoutes(r.Group("/api/v1/audit"))
+			},
 		},
 		{
 			// identity-service also mounts the self-service portal and the

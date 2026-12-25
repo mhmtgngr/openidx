@@ -1503,7 +1503,7 @@ jobs:
           # runner, load-bearing enough that they must not share one with
           # something unrelated.
           - package: internal/abac+accessdecision+appaccess+botgate+federation+jitgrant+pamgrant+revocation+stepup+verify
-            paths: ./internal/abac/... ./internal/accessdecision/... ./internal/appaccess/... ./internal/botgate/... ./internal/externalid/... ./internal/federation/... ./internal/jitgrant/... ./internal/pamgrant/... ./internal/revocation/... ./internal/stepup/... ./internal/verify/...
+            paths: ./internal/abac/... ./internal/accessdecision/... ./internal/appaccess/... ./internal/botgate/... ./internal/externalid/... ./internal/federation/... ./internal/jitgrant/... ./internal/pamgrant/... ./internal/revocation/... ./internal/stepup/... ./internal/verify/... ./internal/wsticket/...
           - package: internal/vault+credentials+signingkeys
             paths: ./internal/vault/... ./internal/credentials/... ./internal/signingkeys/...
           - package: internal/ai+api+backup+intelligence+scimclient+selfheal+sms
@@ -2734,7 +2734,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '26'
           cache: 'npm'
           cache-dependency-path: web/admin-console/package-lock.json
 
@@ -2749,6 +2749,10 @@ jobs:
       - name: Run type check
         working-directory: web/admin-console
         run: npm run type-check
+
+      - name: Build
+        working-directory: web/admin-console
+        run: npm run build
 
       - name: Run tests
         working-directory: web/admin-console
@@ -2962,7 +2966,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: '26'
           cache: npm
           cache-dependency-path: web/admin-console/package-lock.json
 
@@ -3086,6 +3090,20 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      # A file one of them refuses is a container that restarts in a loop
+      # (#1004), which nothing else here would notice in the full stack.
+      - name: Alertmanager and Prometheus load the shipped configurations
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/internal-tls/trust
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=ci \
+            -keyout /dev/null -out /tmp/internal-tls/trust/ca.crt 2>/dev/null
+          docker run --rm --entrypoint amtool -v "$PWD/deployments/docker/alertmanager:/c:ro" \
+            prom/alertmanager:v0.27.0 check-config /c/alertmanager.yml
+          docker run --rm --entrypoint promtool -v "$PWD/deployments/docker/prometheus:/etc/prometheus:ro" \
+            -v /tmp/internal-tls:/internal-tls:ro prom/prometheus:v2.50.0 check config \
+            /etc/prometheus/prometheus.yml /etc/prometheus/prometheus.prod.yml /etc/prometheus/prometheus.lite.yml
 
       - name: Build the lite images from this commit
         run: bash scripts/lite-ci-images.sh "$OPENIDX_IMAGE_REGISTRY" "$OPENIDX_VERSION"
@@ -3332,6 +3350,8 @@ jobs:
       # registers http://localhost:3000/login -- which is why the dev server
       # binds 3000 with strictPort.
       OAUTH_LOGIN_URL: http://localhost:3000/login
+      # The live audit stream answers only the console's origin.
+      AUDIT_STREAM_ALLOWED_ORIGINS: http://localhost:3000
       ZITI_ENABLED: "false"
       BROWZER_ENABLED: "false"
       CONTINUOUS_VERIFY_ENABLED: "false"
@@ -3351,7 +3371,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: '26'
           cache: npm
           cache-dependency-path: web/admin-console/package-lock.json
 

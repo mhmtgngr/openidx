@@ -3715,6 +3715,7 @@ func (s *Service) handleAuthorizationCodeGrant(c *gin.Context) {
 	authCode, err := s.ConsumeAuthorizationCode(c.Request.Context(), code)
 	if err != nil {
 		s.logger.Debug("Failed to consume authorization code", zap.Error(err))
+		s.revokeReplayedCode(c.Request.Context(), code, clientID, clientSecret, codeVerifier)
 		c.JSON(400, gin.H{"error": "invalid_grant"})
 		return
 	}
@@ -3844,6 +3845,15 @@ func (s *Service) handleAuthorizationCodeGrant(c *gin.Context) {
 		response.IDToken = idToken
 	}
 
+	grant := codeGrant{
+		ClientID:        clientID,
+		UserID:          authCode.UserID,
+		Challenge:       authCode.CodeChallenge,
+		ChallengeMethod: authCode.CodeChallengeMethod,
+		AccessKey:       accessTokenBlacklistKey(accessToken),
+		AccessExpires:   time.Now().Add(time.Duration(lifetime) * time.Second),
+	}
+
 	// Generate refresh token if allowed
 	if client.AllowRefreshToken && refreshTokenDue(c, clientID, authCode.Scope) {
 		refreshToken := GenerateRandomToken(32)
@@ -3852,7 +3862,7 @@ func (s *Service) handleAuthorizationCodeGrant(c *gin.Context) {
 		// the server's own record of who enrolled it; see device_binding.go for
 		// what this does and does not prove.
 		agentID := s.agentBindingForUser(c.Request.Context(), c.PostForm("agent_id"), authCode.UserID)
-		if err := s.CreateRefreshToken(c.Request.Context(), &RefreshToken{
+		issued := &RefreshToken{
 			Token:     refreshToken,
 			ClientID:  clientID,
 			UserID:    authCode.UserID,
@@ -3861,7 +3871,8 @@ func (s *Service) handleAuthorizationCodeGrant(c *gin.Context) {
 			AgentID:   agentID,
 			Resource:  authCode.Resource,
 			ExpiresAt: time.Now().Add(time.Duration(client.RefreshTokenLifetime) * time.Second),
-		}); err != nil {
+		}
+		if err := s.CreateRefreshToken(c.Request.Context(), issued); err != nil {
 			// Don't hand the client a token we couldn't persist — every
 			// subsequent /oauth/token grant_type=refresh_token call would
 			// 400 because the row isn't there (exactly how the missing
@@ -3871,6 +3882,7 @@ func (s *Service) handleAuthorizationCodeGrant(c *gin.Context) {
 				zap.String("user_id", authCode.UserID),
 				zap.Error(err))
 		} else {
+			grant.FamilyID = issued.FamilyID
 			if isConsoleExchange(c) {
 				s.setConsoleRefreshCookie(c, refreshToken, client.RefreshTokenLifetime)
 			} else {
@@ -3888,6 +3900,7 @@ func (s *Service) handleAuthorizationCodeGrant(c *gin.Context) {
 		}
 	}
 
+	s.rememberCodeGrant(c.Request.Context(), code, grant)
 	c.JSON(200, response)
 }
 
@@ -4431,14 +4444,22 @@ func (s *Service) handleUserInfo(c *gin.Context) {
 		return
 	}
 
-	// Extract access token from Authorization header
-	authHeader := c.GetHeader("Authorization")
-	if !strings.HasPrefix(authHeader, "Bearer ") {
+	// The access token comes in the Authorization header, or in the body of a
+	// form-encoded POST (RFC 6750 §2.2), and never both ways at once (§2).
+	tokenString, presented := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+	if c.Request.Method == "POST" {
+		if posted := c.PostForm("access_token"); posted != "" {
+			if presented {
+				c.JSON(400, gin.H{"error": "invalid_request", "error_description": "send the access token one way only"})
+				return
+			}
+			tokenString, presented = posted, true
+		}
+	}
+	if !presented {
 		c.JSON(401, gin.H{"error": "invalid_token"})
 		return
 	}
-
-	tokenString := strings.TrimPrefix(authHeader, "Bearer ")
 
 	// Parse and validate JWT. OIDC Core §5.3 has this endpoint take an access
 	// token, and parseAccessToken refuses an ID token: every relying party the
