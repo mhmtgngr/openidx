@@ -194,6 +194,29 @@ cosign verify-blob \
 sha256sum --ignore-missing -c SHA256SUMS
 ```
 
+### Verifying the images (consumers)
+
+The images of a release are signed the same way, by `docker.yml`. Releases up to
+v1.53.0 have no image signature.
+
+```bash
+cosign verify \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/mhmtgngr/openidx/\.github/workflows/docker\.yml@' \
+  ghcr.io/mhmtgngr/openidx/identity-service:vX.Y.Z
+```
+
+### Verifying a whole release
+
+`verify-release.yml` runs by itself when a release's chart and images are both
+published, and by hand for any version. It renders the published chart and checks
+that every image it names exists for amd64 and arm64, is signed, was built from
+the tagged commit and carries the version. The same check, locally:
+
+```bash
+scripts/verify-release.sh vX.Y.Z --signatures
+```
+
 ### Verifying the Helm chart (consumers)
 
 The chart is an OCI artifact signed with the same workflow identity, so the
