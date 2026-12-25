@@ -1325,6 +1325,43 @@ jobs:
             echo "lite_changed=false" >> "$GITHUB_OUTPUT"
           fi
 
+  # A backup nobody has restored and an upgrade nobody has run are wishes. Both
+  # run here against a real server: scripts/db-lifecycle-drill.sh.
+  db-lifecycle:
+    name: Restore a backup, upgrade the previous release
+    needs: detect-changes
+    if: needs.detect-changes.outputs.go_changed == 'true' || needs.detect-changes.outputs.lite_files_changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test_secret
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DRILL_DSN: postgres://postgres:test_secret@127.0.0.1:5433
+      APP_ENV: development
+    steps:
+      # The whole history: the upgrade starts from the last release's tag.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Restore every kind of backup
+        run: scripts/db-lifecycle-drill.sh restore
+      - name: Upgrade the previous release's database
+        run: scripts/db-lifecycle-drill.sh upgrade
+
   # Build matrix for different Go versions
   build-matrix:
     name: Build (Go ${{ matrix.go-version }})
@@ -3501,6 +3538,7 @@ jobs:
       - build-matrix
       - ci-resilience-guards
       - dco
+      - db-lifecycle
       - deadconfig
       - deadservice
       - detect-changes

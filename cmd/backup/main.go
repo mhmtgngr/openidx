@@ -82,9 +82,6 @@ func createBackupManager(cfg *config.Config, log *zap.Logger) *backup.Manager {
 	// Ensure storage directory exists
 	os.MkdirAll(storageDir, 0700)
 
-	// Parse database URL for database name
-	dbName, _, _, _, _ := backup.ParseDatabaseURL(cfg.DatabaseURL)
-
 	// Get encryption key from environment
 	encryptionKey := os.Getenv("BACKUP_ENCRYPTION_KEY")
 
@@ -112,7 +109,6 @@ func createBackupManager(cfg *config.Config, log *zap.Logger) *backup.Manager {
 		RetentionCount:   retentionCount,
 		EncryptionKey:    encryptionKey,
 		DatabaseURL:      cfg.DatabaseURL,
-		DatabaseName:     dbName,
 		ScheduleEnabled:  false,
 		ScheduleCron:     "0 2 * * *", // Default: 2 AM daily
 	}

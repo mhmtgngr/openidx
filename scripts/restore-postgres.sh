@@ -43,6 +43,11 @@ if [ "$CONFIRM" != "yes" ]; then
   exit 0
 fi
 
+# The new database keeps the old one's owner: it owns the public schema, and the
+# migrations run as it.
+OWNER="$(psql -X -At -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v db="$PGDATABASE" \
+  <<<"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = :'db'")"
+
 echo "==> Terminating active connections to ${PGDATABASE} ..."
 psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -c \
   "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${PGDATABASE}' AND pid <> pg_backend_pid();" \
@@ -52,7 +57,7 @@ echo "==> Dropping database ${PGDATABASE} ..."
 dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --if-exists "$PGDATABASE"
 
 echo "==> Creating database ${PGDATABASE} ..."
-createdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$PGDATABASE"
+createdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --owner "${OWNER:-$PGUSER}" "$PGDATABASE"
 
 echo "==> Restoring from ${BACKUP_FILE} ..."
 pg_restore \
@@ -60,8 +65,6 @@ pg_restore \
   -p "$PGPORT" \
   -U "$PGUSER" \
   -d "$PGDATABASE" \
-  --no-owner \
-  --no-acl \
   --exit-on-error \
   "$BACKUP_FILE"
 

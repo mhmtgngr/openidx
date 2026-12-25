@@ -4,14 +4,14 @@
 
 | Metric | Target | Notes |
 |--------|--------|-------|
-| **RPO** (Recovery Point Objective) | 1 hour | Maximum acceptable data loss |
+| **RPO** (Recovery Point Objective) | 6 hours | Maximum acceptable data loss: the time between two backups. For less, archive the WAL (Procedure 1B) |
 | **RTO** (Recovery Time Objective) | 4 hours | Maximum downtime to full recovery |
 
 ## Backup Schedule
 
 | Component | Method | Frequency | Retention |
 |-----------|--------|-----------|-----------|
-| PostgreSQL | `cmd/backup` (`pg_dump -Fc`, gzip, optional AES-256, optional S3) | Every 6 hours (cron) | `BACKUP_RETENTION_COUNT` |
+| PostgreSQL | `cmd/backup` (`pg_dump`, gzip, optional AES-256, optional S3) | Every 6 hours (cron) | `BACKUP_RETENTION_COUNT` |
 | Elasticsearch | Snapshot API (not yet automated — use the ES snapshot procedure below) | Daily | 14 days |
 | Redis | Not backed up (ephemeral cache) | N/A | Rebuilt on restart |
 | Kubernetes etcd | Managed by cloud provider or `etcdctl snapshot save` | Daily | 7 days |
@@ -41,8 +41,13 @@ locally.
 0 */6 * * * DATABASE_URL=... BACKUP_DIR=/var/backups/openidx BACKUP_RETENTION_COUNT=120 /opt/openidx/backup create >> /var/log/openidx-backup.log 2>&1
 ```
 
-On Kubernetes, schedule this as a `CronJob` running the backup image with the
-same env (tracked as a follow-up to ship a chart `CronJob` template).
+On Kubernetes the chart runs this as a `CronJob`: set `backup.enabled`. Its
+default schedule is once a day; set `backup.schedule: "0 */6 * * *"` for the
+target above.
+
+CI restores a backup of each kind and compares every definition, grant and row
+with the original (`scripts/db-lifecycle-drill.sh restore`). Run your own drill
+too, with a copy of your own backup: it also proves that the key is at hand.
 
 ---
 
@@ -57,14 +62,19 @@ backup list
 # 2. Stop services that write to the database
 kubectl scale deployment --replicas=0 -l app.kubernetes.io/part-of=openidx
 
-# 3. Restore (fetches from S3 automatically if not present locally)
-export DATABASE_URL=... BACKUP_DIR=/var/backups/openidx
-backup restore openidx_YYYYMMDD_HHMMSS.sql.gz
+# 3. On a new server only: create the database and its roles
+export DATABASE_URL=... BACKUP_DIR=/var/backups/openidx   # the owner's address
+migrate up
 
-# 4. Run pending migrations (if any)
-# Migrations are applied automatically on service startup
+# 4. Restore (fetches from S3 automatically if not present locally). It REPLACES
+#    everything in the database, in one transaction: if it fails, the database
+#    is as it was and the command exits non-zero.
+backup restore backup_YYYYMMDD_HHMMSS.sql.gz
 
-# 5. Restart services
+# 5. A backup of an older release: bring it to this one
+migrate up
+
+# 6. Restart services
 kubectl scale deployment --replicas=2 -l app.kubernetes.io/part-of=openidx
 ```
 

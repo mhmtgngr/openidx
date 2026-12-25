@@ -39,8 +39,6 @@ pg_dump \
   -U "$PGUSER" \
   -d "$PGDATABASE" \
   -Fc \
-  --no-owner \
-  --no-acl \
   -f "${BACKUP_DIR}/${FILENAME}"
 
 SIZE=$(du -h "${BACKUP_DIR}/${FILENAME}" | cut -f1)
