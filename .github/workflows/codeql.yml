@@ -5,6 +5,8 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
+    # A documentation change has nothing for this workflow to read (#967).
+    paths-ignore: ['docs/**', '**/*.md', '**/*.txt']
   schedule:
     - cron: '0 6 * * 1' # Weekly on Monday at 06:00 UTC
 

@@ -104,7 +104,7 @@ vendor questionnaire about OpenIDX as a supplier:
 |---|---|---|---|
 | Static analysis | CodeQL (incl. log-injection, injection queries); Semgrep | CodeQL blocking | ci: `codeql.yml`, `security-scan.yml` |
 | Dependency vulnerabilities | `govulncheck` at **symbol level**; Trivy scans; Dependabot/Renovate updates | govulncheck blocking (no `continue-on-error`) | ci: `security-scan.yml` |
-| Secret leakage | Gitleaks in CI | Advisory (license-gated; documented in the workflow) | ci: `security-scan.yml` |
+| Secret leakage | Gitleaks in CI, on every change, with planted keys that must be found | Gate: a finding fails the run | ci: `secret-scan.yml` |
 | Tenant boundary regression | `tools/orgscope` linter — any tenant-table query without an org predicate fails the build | Blocking | ci: Required Checks |
 | Tests | Unit + integration (`test-integration`) + race detector across ~130 test files, testcontainers for real Postgres | Blocking | ci: `ci.yml` |
 | Reviewability | All changes via PR against Required Checks; audit-relevant fixes land with tests that pin the behavior (e.g. revocation markers, step-up window, default-admin gate) | Blocking | repo history |

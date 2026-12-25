@@ -100,7 +100,9 @@ The **Required Checks** job (`status-check` in `.github/workflows/ci.yml`) is
 the merge gate. It passes only when every job below passed or was skipped. A
 job is skipped, which counts as a pass, when the pull request does not touch
 what it checks: the Go jobs run when a `.go`, `go.mod` or `go.sum` file
-changed, and the web jobs when something under `web/` changed. The list is the
+changed, the web jobs when something under `web/` changed, and those marked
+"code changes" for anything but documentation. A change to documentation alone runs
+fewer than ten jobs (`scripts/check-docs-only-jobs.sh`). The list is the
 `needs:` of that job, and `scripts/check-required-checks.sh` fails the build
 if a job in `ci.yml` is in neither `needs:` nor the informational register. If
 this table and `ci.yml` disagree, `ci.yml` is right.
@@ -113,17 +115,16 @@ this table and `ci.yml` disagree, `ci.yml` is right.
 | No prose running as shell | `shell-prose` | every change | Shell scripts run no stray prose; no document cites a missing path (`scripts/check-docs-drift.sh`); a detached database call names its tenant |
 | GitHub config is runnable | `github-config` | every change | Workflows parse, CODEOWNERS names real owners, every CI job is required or declared informational, versions match `VERSION`, and the release and OpenAPI guards hold |
 | Retries can still go red | `ci-resilience-guards` | every change | CI retries keep failures visible, `setup-go` installs the pinned toolchain, Windows-only tests have a job, and the mobile clients keep their secrets out of backups |
-| UI safety guards | `ui-safety-guards` | every change | Console rules: every query shows its error, destructive actions ask for confirmation, controls are named and reachable by keyboard, and `web/admin-console/e2e/suite.txt` lists every spec |
-| The documented first run works | `first-run` | every change | The README quick start writes the secrets compose needs, and the compose file resolves |
-| The OPA policy parses and its tests pass | `opa-policy` | every change | `opa check --strict` on the policy and the chart's copy, then `opa test` |
-| Tenant isolation (RLS_MODE=session and local) | `rls-isolation` | every change | Tenant isolation and other database-backed suites, against PostgreSQL as a role that cannot bypass RLS |
-| Self-heal loop tests | `selfheal` | every change | The self-heal scripts' safety checks, with fake probes |
-| Pipeline reacts correctly to every failure | `fault-matrix` | every change | The CI-over-overlay pipeline step handles each origin failure (`deployments/ci/faulttest`) |
-| Field fixes still hold | `field-fix-scoreboard` | every change | The field-fix scoreboard (`scripts/field-fix-score.sh`) is at target |
+| UI safety guards | `ui-safety-guards` | code changes | Console rules: every query shows its error, destructive actions ask for confirmation, controls are named and reachable by keyboard, and `web/admin-console/e2e/suite.txt` lists every spec |
+| The documented first run works | `first-run` | code changes | The README quick start writes the secrets compose needs, and the compose file resolves |
+| The OPA policy parses and its tests pass | `opa-policy` | code changes | `opa check --strict` on the policy and the chart's copy, then `opa test` |
+| Tenant isolation (RLS_MODE=session and local) | `rls-isolation` | code changes | Tenant isolation and other database-backed suites, against PostgreSQL as a role that cannot bypass RLS |
+| Self-heal loop tests | `selfheal` | changes to the operations scripts | The self-heal scripts' safety checks, with fake probes |
+| Pipeline reacts correctly to every failure | `fault-matrix` | changes to the operations scripts | The CI-over-overlay pipeline step handles each origin failure (`deployments/ci/faulttest`) |
+| Field fixes still hold | `field-fix-scoreboard` | changes to the operations scripts | The field-fix scoreboard (`scripts/field-fix-score.sh`) is at target |
 | Build (Go 1.26) | `build-matrix` | Go changes | The services build, and the integration tests compile |
 | Lint | `lint` | Go changes | `gofmt` and `golangci-lint` |
-| Unit Tests (…) | `test-unit` | Go changes | `go test` for each package group, with coverage |
-| Race Detector | `test-race` | Go changes | `go test -race ./...` |
+| Unit Tests (…) | `test-unit` | Go changes | `go test -race` for each package group, against PostgreSQL and Redis, with coverage |
 | Integration Tests | `test-integration` | Go changes | `go test -tags=integration` on `./test/integration/...` and `./cmd/rekey/...`, against PostgreSQL, Redis and the running services |
 | Vulnerability Check | `vulnerability-check` | Go changes | `govulncheck` on the root module and the agent module |
 | Every tested package has a job | `testmatrix` | Go changes | Every package with tests is in the unit-test matrix |
@@ -142,7 +143,7 @@ this table and `ci.yml` disagree, `ci.yml` is right.
 
 Other workflows run on pull requests that touch their paths: Frontend CI,
 Documentation (`mkdocs build --strict`), Helm Chart, Docker Build, Security
-Scanning, CodeQL Analysis, Terraform, Android CI and the client builds. The
+Scanning, Secret Scanning (every change), CodeQL Analysis, Terraform, Android CI and the client builds. The
 Required Checks job does not include them, so read their results too.
 
 ## Commit Message Convention
