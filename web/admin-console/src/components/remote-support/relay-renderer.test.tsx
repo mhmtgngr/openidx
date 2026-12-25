@@ -2,6 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import { RelayRenderer } from './relay-renderer'
 
+vi.mock('@/lib/ticketed-socket', () => ({
+  get TicketedSocket() {
+    return FakeSocket
+  },
+}))
+
 // The reconnect path when every socket needs its own URL: the sponsor's watch
 // opens with a one-use ticket, so a reconnect on the same URL could only be
 // refused. resolveWsUrl is asked for a fresh one before each reconnect, and
@@ -35,7 +41,6 @@ describe('RelayRenderer reconnects', () => {
     vi.useFakeTimers()
     FakeSocket.opened = []
     FakeSocket.last = null
-    vi.stubGlobal('WebSocket', FakeSocket)
     vi.stubGlobal('VideoDecoder', FakeDecoder)
   })
   afterEach(() => {

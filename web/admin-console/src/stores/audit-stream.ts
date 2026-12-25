@@ -1,3 +1,4 @@
+import { TicketedSocket } from '@/lib/ticketed-socket'
 import { create } from 'zustand'
 
 export interface AuditEvent {
@@ -39,10 +40,10 @@ interface AuditStreamState {
   maxEvents: number
 
   // WebSocket instance (non-serializable)
-  _ws: WebSocket | null
+  _ws: TicketedSocket | null
 
   // Actions
-  connect: (url: string, token?: string) => void
+  connect: (url: string) => void
   disconnect: () => void
   setConnectionState: (state: ConnectionState) => void
   setConnectionError: (error: ConnectionError | null) => void
@@ -65,7 +66,7 @@ export const useAuditStreamStore = create<AuditStreamState>((set, get) => ({
     _ws: null,
 
     // Actions
-    connect: (url: string, token?: string) => {
+    connect: (url: string) => {
       const state = get()
       if (state.isConnected || state.connectionState === 'connecting') {
         return
@@ -92,15 +93,7 @@ export const useAuditStreamStore = create<AuditStreamState>((set, get) => ({
           return
         }
 
-        // Create WebSocket connection
-        const protocols = []
-        if (token) {
-          // Use subprotocol for token (common pattern)
-          protocols.push(`access_token_${token}`)
-        }
-
-        // Create WebSocket connection
-        const ws = new WebSocket(url, protocols)
+        const ws = new TicketedSocket(url)
 
         ws.onopen = () => {
           set({ connectionState: 'connected', isConnected: true })

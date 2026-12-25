@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '../ui/button'
 import { Maximize, Square, WifiOff, ExternalLink } from 'lucide-react'
-import { getAccessToken } from '@/lib/access-token'
+import { TicketedSocket } from '@/lib/ticketed-socket'
 
 /**
  * RelayRenderer is the admin-side view for a remote-support session whose
@@ -38,7 +38,7 @@ export function RelayRenderer({ wsUrl, mode, onEnd, onPopOut, autoFullscreen, re
   const { t } = useTranslation()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const overlayRef = useRef<HTMLDivElement | null>(null)
-  const wsRef = useRef<WebSocket | null>(null)
+  const wsRef = useRef<TicketedSocket | null>(null)
   const decoderRef = useRef<VideoDecoder | null>(null)
   const controlActiveRef = useRef<boolean>(mode === 'interactive')
   const gotKeyRef = useRef(false)
@@ -87,7 +87,7 @@ export function RelayRenderer({ wsUrl, mode, onEnd, onPopOut, autoFullscreen, re
     }
     if (!connectUrl) return // waiting for resolveWsUrl
 
-    const ws = new WebSocket(connectUrl, tokenSubprotocols())
+    const ws = new TicketedSocket(connectUrl)
     ws.binaryType = 'arraybuffer'
     wsRef.current = ws
 
@@ -347,11 +347,4 @@ export function RelayRenderer({ wsUrl, mode, onEnd, onPopOut, autoFullscreen, re
       </p>
     </div>
   )
-}
-
-// tokenSubprotocols mirrors the WebRTC viewer: browsers can't set an Auth header
-// on a WebSocket, so the OAuth bearer rides as a subprotocol.
-function tokenSubprotocols(): string[] {
-  const token = getAccessToken()
-  return token ? [`bearer.${token}`] : []
 }

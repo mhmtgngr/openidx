@@ -30,6 +30,9 @@ export default defineConfig({
     maxForks: 4,
     minForks: 1,
     isolate: true,
+    // Node 25 and later have a localStorage of their own, undefined without a
+    // file to keep it in, and it hides the one jsdom gives the tests.
+    execArgv: ['--no-experimental-webstorage'],
     // Fix for jsdom ES module issues with certain packages
     deps: {
       interopDefault: true,

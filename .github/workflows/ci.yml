@@ -1503,7 +1503,7 @@ jobs:
           # runner, load-bearing enough that they must not share one with
           # something unrelated.
           - package: internal/abac+accessdecision+appaccess+botgate+federation+jitgrant+pamgrant+revocation+stepup+verify
-            paths: ./internal/abac/... ./internal/accessdecision/... ./internal/appaccess/... ./internal/botgate/... ./internal/externalid/... ./internal/federation/... ./internal/jitgrant/... ./internal/pamgrant/... ./internal/revocation/... ./internal/stepup/... ./internal/verify/...
+            paths: ./internal/abac/... ./internal/accessdecision/... ./internal/appaccess/... ./internal/botgate/... ./internal/externalid/... ./internal/federation/... ./internal/jitgrant/... ./internal/pamgrant/... ./internal/revocation/... ./internal/stepup/... ./internal/verify/... ./internal/wsticket/...
           - package: internal/vault+credentials+signingkeys
             paths: ./internal/vault/... ./internal/credentials/... ./internal/signingkeys/...
           - package: internal/ai+api+backup+intelligence+scimclient+selfheal+sms
@@ -2734,7 +2734,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '26'
           cache: 'npm'
           cache-dependency-path: web/admin-console/package-lock.json
 
@@ -2749,6 +2749,10 @@ jobs:
       - name: Run type check
         working-directory: web/admin-console
         run: npm run type-check
+
+      - name: Build
+        working-directory: web/admin-console
+        run: npm run build
 
       - name: Run tests
         working-directory: web/admin-console
@@ -2962,7 +2966,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: '26'
           cache: npm
           cache-dependency-path: web/admin-console/package-lock.json
 
@@ -3346,6 +3350,8 @@ jobs:
       # registers http://localhost:3000/login -- which is why the dev server
       # binds 3000 with strictPort.
       OAUTH_LOGIN_URL: http://localhost:3000/login
+      # The live audit stream answers only the console's origin.
+      AUDIT_STREAM_ALLOWED_ORIGINS: http://localhost:3000
       ZITI_ENABLED: "false"
       BROWZER_ENABLED: "false"
       CONTINUOUS_VERIFY_ENABLED: "false"
@@ -3365,7 +3371,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: '26'
           cache: npm
           cache-dependency-path: web/admin-console/package-lock.json
 

@@ -3,6 +3,9 @@
   "version": "1.53.0",
   "description": "OpenIDX Admin Console - Zero Trust Access Platform Administration",
   "type": "module",
+  "engines": {
+    "node": "^22.13.0 || >=24"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
