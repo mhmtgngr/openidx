@@ -5,8 +5,8 @@
 # Usage: scripts/prod-smoke.sh
 #
 # It runs scripts/prod-up.sh as the guide has it, signs in through the edge,
-# checks that registering an application waits for a second factor, enrols one, and
-# runs an administrator's and an end user's journeys. Then it stops OPA to show
+# checks that administrative writes wait for a second factor, enrols one, and runs
+# an administrator's and an end user's journeys. Then it stops OPA to show
 # that OPA is what decides, and runs prod-up.sh again.
 #
 # It refuses to run where an install already exists. It leaves its own running.
@@ -48,10 +48,19 @@ answer() { # answer METHOD PATH -> "<status> <body>"
 say "sign in"
 LITE_SMOKE_CONTAINERS=0 LITE_SMOKE_TOKEN_OUT="$ADMIN_TOKEN_FILE" bash scripts/lite-smoke.sh "$URL"
 
-say "registering an application waits for a second factor"
+say "administrative writes wait for a second factor"
 app='{"name":"Smoke test","type":"web","protocol":"openid-connect","redirect_uris":["https://app.example.com/callback"]}'
 got="$(answer POST /api/v1/applications "$app")"
 [[ "$got" == 403*step_up_required* ]] || die "the password alone was enough: $got"
+while read -r method path; do
+  refused="$(answer "$method" "$path" '{}')"
+  [[ "$refused" == 403*step_up_required* ]] || die "the password alone was enough for $method $path: $refused"
+done <<'WRITES'
+POST /api/v1/identity/users
+POST /api/v1/identity/groups
+POST /api/v1/governance/policies
+POST /api/v1/provisioning/rules
+WRITES
 echo "  PASS refused with the password alone"
 bash scripts/admin-second-factor.sh "$URL"
 got="$(answer POST /api/v1/applications "$app")"

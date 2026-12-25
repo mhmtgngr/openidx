@@ -106,28 +106,31 @@ func (s *Service) ResetMFA(ctx context.Context, orgID, userID string, factors []
 }
 
 // adminStepUp is the MFA-freshness gate (STEPUP_GATE, middleware.RequireFreshMFA)
-// that admin-api mounts on every admin write, here on the identity writes that
-// strip a user's second factors. The identity service does not otherwise
-// mount it, and an MFA reset is exactly the change a stolen admin token is
-// used for. With the gate off it does no work; reads and machine credentials
-// are never gated. Decisions go to this service's audit trail.
+// that admin-api mounts on every admin write, on this service's administrative
+// routes: creating a user, setting their password, granting a role, changing a
+// group or an identity provider, minting a bypass code, resetting a user's MFA.
+//
+// It leaves the self-service routes alone, by the same isIdentitySelfService
+// answer requireAdminUnlessSelfService uses. That is not only courtesy: an
+// administrator with no second factor yet enrols one there, and gating it would
+// leave them no way to satisfy the gate. Changing one's own factors asks for
+// its own proof (factor_proof.go).
+//
+// With the gate off it makes no query; reads and machine credentials are never
+// gated. Mount it after requireAdminUnlessSelfService.
 func (s *Service) adminStepUp() gin.HandlerFunc {
 	cfg := middleware.StepUpConfig{Source: "identity"}
 	if s.cfg != nil {
 		cfg.Gate, cfg.MaxAge = s.cfg.StepUpGate, s.cfg.StepUpMaxAge
 	}
-	return middleware.RequireFreshMFA(s.db, cfg, s.recordStepUpDecision, s.logger)
-}
-
-// recordStepUpDecision has the shape of middleware.StepUpRecorder and files
-// the gate's decision as an identity audit event.
-func (s *Service) recordStepUpDecision(ctx context.Context, source, eventType, _, userID, _ string, details map[string]interface{}) error {
-	outcome := "success"
-	if enforced, _ := details["enforced"].(bool); enforced {
-		outcome = "failure"
+	gate := middleware.RequireFreshMFA(s.db, cfg, middleware.UnifiedStepUpRecorder(s.db, s.logger), s.logger)
+	return func(c *gin.Context) {
+		if route := c.FullPath(); route != "" && isIdentitySelfService(route) {
+			c.Next()
+			return
+		}
+		gate(c)
 	}
-	s.logAuditEvent(ctx, source, "security", eventType, outcome, userID, userID, "user", details)
-	return nil
 }
 
 // mfaResetRequest is the body of POST /users/:id/mfa/reset.

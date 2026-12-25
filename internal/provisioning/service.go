@@ -435,6 +435,11 @@ func (s *Service) openIDXAuthMiddleware() gin.HandlerFunc {
 		if name, ok := claims["name"].(string); ok {
 			c.Set("name", name)
 		}
+		// The session the token was minted on: the step-up gate reads when that
+		// session last proved a second factor.
+		if sid, ok := claims["sid"].(string); ok && sid != "" {
+			c.Set("session_id", sid)
+		}
 		// Roles and groups, which this middleware never bound. OPAAuthz is
 		// mounted on this service's routes and builds its authorization input
 		// from these two keys, so without them every role- and group-based rule
@@ -1075,6 +1080,11 @@ func RegisterRoutes(router *gin.Engine, svc *Service, extraMiddleware ...gin.Han
 	for _, mw := range extraMiddleware {
 		scim.Use(mw)
 	}
+	// An administrator who writes the directory through SCIM with their own
+	// token needs a recent second factor, as on the API below. An identity
+	// provider's machine credential has nobody to ask and is never gated.
+	stepUp := svc.adminStepUp()
+	scim.Use(stepUp)
 	{
 		// Users
 		scim.GET("/Users", requireSCIMProvisioner, svc.handleListUsers)
@@ -1110,6 +1120,7 @@ func RegisterRoutes(router *gin.Engine, svc *Service, extraMiddleware ...gin.Han
 	for _, mw := range extraMiddleware {
 		prov.Use(mw)
 	}
+	prov.Use(stepUp)
 	{
 		prov.GET("/rules", svc.handleListRules)
 		prov.POST("/rules", svc.handleCreateRule)

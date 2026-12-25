@@ -6,7 +6,8 @@
 #   ADMIN_TOKEN_FILE=<file> scripts/end-user-smoke.sh <console-url>
 #
 # The file holds an administrator's access token (lite-smoke.sh writes one to
-# LITE_SMOKE_TOKEN_OUT). The script creates a user, signs in as them through the
+# LITE_SMOKE_TOKEN_OUT; where STEPUP_GATE enforces, it must come from a sign-in
+# with a second factor: admin-second-factor.sh). The script creates a user, signs in as them through the
 # console's flow, files an access request, has the administrator deny it, and
 # deletes the user. It matters most with OPA enforcing (OPA_AUTHZ_MODE), where
 # the policy, not the service, decides who reaches these routes.

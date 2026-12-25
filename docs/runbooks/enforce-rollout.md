@@ -10,7 +10,7 @@ The controls (variable names as the startup log and the console show them):
 | Control | What it refuses when enforcing |
 | --- | --- |
 | `ACCESS_ASSIGNMENT_ENFORCE=true` | reaching an application that is not assigned to the user or one of their groups |
-| `STEPUP_GATE=enforce` | a privileged-session launch or an admin write without a fresh second factor |
+| `STEPUP_GATE=enforce` | a privileged-session launch or an admin write, in any service, without a fresh second factor |
 | `BOT_GATE=enforce` | a credential spray spread across many addresses, until it proves a human |
 | `POSTURE_DEVICE_TRUST_GATE=enforce` | overlay reach from a device whose posture failed |
 | `PAM_REQUIRE_ZTNA=enforce` | a privileged session that would dial its target off the overlay (needs `GUACAMOLE_ZITI_PUBLIC_URL`) |
