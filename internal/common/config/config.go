@@ -567,7 +567,9 @@ type Config struct {
 
 	// StepUpGate drives the MFA-freshness gate on the two actions the client
 	// access design names: launching a PAM session, and any write made with
-	// admin authority. Until this existed the product had step-up endpoints
+	// admin authority, in every service that takes one (admin-api, access,
+	// oauth, identity, governance, provisioning). Until this existed the
+	// product had step-up endpoints
 	// that minted a short-lived step_up JWT no handler, middleware or gate has
 	// ever read, so answering a step-up challenge changed nothing about what
 	// the caller could then do. Same tri-state as the posture, PAM and ABAC

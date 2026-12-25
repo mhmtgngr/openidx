@@ -4282,6 +4282,9 @@ func RegisterRoutesForProfile(router *gin.Engine, svc *Service, profile Profile,
 	// this, the user/role/group management API — including POST /users/:id/roles
 	// — was reachable by any authenticated user (privilege escalation).
 	identity.Use(svc.requireAdminUnlessSelfService())
+	// A write that needed the admin role also needs a recent second factor
+	// (STEPUP_GATE); the self-service routes do not.
+	identity.Use(svc.adminStepUp())
 	{
 		// User Self-Service endpoints (require authentication)
 		identity.GET("/users/me", svc.handleGetCurrentUser)
@@ -4523,7 +4526,7 @@ func RegisterRoutesForProfile(router *gin.Engine, svc *Service, profile Profile,
 		identity.DELETE("/users/:id/sign-in-methods/:method/:credential_id", svc.handleAdminRemoveSignInCredential)
 		identity.POST("/users/:id/sign-in-methods/:method/:credential_id/disable", svc.handleAdminDisableSignInCredential)
 		// Reset a user's second factors (Admin): all, or the named ones.
-		identity.POST("/users/:id/mfa/reset", svc.adminStepUp(), svc.handleAdminResetMFA)
+		identity.POST("/users/:id/mfa/reset", svc.handleAdminResetMFA)
 		identity.POST("/mfa/bypass-codes/verify", svc.handleVerifyBypassCode)
 		identity.GET("/mfa/bypass-codes/audit", svc.handleGetBypassAuditLog)
 

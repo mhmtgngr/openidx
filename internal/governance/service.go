@@ -331,6 +331,11 @@ func (s *Service) openIDXAuthMiddleware() gin.HandlerFunc {
 		if name, ok := claims["name"].(string); ok {
 			c.Set("name", name)
 		}
+		// The session the token was minted on: the step-up gate reads when that
+		// session last proved a second factor.
+		if sid, ok := claims["sid"].(string); ok && sid != "" {
+			c.Set("session_id", sid)
+		}
 		// Roles and groups, which this middleware never bound. OPAAuthz is
 		// mounted on this service's routes and builds its authorization input
 		// from these two keys, so without them every role- and group-based rule
@@ -1852,6 +1857,9 @@ func RegisterRoutes(router *gin.Engine, svc *Service, extraMiddleware ...gin.Han
 	// governance policies, campaigns, reviews, the SoD, discovery and
 	// entitlement jobs. See requireAdminWithoutOPA.
 	adminWrite := svc.requireAdminWithoutOPA()
+	// An administrator's writes also need a recent second factor (STEPUP_GATE).
+	// See adminStepUp for the ones that do not.
+	gov.Use(svc.adminStepUp())
 	// What those writes are about: the policies, campaigns, SoD violations,
 	// privileged accounts and entitlements. See requireProgramReaderWithoutOPA.
 	programRead := svc.requireProgramReaderWithoutOPA()

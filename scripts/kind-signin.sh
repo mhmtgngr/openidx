@@ -122,6 +122,10 @@ printf 'resolve = "%s:443:%s"\ncacert = "%s"\n' "$HOST" "$address" "$WORK/edge.c
 export CURL_HOME="$WORK/curl"
 OPENIDX_ADMIN_PASSWORD_FILE="$WORK/password" LITE_SMOKE_TOKEN_OUT="$WORK/token" \
   bash scripts/lite-smoke.sh "https://$HOST"
+# Creating the user and denying their request are administrative writes: the
+# chart enforces STEPUP_GATE in production, so they need a second factor.
+ADMIN_TOKEN_FILE="$WORK/token" OPENIDX_ADMIN_PASSWORD_FILE="$WORK/password" \
+  bash scripts/admin-second-factor.sh "https://$HOST"
 ADMIN_TOKEN_FILE="$WORK/token" bash scripts/end-user-smoke.sh "https://$HOST"
 
 say "an unchanged upgrade keeps what was generated"
