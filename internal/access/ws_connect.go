@@ -36,12 +36,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/externalid"
+	"github.com/openidx/openidx/internal/wsticket"
 )
 
 // wsRelayUpgrader upgrades the browser terminal connection. The OAuth Bearer is
@@ -54,43 +56,51 @@ var wsRelayUpgrader = websocket.Upgrader{
 	CheckOrigin:     func(r *http.Request) bool { return true },
 }
 
-// promoteWebSocketBearer copies a `bearer.<jwt>` (or `access_token_<jwt>`)
-// WebSocket subprotocol into the Authorization header for upgrade requests that
-// arrive WITHOUT one. Browsers cannot set Authorization on a WebSocket, so the
-// SPA sends the token as a subprotocol; this makes the standard bearer auth
-// middleware validate it exactly like a normal request. Non-WS requests and
-// requests that already carry an Authorization header are untouched.
-func promoteWebSocketBearer(c *gin.Context) {
-	if c.GetHeader("Authorization") != "" {
+// redeemWebSocketTicket authenticates a WebSocket handshake that carries a
+// ticket (internal/wsticket): it spends the ticket and puts the token it was
+// issued to in the Authorization header, so the bearer middleware that follows
+// validates it as on any other request. A handshake with an Authorization
+// header of its own, and any request that is not a handshake, passes untouched.
+func (s *Service) redeemWebSocketTicket(c *gin.Context) {
+	if c.GetHeader("Authorization") != "" || !strings.EqualFold(c.GetHeader("Upgrade"), "websocket") {
 		c.Next()
 		return
 	}
-	if !strings.EqualFold(c.GetHeader("Upgrade"), "websocket") {
+	subprotocol, ticket := wsticket.Offered(c.GetHeader("Sec-WebSocket-Protocol"))
+	if ticket == "" {
 		c.Next()
 		return
 	}
-	proto := c.GetHeader("Sec-WebSocket-Protocol")
-	if proto == "" {
-		c.Next()
+	token, err := wsticket.Redeem(c.Request.Context(), s.ticketRedis(), ticket, c.Request.URL.Path)
+	if err != nil {
+		wsticket.Refuse(c, err)
 		return
 	}
-	for _, p := range strings.Split(proto, ",") {
-		p = strings.TrimSpace(p)
-		var tok string
-		switch {
-		case strings.HasPrefix(p, "bearer."):
-			tok = strings.TrimPrefix(p, "bearer.")
-		case strings.HasPrefix(p, "access_token_"):
-			tok = strings.TrimPrefix(p, "access_token_")
-		}
-		if tok != "" {
-			c.Request.Header.Set("Authorization", "Bearer "+tok)
-			// Remember which subprotocol to echo on a successful upgrade.
-			c.Set("ws_bearer_subprotocol", p)
-			break
-		}
+	if token != "" {
+		c.Request.Header.Set("Authorization", "Bearer "+token)
 	}
+	c.Set(wsSubprotocolKey, subprotocol)
 	c.Next()
+}
+
+// wsSubprotocolKey holds the subprotocol a ticketed handshake offered.
+const wsSubprotocolKey = "ws_subprotocol"
+
+// wsUpgradeHeader selects the subprotocol the browser offered: a browser closes
+// a socket whose handshake answer names none of those it offered.
+func wsUpgradeHeader(c *gin.Context) http.Header {
+	h := http.Header{}
+	if sub := c.GetString(wsSubprotocolKey); sub != "" {
+		h.Set("Sec-WebSocket-Protocol", sub)
+	}
+	return h
+}
+
+func (s *Service) ticketRedis() *redis.Client {
+	if s.redis == nil {
+		return nil
+	}
+	return s.redis.Client
 }
 
 // wsClientMessage is a control/data frame sent by the browser terminal.
@@ -248,13 +258,7 @@ func (s *Service) handlePamWSConnect(c *gin.Context) {
 	defer sshClient.Close()
 
 	// Everything below is committed: upgrade the socket and bridge.
-	// Echo the token subprotocol the client offered (browsers require the server
-	// to select one of the offered subprotocols to complete the handshake).
-	var respHeader http.Header
-	if sub := c.GetString("ws_bearer_subprotocol"); sub != "" {
-		respHeader = http.Header{"Sec-WebSocket-Protocol": []string{sub}}
-	}
-	wsConn, upErr := wsRelayUpgrader.Upgrade(c.Writer, c.Request, respHeader)
+	wsConn, upErr := wsRelayUpgrader.Upgrade(c.Writer, c.Request, wsUpgradeHeader(c))
 	if upErr != nil {
 		return // Upgrade writes its own error
 	}

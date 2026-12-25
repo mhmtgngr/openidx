@@ -264,6 +264,7 @@ routes:
   # Access proxy service API
   - uri: /api/v1/access/*
     name: access-service
+    enable_websocket: true
     plugins:
       limit-req:
         rate: 100

@@ -24,7 +24,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -248,13 +247,7 @@ func (h *RemoteSupportHandler) HandleSponsorWatchWS(c *gin.Context) {
 		})
 		return
 	}
-	var respHeader http.Header
-	if proto := c.GetHeader("Sec-WebSocket-Protocol"); proto != "" {
-		if sub := strings.TrimSpace(strings.Split(proto, ",")[0]); sub != "" {
-			respHeader = http.Header{"Sec-WebSocket-Protocol": []string{sub}}
-		}
-	}
-	conn, err := h.upgrader.Upgrade(c.Writer, c.Request, respHeader)
+	conn, err := h.upgrader.Upgrade(c.Writer, c.Request, wsUpgradeHeader(c))
 	if err != nil {
 		h.logger.Warn("HandleSponsorWatchWS: upgrade failed", zap.Error(err))
 		return

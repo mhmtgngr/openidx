@@ -1503,7 +1503,7 @@ jobs:
           # runner, load-bearing enough that they must not share one with
           # something unrelated.
           - package: internal/abac+accessdecision+appaccess+botgate+federation+jitgrant+pamgrant+revocation+stepup+verify
-            paths: ./internal/abac/... ./internal/accessdecision/... ./internal/appaccess/... ./internal/botgate/... ./internal/externalid/... ./internal/federation/... ./internal/jitgrant/... ./internal/pamgrant/... ./internal/revocation/... ./internal/stepup/... ./internal/verify/...
+            paths: ./internal/abac/... ./internal/accessdecision/... ./internal/appaccess/... ./internal/botgate/... ./internal/externalid/... ./internal/federation/... ./internal/jitgrant/... ./internal/pamgrant/... ./internal/revocation/... ./internal/stepup/... ./internal/verify/... ./internal/wsticket/...
           - package: internal/vault+credentials+signingkeys
             paths: ./internal/vault/... ./internal/credentials/... ./internal/signingkeys/...
           - package: internal/ai+api+backup+intelligence+scimclient+selfheal+sms
@@ -3361,6 +3361,8 @@ jobs:
       # registers http://localhost:3000/login -- which is why the dev server
       # binds 3000 with strictPort.
       OAUTH_LOGIN_URL: http://localhost:3000/login
+      # The live audit stream answers only the console's origin.
+      AUDIT_STREAM_ALLOWED_ORIGINS: http://localhost:3000
       ZITI_ENABLED: "false"
       BROWZER_ENABLED: "false"
       CONTINUOUS_VERIFY_ENABLED: "false"

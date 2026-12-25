@@ -11,28 +11,9 @@ import (
 	"go.uber.org/zap"
 )
 
-func TestExtractSubprotocolToken(t *testing.T) {
-	cases := []struct {
-		header string
-		want   string
-	}{
-		{"", ""},
-		{"access_token_abc.def.ghi", "abc.def.ghi"},
-		{" access_token_xyz ", "xyz"},
-		{"json, access_token_tok123", "tok123"},
-		{"some-other-proto", ""},
-		{"access_token_", ""},
-	}
-	for _, c := range cases {
-		if got := extractSubprotocolToken(c.header); got != c.want {
-			t.Errorf("extractSubprotocolToken(%q) = %q, want %q", c.header, got, c.want)
-		}
-	}
-}
-
 // TestWebSocketStreamRejectsUnauthenticated proves the security fix: with a JWKS
-// URL configured, a WebSocket upgrade with no access_token_ subprotocol is
-// rejected with 401 (the audit trail must not stream unauthenticated). Without a
+// URL configured, a WebSocket upgrade with no credentials, or with a token in
+// the handshake as the console once sent it, is rejected with 401. Without a
 // JWKS URL (dev), it does not gate on auth.
 func TestWebSocketStreamRejectsUnauthenticated(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -45,34 +26,14 @@ func TestWebSocketStreamRejectsUnauthenticated(t *testing.T) {
 	r := gin.New()
 	r.GET("/stream", es.handleWebSocketStream)
 
-	// No subprotocol token, no WebSocket upgrade headers → must be 401 (auth is
-	// checked before the upgrade attempt).
-	req := httptest.NewRequest(http.MethodGet, "/stream", nil)
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusUnauthorized {
-		t.Fatalf("unauthenticated stream connect: status = %d, want 401", w.Code)
-	}
-	if !strings.Contains(w.Body.String(), "access token") {
-		t.Fatalf("expected an access-token error, got %s", w.Body.String())
-	}
-}
-
-func TestSelectedSubprotocol(t *testing.T) {
-	cases := []struct {
-		header string
-		want   string
-	}{
-		{"", ""},
-		{"access_token_abc.def.ghi", "access_token_abc.def.ghi"},
-		{" access_token_xyz ", "access_token_xyz"},
-		{"json, access_token_tok123", "access_token_tok123"},
-		{"some-other-proto", ""},
-	}
-	for _, c := range cases {
-		if got := selectedSubprotocol(c.header); got != c.want {
-			t.Errorf("selectedSubprotocol(%q) = %q, want %q", c.header, got, c.want)
+	// Authentication is checked before the upgrade, so a plain request shows it.
+	for _, proto := range []string{"", "access_token_abc.def.ghi"} {
+		req := httptest.NewRequest(http.MethodGet, "/stream", nil)
+		req.Header.Set("Sec-WebSocket-Protocol", proto)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "missing credentials") {
+			t.Errorf("%q: %d %s", proto, w.Code, w.Body.String())
 		}
 	}
 }
@@ -96,7 +57,7 @@ func TestWebSocketStreamEchoesSubprotocol(t *testing.T) {
 	defer srv.Close()
 
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/audit/stream"
-	dialer := websocket.Dialer{Subprotocols: []string{"access_token_test.jwt.token"}}
+	dialer := websocket.Dialer{Subprotocols: []string{"ticket.abc"}}
 
 	conn, resp, err := dialer.Dial(wsURL, nil)
 	if err != nil {
@@ -107,10 +68,10 @@ func TestWebSocketStreamEchoesSubprotocol(t *testing.T) {
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		t.Fatalf("status = %d, want 101", resp.StatusCode)
 	}
-	if got := conn.Subprotocol(); got != "access_token_test.jwt.token" {
-		t.Fatalf("negotiated subprotocol = %q, want the offered access_token_ value (browser requires this echo)", got)
+	if got := conn.Subprotocol(); got != "ticket.abc" {
+		t.Fatalf("negotiated subprotocol = %q, want the offered ticket (browser requires this echo)", got)
 	}
-	if got := resp.Header.Get("Sec-WebSocket-Protocol"); got != "access_token_test.jwt.token" {
+	if got := resp.Header.Get("Sec-WebSocket-Protocol"); got != "ticket.abc" {
 		t.Fatalf("101 response Sec-WebSocket-Protocol = %q, want echoed value", got)
 	}
 }

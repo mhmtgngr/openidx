@@ -289,8 +289,11 @@ func main() {
 	// Initialize EventStreamer with WebSocket origin validation
 	streamConfig := audit.StreamConfigFromAppConfig(cfg)
 	eventStreamer := audit.NewEventStreamerWithConfig(log, auditService, streamConfig)
-	// Enable JWT auth on the stream (WebSocket subprotocol + REST middleware).
+	// Enable JWT auth on the stream (WebSocket ticket + REST middleware).
 	eventStreamer.SetJWKSURL(cfg.OAuthJWKSURL)
+	if redis != nil {
+		eventStreamer.SetTicketStore(redis.Client)
+	}
 
 	// The audit trail is sensitive security data: every READ/report/export/stream
 	// route must be authenticated. The server-to-server ingestion endpoint
