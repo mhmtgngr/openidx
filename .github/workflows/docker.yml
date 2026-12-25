@@ -364,6 +364,26 @@ jobs:
             echo "bare_major=$(echo "$BARE" | cut -d. -f1)"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      # By digest, and --recursive: the signature covers the list and the image
+      # of each platform, whichever of its tags someone pulls. Before the version tags,
+      # so none of them ever names an unsigned image.
+      - name: Sign the images (keyless)
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          for service in identity-service governance-service provisioning-service \
+                         audit-service admin-api oauth-service gateway-service \
+                         access-service event-relay verify-service \
+                         admin-console tools; do
+            digest=$(docker buildx imagetools inspect "$IMAGE_PREFIX/$service:$SHA" --format '{{json .Manifest}}' | jq -r .digest)
+            [[ "$digest" == sha256:* ]] || { echo "::error::no digest for $service:$SHA"; exit 1; }
+            cosign sign --yes --recursive "$IMAGE_PREFIX/$service@$digest"
+          done
+
       # imagetools create points names at an existing manifest, so on the tagged
       # path the three un-prefixed tags are re-pointed at the digest they already
       # name -- idempotent, and it keeps one code path rather than a conditional
@@ -372,7 +392,8 @@ jobs:
         run: |
           for service in identity-service governance-service provisioning-service \
                          audit-service admin-api oauth-service gateway-service \
-                         access-service admin-console tools; do
+                         access-service event-relay verify-service \
+                         admin-console tools; do
             echo "Tagging $service ${{ steps.version.outputs.version }}..."
             docker buildx imagetools create \
               --tag "${{ env.IMAGE_PREFIX }}/$service:${{ steps.version.outputs.version }}" \
@@ -383,25 +404,6 @@ jobs:
               --tag "${{ env.IMAGE_PREFIX }}/$service:${{ steps.version.outputs.bare_major }}" \
               --tag "${{ env.IMAGE_PREFIX }}/$service:stable" \
               "${{ env.IMAGE_PREFIX }}/$service:${{ github.sha }}"
-          done
-
-      - name: Install cosign
-        uses: sigstore/cosign-installer@v3
-
-      # By digest, and --recursive: the signature covers the list and the image
-      # of each platform, whichever of its tags someone pulls.
-      - name: Sign the images (keyless)
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          for service in identity-service governance-service provisioning-service \
-                         audit-service admin-api oauth-service gateway-service \
-                         access-service event-relay verify-service \
-                         admin-console tools; do
-            digest=$(docker buildx imagetools inspect "$IMAGE_PREFIX/$service:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
-            [[ "$digest" == sha256:* ]] || { echo "::error::no digest for $service:$VERSION"; exit 1; }
-            cosign sign --yes --recursive "$IMAGE_PREFIX/$service@$digest"
           done
 
   docker-status-check:
