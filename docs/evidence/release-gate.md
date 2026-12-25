@@ -10,7 +10,7 @@ The job names below are the check names as they appear on a pull request.
 
 | Control | Runs as | Fails how |
 |---|---|---|
-| `make build` + full test suite, including integration | `Build (Go 1.26)`, `Unit Tests (…)` (25 packages), `Race Detector`, `The stack answers end to end` | any red job blocks `Required Checks` |
+| `make build` + full test suite, including integration | `Build (Go 1.27)`, `Unit Tests (…)` (25 packages), `Race Detector`, `The stack answers end to end` | any red job blocks `Required Checks` |
 | `tools/orgscope` clean (the tenant boundary) | `Org-scope lint` | a table the migrations declare but no query scopes, or a query with no org predicate |
 | Security scans gating, zero unwaivered criticals | `Analyze Go` + `Analyze JavaScript/TypeScript` (CodeQL), `Go Dependency Scan` + `Vulnerability Check` (govulncheck), `Trivy`, `Secret Scanning (Gitleaks)`, `SAST Scan (Semgrep)` | CRITICAL/HIGH with no reasoned allowlist entry |
 | `ValidateProduction()` still bites | `Unit Tests (internal/common)` — `TestValidateProduction`, `TestValidateProductionRejectsDevBypassAndMockSMS`, `TestProductionWarnings`, `TestValidateDarkModeBind` | a deliberately-insecure config that starts anyway |

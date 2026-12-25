@@ -249,7 +249,7 @@ For a production single-VM install run
 
 ### Building from source
 
-Go 1.26+ and Node.js 22+; see
+Go 1.27+ and Node.js 22+; see
 [Getting Started → Developer Setup](docs/GETTING-STARTED.md#-developer-setup-from-source).
 
 ### Local development (services on the host)

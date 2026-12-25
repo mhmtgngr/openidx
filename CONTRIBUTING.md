@@ -4,9 +4,9 @@ Thank you for your interest in contributing to OpenIDX. This guide explains how 
 
 ## Prerequisites
 
-- Go 1.26. `go.mod` declares `go 1.26.0` and pins `toolchain go1.26.8`; with
+- Go 1.27. `go.mod` declares `go 1.26.0` and pins `toolchain go1.27.5`; with
   the default `GOTOOLCHAIN=auto`, the `go` command downloads that toolchain.
-  The endpoint agent in `agent/` is a separate module on Go 1.25
+  The endpoint agent in `agent/` is a separate module with the same pin
   (`agent/go.mod`).
 - Node.js 26, the version CI and the console image use (22.13 or later works)
 - Docker and Docker Compose
@@ -122,7 +122,7 @@ this table and `ci.yml` disagree, `ci.yml` is right.
 | Self-heal loop tests | `selfheal` | changes to the operations scripts | The self-heal scripts' safety checks, with fake probes |
 | Pipeline reacts correctly to every failure | `fault-matrix` | changes to the operations scripts | The CI-over-overlay pipeline step handles each origin failure (`deployments/ci/faulttest`) |
 | Field fixes still hold | `field-fix-scoreboard` | changes to the operations scripts | The field-fix scoreboard (`scripts/field-fix-score.sh`) is at target |
-| Build (Go 1.26) | `build-matrix` | Go changes | The services build, and the integration tests compile |
+| Build (Go 1.27) | `build-matrix` | Go changes | The services build, and the integration tests compile |
 | Lint | `lint` | Go changes | `gofmt` and `golangci-lint` |
 | Unit Tests (…) | `test-unit` | Go changes | `go test -race` for each package group, against PostgreSQL and Redis, with coverage |
 | Integration Tests | `test-integration` | Go changes | `go test -tags=integration` on `./test/integration/...` and `./cmd/rekey/...`, against PostgreSQL, Redis and the running services |

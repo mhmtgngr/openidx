@@ -11,7 +11,7 @@
 # ============================================
 # Build on the runner's own platform and cross-compile for the image's: the
 # arm64 image carried amd64 binaries while GOARCH was fixed (#960).
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 ARG TARGETOS
 ARG TARGETARCH
 
