@@ -1248,6 +1248,7 @@ jobs:
       frontend_changed: ${{ steps.changes.outputs.frontend_changed }}
       lite_changed: ${{ steps.changes.outputs.lite_changed }}
       lite_files_changed: ${{ steps.changes.outputs.lite_files_changed }}
+      db_scripts_changed: ${{ steps.changes.outputs.db_scripts_changed }}
     steps:
       # fetch-depth: 0 is REQUIRED — the change detection below diffs two
       # arbitrary commits, and the default shallow (depth-1) checkout
@@ -1280,6 +1281,7 @@ jobs:
             echo "frontend_changed=true" >> "$GITHUB_OUTPUT"
             echo "lite_changed=true" >> "$GITHUB_OUTPUT"
             echo "lite_files_changed=true" >> "$GITHUB_OUTPUT"
+            echo "db_scripts_changed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -1309,6 +1311,13 @@ jobs:
             echo "frontend_changed=false" >> "$GITHUB_OUTPUT"
           fi
 
+          # What the backup and restore drill runs.
+          if echo "$CHANGED_FILES" | grep -qE '^scripts/(backup-postgres|restore-postgres|db-lifecycle-drill)\.sh$'; then
+            echo "db_scripts_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "db_scripts_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
           # The files that make up the lite install itself: its compose file
           # and the configs, scripts and images it uses, and this workflow.
           LITE_FILES='^deployments/docker/|^deployments/ci/lite/|^scripts/(lite-|generate-secrets\.sh|ci-retry\.sh)|^\.github/workflows/ci\.yml$'
@@ -1330,7 +1339,7 @@ jobs:
   db-lifecycle:
     name: Restore a backup, upgrade the previous release
     needs: detect-changes
-    if: needs.detect-changes.outputs.go_changed == 'true' || needs.detect-changes.outputs.lite_files_changed == 'true'
+    if: needs.detect-changes.outputs.go_changed == 'true' || needs.detect-changes.outputs.lite_files_changed == 'true' || needs.detect-changes.outputs.db_scripts_changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:

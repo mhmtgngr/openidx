@@ -2,6 +2,7 @@
 package backup
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -456,6 +458,36 @@ END
 $$;
 `
 
+var ownersDefaults = regexp.MustCompile(`^ALTER DEFAULT PRIVILEGES FOR ROLE (?:"(?:[^"]|"")+"|[^ "]+) IN SCHEMA public `)
+
+// forAnyOwner copies a dump and leaves the owner's name out of its default
+// privileges. pg_dump writes it there even with --no-owner, and a server whose
+// database belongs to somebody else refuses the statement. Rows are not touched.
+func forAnyOwner(w io.Writer, dump io.Reader) error {
+	r := bufio.NewReader(dump)
+	rows := false
+	for {
+		line, err := r.ReadString('\n')
+		switch {
+		case rows:
+			rows = strings.TrimRight(line, "\r\n") != `\.`
+		case strings.HasPrefix(line, "COPY ") && strings.HasSuffix(strings.TrimRight(line, "\r\n"), " FROM stdin;"):
+			rows = true
+		default:
+			line = ownersDefaults.ReplaceAllString(line, "ALTER DEFAULT PRIVILEGES IN SCHEMA public ")
+		}
+		if _, werr := io.WriteString(w, line); werr != nil {
+			return werr
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
 // runPgRestore replaces the database's contents with the dump in infile, or
 // changes nothing: it is one transaction, and the first error ends it.
 func (m *Manager) runPgRestore(ctx context.Context, infile string) error {
@@ -470,10 +502,23 @@ func (m *Manager) runPgRestore(ctx context.Context, infile string) error {
 	}
 	defer in.Close()
 
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	dump, w := io.Pipe()
+	defer dump.Close()
+	go func() {
+		err := forAnyOwner(w, in)
+		if err != nil {
+			// psql commits at the end of its input, so it must not see an end.
+			cancel()
+		}
+		w.CloseWithError(err)
+	}()
+
 	cmd := exec.CommandContext(ctx, "psql",
 		"--no-psqlrc", "--quiet", "--single-transaction", "--set=ON_ERROR_STOP=1", "--file=-")
 	cmd.Env = append(os.Environ(), conn...)
-	cmd.Stdin = io.MultiReader(strings.NewReader(restorePrologue), in, strings.NewReader(restoreEpilogue))
+	cmd.Stdin = io.MultiReader(strings.NewReader(restorePrologue), dump, strings.NewReader(restoreEpilogue))
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("the database was left as it was: %w (stop the services first; on a new server run the migrations first, they create the roles the backup grants to)", err)

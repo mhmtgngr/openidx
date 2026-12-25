@@ -68,4 +68,20 @@ pg_restore \
   --exit-on-error \
   "$BACKUP_FILE"
 
+# A backup from before the grants were kept leaves the services' role with none.
+# The same grants as migration 53, given by the owner so that they also cover
+# the tables later migrations add.
+psql -X -q -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -v owner="${OWNER:-$PGUSER}" <<'SQL'
+SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'openidx_app')
+   AND to_regclass('public.users') IS NOT NULL
+   AND NOT COALESCE(has_table_privilege((SELECT oid FROM pg_roles WHERE rolname = 'openidx_app'), to_regclass('public.users'), 'SELECT'), true) AS missing \gset
+\if :missing
+GRANT USAGE ON SCHEMA public TO openidx_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO openidx_app;
+GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO openidx_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO openidx_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO openidx_app;
+\endif
+SQL
+
 echo "==> Restore complete."

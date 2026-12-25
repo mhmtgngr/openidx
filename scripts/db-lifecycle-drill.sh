@@ -161,12 +161,37 @@ restore_drill() {
   if [ "$(app_reads)" = 500 ]; then ok "a backup without grants: the services' role reads its organization"; else bad "a backup without grants: the services' role reads: $(app_reads)"; fi
   echo yes | backup_tool restore drill.sql.gz.enc
 
+  # A server whose database belongs to somebody else. The backup names its owner
+  # in the default privileges.
+  admin <<SQL
+DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'openidx_drill_other') THEN
+    CREATE ROLE openidx_drill_other LOGIN PASSWORD 'other' NOSUPERUSER NOCREATEROLE BYPASSRLS;
+  END IF;
+END \$\$;
+DROP DATABASE $DB WITH (FORCE);
+CREATE DATABASE $DB OWNER openidx_drill_other;
+SQL
+  if (
+    export DATABASE_URL="postgres://openidx_drill_other:other@$server/$DB?sslmode=disable"
+    "$work/migrate" up && echo yes | "$work/backup" restore drill.sql.gz.enc
+  ) >"$work/log" 2>&1 && [ "$(app_reads)" = 500 ]; then ok "under another owner: the services' role reads its organization"; else
+    tail -5 "$work/log"
+    bad "under another owner: the services' role reads: $(app_reads)"
+  fi
+  new_database
+  DATABASE_URL="$OWNER" "$work/migrate" up >"$work/log" 2>&1
+  echo yes | backup_tool restore drill.sql.gz.enc || { tail -5 "$work/log"; bad "restore exited non-zero"; }
+
   echo "== scripts/backup-postgres.sh / restore-postgres.sh"
   export PGHOST="$host" PGPORT="$port" PGUSER="$super" PGPASSWORD="$superpw" PGDATABASE="$DB"
   BACKUP_DIR="$work/dumps" scripts/backup-postgres.sh >"$work/log" 2>&1 || { cat "$work/log"; exit 1; }
   damage
   echo yes | scripts/restore-postgres.sh "$work"/dumps/*.dump >"$work/log" 2>&1 || { tail -5 "$work/log"; bad "restore exited non-zero"; }
   check "restore-postgres.sh"
+  pg_dump -Fc --no-acl -f "$work/old.dump"
+  echo yes | scripts/restore-postgres.sh "$work/old.dump" >"$work/log" 2>&1 || { tail -5 "$work/log"; bad "restore exited non-zero"; }
+  check "restore-postgres.sh, a backup without grants"
 
   echo "== deployments/docker/scripts/backup.sh (the production Compose install)"
   POSTGRES_HOST="$host" POSTGRES_PORT="$port" POSTGRES_USER="$super" POSTGRES_PASSWORD="$superpw" POSTGRES_DB="$DB" \
