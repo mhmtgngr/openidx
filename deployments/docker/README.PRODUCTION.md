@@ -28,6 +28,8 @@ examples use `openidx.example.com`; put your own name in its place.
 - **DNS**: an A record for `openidx.example.com` that points at the host.
 - **Network**: ports 80 and 443 reachable by the people who use it. Nothing else
   needs to be: every other port the install opens is bound to 127.0.0.1.
+  On a host with several addresses, set `EDGE_BIND_ADDRESS` in `.env` to publish
+  them on one address only.
 
 ---
 

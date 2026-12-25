@@ -7,6 +7,7 @@ package docker
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -107,15 +108,14 @@ func TestCertbotEntrypointMount(t *testing.T) {
 
 	contentStr := string(content)
 
-	// Find certbot service section
-	certbotIndex := strings.Index(contentStr, "certbot:")
-	if certbotIndex == -1 {
-		t.Skip("Certbot service not found in compose")
-		return
+	// The certbot service: from its key to the next one of the same indent.
+	_, certbotSection, found := strings.Cut(contentStr, "\n  certbot:\n")
+	if !found {
+		t.Fatal("no certbot service in docker-compose.prod.yml")
 	}
-
-	// Extract certbot service section (next 1000 chars should be enough)
-	certbotSection := contentStr[certbotIndex : certbotIndex+1000]
+	if next := regexp.MustCompile(`(?m)^ {0,2}[a-z]`).FindStringIndex(certbotSection); next != nil {
+		certbotSection = certbotSection[:next[0]]
+	}
 
 	// Validate entrypoint script is mounted
 	if !strings.Contains(certbotSection, "/scripts/certbot-entrypoint.sh") {
