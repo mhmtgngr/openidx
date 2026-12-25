@@ -36,7 +36,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/http"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -279,13 +278,7 @@ func (h *RemoteSupportHandler) HandleVendorWS(c *gin.Context) {
 	if !h.ownVendorSession(c, id) {
 		return
 	}
-	var respHeader http.Header
-	if proto := c.GetHeader("Sec-WebSocket-Protocol"); proto != "" {
-		if sub := strings.TrimSpace(strings.Split(proto, ",")[0]); sub != "" {
-			respHeader = http.Header{"Sec-WebSocket-Protocol": []string{sub}}
-		}
-	}
-	conn, err := h.upgrader.Upgrade(c.Writer, c.Request, respHeader)
+	conn, err := h.upgrader.Upgrade(c.Writer, c.Request, wsUpgradeHeader(c))
 	if err != nil {
 		h.logger.Warn("HandleVendorWS: upgrade failed", zap.Error(err))
 		return

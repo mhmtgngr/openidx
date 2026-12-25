@@ -13,43 +13,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/middleware"
 	"github.com/openidx/openidx/internal/common/netutil"
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/wsticket"
 )
-
-// extractSubprotocolToken pulls the JWT out of a Sec-WebSocket-Protocol header
-// value that carries it as "access_token_<jwt>" (the browser can't set an
-// Authorization header on a WebSocket). The header may list multiple
-// comma-separated protocols; we take the first access_token_ one.
-func extractSubprotocolToken(header string) string {
-	for _, p := range strings.Split(header, ",") {
-		p = strings.TrimSpace(p)
-		if strings.HasPrefix(p, "access_token_") {
-			return strings.TrimPrefix(p, "access_token_")
-		}
-	}
-	return ""
-}
-
-// selectedSubprotocol returns the exact "access_token_<jwt>" protocol string the
-// client offered in Sec-WebSocket-Protocol, or "" if none. The browser
-// WebSocket API requires the server's 101 response to echo back a subprotocol
-// matching one the client offered; if it does not, the browser fails the
-// handshake and closes with 1006 (even though non-browser clients accept the
-// upgrade). We therefore echo the offered protocol verbatim on Upgrade.
-func selectedSubprotocol(header string) string {
-	for _, p := range strings.Split(header, ",") {
-		p = strings.TrimSpace(p)
-		if strings.HasPrefix(p, "access_token_") {
-			return p
-		}
-	}
-	return ""
-}
 
 // EventStreamer manages real-time streaming of audit events
 type EventStreamer struct {
@@ -65,6 +37,9 @@ type EventStreamer struct {
 	// audit event stream is sensitive security data and must not be readable
 	// unauthenticated. Set via SetJWKSURL from the service entrypoint.
 	jwksURL string
+	// redis holds the one-use tickets a browser opens the stream with. Without
+	// it no ticket is issued or accepted.
+	redis *redis.Client
 	// guard decides where a webhook subscription may point, when it is
 	// registered and when an event is delivered to it: the URL is a caller's,
 	// and the POST starts inside the platform's network.
@@ -98,9 +73,14 @@ func requireAuditStreamReader(c *gin.Context) {
 }
 
 // SetJWKSURL enables JWT auth on the audit stream (REST routes via middleware,
-// WebSocket via the access_token_<jwt> subprotocol validated at upgrade).
+// WebSocket at upgrade, by header or one-use ticket).
 func (es *EventStreamer) SetJWKSURL(url string) {
 	es.jwksURL = url
+}
+
+// SetTicketStore sets the Redis that holds the stream's WebSocket tickets.
+func (es *EventStreamer) SetTicketStore(rdb *redis.Client) {
+	es.redis = rdb
 }
 
 // StreamClient represents a connected WebSocket client
@@ -219,16 +199,19 @@ func NewEventStreamerWithConfig(logger *zap.Logger, service *Service, streamConf
 // RegisterRoutes registers streaming routes
 func (es *EventStreamer) RegisterRoutes(r *gin.RouterGroup) {
 	stream := r.Group("/stream")
+	issue := wsticket.Handler(func() *redis.Client { return es.redis }, "/api/v1/audit/")
 	{
-		// GET "" is the WebSocket upgrade: browsers can't set an Authorization
-		// header on a WebSocket, so the token arrives as the access_token_<jwt>
-		// subprotocol and is validated inside handleWebSocketStream.
+		// GET "" is the WebSocket upgrade, authenticated inside
+		// handleWebSocketStream; POST /ticket gives a browser what it needs to
+		// open it.
 		stream.GET("", es.handleWebSocketStream)
 		// /subscribe and the webhook management routes are normal HTTP and take
 		// the JWT auth middleware directly.
 		if es.jwksURL != "" {
 			stream.POST("/subscribe", middleware.Auth(es.jwksURL), requireAuditStreamReader, es.handleSubscribe)
+			stream.POST("/ticket", middleware.Auth(es.jwksURL), requireAuditStreamReader, issue)
 		} else {
+			stream.POST("/ticket", issue)
 			stream.POST("/subscribe", es.handleSubscribe)
 		}
 	}
@@ -257,14 +240,21 @@ func (es *EventStreamer) RegisterRoutes(r *gin.RouterGroup) {
 
 // handleWebSocketStream upgrades HTTP to WebSocket and streams events
 func (es *EventStreamer) handleWebSocketStream(c *gin.Context) {
-	// Authenticate BEFORE upgrading. The browser can't set an Authorization
-	// header on a WebSocket, so the frontend passes the token as the
-	// "access_token_<jwt>" subprotocol (see web/admin-console lib/api.ts). Reject
-	// unauthenticated connections — the audit stream is sensitive security data.
+	// Authenticate BEFORE upgrading; the audit stream is sensitive security
+	// data. A browser cannot set an Authorization header on a WebSocket, so the
+	// console offers a one-use ticket (internal/wsticket) for its token.
+	subprotocol, ticket := wsticket.Offered(c.GetHeader("Sec-WebSocket-Protocol"))
 	if es.jwksURL != "" {
-		tokenStr := extractSubprotocolToken(c.Request.Header.Get("Sec-WebSocket-Protocol"))
+		tokenStr, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+		if tokenStr == "" && ticket != "" {
+			var err error
+			if tokenStr, err = wsticket.Redeem(c.Request.Context(), es.redis, ticket, c.Request.URL.Path); err != nil {
+				wsticket.Refuse(c, err)
+				return
+			}
+		}
 		if tokenStr == "" {
-			c.JSON(401, gin.H{"error": "missing access token (pass as access_token_<jwt> subprotocol)"})
+			c.JSON(401, gin.H{"error": "missing credentials: a browser offers a ticket from POST /api/v1/audit/stream/ticket as the subprotocol ticket.<value>"})
 			return
 		}
 		claims, err := middleware.VerifyBearerToken(es.jwksURL, tokenStr)
@@ -288,14 +278,11 @@ func (es *EventStreamer) handleWebSocketStream(c *gin.Context) {
 		}
 	}
 
-	// Echo the client's offered "access_token_<jwt>" subprotocol back in the 101
-	// response. Browsers require this: a WebSocket opened with a subprotocol
-	// whose handshake response omits a matching Sec-WebSocket-Protocol header is
-	// failed by the browser and closed with 1006. Non-browser clients (curl,
-	// raw sockets) accept the upgrade regardless, which can mask the bug.
-	var upgradeHeader http.Header
-	if sp := selectedSubprotocol(c.Request.Header.Get("Sec-WebSocket-Protocol")); sp != "" {
-		upgradeHeader = http.Header{"Sec-WebSocket-Protocol": []string{sp}}
+	// A browser closes a socket whose handshake answer selects none of the
+	// subprotocols it offered.
+	upgradeHeader := http.Header{}
+	if subprotocol != "" {
+		upgradeHeader.Set("Sec-WebSocket-Protocol", subprotocol)
 	}
 
 	conn, err := es.upgrader.Upgrade(c.Writer, c.Request, upgradeHeader)

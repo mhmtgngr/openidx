@@ -533,6 +533,17 @@ create_route 'audit-service-statistics' '{
     "service_id": "audit-service-svc"
 }'
 
+# The rest of the audit API: the live stream (a WebSocket) and its ticket, the
+# export, the chain check, event types and usage.
+create_route 'audit-service-api' '{
+    "uris": ["/api/v1/audit/*"],
+    "name": "audit-service-api",
+    "enable_websocket": true,
+    "methods": ["GET", "POST", "DELETE"],
+    "priority": 5,
+    "service_id": "audit-service-svc"
+}'
+
 # 6. OAuth/OIDC service routes
 create_route 'oauth-service-authorize' '{
     "uris": ["/oauth/authorize"],
@@ -611,6 +622,7 @@ create_route 'oidc-discovery' '{
 create_route 'access-service-api' '{
     "uris": ["/api/v1/access/*"],
     "name": "access-service-api",
+    "enable_websocket": true,
     "methods": ["GET", "POST", "PUT", "DELETE"],
     "priority": 10,
     "service_id": "access-service-svc"

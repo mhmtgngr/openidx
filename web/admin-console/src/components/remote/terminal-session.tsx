@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
-import { baseURL } from '../../lib/api'
-import { getAccessToken } from '@/lib/access-token'
+import { TicketedSocket, socketURL } from '@/lib/ticketed-socket'
 
 /**
  * Clientless in-browser SSH terminal (the "wasm-ssh" renderer).
@@ -12,8 +11,8 @@ import { getAccessToken } from '@/lib/access-token'
  *   GET /api/v1/access/pam/entries/:id/ws?proto=ssh
  * and bridges an xterm.js terminal to it: keystrokes/resize -> server, server
  * output (binary frames) -> terminal. No client is installed; the browser tab
- * is the SSH client. The OAuth token is carried as the `bearer.<jwt>`
- * WebSocket subprotocol (browsers can't set an Authorization header on a WS).
+ * is the SSH client. The socket is authenticated by a one-use ticket
+ * (lib/ticketed-socket).
  *
  * The connection reaches the target over the Ziti overlay when the entry is in
  * ziti reach mode (zero inbound target exposure); the server enforces the same
@@ -51,14 +50,7 @@ export function TerminalSession({ entryId, entryName, onClose }: Props) {
       }
     }
 
-    // Build ws(s):// URL from the API base. The token rides as a subprotocol.
-    const httpBase = baseURL || window.location.origin
-    const wsBase = httpBase.replace(/^http/, 'ws')
-    const url = `${wsBase}/api/v1/access/pam/entries/${entryId}/ws?proto=ssh`
-    const token = getAccessToken()
-    const ws = token
-      ? new WebSocket(url, [`bearer.${token}`])
-      : new WebSocket(url)
+    const ws = new TicketedSocket(socketURL(`/api/v1/access/pam/entries/${entryId}/ws?proto=ssh`))
     ws.binaryType = 'arraybuffer'
 
     const sendResize = () => {
