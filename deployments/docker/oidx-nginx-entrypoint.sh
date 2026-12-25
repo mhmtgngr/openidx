@@ -2,7 +2,7 @@
 # Front-nginx entrypoint for the OpenIDX edge (oidx-nginx).
 #
 # The base nginx.conf is bind-mounted and hand-maintained (admin console, OAuth,
-# the *.tdv.org access-proxy wildcard, the BrowZer bootstrapper/ctrl vhosts). It
+# the *.acme.example access-proxy wildcard, the BrowZer bootstrapper/ctrl vhosts). It
 # ends with a WILDCARD include of the access-service-generated per-app BrowZer
 # public vhosts:  include /shared-config/browzer-*.conf;
 # (wildcard so nginx still starts if the file isn't generated yet.)

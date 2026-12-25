@@ -3,6 +3,7 @@
 # DRY_RUN=1 so nothing touches APISIX. Run from deployments/apisix-edge/.
 set -euo pipefail
 cd "$(dirname "$0")"
+export OIDX_SITE_HOST=openidx.acme.example
 
 fail() { echo "FAIL: $1"; exit 1; }
 # Match the whole route name (anchored) so e.g. "openidx-oauth" never matches

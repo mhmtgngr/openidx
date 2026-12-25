@@ -51,7 +51,7 @@ func agentMirrorFixture(t *testing.T) (*AgentAPIHandler, *x509.Certificate, stri
 	_ = os.WriteFile(filepath.Join(ch, "latest.json"), up, 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("no"), 0o644)
 	h := &AgentAPIHandler{logger: zap.NewNop(), zm: &ZitiManager{cfg: &config.Config{
-		AgentDownloadsDir: dir, OAuthIssuer: "https://openidx.tdv.org/oauth"}}}
+		AgentDownloadsDir: dir, OAuthIssuer: "https://openidx.acme.example/oauth"}}}
 	return h, cert, dir
 }
 
@@ -74,7 +74,7 @@ func TestMirrorManifestIsResignedForTheBox(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.URL != "https://openidx.tdv.org/downloads/agent/stable/OpenIDX-1.2.3.msi" {
+	if m.URL != "https://openidx.acme.example/downloads/agent/stable/OpenIDX-1.2.3.msi" {
 		t.Fatalf("url not rewritten to the box: %q", m.URL)
 	}
 	if m.Version != "1.2.3" || m.SHA256 != strings.Repeat("a", 64) {
@@ -133,7 +133,7 @@ func TestMirrorRefusesPathTraversal(t *testing.T) {
 func TestConfigUpdateBlockNamesTheBoxMirror(t *testing.T) {
 	h, _, dir := agentMirrorFixture(t)
 	b := h.updateBlockFor(context.Background(), "agent-1")
-	if b.ManifestURL != "https://openidx.tdv.org/downloads/agent/stable/latest.json" {
+	if b.ManifestURL != "https://openidx.acme.example/downloads/agent/stable/latest.json" {
 		t.Fatalf("update block: %q", b.ManifestURL)
 	}
 	// Without a mirror the GitHub default stays as the fallback.
@@ -149,7 +149,7 @@ func TestConfigUpdateBlockNamesTheBoxMirror(t *testing.T) {
 func TestMirrorOriginIgnoresALoopbackPublicBaseURL(t *testing.T) {
 	h, _, _ := agentMirrorFixture(t)
 	h.zm.cfg.PublicBaseURL = "http://localhost:3000"
-	if got := h.boxOrigin(); got != "https://openidx.tdv.org" {
+	if got := h.boxOrigin(); got != "https://openidx.acme.example" {
 		t.Fatalf("origin = %q, want the issuer's", got)
 	}
 	h.zm.cfg.OAuthIssuer = "http://127.0.0.1:8006"

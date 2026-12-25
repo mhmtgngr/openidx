@@ -51,7 +51,7 @@ func newLoginUITestService(t *testing.T, loginURL string, client *OAuthClient) *
 	})
 
 	return &Service{
-		issuer:  "https://openidx.tdv.org",
+		issuer:  "https://openidx.acme.example",
 		redis:   &database.RedisClient{Client: rdb},
 		clients: &fakeOAuthClientStoreForLoginUI{client: client},
 		config:  &config.Config{OAuthLoginURL: loginURL},
@@ -88,13 +88,13 @@ func TestHandleAuthorizeRedirectsEveryClientToTheOneLoginUI(t *testing.T) {
 			name:        "public browser client",
 			client:      &OAuthClient{ClientID: "c", Type: "public", RedirectURIs: []string{webRedirect}},
 			redirectURI: webRedirect,
-			wantHost:    "openidx.tdv.org", wantPath: "/login",
+			wantHost:    "openidx.acme.example", wantPath: "/login",
 		},
 		{
 			name:        "confidential client",
 			client:      &OAuthClient{ClientID: "c", Type: "confidential", RedirectURIs: []string{webRedirect}},
 			redirectURI: webRedirect,
-			wantHost:    "openidx.tdv.org", wantPath: "/login",
+			wantHost:    "openidx.acme.example", wantPath: "/login",
 		},
 		{
 			// The case the server-rendered page existed for. It must NOT be
@@ -103,7 +103,7 @@ func TestHandleAuthorizeRedirectsEveryClientToTheOneLoginUI(t *testing.T) {
 			name:        "native client with a custom-scheme redirect_uri",
 			client:      &OAuthClient{ClientID: "c", Type: "public", RedirectURIs: []string{nativeRedirect}},
 			redirectURI: nativeRedirect,
-			wantHost:    "openidx.tdv.org", wantPath: "/login",
+			wantHost:    "openidx.acme.example", wantPath: "/login",
 		},
 		{
 			// An Accept: application/json header used to select a different
@@ -112,7 +112,7 @@ func TestHandleAuthorizeRedirectsEveryClientToTheOneLoginUI(t *testing.T) {
 			client:      &OAuthClient{ClientID: "c", Type: "public", RedirectURIs: []string{webRedirect}},
 			redirectURI: webRedirect,
 			accept:      "application/json",
-			wantHost:    "openidx.tdv.org", wantPath: "/login",
+			wantHost:    "openidx.acme.example", wantPath: "/login",
 		},
 		{
 			// The compose reference deployment: console and issuer on

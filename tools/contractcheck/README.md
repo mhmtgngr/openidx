@@ -37,7 +37,7 @@ go run ./tools/contractcheck
 
 # Diff those contracts against a live deployment behind its edge router
 # (exit 1 on any mismatch):
-#   token file default: /tmp/admintoken.txt   base default: https://openidx.tdv.org
+#   token file default: /tmp/admintoken.txt   base default: http://localhost:8088
 go run ./tools/contractcheck -probe -token-file /tmp/admintoken.txt
 
 # Diff them against services started directly, with no edge router in front

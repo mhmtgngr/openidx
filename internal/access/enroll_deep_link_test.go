@@ -11,7 +11,7 @@ import (
 // link must name the server, and both values must survive the round trip
 // through the same url.Parse the agent uses.
 func TestEnrollDeepLinkNamesTheServer(t *testing.T) {
-	link := enrollDeepLink("ABCDEFGHJKMN", "https://openidx.tdv.org")
+	link := enrollDeepLink("ABCDEFGHJKMN", "https://openidx.acme.example")
 
 	u, err := url.Parse(link)
 	if err != nil {
@@ -23,8 +23,8 @@ func TestEnrollDeepLinkNamesTheServer(t *testing.T) {
 	if got := u.Query().Get("code"); got != "ABCDEFGHJKMN" {
 		t.Errorf("code = %q, want ABCDEFGHJKMN", got)
 	}
-	if got := u.Query().Get("server"); got != "https://openidx.tdv.org" {
-		t.Errorf("server = %q, want https://openidx.tdv.org", got)
+	if got := u.Query().Get("server"); got != "https://openidx.acme.example" {
+		t.Errorf("server = %q, want https://openidx.acme.example", got)
 	}
 }
 

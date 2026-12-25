@@ -10,11 +10,11 @@ nginx to APISIX. Reflects the live topology as of 2026-06-24.
 
 ```
                     ┌─────────────────────────────────────────────────┐
-   Browser (any) ──►│  EDGE :443   (TLS terminate, *.tdv.org cert)     │
+   Browser (any) ──►│  EDGE :443   (TLS terminate, *.acme.example cert)     │
                     │  TODAY: oidx-nginx     IN PROGRESS: oidx-apisix   │
                     └───────────────┬─────────────────────────────────┘
             ┌───────────────────────┼───────────────────────────┐
-            │ host = <app>.tdv.org  │ host = openidx.tdv.org     │ other *.tdv.org
+            │ host = <app>.acme.example  │ host = openidx.acme.example     │ other *.acme.example
             ▼ (clientless / dark)   ▼ (admin + APIs)             ▼
    ┌──────────────────┐    ┌──────────────────────┐    ┌──────────────────┐
    │ BrowZer          │    │ admin-console SPA +   │    │ access-proxy     │
@@ -40,19 +40,19 @@ nginx to APISIX. Reflects the live topology as of 2026-06-24.
               └───────────┘                     └─────────┬────────────┘
                                                           ▼
                                                  psm (IIS/.NET, Entra OIDC)
-                                                 https://192.168.152.112
+                                                 https://192.0.2.112
 ```
 
 ---
 
 ## 2. Request flow — a clientless ("dark") app
 
-Example: `https://psm.tdv.org`. psm is an external Windows/IIS app with **no public
+Example: `https://psm.acme.example`. psm is an external Windows/IIS app with **no public
 exposure**; it is reachable only over the Ziti overlay.
 
-1. **Browser → edge `:443`.** TLS terminates on the real `*.tdv.org` cert. The edge
-   matches `host = psm.tdv.org` and forwards to the **bootstrapper** (`:8445`),
-   passing the SNI through (`proxy_ssl_name = psm.tdv.org`) so the single
+1. **Browser → edge `:443`.** TLS terminates on the real `*.acme.example` cert. The edge
+   matches `host = psm.acme.example` and forwards to the **bootstrapper** (`:8445`),
+   passing the SNI through (`proxy_ssl_name = psm.acme.example`) so the single
    bootstrapper knows which app this is.
 2. **Bootstrapper → browser.** Serves an HTML shell that loads the **ziti-browzer
    WASM runtime** + a **service worker**, and runs an OIDC login against **OpenIDX's
@@ -60,12 +60,12 @@ exposure**; it is reachable only over the Ziti overlay.
    the overlay at all.
 3. **WASM dials the overlay.** The service worker then intercepts the page's
    requests and tunnels them over OpenZiti to the **per-app Ziti service**
-   (`openidx-PSM`). The browser origin stays `psm.tdv.org` — cookies/CORS work.
+   (`openidx-PSM`). The browser origin stays `psm.acme.example` — cookies/CORS work.
 4. **Router hosts the service.** The edge **router** is the terminator for
    `openidx-PSM` via a fixed **`host.v1`** config. For psm (Host-routed HTTPS) this
    is **hop mode**: `host.v1 → 127.0.0.1:8096` (psm's hop port).
-5. **Hop → real app.** `oidx-browzer-hop` on `:8096` rewrites `Host: psm.tdv.org`
-   and proxies to `https://192.168.152.112`.
+5. **Hop → real app.** `oidx-browzer-hop` on `:8096` rewrites `Host: psm.acme.example`
+   and proxies to `https://192.0.2.112`.
 
 **Why the hop exists:** the BrowZer WASM runtime sends a fixed **`Host: unknown`**
 and **no SNI** on overlay requests. So apps cannot be demuxed by Host or SNI on the
@@ -104,7 +104,7 @@ then create the Ziti service + hop block + edge route. No hand-config.
 ## 4. Authentication — two independent OIDC flows
 
 ```
-You ──► psm.tdv.org ──► BrowZer requires OpenIDX OIDC login   (gate to the overlay)
+You ──► psm.acme.example ──► BrowZer requires OpenIDX OIDC login   (gate to the overlay)
                     └─► psm app ALSO requires Entra OIDC login (the app's own auth)
 ```
 
@@ -128,7 +128,7 @@ Admin API** (no file generation, no reload hack), and the SNI passthrough + OIDC
 bypass become first-class route objects:
 
 ```
-  Browser :443 ──► oidx-apisix ──┬─ host=<app>.tdv.org → route → bootstrapper:8445
+  Browser :443 ──► oidx-apisix ──┬─ host=<app>.acme.example → route → bootstrapper:8445
    (post-flip)                   │     (upstream SNI = app via pass_host:rewrite +
                                  │      upstream_host — proven; upstream.tls.sni is
                                  │      a no-op on APISIX 3.15.0)

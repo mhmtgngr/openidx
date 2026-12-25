@@ -31,10 +31,10 @@ Three things cooperate:
 ```
                          ┌──────────────────────────────────────────────┐
         Browser /        │                  oidx-nginx :443              │
-        SSH client  ───► │      (TLS terminator, *.tdv.org real cert)    │
+        SSH client  ───► │      (TLS terminator, *.acme.example real cert)    │
                          └───────┬───────────────┬──────────────┬────────┘
                                  │               │              │
-              openidx.tdv.org ───┘   netgraph.tdv.org    browzer.tdv.org / ctrl.tdv.org
+              openidx.acme.example ───┘   netgraph.acme.example    browzer.acme.example / ctrl.acme.example
               (admin console +       (published app)      (BrowZer bootstrap +
                API, :8001-8007)             │              controller front)
                                  ┌───────────▼───────────┐
@@ -64,10 +64,10 @@ there are three roles, and which one applies depends on *how* you reach the app.
 | Role | What it is | Where it lives here | Install needed? |
 |------|-----------|---------------------|-----------------|
 | **Hosting side (the "server")** | OpenIDX's access-service **embeds the OpenZiti Go SDK** (`sdk-golang v1.7.0`). It enrolls as a Ziti identity called **`access-proxy`** and *hosts/binds* the services (it is the terminator that forwards to the real app). | `internal/access/ziti.go` (the `ZitiManager`); identity file `/tmp/oidx-ziti/identity/access-proxy.json` | Already built into OpenIDX — nothing to install |
-| **Clientless browser (BrowZer)** | The **browser itself becomes the client**. The BrowZer bootstrapper injects a JS runtime (`ziti-browzer-runtime-*.js`) into the page; that runtime opens a **WebSocket (WSS)** to the edge router and tunnels HTTP over the overlay. | bootstrapper container `oidx-browzer` (:8445), runtime served via `browzer.tdv.org` | **None** — any modern browser |
+| **Clientless browser (BrowZer)** | The **browser itself becomes the client**. The BrowZer bootstrapper injects a JS runtime (`ziti-browzer-runtime-*.js`) into the page; that runtime opens a **WebSocket (WSS)** to the edge router and tunnels HTTP over the overlay. | bootstrapper container `oidx-browzer` (:8445), runtime served via `browzer.acme.example` | **None** — any modern browser |
 | **Native endpoint client (optional)** | For non-browser apps (or always-on access), an OS-level tunneler — **Ziti Desktop Edge** (Windows/macOS) or **`ziti-edge-tunnel`** (Linux) — enrolls a per-device identity and captures traffic to Ziti services. | *Not deployed on this box.* You'd enroll a device identity from the controller and run the tunneler on the user's machine. | Yes — install the tunneler |
 
-**Bottom line for this deployment:** users reach `netgraph.tdv.org` **clientlessly via BrowZer** — there is nothing for them to install. The only "Ziti client" present on the box is the **SDK embedded in the access-service** (the hosting side), whose identity is `access-proxy.json`. A native tunneler is supported by OpenZiti but is not set up here.
+**Bottom line for this deployment:** users reach `netgraph.acme.example` **clientlessly via BrowZer** — there is nothing for them to install. The only "Ziti client" present on the box is the **SDK embedded in the access-service** (the hosting side), whose identity is `access-proxy.json`. A native tunneler is supported by OpenZiti but is not set up here.
 
 ---
 
@@ -96,23 +96,23 @@ Backing stores: **PostgreSQL** `oidx-pg` (`:55432`), **Redis** `oidx-redis` (`:5
 | `oidx-ziti-router` | `openziti/ziti-router` | link `:3022`, **WSS `:3023`** | Moves encrypted data; WSS port serves the browser |
 | `oidx-browzer` | `ziti-browzer-bootstrapper` | `:8445` | Serves + injects the BrowZer JS runtime; OIDC bounce |
 | `oidx-browzer-router` | `nginx:alpine` | `:8094` | Per-vhost demux of BrowZer traffic to the target app |
-| `oidx-nginx` | `nginx:alpine` | `:443` | TLS terminator / front door for all `*.tdv.org` |
+| `oidx-nginx` | `nginx:alpine` | `:443` | TLS terminator / front door for all `*.acme.example` |
 
 ### 3.3 nginx front door (`/tmp/oidx-tls/nginx.conf`)
 
 | Hostname | Upstream | Purpose |
 |----------|----------|---------|
-| `openidx.tdv.org` | `:8001`–`:8007`, `:8005` (admin), `:8006` (oauth) | Admin console + all OpenIDX APIs |
-| `netgraph.tdv.org` | `https://:8445` (bootstrapper) | The **published app**, reached clientlessly via BrowZer |
-| `browzer.tdv.org` | `https://:8445` | BrowZer runtime + WSS bootstrap |
-| `ctrl.tdv.org` | `https://:1280` | Fronts the Ziti controller with the real `*.tdv.org` cert |
-| `*.tdv.org` | `http://:8007` | Wildcard → access-proxy (default reverse-proxy path) |
+| `openidx.acme.example` | `:8001`–`:8007`, `:8005` (admin), `:8006` (oauth) | Admin console + all OpenIDX APIs |
+| `netgraph.acme.example` | `https://:8445` (bootstrapper) | The **published app**, reached clientlessly via BrowZer |
+| `browzer.acme.example` | `https://:8445` | BrowZer runtime + WSS bootstrap |
+| `ctrl.acme.example` | `https://:1280` | Fronts the Ziti controller with the real `*.acme.example` cert |
+| `*.acme.example` | `http://:8007` | Wildcard → access-proxy (default reverse-proxy path) |
 
-> **DNS / hosts requirement:** `*.tdv.org` is **private LAN only**. Any machine
+> **DNS / hosts requirement:** `*.acme.example` is **private LAN only**. Any machine
 > using this stack (incl. the browser) must map these names to `<SERVER_IP>`
 > in its hosts file:
 > ```
-> <SERVER_IP>  openidx.tdv.org netgraph.tdv.org browzer.tdv.org ctrl.tdv.org
+> <SERVER_IP>  openidx.acme.example netgraph.acme.example browzer.acme.example ctrl.acme.example
 > ```
 
 ---
@@ -141,7 +141,7 @@ starts the health, certificate, and user-sync monitors.
 
 ### 4.2 Feature toggles — what "enable Ziti / BrowZer on a route" does
 
-A **proxy route** (e.g. `netgraph.tdv.org` → `<SERVER_IP>:8088`) is the unit
+A **proxy route** (e.g. `netgraph.acme.example` → `<SERVER_IP>:8088`) is the unit
 of publishing. Each route has independent features, stored in the
 `service_features` table and orchestrated by `FeatureManager`:
 
@@ -189,11 +189,11 @@ Config persisted in the `ziti_browzer_config` table (migration v45).
 ### Path A — Plain reverse proxy (no Ziti)
 `Browser → nginx (TLS) → access-service :8007 → upstream app`.
 Auth enforced by OpenIDX (OIDC). The app is reachable on the LAN through nginx.
-This is the `*.tdv.org → :8007` wildcard path.
+This is the `*.acme.example → :8007` wildcard path.
 
-### Path B — Clientless via BrowZer (this box's published `netgraph.tdv.org`)
+### Path B — Clientless via BrowZer (this box's published `netgraph.acme.example`)
 ```
-Browser ──TLS──► nginx (netgraph.tdv.org:443)
+Browser ──TLS──► nginx (netgraph.acme.example:443)
         ──────► bootstrapper :8445   (injects ziti-browzer-runtime JS, bounces to OIDC login)
 Browser ──WSS──► edge router :3023   (the injected runtime now speaks Ziti)
         ──────► overlay ──► access-proxy terminator ──► browzer-router :8094 (vhost demux)
@@ -212,10 +212,10 @@ service directly — works for any TCP app, not just browsers.
 ## 6. How to use it — operator workflow
 
 ### 6.1 Open the admin console
-Browse to **`https://openidx.tdv.org`** (after the hosts-file entry), log in.
+Browse to **`https://openidx.acme.example`** (after the hosts-file entry), log in.
 
 ### 6.2 Connect OpenIDX to the Ziti controller (one-time, runtime, no restart)
-**Ziti Network → Connection** tab: set controller URL (`https://ctrl.tdv.org:443`
+**Ziti Network → Connection** tab: set controller URL (`https://ctrl.acme.example:443`
 or the internal `https://ziti-controller.localtest.me:1280`), admin user/password,
 → **Test**, then **Save & Connect**. Status badge turns *Connected*.
 (On this box it's also pre-wired via env in `/tmp/run-access.sh`.)
@@ -234,12 +234,12 @@ or the internal `https://ziti-controller.localtest.me:1280`), admin user/passwor
 
 ### 6.4 Reach the published app
 From a machine with the hosts entries, browse to the app's hostname
-(`https://netgraph.tdv.org`) → OpenIDX login → the app loads over the overlay.
+(`https://netgraph.acme.example`) → OpenIDX login → the app loads over the overlay.
 
 ### 6.5 Teardown (documented)
 `POST /api/v1/access/ziti/disconnect` → `podman rm -f oidx-browzer oidx-browzer-router
 oidx-ziti-router oidx-ziti-controller` → remove `ZITI_*`/`BROWZER_*` from
-`run-access.sh` → revert the nginx `netgraph.tdv.org` block to the access-proxy.
+`run-access.sh` → revert the nginx `netgraph.acme.example` block to the access-proxy.
 
 ---
 
@@ -359,10 +359,10 @@ strongest posture and it's fully supported.
 
 ### 12.1 Making a service dark (worked example: netgraph)
 
-netgraph is its own compose stack (`/home/cmit/infra`, project `infra_team`).
+netgraph is its own compose stack (`/home/openidx/infra`, project `infra_team`).
 The steps that made it dark on this box:
 
-1. **Bind the app to host loopback only** — in `/home/cmit/infra/compose.yaml`,
+1. **Bind the app to host loopback only** — in `/home/openidx/infra/compose.yaml`,
    change the port from `"8088:8088"` (all interfaces) to `"127.0.0.1:8088:8088"`,
    then `podman-compose -p infra_team ... up -d --force-recreate api`. Now the LAN
    gets connection-refused on `<SERVER_IP>:8088`; only the host can reach it.

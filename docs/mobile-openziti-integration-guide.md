@@ -12,10 +12,10 @@
 OpenIDX app. This is the concrete plan to add **OpenZiti** so the app reaches
 OpenIDX services over the zero-trust overlay instead of the public internet.
 
-**Status of the backend (all live on `openidx.tdv.org`, verified):**
+**Status of the backend (all live on `openidx.acme.example`, verified):**
 
-- The Ziti **controller advertises `ctrl.tdv.org`** (public-resolvable FQDN), not
-  `localtest.me`. Enrollment JWTs minted now carry `iss/ctrls = ctrl.tdv.org:1280`.
+- The Ziti **controller advertises `ctrl.acme.example`** (public-resolvable FQDN), not
+  `localtest.me`. Enrollment JWTs minted now carry `iss/ctrls = ctrl.acme.example:1280`.
 - `POST /api/v1/access/enroll` mints a **fresh, non-expired** enrollment JWT every
   call (the old "31-day-stale JWT" bug is fixed).
 - The data API is **auth-hard-blocked** (`ACCESS_API_REQUIRE_AUTH=true`): a call
@@ -37,16 +37,16 @@ OpenIDX backend. After enrollment the SDK holds a certificate-based identity in
 the Android KeyStore. From then on, the app's normal HTTPS calls to
 overlay-published services are transparently tunneled over Ziti (mutually
 authenticated, no inbound exposure on the server). The controller
-(`ctrl.tdv.org`) and edge router (`browzer.tdv.org`) must be reachable from the
+(`ctrl.acme.example`) and edge router (`browzer.acme.example`) must be reachable from the
 phone's network (corporate Wi-Fi or VPN today; a public edge later).
 
 ```mermaid
 flowchart LR
-  App[OpenIDX app] -->|"1 OAuth login"| OAuth[oauth: openidx.tdv.org]
+  App[OpenIDX app] -->|"1 OAuth login"| OAuth[oauth: openidx.acme.example]
   App -->|"2 POST /api/v1/access/enroll (Bearer)"| Enroll[access-service]
-  Enroll -->|"ziti_enrollment_jwt (iss=ctrl.tdv.org)"| App
-  App -->|"3 Ziti.enrollZiti(jwt)"| Ctrl[ziti controller ctrl.tdv.org:1280]
-  App -->|"4 overlay traffic"| Router[edge router browzer.tdv.org:3022]
+  Enroll -->|"ziti_enrollment_jwt (iss=ctrl.acme.example)"| App
+  App -->|"3 Ziti.enrollZiti(jwt)"| Ctrl[ziti controller ctrl.acme.example:1280]
+  App -->|"4 overlay traffic"| Router[edge router browzer.acme.example:3022]
   Router --> Svc[dark services / PAM broker]
 ```
 
@@ -75,14 +75,14 @@ The phone must resolve and reach, on its current network:
 
 | Host | Port | Purpose |
 |---|---|---|
-| `ctrl.tdv.org` | 1280 | Ziti controller (enroll + control plane) |
-| `browzer.tdv.org` | 3022 | Edge router (data plane; the router is registered under this name) |
+| `ctrl.acme.example` | 1280 | Ziti controller (enroll + control plane) |
+| `browzer.acme.example` | 3022 | Edge router (data plane; the router is registered under this name) |
 
 Today these resolve via **corporate DNS (<DNS_IP>)**, so the phone must be on
 corporate Wi-Fi or VPN. Quick check from the phone browser:
-`https://ctrl.tdv.org:1280/edge/client/v1/version` should return JSON.
+`https://ctrl.acme.example:1280/edge/client/v1/version` should return JSON.
 
-> The controller's TLS cert now includes `ctrl.tdv.org` in its SAN (added via
+> The controller's TLS cert now includes `ctrl.acme.example` in its SAN (added via
 > `alt_server_certs`, same intermediate CA), so certificate validation succeeds.
 
 ---
@@ -96,7 +96,7 @@ Call the Tier-0 enroll door — it authenticates the bearer and returns a fresh
 Ziti enrollment JWT for **this** user's device identity.
 
 ```
-POST https://openidx.tdv.org/api/v1/access/enroll
+POST https://openidx.acme.example/api/v1/access/enroll
 Authorization: Bearer <access_token>
 Content-Type: application/json
 
@@ -112,7 +112,7 @@ Response:
 }
 ```
 
-- `ziti_enrollment_jwt` — one-time OTT, `iss/ctrls = https://ctrl.tdv.org:1280`,
+- `ziti_enrollment_jwt` — one-time OTT, `iss/ctrls = https://ctrl.acme.example:1280`,
   short-lived but **always fresh** (the backend re-issues if the previous one
   lapsed). Enroll with it promptly.
 - `identity_name` — the user id the identity is bound to (informational).
@@ -122,7 +122,7 @@ Kotlin (reuse your existing authed OkHttp client):
 ```kotlin
 suspend fun fetchEnrollmentJwt(accessToken: String): String {
     val req = Request.Builder()
-        .url("https://openidx.tdv.org/api/v1/access/enroll")
+        .url("https://openidx.acme.example/api/v1/access/enroll")
         .header("Authorization", "Bearer $accessToken")
         .post("{}".toRequestBody("application/json".toMediaType()))
         .build()
@@ -261,8 +261,8 @@ viewModelScope.launch {
 
 | # | Test | Pass criteria |
 |---|---|---|
-| 1 | Reachability | Phone browser opens `https://ctrl.tdv.org:1280/edge/client/v1/version` → JSON |
-| 2 | Enroll JWT | `POST /api/v1/access/enroll` with a valid bearer returns `ziti_enrollment_jwt` whose decoded `iss` is `https://ctrl.tdv.org:1280` |
+| 1 | Reachability | Phone browser opens `https://ctrl.acme.example:1280/edge/client/v1/version` → JSON |
+| 2 | Enroll JWT | `POST /api/v1/access/enroll` with a valid bearer returns `ziti_enrollment_jwt` whose decoded `iss` is `https://ctrl.acme.example:1280` |
 | 3 | SDK enroll | After `Ziti.enrollZiti(jwt)`, `Ziti.identityEvents` fires a ready/OK event; identity persists across app restart |
 | 4 | Overlay dial | An overlay-advertised call succeeds while the same host is NOT publicly reachable |
 | 5 | PAM ziti | A PAM entry with `reach_mode=ziti` connects and renders in the WebView |
@@ -277,9 +277,9 @@ confirm `hasApiSession=true` after the app connects.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Enroll JWT `iss` is `localtest.me` | Talking to an old cached identity | Always fetch a fresh JWT via `/api/v1/access/enroll`; new identities get `ctrl.tdv.org` |
+| Enroll JWT `iss` is `localtest.me` | Talking to an old cached identity | Always fetch a fresh JWT via `/api/v1/access/enroll`; new identities get `ctrl.acme.example` |
 | TLS `unknown authority` at enroll | Controller CA not trusted, or reached via wrong host | The SDK trusts the CA embedded in the JWT; don't override the trust store. Ensure you pass the JWT bytes verbatim |
-| `ctrl.tdv.org` won't resolve | Phone not on corporate DNS | Corporate Wi-Fi or VPN; long-term, publish the controller behind a public edge |
+| `ctrl.acme.example` won't resolve | Phone not on corporate DNS | Corporate Wi-Fi or VPN; long-term, publish the controller behind a public edge |
 | Traffic not tunneling | `Ziti.init` not called / not seamless | Call `Ziti.init(context, seamless=true)` in `Application.onCreate` before any request |
 | 401 on every data call | Missing/expired bearer | Attach `Authorization: Bearer`; refresh on 401 before logout (findings A7) |
 
@@ -289,7 +289,7 @@ confirm `hasApiSession=true` after the app connects.
 
 This guide closes the Ziti items the mobile findings report flagged as 0%:
 
-- **Z1** (controller under a real FQDN) — **done server-side** (`ctrl.tdv.org`).
+- **Z1** (controller under a real FQDN) — **done server-side** (`ctrl.acme.example`).
 - **Z2** (fresh JWT per call) — **done server-side**.
 - **Z3** (PAM entries reachable over Ziti) — **broker deployed**; toggle per entry.
 - **Z4** (integrate the Android Ziti SDK: enroll/status/dial) — **this guide** +

@@ -725,7 +725,7 @@ func (s *Service) handlePublishPaths(c *gin.Context) {
 // PublishAppRequest is the body for the one-click publish endpoint: expose the
 // whole app at a public host behind SSO, and surface it as a launcher tile.
 type PublishAppRequest struct {
-	// PublicHost is the externally reachable host, e.g. "netgraph.apps.tdv.org".
+	// PublicHost is the externally reachable host, e.g. "netgraph.apps.acme.example".
 	// If empty, it is derived as "<slug(app.name)>.<ACCESS_APPS_DOMAIN>".
 	PublicHost string `json:"public_host"`
 	// PreserveHost controls whether the upstream sees the public Host header

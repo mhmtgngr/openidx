@@ -471,7 +471,7 @@ jobs:
       # exe and the MSI, and the install script's default). Repo variable
       # AGENT_CHANNEL_MANIFEST overrides the GitHub channel so endpoints never
       # reach github.com: set it to the box mirror,
-      # https://openidx.tdv.org/downloads/agent/stable/latest.json
+      # https://openidx.acme.example/downloads/agent/stable/latest.json
       # (docs/runbooks/agent-updates.md). AGENT_CHANNEL_MANIFEST above stays the
       # GitHub channel this workflow publishes to and checks.
       AGENT_STAMP_MANIFEST: ${{ vars.AGENT_CHANNEL_MANIFEST || format('https://github.com/{0}/releases/download/agent-latest/latest.json', github.repository) }}

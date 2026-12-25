@@ -264,7 +264,7 @@ func withDevice(form url.Values, agentID string) url.Values {
 }
 
 // Login runs the interactive PKCE-loopback flow against serverURL (e.g.
-// https://openidx.tdv.org) and returns tokens. Blocks until the browser
+// https://openidx.acme.example) and returns tokens. Blocks until the browser
 // redirect is captured, the context is cancelled, or the timeout elapses.
 // It is StartLogin + open-browser + Wait; desktop behavior is unchanged.
 //

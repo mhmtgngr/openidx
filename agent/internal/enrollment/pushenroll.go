@@ -28,7 +28,7 @@ type pushEnrollRequest struct {
 // the device's push token to the server's push enroll-complete path, binding
 // this phone as an approver for the enrolling user — no separate MFA setup.
 //
-// serverURL is the base origin (e.g. https://openidx.tdv.org); path is the
+// serverURL is the base origin (e.g. https://openidx.acme.example); path is the
 // server-advertised push_enroll_path. Returns an error on any non-2xx so the
 // caller can surface it; the caller decides whether to treat failure as fatal
 // (it should not — enrollment already succeeded).

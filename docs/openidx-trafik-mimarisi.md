@@ -59,7 +59,7 @@ Cloudflare'ın asıl değeri küresel **anycast PoP ağıdır**: dünyanın her 
 | "İki APISIX de 443'e bind, çakışıyor" | **Yanlış.** 443'ü tek örnek tutuyor |
 | "Güvenilen proxy ayarı yok = açık" | **Yanlış.** Kod güvenli varsayılan kullanıyor (yalnız loopback) |
 
-**Asıl sorun daha ciddiydi:** OpenIDX'in kenarı 443'ü devralmış ama üçüncü taraf rotaları taşınmamıştı. `*.tdv.org` joker rotası onları yutup kimlik proxy'sine gönderiyordu.
+**Asıl sorun daha ciddiydi:** OpenIDX'in kenarı 443'ü devralmış ama üçüncü taraf rotaları taşınmamıştı. `*.acme.example` joker rotası onları yutup kimlik proxy'sine gönderiyordu.
 
 | Host | Önce | Sonra |
 |---|---|---|

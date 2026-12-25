@@ -5,11 +5,14 @@
 # and in-browser BrowZer (:3023) require. See EXTERNAL-INGRESS.md.
 #
 # Usage: ./verify-external-ingress.sh [gateway_ip]
-#   gateway_ip defaults to the A record of browzer.tdv.org (via 8.8.8.8).
+#   gateway_ip defaults to the A record of browzer.<apps domain> (via 8.8.8.8).
 set -uo pipefail
 
 RESOLVER="${DNS_RESOLVER:-8.8.8.8}"
-NAMES=(ctrl.tdv.org browzer.tdv.org openidx.tdv.org)
+# shellcheck source=scripts/lib/site.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/lib/site.sh"
+DOMAIN=$(apps_domain) && HOST=$(site_host) || exit 2
+NAMES=("ctrl.$DOMAIN" "browzer.$DOMAIN" "$HOST")
 
 echo "== public DNS (@${RESOLVER}) =="
 declare -A IPS
@@ -19,7 +22,7 @@ for h in "${NAMES[@]}"; do
   printf '  %-18s -> %s\n' "$h" "${ip:-<none>}"
 done
 
-GW="${1:-${IPS[browzer.tdv.org]}}"
+GW="${1:-${IPS[browzer.$DOMAIN]}}"
 if [[ -z "$GW" ]]; then
   echo "ERROR: could not determine gateway IP (pass it as arg 1)" >&2
   exit 2

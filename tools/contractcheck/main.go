@@ -12,7 +12,7 @@
 //     has no false positives about "what the UI reads".
 //
 //  2. LIVE PROBE (optional, -probe): call each such GET endpoint against a
-//     running deployment (default https://openidx.tdv.org) with a bearer token
+//     running deployment (-base, default http://localhost:8088) with a bearer token
 //     and diff the declared keys against the actual top-level JSON keys. A
 //     declared key that is absent from the real response is a real bug: the UI
 //     will read undefined. Extra backend keys are reported as info only.

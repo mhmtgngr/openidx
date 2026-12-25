@@ -1,28 +1,28 @@
 # OpenIDX APISIX edge — deployment runbook
 
 Reference deployment of the OpenIDX `:443` edge on **Apache APISIX**, as run on the
-tdv.org box. APISIX is the single TLS edge; the access-service pushes per-app
+acme.example box. APISIX is the single TLS edge; the access-service pushes per-app
 BrowZer routes dynamically via the Admin API; nginx is reduced to the admin-console
 SPA static upstream. See `docs/OPENIDX_CLIENTLESS_EDGE_ARCHITECTURE.md` for the
 full architecture.
 
-> **Adapt before reuse:** paths here are this box's (`/home/cmit/oidx-runtime`,
-> `*.tdv.org`). Replace `CHANGE_ME_*` placeholders (admin key, secrets) and the
+> **Adapt before reuse:** paths here are this box's (`/home/openidx/oidx-runtime`,
+> `*.acme.example`). Replace `CHANGE_ME_*` placeholders (admin key, secrets) and the
 > hostnames/paths for your environment. **Never commit real secrets.**
 
 ## Topology
 
 ```
 Browser ─https:443─► APISIX (oidx-apisix, host-net, etcd prefix /apisix-oidx)
-   ├─ <app>.tdv.org           → bootstrapper :8445 (SNI per app; reconciler-managed)
+   ├─ <app>.acme.example           → bootstrapper :8445 (SNI per app; reconciler-managed)
    │    + /…/signin-oidc POST  → hop port (OIDC form_post bypass; OFF by default —
    │      see note below; only enable if the BrowZer SW can't tunnel the callback)
-   ├─ openidx.tdv.org /api/*  → backend services :8001–8007
+   ├─ openidx.acme.example /api/*  → backend services :8001–8007
    │                 /api/v1/oauth/*,/api/v1/saml/* → :8006 (client/SP mgmt; beat /api/* admin)
    │                 /oauth,/.well-known → :8006 · /scim → :8003
    │                 /* (SPA) → nginx :8443 (static)
-   ├─ browzer.tdv.org → :8445 · ctrl.tdv.org → :1280
-   └─ *.tdv.org       → access-proxy :8007 (auth enforced by the proxy)
+   ├─ browzer.acme.example → :8445 · ctrl.acme.example → :1280
+   └─ *.acme.example       → access-proxy :8007 (auth enforced by the proxy)
 ```
 
 Ports: APISIX `:443` (edge TLS) / `:9444` (pre-cutover test) / `:9081` (http) /
@@ -35,12 +35,12 @@ APISIX on the same etcd).
 | File | Purpose |
 |------|---------|
 | `config.yaml` | APISIX instance config (traditional/etcd role, `:443`+admin listeners, prefix `/apisix-oidx`). Set a real `admin_key`. |
-| `seed-edge-routes.sh` | Idempotent seeder for the **static** routes (openidx APIs, oauth/scim, browzer/ctrl, `*.tdv.org` access-proxy) + the `*.tdv.org` SSL object. Run only to bootstrap or if etcd is reset. |
+| `seed-edge-routes.sh` | Idempotent seeder for the **static** routes (openidx APIs, oauth/scim, browzer/ctrl, `*.acme.example` access-proxy) + the `*.acme.example` SSL object. Run only to bootstrap or if etcd is reset. |
 | `oidx-common.env.example` | Template for the backend services' shared `EnvironmentFile`. |
 | `run-access.sh.example` | Template for the access-service launch wrapper (`~/oidx-runtime/run-access.sh`, referenced by `oidx-access.service`). The access-proxy uses a wrapper rather than an `EnvironmentFile` because it needs the Ziti/BrowZer/APISIX env. Fill the `CHANGE_ME_*` values; its `INTERNAL_SERVICE_TOKEN` must equal `common.env`'s. |
-| `systemd/*.service` | User units for the access-service + the 7 backend services, incl. the API gateway (`oidx-gateway`, `:8008`) which also carries inline `GATEWAY_PORT` + upstream `*_SERVICE_URL` env (`Restart=always`, `EnvironmentFile`, `ExecStart` from `/home/cmit/oidx-runtime/bin`). |
+| `systemd/*.service` | User units for the access-service + the 7 backend services, incl. the API gateway (`oidx-gateway`, `:8008`) which also carries inline `GATEWAY_PORT` + upstream `*_SERVICE_URL` env (`Restart=always`, `EnvironmentFile`, `ExecStart` from `/home/openidx/oidx-runtime/bin`). |
 
-The **per-app BrowZer routes** (`browzer-<app>-tdv-org`) are NOT seeded here —
+The **per-app BrowZer routes** (`browzer-<app>-acme-example`) are NOT seeded here —
 the access-service's APISIX reconciler creates/prunes them from `proxy_routes`
 when `APISIX_EDGE_ENABLED=true` (see `internal/access/apisix_reconciler.go`).
 
@@ -72,7 +72,7 @@ the bypass); the one that succeeds has none (came via the overlay).
    - **Units**: install `systemd/*.service` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload && systemctl --user enable --now oidx-access oidx-identity oidx-governance oidx-provisioning oidx-audit oidx-admin-api oidx-oauth oidx-gateway`.
 4. **BrowZer routes**: set `APISIX_EDGE_ENABLED=true`, `APISIX_ADMIN_URL`, `APISIX_ADMIN_KEY`, `APISIX_BOOTSTRAPPER_NODE` in the access-service env — the reconciler pushes them on start. Routes with an upstream pool are pushed too (`oidx-route-<route id>`), and APISIX serves them from the pool, not through the access proxy: set `APISIX_FORWARD_AUTH_URI` to the access service's `/api/v1/access/auth/decide` as APISIX reaches it, and each such route that requires sign-in is rendered with a `forward-auth` plugin and a `/access/.auth/*` route to the access service. One with an inline policy and no sign-in is rendered with the plugin alone. While it is empty neither kind is rendered. The decide request must also carry `X-Forwarded-Method` and `X-Forwarded-Uri` (the request's method and target): a route whose inline policy reads `request.method` or `request.path` is refused when either is missing. The nginx reference sets both; confirm that the `forward-auth` plugin of your APISIX version sends them before you rely on such a rule.
 5. **nginx (SPA upstream)** on `:8443` and the bootstrapper/hop/ziti containers: enable as `podman generate systemd --name <c>` user units (start-existing) so they return on reboot under `loginctl enable-linger`.
-6. **OpenZiti edge router — BrowZer WSS**: the router needs a `wss` edge listener + `alt_server_certs` (the `*.tdv.org` cert) for the clientless BrowZer path, which the quickstart bootstrap does NOT generate. See [`ziti-router/README.md`](ziti-router/README.md) + `ziti-router/setup-router-wss.sh`. Without it the BrowZer runtime errors `1007 — No WSS-Enabled Routers found`.
+6. **OpenZiti edge router — BrowZer WSS**: the router needs a `wss` edge listener + `alt_server_certs` (the `*.acme.example` cert) for the clientless BrowZer path, which the quickstart bootstrap does NOT generate. See [`ziti-router/README.md`](ziti-router/README.md) + `ziti-router/setup-router-wss.sh`. Without it the BrowZer runtime errors `1007 — No WSS-Enabled Routers found`.
 
 ## Application hosts
 

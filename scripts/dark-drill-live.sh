@@ -17,8 +17,10 @@ set -uo pipefail
 TIER=${1:-tier2}
 ADMIN=http://127.0.0.1:9280
 KEY=${APISIX_ADMIN_KEY:?set APISIX_ADMIN_KEY (see run-access.sh)}
-H=openidx.tdv.org
-RES="--resolve openidx.tdv.org:443:127.0.0.1 -k -s"
+# shellcheck source=scripts/lib/site.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/site.sh"
+H=$(site_host) || exit 2
+RES="--resolve $H:443:127.0.0.1 -k -s"
 WORK=$(mktemp -d /tmp/dark-drill.XXXXXX)
 
 # Tier 2: management + data plane. access is darked WITH an enroll carve-out.

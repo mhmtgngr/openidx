@@ -507,8 +507,8 @@ func hostOf(rawURL string) string {
 // bytesContainsHost reports whether any redirect URI in the oauth_clients
 // redirect_uris JSON array has exactly the given host. It parses the array and
 // compares hostnames (rather than a raw substring match, which could false-
-// match a host that is a prefix/substring of another, e.g. app.tdv.org vs
-// app.tdv.org.evil.com). Unparseable input → false.
+// match a host that is a prefix/substring of another, e.g. app.acme.example vs
+// app.acme.example.evil.com). Unparseable input → false.
 func bytesContainsHost(jsonArr []byte, host string) bool {
 	var uris []string
 	if json.Unmarshal(jsonArr, &uris) != nil {

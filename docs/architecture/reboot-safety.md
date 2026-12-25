@@ -67,9 +67,9 @@ loginctl show-user "$USER" -p Linger      # must be Linger=yes
 
 # The real test is an actual reboot in a maintenance window; after it:
 systemctl --user --failed
-curl -s -o /dev/null -w '%{http_code}\n' https://openidx.tdv.org/health   # expect 200
+curl -s -o /dev/null -w '%{http_code}\n' https://openidx.acme.example/health   # expect 200
 ```
 
 ## Still out of scope / notes
 - **A true reboot** is the only complete proof — schedule one in a window. Everything above is static verification that the units are enabled and dependency-tolerant.
-- Non-OpenIDX containers on the shared box (n8n, ollama, qdrant, the separate `server_*`/`tdv-*` stacks) are their owners' responsibility; several rely on `restart=unless-stopped` without a user unit and would need the user `podman-restart.service` enabled to boot — left as-is to avoid touching non-OpenIDX infra.
+- Non-OpenIDX containers on the shared box (n8n, ollama, qdrant, other stacks) are their owners' responsibility; several rely on `restart=unless-stopped` without a user unit and would need the user `podman-restart.service` enabled to boot — left as-is to avoid touching non-OpenIDX infra.

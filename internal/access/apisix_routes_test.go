@@ -8,8 +8,8 @@ import (
 
 func TestBuildBrowZerAPISIXRoutes(t *testing.T) {
 	routes := []browzerRouteInfo{
-		{hostname: "psm.tdv.org", serviceName: "psm-zt", hostingMode: "hop"},
-		{hostname: "netgraph.tdv.org", serviceName: "openidx-Netgraph", hostingMode: "direct"},
+		{hostname: "psm.acme.example", serviceName: "psm-zt", hostingMode: "hop"},
+		{hostname: "netgraph.acme.example", serviceName: "openidx-Netgraph", hostingMode: "direct"},
 	}
 	opts := apisixRouteOpts{
 		bootstrapperNode: "127.0.0.1:8445",
@@ -27,20 +27,20 @@ func TestBuildBrowZerAPISIXRoutes(t *testing.T) {
 		byName[r.name] = m
 		names = append(names, r.name)
 	}
-	for _, want := range []string{"browzer-psm-tdv-org", "browzer-psm-tdv-org-oidc", "browzer-netgraph-tdv-org"} {
+	for _, want := range []string{"browzer-psm-acme-example", "browzer-psm-acme-example-oidc", "browzer-netgraph-acme-example"} {
 		if byName[want] == nil {
 			t.Fatalf("missing route %s; got %v", want, names)
 		}
 	}
-	if byName["browzer-netgraph-tdv-org-oidc"] != nil {
+	if byName["browzer-netgraph-acme-example-oidc"] != nil {
 		t.Fatal("direct-mode route must NOT get an OIDC bypass route")
 	}
-	ov := byName["browzer-psm-tdv-org"]
+	ov := byName["browzer-psm-acme-example"]
 	up := ov["upstream"].(map[string]interface{})
-	if hosts := ov["hosts"].([]interface{}); hosts[0] != "psm.tdv.org" {
+	if hosts := ov["hosts"].([]interface{}); hosts[0] != "psm.acme.example" {
 		t.Fatalf("overlay host wrong: %v", hosts)
 	}
-	if up["scheme"] != "https" || up["pass_host"] != "rewrite" || up["upstream_host"] != "psm.tdv.org" {
+	if up["scheme"] != "https" || up["pass_host"] != "rewrite" || up["upstream_host"] != "psm.acme.example" {
 		t.Fatalf("overlay upstream must set SNI via pass_host=rewrite+upstream_host: %v", up)
 	}
 	if _, ok := up["nodes"].(map[string]interface{})["127.0.0.1:8445"]; !ok {
@@ -49,7 +49,7 @@ func TestBuildBrowZerAPISIXRoutes(t *testing.T) {
 	if ov["enable_websocket"] != true {
 		t.Fatal("overlay route must enable websocket")
 	}
-	oidc := byName["browzer-psm-tdv-org-oidc"]
+	oidc := byName["browzer-psm-acme-example-oidc"]
 	if oidc["priority"].(float64) <= ov["priority"].(float64) {
 		t.Fatal("OIDC route must outrank the overlay route")
 	}
@@ -133,10 +133,10 @@ func TestStaleGeneratedRouteNamesPrunesOnlyEntitledPrefixes(t *testing.T) {
 
 func TestAPISIXSlug(t *testing.T) {
 	cases := map[string]string{
-		"psm.tdv.org":     "psm-tdv-org",
-		"UPPER.Case.org":  "upper-case-org",
-		"host..double":    "host-double",
-		".leading.trail.": "leading-trail",
+		"psm.acme.example": "psm-acme-example",
+		"UPPER.Case.org":   "upper-case-org",
+		"host..double":     "host-double",
+		".leading.trail.":  "leading-trail",
 	}
 	for in, want := range cases {
 		if got := apisixSlug(in); got != want {
@@ -150,18 +150,18 @@ func TestBuildBrowZerAPISIXRoutesNoSameHostCollision(t *testing.T) {
 	// to exactly ONE browzer-<slug> APISIX route — names key by host slug, so without
 	// the guard each PUT would overwrite the previous (last wins, the rest lost).
 	routes := []browzerRouteInfo{
-		{hostname: "kibana-dev.tdv.org", serviceName: "openidx-kibana-dev", hostingMode: "hop", pathPrefix: "/"},
-		{hostname: "kibana-dev.tdv.org", serviceName: "openidx-kibana-devadmin", hostingMode: "hop", pathPrefix: "/admin"},
-		{hostname: "kibana-dev.tdv.org", serviceName: "openidx-kibana-devapi", hostingMode: "hop", pathPrefix: "/api"},
+		{hostname: "kibana-dev.acme.example", serviceName: "openidx-kibana-dev", hostingMode: "hop", pathPrefix: "/"},
+		{hostname: "kibana-dev.acme.example", serviceName: "openidx-kibana-devadmin", hostingMode: "hop", pathPrefix: "/admin"},
+		{hostname: "kibana-dev.acme.example", serviceName: "openidx-kibana-devapi", hostingMode: "hop", pathPrefix: "/api"},
 	}
 	got := buildBrowZerAPISIXRoutes(routes, apisixRouteOpts{bootstrapperNode: "127.0.0.1:8445", hopBasePort: 8095})
 	n := 0
 	for _, r := range got {
-		if r.name == "browzer-kibana-dev-tdv-org" {
+		if r.name == "browzer-kibana-dev-acme-example" {
 			n++
 		}
 	}
 	if n != 1 {
-		t.Fatalf("expected exactly 1 browzer-kibana-dev-tdv-org route, got %d (same-host collision)", n)
+		t.Fatalf("expected exactly 1 browzer-kibana-dev-acme-example route, got %d (same-host collision)", n)
 	}
 }

@@ -56,7 +56,7 @@ if [ -f "$SEED" ]; then
   for mode in off tier2 tier1; do
     out="$(sed -e 's/^put() {.*$/put() { printf "ROUTE\\t%s\\t%s\\n" "$1" "$2"; }/' \
                -e 's/^put_global() {.*$/put_global() { :; }/' "$SEED" |
-           DARK_MODE="$mode" DRY_RUN=1 bash 2>/dev/null)" || {
+           OIDX_SITE_HOST=openidx.example.com SITE_LIB="$ROOT/scripts/lib/site.sh" DARK_MODE="$mode" DRY_RUN=1 bash 2>/dev/null)" || {
       echo "check-audit-ingest-edges: seed-edge-routes.sh failed in DARK_MODE=$mode" >&2
       exit 2
     }

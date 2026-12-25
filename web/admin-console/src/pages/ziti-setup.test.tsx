@@ -23,7 +23,7 @@ import { api } from '../lib/api'
 const status = {
   ready: false,
   summary: 'Two steps remain before the overlay is production-ready.',
-  console_url: 'https://ctrl.tdv.org/console',
+  console_url: 'https://ctrl.acme.example/console',
   steps: [
     {
       id: 'controller',

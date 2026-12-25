@@ -3,7 +3,7 @@
 # Makes the service vanish from the host's external interface (external host-IP
 # access refused) while the LOCAL edge (host-networked APISIX) and the overlay
 # (host-networked ziti-router) keep reaching it via 127.0.0.1 -- so your own
-# access through https://openidx.tdv.org is unaffected.
+# access through the public host is unaffected.
 #
 # Uses a systemd drop-in that sets SERVICE_BIND_ADDR=127.0.0.1 (Phase-1 config),
 # restarts the unit, PROVES external-refused + loopback-ok + edge-ok, and (unless
@@ -15,6 +15,9 @@ set -uo pipefail
 UNIT=${UNIT:?set UNIT (e.g. oidx-audit)}
 PORT=${PORT:?set PORT (e.g. 8004)}
 KEEP=${KEEP:-0}
+# shellcheck source=scripts/lib/site.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/site.sh"
+HOST=$(site_host) || exit 2
 HOSTIP=$(ip route get 1.1.1.1 2>/dev/null | grep -oP 'src \K[0-9.]+' | head -1)
 DROPIN_DIR="$HOME/.config/systemd/user/${UNIT}.service.d"
 DROPIN="$DROPIN_DIR/10-dark-bind.conf"
@@ -62,8 +65,8 @@ declare -A EDGE=( [oidx-audit]=/api/v1/audit/health [oidx-governance]=/api/v1/go
   [oidx-identity]=/api/v1/identity/health [oidx-access]=/api/v1/access/health )
 EPATH=${EDGE[$UNIT]:-}
 if [ -n "$EPATH" ]; then
-  EC=$(curl --resolve openidx.tdv.org:443:127.0.0.1 -k -s -o /dev/null -w '%{http_code}' --max-time 5 "https://openidx.tdv.org$EPATH" 2>/dev/null)
-  say "  edge      https://openidx.tdv.org$EPATH -> $EC   (want: a real code, NOT refused = edge still works)"
+  EC=$(curl --resolve $HOST:443:127.0.0.1 -k -s -o /dev/null -w '%{http_code}' --max-time 5 "https://$HOST$EPATH" 2>/dev/null)
+  say "  edge      https://$HOST$EPATH -> $EC   (want: a real code, NOT refused = edge still works)"
 fi
 
 # Verdict

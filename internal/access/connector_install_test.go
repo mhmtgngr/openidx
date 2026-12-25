@@ -24,7 +24,7 @@ func TestEmbeddedConnectorScriptMatchesDeployments(t *testing.T) {
 // Without advertised_address the onboard command must be listener-less: no
 // published 3022 and no ZITI_ROUTER_ADVERTISED_ADDRESS (private connector).
 func TestRouterOnboardCommandListenerLess(t *testing.T) {
-	cmd := routerOnboardCommand("priv-r1", "JWT", "ctrl.tdv.org", "1280", "", "1.6.12")
+	cmd := routerOnboardCommand("priv-r1", "JWT", "ctrl.acme.example", "1280", "", "1.6.12")
 	for _, banned := range []string{"-p 3022:3022", "ZITI_ROUTER_ADVERTISED_ADDRESS", "ZITI_ROUTER_PORT"} {
 		if strings.Contains(cmd, banned) {
 			t.Errorf("listener-less command must not contain %q: %s", banned, cmd)
@@ -32,7 +32,7 @@ func TestRouterOnboardCommandListenerLess(t *testing.T) {
 	}
 	for _, want := range []string{
 		"-e ZITI_ENROLL_TOKEN='JWT'",
-		"-e ZITI_CTRL_ADVERTISED_ADDRESS=ctrl.tdv.org",
+		"-e ZITI_CTRL_ADVERTISED_ADDRESS=ctrl.acme.example",
 		"-e ZITI_CTRL_ADVERTISED_PORT=1280",
 		"-e ZITI_ROUTER_MODE=host",
 		"-v priv-r1-data:/ziti-router",
@@ -46,13 +46,13 @@ func TestRouterOnboardCommandListenerLess(t *testing.T) {
 
 func TestConnectorInstallCommand(t *testing.T) {
 	// The origin comes from the OAuth issuer's origin, like the agent mirror.
-	s := &Service{config: &config.Config{OAuthIssuer: "https://id.tdv.org/api/v1/oauth"}}
-	if got, want := s.boxOrigin(), "https://id.tdv.org"; got != want {
+	s := &Service{config: &config.Config{OAuthIssuer: "https://id.acme.example/api/v1/oauth"}}
+	if got, want := s.boxOrigin(), "https://id.acme.example"; got != want {
 		t.Fatalf("boxOrigin() = %q, want %q", got, want)
 	}
 
-	cmd := connectorInstallCommand(s.boxOrigin(), "JWT", "ctrl.tdv.org", "1280", "site-a", "")
-	wantPrefix := "curl -fsS https://id.tdv.org/api/v1/access/downloads/connector/install.sh | sudo bash -s -- --token 'JWT' --ctrl ctrl.tdv.org:1280 --name site-a"
+	cmd := connectorInstallCommand(s.boxOrigin(), "JWT", "ctrl.acme.example", "1280", "site-a", "")
+	wantPrefix := "curl -fsS https://id.acme.example/api/v1/access/downloads/connector/install.sh | sudo bash -s -- --token 'JWT' --ctrl ctrl.acme.example:1280 --name site-a"
 	if cmd != wantPrefix {
 		t.Errorf("private install_command = %q, want %q", cmd, wantPrefix)
 	}
@@ -60,7 +60,7 @@ func TestConnectorInstallCommand(t *testing.T) {
 		t.Error("private install_command must not carry --advertised")
 	}
 
-	pub := connectorInstallCommand(s.boxOrigin(), "JWT", "ctrl.tdv.org", "1280", "site-a", "192.0.2.4")
+	pub := connectorInstallCommand(s.boxOrigin(), "JWT", "ctrl.acme.example", "1280", "site-a", "192.0.2.4")
 	if !strings.HasSuffix(pub, " --advertised 192.0.2.4") {
 		t.Errorf("public install_command must end with --advertised: %q", pub)
 	}

@@ -5,7 +5,7 @@ WebSocket) edge listener** on the router. Two distinct failure modes:
 - **`code: 1007 — No WSS-Enabled Routers found`** → the router has no wss listener.
 - **`code: 1016 — … Connect to Edge Router [wss://…:3023/ws], certificates issue`**
   → the wss listener presents a cert the browser doesn't trust (the ziti CA cert
-  instead of the public `*.tdv.org` cert). Fixed by `transport.wss.identity` below.
+  instead of the public `*.acme.example` cert). Fixed by `transport.wss.identity` below.
 
 This captures the WSS-specific router config that the OpenZiti quickstart image's
 bootstrap does **not** generate, so it survives router recreation. Reference:
@@ -22,7 +22,7 @@ bootstrap does **not** generate, so it survives router recreation. Reference:
        options: { advertise: ziti-router.localtest.me:3022, ... }
      - binding: edge
        address: wss:0.0.0.0:3023          # BrowZer WSS
-       options: { advertise: browzer.tdv.org:3023, ... }
+       options: { advertise: browzer.acme.example:3023, ... }
      - binding: tunnel
        options: { mode: host }
    ```
@@ -42,12 +42,12 @@ bootstrap does **not** generate, so it survives router recreation. Reference:
        readTimeout: 5
        idleTimeout: 120
        identity:
-         server_cert: "/persistent/tdv-fullchain.pem"  # public *.tdv.org cert (presented to browsers)
-         key:         "/persistent/tdv-key.pem"
+         server_cert: "/persistent/edge-fullchain.pem"  # public *.acme.example cert (presented to browsers)
+         key:         "/persistent/edge-key.pem"
          ca:          "/persistent/router.cas"          # required field; ziti CA bundle is fine
    ```
    Keep `identity.alt_server_certs` too (it satisfies the config-load advertise
-   validation for `browzer.tdv.org` and covers the tls edge), but it is
+   validation for `browzer.acme.example` and covers the tls edge), but it is
    `transport.wss.identity` that fixes the browser handshake:
    ```yaml
    identity:
@@ -56,8 +56,8 @@ bootstrap does **not** generate, so it survives router recreation. Reference:
      key:         "/persistent/router.key"
      ca:          "/persistent/router.cas"
      alt_server_certs:
-       - server_cert: "/persistent/tdv-fullchain.pem"
-         server_key:  "/persistent/tdv-key.pem"
+       - server_cert: "/persistent/edge-fullchain.pem"
+         server_key:  "/persistent/edge-key.pem"
    ```
 
    **Ruled out (don't waste time on these):** plain `ws:` listener →
@@ -67,16 +67,16 @@ bootstrap does **not** generate, so it survives router recreation. Reference:
    cert → breaks the `tls:3022` SDK edge (the access-proxy validates the router
    against the ziti CA).
 
-## Gotcha: the enrolled cert can't carry `browzer.tdv.org`
+## Gotcha: the enrolled cert can't carry `browzer.acme.example`
 
 `ziti router enroll` does **not** honor `edge.csr.sans` — the enrolled server
 cert's SANs are auto-derived from `ZITI_ROUTER_ADVERTISED_ADDRESS` + defaults
 (`localhost`, the container hostname, `127.0.0.1`, `::1`,
-`ziti-router.localtest.me`). So you **cannot** get `browzer.tdv.org` into the
-enrolled cert, and the `wss` advertise `browzer.tdv.org:3023` would fail config
-load with *"identity is not valid for provided host: browzer.tdv.org"*. That is
-exactly why `alt_server_certs` (the real `*.tdv.org` cert) is required — the WSS
-listener presents it for the `browzer.tdv.org` SNI; BrowZer validates the overlay
+`ziti-router.localtest.me`). So you **cannot** get `browzer.acme.example` into the
+enrolled cert, and the `wss` advertise `browzer.acme.example:3023` would fail config
+load with *"identity is not valid for provided host: browzer.acme.example"*. That is
+exactly why `alt_server_certs` (the real `*.acme.example` cert) is required — the WSS
+listener presents it for the `browzer.acme.example` SNI; BrowZer validates the overlay
 against the ziti CA, the browser validates the WSS TLS against the public cert.
 
 ## Identity persistence (so recreate ≠ re-enroll)
@@ -96,8 +96,8 @@ wiped):** enroll first —
 # on the controller: issue a token for the edge-router
 podman exec oidx-ziti-controller ziti edge re-enroll edge-router oidx-router \
   --jwt-output-file /tmp/oidx-router.jwt
-podman cp oidx-ziti-controller:/tmp/oidx-router.jwt /home/cmit/oidx-runtime/oidx-ziti/oidx-router.jwt
-chmod 644 /home/cmit/oidx-runtime/oidx-ziti/oidx-router.jwt
+podman cp oidx-ziti-controller:/tmp/oidx-router.jwt /home/openidx/oidx-runtime/oidx-ziti/oidx-router.jwt
+chmod 644 /home/openidx/oidx-runtime/oidx-ziti/oidx-router.jwt
 # then run once with enrollment on + the /jwt mount (see setup-router-wss.sh --enroll)
 ```
 
@@ -119,24 +119,24 @@ regenerating `config.yml` and wiping the WSS listener / `alt_server_certs`.
 ```bash
 ss -ltn | grep 3023                                  # WSS listening
 podman exec oidx-ziti-controller ziti edge list edge-routers   # oidx-router online=true
-# the wss listener MUST present the public *.tdv.org cert (not the ziti CA cert):
-openssl s_client -connect 127.0.0.1:3023 -servername browzer.tdv.org -alpn http/1.1 </dev/null 2>/dev/null \
-  | openssl x509 -noout -subject -issuer            # expect CN=*.tdv.org, issuer GlobalSign
+# the wss listener MUST present the public *.acme.example cert (not the ziti CA cert):
+openssl s_client -connect 127.0.0.1:3023 -servername browzer.acme.example -alpn http/1.1 </dev/null 2>/dev/null \
+  | openssl x509 -noout -subject -issuer            # expect CN=*.acme.example, issuer GlobalSign
 # end-to-end WS upgrade with chain validation (expect HTTP/1.1 101, ssl_verify=0):
-curl -s -o /dev/null -w '%{http_code} verify=%{ssl_verify_result}\n' --resolve browzer.tdv.org:3023:127.0.0.1 \
+curl -s -o /dev/null -w '%{http_code} verify=%{ssl_verify_result}\n' --resolve browzer.acme.example:3023:127.0.0.1 \
   -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
-  -H 'Sec-WebSocket-Key: x3JJHMbDL1EzLkh9GBhXDw==' --cacert /path/to/tdv-fullchain.pem \
-  https://browzer.tdv.org:3023/ws
+  -H 'Sec-WebSocket-Key: x3JJHMbDL1EzLkh9GBhXDw==' --cacert /path/to/fullchain.pem \
+  https://browzer.acme.example:3023/ws
 ```
-Then load `https://browzer.tdv.org`-fronted apps (psm/netgraph) in a browser and
+Then load `https://browzer.acme.example`-fronted apps (psm/netgraph) in a browser and
 confirm no `1007`.
 
 ## Caveats
 - **Cert renewal:** `alt_server_certs` points at a **copy** in the volume
-  (`/persistent/tdv-fullchain.pem`). Re-sync it when the GlobalSign `*.tdv.org`
+  (`/persistent/edge-fullchain.pem`). Re-sync it when the GlobalSign `*.acme.example`
   cert renews, else the WSS TLS cert expires.
 - **`:3023` reachability:** the router is host-net and binds `:3023` directly;
-  `browzer.tdv.org` must resolve to this box and `:3023` be reachable from clients
+  `browzer.acme.example` must resolve to this box and `:3023` be reachable from clients
   (independent of the APISIX `:443` edge).
 - **External ingress / NAT forwarding:** this box has no public IP; the public
   names DNAT through a gateway. The **CI/SDK data-path uses `tls:3022`** (only the

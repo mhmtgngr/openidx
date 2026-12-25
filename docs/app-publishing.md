@@ -218,7 +218,7 @@ not serve the path without sign-in: a published application always asks for it.
 ## Custom-Domain TLS Edge (reverse-proxy deployment)
 
 When you front a published app with its own hostname and a real certificate
-(e.g. `netgraph.tdv.org` → an internal app on `:8088`), put a TLS-terminating
+(e.g. `netgraph.acme.example` → an internal app on `:8088`), put a TLS-terminating
 reverse proxy in front of the access service. The access service
 (`handleProxy`) matches the route by `Host`, enforces the auth gate, then
 proxies to the internal target. The edge only terminates TLS and forwards.
@@ -233,10 +233,10 @@ on its own `server` block / cert.
 # auth (redirect to the OpenIDX login) and proxies to the internal target.
 server {
   listen 443 ssl;
-  server_name netgraph.tdv.org;
+  server_name netgraph.acme.example;
 
-  ssl_certificate     /etc/nginx/tdv-fullchain.pem;
-  ssl_certificate_key /etc/nginx/tdv-key.pem;
+  ssl_certificate     /etc/nginx/tls/fullchain.pem;
+  ssl_certificate_key /etc/nginx/tls/privkey.pem;
 
   # If the app serves its UI under a sub-path (e.g. /ui/), redirect the bare
   # root so visitors hitting the plain hostname land on the app instead of the
@@ -258,7 +258,7 @@ server {
 # Upgrade plain HTTP to HTTPS for the published host.
 server {
   listen 80;
-  server_name netgraph.tdv.org;
+  server_name netgraph.acme.example;
   return 301 https://$host$request_uri;
 }
 ```
@@ -429,15 +429,15 @@ changes; another organization's route is not named.
 
 Point the wildcard domain at the gateway and terminate TLS with a **single
 wildcard cert** that forwards everything to the access service. With a real
-wildcard cert for your apex (e.g. a GlobalSign `*.tdv.org`), apps live directly
-at `<slug>.tdv.org` with no browser warning and no per-app cert:
+wildcard cert for your apex (e.g. a GlobalSign `*.acme.example`), apps live directly
+at `<slug>.acme.example` with no browser warning and no per-app cert:
 
 ```nginx
 server {
   listen 443 ssl;
-  server_name *.tdv.org;                       # one block covers every published app
-  ssl_certificate     /etc/nginx/tdv-fullchain.pem;   # real *.tdv.org wildcard
-  ssl_certificate_key /etc/nginx/tdv-key.pem;
+  server_name *.acme.example;                       # one block covers every published app
+  ssl_certificate     /etc/nginx/tls/fullchain.pem;   # real *.acme.example wildcard
+  ssl_certificate_key /etc/nginx/tls/privkey.pem;
   location / {
     proxy_pass http://127.0.0.1:8007;
     proxy_set_header Host              $host;
@@ -447,13 +447,13 @@ server {
     proxy_http_version 1.1;
   }
 }
-server { listen 80; server_name *.tdv.org; return 301 https://$host$request_uri; }
+server { listen 80; server_name *.acme.example; return 301 https://$host$request_uri; }
 ```
 
-Exact-match server blocks (e.g. `openidx.tdv.org` for the admin console) win
+Exact-match server blocks (e.g. `openidx.acme.example` for the admin console) win
 over this wildcard, so the console and any host with its own block are
-unaffected. Set `ACCESS_APPS_DOMAIN=tdv.org` on the access service so a bare
-label resolves to `<slug>.tdv.org`.
+unaffected. Set `ACCESS_APPS_DOMAIN=acme.example` on the access service so a bare
+label resolves to `<slug>.acme.example`.
 
 No real wildcard cert? Generate a self-signed one for a dedicated apps subdomain
 and trust it once on each client:
@@ -466,12 +466,12 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 825 -keyout key.pem -out cert.pe
 ### Notes
 
 - **DNS/hosts is still per-app.** `/etc/hosts` has no wildcard — add a line per
-  app (`<SERVER_IP> netgraph.apps.tdv.org`) or run a wildcard DNS / dnsmasq.
+  app (`<SERVER_IP> netgraph.apps.acme.example`) or run a wildcard DNS / dnsmasq.
   The wildcard *cert* removes per-app trust friction, not per-app name
   resolution.
 - **`landing_path`** handles apps whose UI isn't at `/` (e.g. netgraph at
   `/ui/`) without a per-app nginx redirect — the tile just opens the right path.
-- Adding a new app needs **no nginx change** — the `*.apps.tdv.org` block and
+- Adding a new app needs **no nginx change** — the `*.apps.acme.example` block and
   the access service's DB-driven host matching cover it.
 
 ## Architecture

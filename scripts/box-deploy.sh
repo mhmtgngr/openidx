@@ -35,7 +35,7 @@
 #   DIST            live console dist dir (bind-mounted; replaced IN place)
 #   PG_CONTAINER    live Postgres container (default oidx-pg)
 #   LOG_DIR         unit logs (default /tmp/oidx-logs/<svc>.log)
-#   EDGE_HOST       public host for the edge check (default openidx.tdv.org)
+#   EDGE_HOST       public host for the edge check (default: OAUTH_ISSUER's, from $ENVF)
 #   CONSOLE_MARKER  optional string the new console bundle must contain
 #   REHEARSE_DUMP   dump to rehearse on (default: newest $RT/backups/*.dump)
 #   REHEARSE_PORT   loopback port for the throwaway Postgres (default 55499)
@@ -57,7 +57,9 @@ ENVF=${ENVF:-$HOME/.config/oidx/common.env}
 DIST=${DIST:-$HOME/openidx/web/admin-console/dist}
 PG_CONTAINER=${PG_CONTAINER:-oidx-pg}
 LOG_DIR=${LOG_DIR:-/tmp/oidx-logs}
-EDGE_HOST=${EDGE_HOST:-openidx.tdv.org}
+# shellcheck source=scripts/lib/site.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/site.sh"
+EDGE_HOST=${EDGE_HOST:-$(site_host 2>/dev/null || true)}
 UNITS=${UNITS:-"oidx-access oidx-admin-api oidx-audit oidx-governance oidx-identity oidx-oauth oidx-provisioning"}
 BINS=${BINS:-"access-service admin-api audit-service governance-service identity-service oauth-service provisioning-service migrate"}
 REHEARSE_PORT=${REHEARSE_PORT:-55499}

@@ -21,10 +21,10 @@ import (
 
 func TestSplitCtrlAddress(t *testing.T) {
 	for in, want := range map[string][2]string{
-		"ctrl.tdv.org:1280":         {"ctrl.tdv.org", "1280"},
-		"ctrl.tdv.org":              {"ctrl.tdv.org", "1280"},
-		"https://ctrl.tdv.org:443/": {"ctrl.tdv.org", "443"},
-		"":                          {"", "1280"},
+		"ctrl.acme.example:1280":         {"ctrl.acme.example", "1280"},
+		"ctrl.acme.example":              {"ctrl.acme.example", "1280"},
+		"https://ctrl.acme.example:443/": {"ctrl.acme.example", "443"},
+		"":                               {"", "1280"},
 	} {
 		h, p := splitCtrlAddress(in)
 		if h != want[0] || p != want[1] {
@@ -34,10 +34,10 @@ func TestSplitCtrlAddress(t *testing.T) {
 }
 
 func TestRouterOnboardCommandCarriesTheImageEnv(t *testing.T) {
-	cmd := routerOnboardCommand("az-r1", "JWT", "ctrl.tdv.org", "1280", "192.0.2.4", "1.6.12")
+	cmd := routerOnboardCommand("az-r1", "JWT", "ctrl.acme.example", "1280", "192.0.2.4", "1.6.12")
 	for _, want := range []string{
 		"-e ZITI_ENROLL_TOKEN='JWT'",
-		"-e ZITI_CTRL_ADVERTISED_ADDRESS=ctrl.tdv.org",
+		"-e ZITI_CTRL_ADVERTISED_ADDRESS=ctrl.acme.example",
 		"-e ZITI_CTRL_ADVERTISED_PORT=1280",
 		"-e ZITI_ROUTER_ADVERTISED_ADDRESS=192.0.2.4",
 		"-e ZITI_ROUTER_PORT=3022",
@@ -87,7 +87,7 @@ func TestRouterOnboardingIntoASite(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	zm := newTestZitiManager(t, srv.URL)
-	zm.cfg.ZitiCtrlPublicAddress = "ctrl.tdv.org:1280"
+	zm.cfg.ZitiCtrlPublicAddress = "ctrl.acme.example:1280"
 	zm.db = db
 
 	gin.SetMode(gin.TestMode)
@@ -147,12 +147,12 @@ func TestRouterOnboardingIntoASite(t *testing.T) {
 	}
 
 	code, got := do("POST", "/api/v1/access/ziti/fabric/routers/enroll-token",
-		`{"name":"az-r1","site_slug":"azure","advertised_address":"router.azure.tdv.org"}`)
+		`{"name":"az-r1","site_slug":"azure","advertised_address":"router.azure.acme.example"}`)
 	if code != http.StatusOK {
 		t.Fatalf("enroll answered %d: %v", code, got)
 	}
 	cmd, _ := got["onboard_command"].(string)
-	for _, want := range []string{"ZITI_ENROLL_TOKEN='eyJ.jwt'", "ZITI_CTRL_ADVERTISED_ADDRESS=ctrl.tdv.org", "ZITI_ROUTER_ADVERTISED_ADDRESS=router.azure.tdv.org", "openziti/ziti-router:1.6.12"} {
+	for _, want := range []string{"ZITI_ENROLL_TOKEN='eyJ.jwt'", "ZITI_CTRL_ADVERTISED_ADDRESS=ctrl.acme.example", "ZITI_ROUTER_ADVERTISED_ADDRESS=router.azure.acme.example", "openziti/ziti-router:1.6.12"} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("command lacks %q: %s", want, cmd)
 		}
@@ -168,7 +168,7 @@ func TestRouterOnboardingIntoASite(t *testing.T) {
 	if err := db.Pool.QueryRow(ctx, `SELECT advertised_host, image_tag FROM site_routers WHERE ziti_router_id = 'er-1' AND site_id = $1`, siteID).Scan(&host, &tag); err != nil {
 		t.Fatalf("site_routers row: %v", err)
 	}
-	if host != "router.azure.tdv.org" || tag != "1.6.12" {
+	if host != "router.azure.acme.example" || tag != "1.6.12" {
 		t.Errorf("site_routers row = %q %q", host, tag)
 	}
 	if m := zm.siteRouterMap(bg); m["er-1"] != "azure" {

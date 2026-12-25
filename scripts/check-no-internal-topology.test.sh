@@ -13,14 +13,15 @@ CHECK="./check-no-internal-topology.sh"
 fails=0
 
 run_on() { # <content> -> 0 if the script WOULD flag this line
-  local pat allow found
+  local pat allow home found
   pat=$(sed -n "s/^PATTERN='\(.*\)'$/\1/p" "$CHECK")
   allow=$(sed -n "s/^ALLOW='\(.*\)'$/\1/p" "$CHECK")
-  [ -n "$pat" ] && [ -n "$allow" ] || { echo "could not extract PATTERN/ALLOW"; return 2; }
+  home=$(sed -n "s/^HOME_PATTERN='\(.*\)'$/\1/p" "$CHECK")
+  [ -n "$pat" ] && [ -n "$allow" ] && [ -n "$home" ] || { echo "could not extract PATTERN/ALLOW"; return 2; }
   # Same two stages the script applies: match private addresses, then drop the
   # conventional examples. Testing only stage 1 would misreport every result.
   found=$(printf '%s' "$1" | grep -Po "$pat" 2>/dev/null | grep -Pv "($allow)" || true)
-  [ -n "$found" ]
+  [ -n "$found" ] || printf '%s' "$1" | grep -Pq "$home"
 }
 
 must_catch() {
@@ -42,10 +43,14 @@ must_catch 'req.Header.Set("X-Forwarded-For", "10.10.2.22")'  # topology-ok
 must_catch "target_host: '192.168.31.100'"               # topology-ok
 must_catch '"192.168.31.64/26","192.168.31.128/25"'      # topology-ok
 must_catch 'proxy: 172.20.5.8'                           # topology-ok
+must_catch 'ExecStart=/home/jsmith/bin/service'          # topology-ok
+must_catch 'DIR=/home/openidx2/x'                        # topology-ok
 
 echo "must be ignored (documentation ranges and generic CIDRs):"
 must_ignore 'real remote is 203.0.113.9'
 must_ignore 'expected 198.51.100.7'
+must_ignore 'ExecStart=%h/bin/service'
+must_ignore 'cp nginx.conf /home/openidx/oidx-runtime/'
 must_ignore 'example 192.0.2.1'
 must_ignore '"whitelist":["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"]'
 must_ignore 'listen 127.0.0.1:8080'

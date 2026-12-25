@@ -6,7 +6,6 @@
 # olcum degil iddiadir. Repoya alindi, saha degerleri parametre oldu.
 #
 # Kullanim:
-#   bash scripts/ci-overlay-score.sh
 #   APP_HOST=app.example.org ZITI_CONTAINER=my-controller bash scripts/ci-overlay-score.sh
 #
 # Kural: hicbir metrik geriye gitmez. OLCULEMEYEN = OK=0, asla basari degil.
@@ -17,7 +16,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Saha degerleri. Varsayilanlar bu kurulumdan; baska kurulumda override edin.
-APP_HOST="${APP_HOST:-secops.tdv.org}"
+APP_HOST="${APP_HOST:?APP_HOST gerekli: olculecek uygulamanin adi, or. app.example.org}"
 ZITI_CONTAINER="${ZITI_CONTAINER:-oidx-ziti-controller}"
 SERVICE="${SERVICE:-secops}"
 # Tunneler kaniti gibi ucuz olmayan olcumlerin birakildigi yer.

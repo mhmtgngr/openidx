@@ -40,7 +40,7 @@ web:
   - name: client-public
     bindPoints:
       - interface: 0.0.0.0:1280
-        address: ctrl.tdv.org:1280
+        address: ctrl.acme.example:1280
     identity:
       # <-- verbatim copy of the controller's existing web identity block -->
       ca:          "pki/root/certs/root.cert"
@@ -62,7 +62,7 @@ web:
   - name: management-local
     bindPoints:
       - interface: 127.0.0.1:1281
-        address: ctrl.tdv.org:1281
+        address: ctrl.acme.example:1281
     identity:
       # <-- same identity block as client-public -->
       ca:          "pki/root/certs/root.cert"

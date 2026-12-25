@@ -27,7 +27,7 @@ func TestFederatedPopulation(t *testing.T) {
 		{"acct number matches", rules, map[string]interface{}{"acct": float64(1)}, "", "", identity.PopulationExternal},
 		{"acct string matches", rules, map[string]interface{}{"acct": "1"}, "", "", identity.PopulationExternal},
 		{"acct member stays internal", rules, map[string]interface{}{"acct": float64(0)}, "", "", identity.PopulationInternal},
-		{"EXT guest fallback", rules, map[string]interface{}{}, "bob_x.com#EXT#@tdv.onmicrosoft.com", "", identity.PopulationExternal},
+		{"EXT guest fallback", rules, map[string]interface{}{}, "bob_x.com#EXT#@contoso.onmicrosoft.com", "", identity.PopulationExternal},
 		{"EXT in upn", identity.JITPolicy{}, nil, "", "bob#ext#@t", identity.PopulationExternal},
 		{"rule to internal wins over EXT", identity.JITPolicy{PopulationRules: []identity.PopulationRule{
 			{Claim: "grp", Values: []string{"staff"}, Population: identity.PopulationInternal}}},

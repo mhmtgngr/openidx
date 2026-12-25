@@ -1,6 +1,6 @@
 # OpenIDX — Uçtan Uca Özellik Test Rehberi
 
-> Canlı ortam: **https://openidx.tdv.org**
+> Canlı ortam: **https://openidx.acme.example**
 > Bu rehber, uygulamanın tüm ana özelliklerini **mantıklı bir sırayla** test etmen için hazırlandı. Her adımda **ne yapacağın**, **ne görmen gerektiği** (başarı kriteri) ve gerekli **ön koşul** yazılı.
 > `securetask` uygulaması ve onunla oturum açan test kullanıcısı bu rehberin 4. bölümünde doğrulanıyor.
 
@@ -12,7 +12,7 @@ Kullanım: Her satırın başındaki `[ ]` kutusunu test ettikçe `[x]` yap. Bir
 
 | # | Adım | Beklenen sonuç | Durum |
 |---|------|----------------|-------|
-| 0.1 | `https://openidx.tdv.org` adresine git | Login sayfası açılır (mavi kalkan logo, "Sign in with OpenIDX") | [ ] |
+| 0.1 | `https://openidx.acme.example` adresine git | Login sayfası açılır (mavi kalkan logo, "Sign in with OpenIDX") | [ ] |
 | 0.2 | Admin hesabıyla giriş yap | Dashboard açılır, sol menü görünür | [ ] |
 | 0.3 | Sol menüde 8 ana grup gör: Home, IAM, Zero Trust Network, PAM, Audit, Analytics, AI, Platform | Tüm gruplar açılıp kapanıyor | [ ] |
 | 0.4 | Sağ üstte org/tenant seçiciyi kontrol et | Aktif organizasyon görünür | [ ] |
