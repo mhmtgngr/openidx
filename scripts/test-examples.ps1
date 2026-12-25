@@ -113,11 +113,11 @@ Write-Host "-------------------------------------------"
 
 $testEmail = "testuser_$(Get-Date -Format 'yyyyMMddHHmmss')@example.com"
 $createBody = @{
-    email = $testEmail
-    first_name = "Test"
-    last_name = "User"
-    password = "TestUser123!"
-} | ConvertTo-Json
+    userName = $testEmail
+    name = @{ givenName = "Test"; familyName = "User" }
+    emails = @(@{ value = $testEmail; primary = $true })
+    enabled = $true
+} | ConvertTo-Json -Depth 4
 
 try {
     $newUser = Invoke-RestMethod -Uri "$BASE_URL/api/v1/identity/users" -Method Post -Headers $headers -Body $createBody -ContentType "application/json"

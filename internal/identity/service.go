@@ -4636,10 +4636,24 @@ func (s *Service) handleGetUser(c *gin.Context) {
 	c.JSON(200, user)
 }
 
+// requireName answers 400 and returns false when a record would be saved without
+// the name it is listed and searched by. An update writes the whole record, so a
+// body without the name would erase it.
+func requireName(c *gin.Context, field, value string) bool {
+	if strings.TrimSpace(value) != "" {
+		return true
+	}
+	c.JSON(400, gin.H{"error": field + " is required", "code": "name_required"})
+	return false
+}
+
 func (s *Service) handleCreateUser(c *gin.Context) {
 	var user User
 	if err := c.ShouldBindJSON(&user); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	if !requireName(c, "userName", user.UserName) {
 		return
 	}
 
@@ -4684,6 +4698,9 @@ func (s *Service) handleUpdateUser(c *gin.Context) {
 	var user User
 	if err := c.ShouldBindJSON(&user); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	if !requireName(c, "userName", user.UserName) {
 		return
 	}
 
@@ -4928,6 +4945,9 @@ func (s *Service) handleCreateRole(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	if !requireName(c, "name", role.Name) {
+		return
+	}
 
 	ctx := ContextWithActorID(c.Request.Context(), c.GetString("user_id"))
 	if err := s.CreateRole(ctx, &role); err != nil {
@@ -4949,6 +4969,9 @@ func (s *Service) handleUpdateRole(c *gin.Context) {
 	var role Role
 	if err := c.ShouldBindJSON(&role); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	if !requireName(c, "name", role.Name) {
 		return
 	}
 
@@ -5215,6 +5238,9 @@ func (s *Service) handleCreateGroup(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	if !requireName(c, "displayName", group.GetName()) {
+		return
+	}
 
 	if err := s.CreateGroup(auditCtx(c), &group); err != nil {
 		if errors.Is(err, ErrInvalidGroupMaxMembers) {
@@ -5240,6 +5266,9 @@ func (s *Service) handleUpdateGroup(c *gin.Context) {
 	var group Group
 	if err := c.ShouldBindJSON(&group); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	if !requireName(c, "displayName", group.GetName()) {
 		return
 	}
 

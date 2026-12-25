@@ -68,12 +68,17 @@ curl -X POST http://localhost:8001/api/v1/identity/users \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "email": "newuser@example.com",
-    "first_name": "John",
-    "last_name": "Doe",
-    "password": "SecurePassword123!",
-    "role_id": "ROLE_ID"
+    "userName": "newuser",
+    "name": {"givenName": "John", "familyName": "Doe"},
+    "emails": [{"value": "newuser@example.com", "primary": true}],
+    "enabled": true
   }'
+
+# Set the password, with the id from the response
+curl -X POST http://localhost:8001/api/v1/identity/users/USER_ID/set-password \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"password": "SecurePassword123!"}'
 ```
 
 ### Get User by ID
@@ -82,14 +87,17 @@ curl -X GET "http://localhost:8001/api/v1/identity/users/USER_ID" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-### Update User
+### Update User (the whole record: a field left out is cleared)
 ```bash
 curl -X PUT "http://localhost:8001/api/v1/identity/users/USER_ID" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "first_name": "Jane",
-    "last_name": "Smith"
+    "userName": "newuser",
+    "name": {"givenName": "Jane", "familyName": "Smith"},
+    "emails": [{"value": "newuser@example.com", "primary": true}],
+    "enabled": true,
+    "emailVerified": true
   }'
 ```
 
@@ -111,8 +119,8 @@ curl -X POST http://localhost:8001/api/v1/identity/groups \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "name": "Engineering",
-    "description": "Engineering team members"
+    "displayName": "Engineering",
+    "attributes": {"description": "Engineering team members"}
   }'
 ```
 

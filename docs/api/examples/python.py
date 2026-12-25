@@ -214,7 +214,7 @@ class IdentityService(OpenIDXClient):
         return self.post('/api/v1/identity/users', user_data)
 
     def update_user(self, user_id: str, user_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Update user"""
+        """Update user. Send the whole record: a field left out is cleared."""
         return self.put(f'/api/v1/identity/users/{user_id}', user_data)
 
     def delete_user(self, user_id: str) -> Dict[str, Any]:
@@ -396,7 +396,7 @@ def example_list_users():
         print(f"Users: {len(response['data'])} found")
         print(f"Total: {response['meta']['total']}")
         for user in response['data']:
-            print(f"  - {user['email']}")
+            print(f"  - {user['emails'][0]['value']}")
     except requests.HTTPError as e:
         print(f"Error: {e.response.json()}")
 
@@ -410,12 +410,13 @@ def example_create_user():
 
     try:
         new_user = identity.create_user({
-            'email': 'newuser@example.com',
-            'first_name': 'John',
-            'last_name': 'Doe',
-            'password': 'SecurePassword123!',
-            'role_id': 'role-id-here'
+            'userName': 'newuser',
+            'name': {'givenName': 'John', 'familyName': 'Doe'},
+            'emails': [{'value': 'newuser@example.com', 'primary': True}],
+            'enabled': True,
         })
+        identity.post(f"/api/v1/identity/users/{new_user['id']}/set-password",
+                      {'password': 'SecurePassword123!'})
         print(f"Created user: {new_user['id']}")
     except requests.HTTPError as e:
         print(f"Error: {e.response.json()}")
