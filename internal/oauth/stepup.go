@@ -125,18 +125,10 @@ func (s *Service) handleStepUpChallenge(c *gin.Context) {
 		}
 	}
 
-	// Log audit event in background with timeout
-	// gin pools the Context and resets it for the next request as soon as
-	// the handler returns, so a detached goroutine must read the address
-	// before it starts -- see TestNoDetachedGoroutineReadsAGinContext.
 	clientIP := c.ClientIP()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		s.logAuditEvent(ctx, "authentication", "security", "step_up_challenge_created", "success",
-			userID, clientIP, userID, "user",
-			map[string]interface{}{"challenge_id": challengeID, "reason": req.Reason})
-	}()
+	s.logAuditEvent(c.Request.Context(), "authentication", "security", "step_up_challenge_created", "success",
+		userID, clientIP, userID, "user",
+		map[string]interface{}{"challenge_id": challengeID, "reason": req.Reason})
 
 	c.JSON(http.StatusOK, gin.H{
 		"challenge_id":      challengeID,
@@ -331,15 +323,10 @@ func (s *Service) handleStepUpVerify(c *gin.Context) {
 		return
 	}
 
-	// Log audit event in background with timeout
 	clientIP := c.ClientIP()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		s.logAuditEvent(ctx, "authentication", "security", "step_up_verified", "success",
-			userID, clientIP, userID, "user",
-			map[string]interface{}{"challenge_id": req.ChallengeID, "method": req.Method})
-	}()
+	s.logAuditEvent(c.Request.Context(), "authentication", "security", "step_up_verified", "success",
+		userID, clientIP, userID, "user",
+		map[string]interface{}{"challenge_id": req.ChallengeID, "method": req.Method})
 
 	c.JSON(http.StatusOK, gin.H{
 		"status":        "verified",

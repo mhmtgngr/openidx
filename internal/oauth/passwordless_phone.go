@@ -1,7 +1,6 @@
 package oauth
 
 import (
-	"context"
 	"encoding/json"
 	"time"
 
@@ -143,13 +142,9 @@ func (s *Service) handlePasswordlessPhoneInit(c *gin.Context) {
 	// the mfa_session; consume the login_session so it can't be replayed.
 	s.redis.Client.Del(c.Request.Context(), "login_session:"+req.LoginSession)
 
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		s.logAuditEvent(ctx, "authentication", "security", "passwordless_phone_init", "success",
-			user.ID, clientIP, user.ID, "user",
-			map[string]interface{}{"username": user.UserName, "user_agent": userAgent})
-	}()
+	s.logAuditEvent(c.Request.Context(), "authentication", "security", "passwordless_phone_init", "success",
+		user.ID, clientIP, user.ID, "user",
+		map[string]interface{}{"username": user.UserName, "user_agent": userAgent})
 
 	// Front-end now runs the existing push flow: POST /oauth/mfa-push-begin with
 	// this mfa_session (shows the number to match), then polls

@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/openidx/openidx/internal/common/middleware"
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/metrics"
 	"go.uber.org/zap"
 )
 
@@ -560,23 +561,15 @@ func (s *Service) completeSAMLSSO(c *gin.Context, sp *SAMLServiceProvider, authn
 			zap.Error(err))
 	}
 
-	// Log the successful SSO in background with timeout
-	// gin pools the Context and resets it for the next request as soon as
-	// the handler returns, so a detached goroutine must read the address
-	// before it starts -- see TestNoDetachedGoroutineReadsAGinContext.
 	clientIP := c.ClientIP()
-	go func() {
-		bg, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		s.logAuditEvent(bg, "authentication", "saml_idp", action, "success",
-			user.ID, clientIP, sp.EntityID, "service_provider",
-			map[string]interface{}{
-				"sp_entity_id":  sp.EntityID,
-				"sp_name":       sp.Name,
-				"request_id":    authnReq.ID,
-				"session_index": sessionIndex,
-			})
-	}()
+	s.logAuditEvent(c.Request.Context(), "authentication", "saml_idp", action, "success",
+		user.ID, clientIP, sp.EntityID, "service_provider",
+		map[string]interface{}{
+			"sp_entity_id":  sp.EntityID,
+			"sp_name":       sp.Name,
+			"request_id":    authnReq.ID,
+			"session_index": sessionIndex,
+		})
 
 	// Send response to SP via auto-submit form
 	s.sendSAMLResponseToSP(c, sp.ACSURL, samlResponse, relayState)
@@ -1226,8 +1219,16 @@ type IdPTransform struct {
 // logAuditEvent records an audit event: it emits a structured application log AND
 // persists a row to the audit_events table (async, org-scoped, best-effort) so
 // SSO/OAuth/SAML activity is queryable via the audit API and compliance reports.
+//
+// Call it with the request's context and without a goroutine: the write is
+// already in the background, and the context says whose record it is. Without an
+// organization the record goes to the default one.
 func (s *Service) logAuditEvent(ctx context.Context, eventType, category, action, status string,
 	userID, ipAddress, resourceID, resourceType string, metadata map[string]interface{}) {
+
+	if method, outcome, ok := signInMetric(category, action, status); ok {
+		metrics.RecordAuthAttempt(method, outcome)
+	}
 
 	s.logger.Info("SAML audit event",
 		zap.String("event_type", eventType),

@@ -7,6 +7,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#servicedown"
           summary: "Service {{ $labels.job }} is down"
           description: "{{ $labels.job }} has been unreachable for more than 1 minute."
 
@@ -16,6 +17,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#servicehighrestartrate"
           summary: "Service {{ $labels.job }} is restarting frequently"
           description: "{{ $labels.job }} has restarted {{ $value }} times in the last 15 minutes."
 
@@ -27,6 +29,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#highrequestlatency"
           summary: "High p95 latency on {{ $labels.service }}"
           description: "p95 request latency for {{ $labels.service }} is {{ $value | humanizeDuration }} (threshold: 2s)."
 
@@ -41,6 +44,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#higherrorrate"
           summary: "High 5xx error rate on {{ $labels.service }}"
           description: "{{ $labels.service }} has a {{ $value | humanizePercentage }} server error rate (threshold: 5%)."
 
@@ -55,6 +59,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#highclienterrorrate"
           summary: "High 4xx error rate on {{ $labels.service }}"
           description: "{{ $labels.service }} has a {{ $value | humanizePercentage }} client error rate (threshold: 20%)."
 
@@ -66,6 +71,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#highauthfailurerate"
           summary: "High authentication failure rate"
           description: "Auth method {{ $labels.method }} is seeing {{ $value | humanize }}/min failures (threshold: 10/min)."
 
@@ -75,6 +81,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#tokenrefreshfailures"
           summary: "Token refresh failures elevated"
           description: "Token refresh failures are at {{ $value | humanize }}/min (threshold: 5/min)."
 
@@ -82,11 +89,12 @@ groups:
     rules:
       - alert: PostgresConnectionFailure
         expr: |
-          sum(rate(openidx_http_requests_total{path="/ready",status=~"5.."}[2m])) by (service) > 0
+          sum(rate(openidx_http_requests_total{path=~"/health|/health/ready|/ready",status=~"5.."}[2m])) by (service) > 0
         for: 2m
         labels:
           severity: critical
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#postgresconnectionfailure"
           summary: "Database connectivity issue on {{ $labels.service }}"
           description: "{{ $labels.service }} readiness endpoint is returning errors, indicating possible database issues."
 
@@ -96,6 +104,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#highmemoryusage"
           summary: "High memory usage on {{ $labels.job }}"
           description: "{{ $labels.job }} is using {{ $value | humanize }}MB of memory (threshold: 400MB)."
 
@@ -105,6 +114,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#highrequestsinflight"
           summary: "High concurrent requests on {{ $labels.service }}"
           description: "{{ $labels.service }} has {{ $value }} requests in flight (threshold: 100)."
 
@@ -114,5 +124,6 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#circuitbreakeropen"
           summary: "Circuit breaker {{ $labels.name }} is open"
           description: "Circuit breaker {{ $labels.name }} has been open for more than 1 minute, indicating a downstream dependency failure."

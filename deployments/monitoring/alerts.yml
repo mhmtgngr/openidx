@@ -8,6 +8,7 @@ groups:
         for: 2m
         labels: { severity: critical }
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxservicedown"
           summary: "OpenIDX service {{ $labels.instance }} is down"
           description: "{{ $labels.instance }} has failed scrapes for >2m."
 
@@ -18,6 +19,7 @@ groups:
         expr: max by (instance) (openidx_rate_limit_local_fallback_seconds) > 10
         labels: { severity: critical }
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxratelimitonlocalfallback"
           summary: "Rate limiter on local fallback on {{ $labels.instance }}"
           description: "Rate-limit Redis unreachable for {{ $value }}s; logins fail closed at RATE_LIMIT_LOCAL_FALLBACK_MAX."
 
@@ -30,6 +32,7 @@ groups:
         for: 5m
         labels: { severity: warning }
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxhigherrorrate"
           summary: "High 5xx error rate on {{ $labels.service }}"
           description: "{{ $labels.service }} is serving >5% 5xx over 5m."
 
@@ -42,6 +45,7 @@ groups:
         for: 10m
         labels: { severity: warning }
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxhighlatencyp99"
           summary: "p99 latency > 1s on {{ $labels.service }}"
           description: "{{ $labels.service }} p99 request latency has exceeded 1s for 10m."
 
@@ -54,6 +58,7 @@ groups:
         for: 5m
         labels: { severity: warning }
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxdbpoolsaturation"
           summary: "DB pool >80% saturated on {{ $labels.service }}"
           description: "{{ $labels.service }} is holding >80% of its pgx pool — raise DB_MAX_CONNS, or put the transaction pooler in front (pgcat.enabled with RLS_MODE=local; anything less than local mode leaks tenant scope across clients — docs/evidence/2026-09-13-rls-transaction-pooling.md). Once the pooler is in front, OpenIDXPoolerClientsWaiting is the alert that sees the wall."
 
@@ -62,6 +67,7 @@ groups:
         for: 15m
         labels: { severity: warning }
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxgoroutineleak"
           summary: "Goroutine count high on {{ $labels.service }}"
           description: "{{ $labels.service }} has >5000 goroutines for 15m — possible leak."
 
@@ -77,6 +83,7 @@ groups:
         for: 15m
         labels: { severity: critical }
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxbackupstale"
           summary: "No successful {{ $labels.kind }} database backup in over 26h"
           description: "The last successful {{ $labels.kind }} backup was {{ $value | humanizeDuration }} ago. Check `journalctl --user -u oidx-pg-backup.service` and, for kind=offbox, last-offbox.json in the backup directory (deployments/scripts/README.md)."
 
@@ -91,6 +98,7 @@ groups:
         for: 15m
         labels: { severity: warning }
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxagenttunneldown"
           summary: "{{ $value }} device(s) report in with their tunnel down"
           description: "{{ $value }} active device(s) have reported in during the last 15m while their OpenZiti tunneler was not up for 15m. The Agent Fleet page shows which (Tunnel column); check the tunneler service on the device and its enrolment."
 
@@ -102,6 +110,7 @@ groups:
         for: 1h
         labels: { severity: warning }
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxagentupdatefailing"
           summary: "{{ $value }} device(s) report a failed agent update"
           description: "{{ $value }} active device(s) reported a failed self-update in the last 24h. The Agent Fleet page shows each device's update state; check the release feed (latest.json signature, MSI URL) and consider pausing the organization's update ring in Agent settings."
 
@@ -115,6 +124,7 @@ groups:
         for: 30m
         labels: { severity: warning }
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxagentsmostlysilent"
           summary: "{{ $value }} device(s) stopped reporting; most of the fleet is silent"
           description: "Over half of the devices that reported in during the last 24h have not reported within AGENT_LIVENESS_TIMEOUT and are no longer trusted. Check that agents can reach /api/v1/access/agent/report (edge, TLS, access-service health); the Agent Fleet page shows each device's last report."
 
@@ -126,5 +136,6 @@ groups:
         for: 10m
         labels: { severity: warning }
         annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxtunneldialfailures"
           summary: "Tunnel dial failures above 6/min"
           description: "Device tunnelers report {{ $value | humanize }} dial failures per second over 10m. Check the network resource's converge state (GET /api/v1/access/network-resources), the hosting router's reach to the target, and the Dial policy (ACCESS_ASSIGNMENT_ENFORCE, require_device_trust)."
