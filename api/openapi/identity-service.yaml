@@ -1174,8 +1174,24 @@ paths:
       summary: Create push challenge
       operationId: createPushChallenge
       responses:
-        '200':
-          description: Challenge created
+        '201':
+          description: >-
+            Challenge raised on the caller's own devices. challenge_code is the
+            number to match on the phone.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  challenge_id:
+                    type: string
+                  challenge_code:
+                    type: string
+                  status:
+                    type: string
+                  expires_at:
+                    type: string
+                    format: date-time
 
   /api/v1/identity/mfa/push/verify:
     post:

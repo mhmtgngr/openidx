@@ -405,10 +405,12 @@ func (s *Service) openIDXAuthMiddleware() gin.HandlerFunc {
 
 		// And only in the organization it was minted in, whose roles it
 		// carries; see middleware.CheckTokenOrg.
-		if _, err := middleware.CheckTokenOrg(c, claims); err != nil {
+		tokenOrg, err := middleware.CheckTokenOrg(c, claims)
+		if err != nil {
 			middleware.AbortForTokenOrg(c, err)
 			return
 		}
+		c.Set("org_id", tokenOrg)
 
 		// Validate issuer
 		if iss, ok := claims["iss"].(string); ok {

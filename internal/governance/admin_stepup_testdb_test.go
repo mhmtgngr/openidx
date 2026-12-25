@@ -82,7 +82,8 @@ func TestGovernanceAdminWritesNeedAFreshSecondFactor(t *testing.T) {
 		return signed
 	}
 
-	engine := func(gate string) *gin.Engine {
+	engine := func(gate string, at ...orgctx.Org) *gin.Engine {
+		requestOrg := append(at, org)[0]
 		cfg := &config.Config{OAuthIssuer: issuer, StepUpGate: gate, StepUpMaxAge: 15 * time.Minute}
 		svc := NewService(db, &database.RedisClient{}, cfg, zap.NewNop())
 		svc.jwksCachedKey, svc.jwksCacheExpiry = &key.PublicKey, time.Now().Add(time.Hour)
@@ -91,7 +92,7 @@ func TestGovernanceAdminWritesNeedAFreshSecondFactor(t *testing.T) {
 		// panics was reached, which is all the walk below asks.
 		r.Use(gin.CustomRecovery(func(c *gin.Context, _ any) { c.AbortWithStatus(http.StatusInternalServerError) }))
 		r.Use(func(c *gin.Context) {
-			c.Request = c.Request.WithContext(orgctx.With(c.Request.Context(), org))
+			c.Request = c.Request.WithContext(orgctx.With(c.Request.Context(), requestOrg))
 			c.Next()
 		})
 		RegisterRoutes(r, svc)
@@ -184,6 +185,23 @@ func TestGovernanceAdminWritesNeedAFreshSecondFactor(t *testing.T) {
 	}
 	if n := events(appaccess.EventTypeStepUpWouldRequire); n != before+1 {
 		t.Errorf("observe recorded %d decisions, want 1", n-before)
+	}
+	// A platform administrator at work in another organization: their session is
+	// in their own, and its second factor is as fresh or stale there.
+	var other orgctx.Org
+	other.Slug = "stepup-other-" + suffix
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO organizations (name, slug) VALUES ($1, $1) RETURNING id::text`, other.Slug).Scan(&other.ID); err != nil {
+		t.Fatalf("seed organization: %v", err)
+	}
+	platform := []string{"admin", "super_admin"}
+	name += "-elsewhere"
+	body = strings.ReplaceAll(body, strings.TrimSuffix(name, "-elsewhere"), name)
+	elsewhere := engine("enforce", other)
+	if w := send(elsewhere, http.MethodPost, "/api/v1/governance/policies", token(admin, session(time.Hour), platform), body); !stopped(w) || made() != 0 {
+		t.Errorf("another organization, stale: %d %s, %d made; want a refusal", w.Code, w.Body, made())
+	}
+	if w := send(elsewhere, http.MethodPost, "/api/v1/governance/policies", token(admin, session(time.Minute), platform), body); w.Code != http.StatusCreated || made() != 1 {
+		t.Errorf("another organization, fresh: %d %s, %d made; want 201 and one", w.Code, w.Body, made())
 	}
 	if w := send(engine("off"), http.MethodPost, "/api/v1/governance/policies", stale, body); stopped(w) {
 		t.Error("the gate asked while it is off")

@@ -81,8 +81,13 @@ func RequireFreshMFA(db *database.PostgresDB, cfg StepUpConfig, rec StepUpRecord
 			AuthMethod:       c.GetString("auth_method"),
 			ServiceAccountID: c.GetString("service_account_id"),
 		}
-		if org, err := orgctx.From(ctx); err == nil {
-			caller.OrgID = org.ID
+		// The credential's own organization holds its session. The request's is
+		// another one when a platform administrator works in it, and stands in
+		// only where authentication bound none.
+		if caller.OrgID == "" {
+			if org, err := orgctx.From(ctx); err == nil {
+				caller.OrgID = org.ID
+			}
 		}
 
 		maxAge := stepup.MaxAge(ctx, db, cfg.MaxAge)

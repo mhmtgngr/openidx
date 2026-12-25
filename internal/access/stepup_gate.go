@@ -108,10 +108,13 @@ func (s *Service) freshMFAAllows(c *gin.Context, enforcementPoint, action string
 
 	ctx := c.Request.Context()
 	caller := stepUpCaller(c)
-	// orgctx is the authoritative tenant for this request; the gin key is a
-	// fallback for the paths that set it before the resolver runs.
-	if org, err := orgctx.From(ctx); err == nil {
-		caller.OrgID = org.ID
+	// The credential's own organization holds its session. The request's is
+	// another one when a platform administrator works in it, and stands in only
+	// where authentication bound none.
+	if caller.OrgID == "" {
+		if org, err := orgctx.From(ctx); err == nil {
+			caller.OrgID = org.ID
+		}
 	}
 
 	maxAge := stepup.MaxAge(ctx, s.db, s.config.StepUpMaxAge)

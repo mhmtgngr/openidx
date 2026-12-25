@@ -194,7 +194,9 @@ func (s *Service) targetEvidenceProbing(c *gin.Context, orgID, userID, nodeID st
 	}
 	if mode := s.stepUpMode(); mode != stepup.ModeOff {
 		caller := stepUpCaller(c)
-		caller.OrgID = orgID
+		if caller.OrgID == "" {
+			caller.OrgID = orgID
+		}
 		// Only a refusal fails the rung: under observe the launch goes through.
 		acc.StepUpRequired = !stepup.Gate(ctx, s.db, mode, stepup.MaxAge(ctx, s.db, s.config.StepUpMaxAge), caller).Allowed
 	}

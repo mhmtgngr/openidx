@@ -49,8 +49,8 @@ The first run builds the images, so it takes a while. The script
 3. starts everything and waits until every service is healthy.
 
 Then open `https://openidx.example.com`, sign in as `admin`, and enrol a second
-factor under My Security. Sign out and in again: administrative changes ask for
-a second factor verified in the last 15 minutes.
+factor under My Security. Administrative changes ask for a second factor
+verified in the last 15 minutes; the console prompts for it when it is needed.
 
 Until you bring a certificate the browser warns, because the edge starts with
 one from the install's own CA. See [SSL Certificate
@@ -357,8 +357,9 @@ docker logs --tail 30 openidx-oauth-service
 **Sign-in or a page answers 429.** The client address used up its request limit.
 See [Request limits](#request-limits).
 
-**An administrative change answers `step_up_required`.** Enrol a second factor,
-or sign out and in again if the last one is more than 15 minutes old.
+**An administrative change answers `step_up_required`.** The console
+asks for the second factor itself, so this is a script or another client. It
+needs a token from a sign-in whose second factor is at most 15 minutes old.
 
 **The admin password is lost.** `./scripts/prod-up.sh --reset-admin-password`
 

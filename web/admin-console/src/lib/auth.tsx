@@ -13,6 +13,7 @@ import {
   setAccessToken,
 } from './access-token'
 import { SessionExpiredDialog } from '../components/session-expired-dialog'
+import { StepUpDialog } from '../components/step-up-dialog'
 
 interface User {
   id: string
@@ -217,6 +218,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }}
     >
       {children}
+      <StepUpDialog />
       <SessionExpiredDialog open={sessionExpired} onSignIn={login} />
     </AuthContext.Provider>
   )
