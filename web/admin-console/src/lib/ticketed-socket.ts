@@ -50,10 +50,12 @@ export class TicketedSocket {
 
   private async connect(url: string): Promise<void> {
     try {
-      const path = new URL(url).pathname
+      // The API gives some sockets as a path, which means this page's host.
+      const target = new URL(url, window.location.origin.replace(/^http/, 'ws'))
+      const path = target.pathname
       const { ticket } = await api.post<{ ticket: string }>(ticketEndpoint(path), { path })
       if (this.closed) return
-      const socket = new WebSocket(url, [`ticket.${ticket}`])
+      const socket = new WebSocket(target.toString(), [`ticket.${ticket}`])
       socket.binaryType = this.binaryType
       socket.onopen = (e) => this.onopen?.(e)
       socket.onmessage = (e) => this.onmessage?.(e)
