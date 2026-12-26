@@ -270,6 +270,9 @@ func (es *EventStreamer) handleWebSocketStream(c *gin.Context) {
 			c.JSON(403, gin.H{"error": err.Error()})
 			return
 		}
+		if middleware.RefuseIfRevoked(c, tokenStr, claims) {
+			return
+		}
 		// The stream is the trail as it is written: the same roles read it
 		// as read the trail (reader_gate.go).
 		if !holdsAuditRead(middleware.RolesFromClaims(claims)) {

@@ -667,11 +667,25 @@ func (s *Service) DeleteClient(ctx context.Context, clientID string) error {
 
 // Authorization Flow
 
-// CreateAuthorizationCode creates an authorization code
+// errUserInactive refuses a sign-in for an account that is disabled or gone.
+var errUserInactive = errors.New("the account is disabled or no longer exists")
+
+// CreateAuthorizationCode creates an authorization code. It returns
+// errUserInactive for a user who may not sign in.
 func (s *Service) CreateAuthorizationCode(ctx context.Context, code *AuthorizationCode) error {
 	org, err := orgctx.From(ctx)
 	if err != nil {
 		return err
+	}
+
+	// Every way of signing in ends here, so this is where a disabled or
+	// deleted account stops, whichever factor or provider vouched for it.
+	active, err := s.userIsActive(ctx, code.UserID)
+	if err != nil {
+		return err
+	}
+	if !active {
+		return errUserInactive
 	}
 
 	code.ExpiresAt = time.Now().Add(10 * time.Minute)
@@ -3211,10 +3225,11 @@ func (s *Service) handleMFAVerify(c *gin.Context) {
 		}
 	}
 	// A federated sign-in (sso_federation.go) proved its first factor at the
-	// upstream provider, not with a password.
+	// upstream provider, a passkey or QR sign-in (passwordless_mfa.go) with a
+	// key or a signed-in phone, not with a password.
 	firstFactor := "pwd"
-	if oauthParams[paramFirstFactor] == "fed" {
-		firstFactor = "fed"
+	if f := oauthParams[paramFirstFactor]; f == "fed" || f == "hwk" || f == "swk" {
+		firstFactor = f
 	}
 	federatedIdP := oauthParams["idp"]
 	delete(oauthParams, paramFirstFactor)
@@ -3613,6 +3628,10 @@ func (s *Service) handleAuthorizeConsentV2(c *gin.Context) {
 
 	// Issue authorization code using the handler
 	code, err := s.authorizeHandler.IssueAuthorizationCode(c.Request.Context(), req.AuthSession, userID, req.SessionID)
+	if errors.Is(err, errUserInactive) {
+		writeServerOrUnavailable(c, err)
+		return
+	}
 	if err != nil {
 		s.logger.Error("Failed to issue authorization code", zap.Error(err))
 		c.JSON(500, gin.H{"error": "server_error", "error_description": "failed to issue authorization code"})
@@ -3704,9 +3723,8 @@ func (s *Service) handleAuthorizationCodeGrant(c *gin.Context) {
 		return
 	}
 
-	// For confidential clients, verify client_secret
-	// For public clients, skip secret verification (use PKCE instead)
-	if client.Type == "confidential" && subtle.ConstantTimeCompare([]byte(client.ClientSecret), []byte(clientSecret)) != 1 {
+	// The client's secret, or for a client that has none, PKCE (below).
+	if !client.mayRedeemCode(clientSecret, authCode.CodeChallenge != "") {
 		c.JSON(401, gin.H{"error": "invalid_client"})
 		return
 	}
@@ -3738,6 +3756,15 @@ func (s *Service) handleAuthorizationCodeGrant(c *gin.Context) {
 	} else if client.Type == "public" {
 		// Public clients MUST use PKCE
 		c.JSON(400, gin.H{"error": "invalid_grant", "error_description": "PKCE required for public clients"})
+		return
+	}
+
+	// The account may have been disabled since the code was issued.
+	if active, err := s.userIsActive(c.Request.Context(), authCode.UserID); err != nil {
+		writeServerOrUnavailable(c, err)
+		return
+	} else if !active {
+		c.JSON(400, gin.H{"error": "invalid_grant", "error_description": "user_inactive"})
 		return
 	}
 

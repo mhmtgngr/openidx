@@ -408,7 +408,8 @@ func TestMFAPolicyGraceAtTheLoginEndpoint(t *testing.T) {
 // carried it from the password step.
 func TestAuthorizationCodeResponseCarriesTheEnrollmentNotice(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	svc, _ := ssoSetupDB(t)
+	svc, db := ssoSetupDB(t)
+	ssoUser(t, db, ssoTestOrg, "11111111-1111-1111-1111-111111111111")
 	issue := func(params map[string]string) map[string]interface{} {
 		t.Helper()
 		w := httptest.NewRecorder()

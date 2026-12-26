@@ -207,6 +207,9 @@ func main() {
 	// DefaultOrgFallback keeps single-tenant installs on the default
 	// org — the final v1.7.0 PR flips it off.
 	orgLookup := organization.NewOrgLookup(organization.NewService(db, redis, cfg, log))
+	// A verified signature does not say whether the token was revoked since.
+	router.Use(middleware.RevocationRecord(redis.RevocationDB(), log))
+
 	router.Use(middleware.TenantResolver(orgLookup, middleware.TenantResolverConfig{
 		DefaultOrgFallback:     cfg.DefaultOrgFallback,
 		DefaultOrgID:           cfg.DefaultOrgID,

@@ -4,6 +4,7 @@ package oauth
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -210,6 +211,11 @@ func (s *Service) handleNativeLoginInit(c *gin.Context) {
 		return
 	}
 
+	if !scopeAllowedForClient(client, req.Scope) {
+		c.JSON(400, gin.H{"error": ErrorInvalidScope, "error_description": "one or more requested scopes are not registered for this client"})
+		return
+	}
+
 	oauthParams := map[string]string{
 		"client_id":             req.ClientID,
 		"redirect_uri":          req.RedirectURI,
@@ -360,6 +366,11 @@ func (s *Service) handlePasskeyFinish(c *gin.Context) {
 			"error":             "access_denied",
 			"error_description": "Authentication is not available from your location.",
 		})
+		return
+	}
+
+	if s.passwordlessNeedsMore(c, userID, oauthParams, "hwk", userVerified) {
+		s.redis.Client.Del(ctx, "passkey_session:"+req.LoginSession)
 		return
 	}
 
@@ -582,6 +593,11 @@ func (s *Service) handleMagicLinkVerify(c *gin.Context) {
 		return
 	}
 
+	if s.redirectForConsent(c, oauthParams, userID, oauthParams["session_id"]) {
+		s.redis.Client.Del(ctx, "login_session:"+loginSession)
+		return
+	}
+
 	// Build the authorization code manually (since this is a redirect, not a JSON response)
 	code := GenerateRandomToken(32)
 	authCode := &AuthorizationCode{
@@ -765,8 +781,6 @@ func (s *Service) handleQRLoginPoll(c *gin.Context) {
 		return
 	}
 
-	userID := *qrSession.UserID
-
 	// Retrieve OAuth params from the login session
 	paramsJSON, err := s.redis.Client.Get(ctx, "login_session:"+loginSession).Result()
 	if err != nil {
@@ -780,8 +794,30 @@ func (s *Service) handleQRLoginPoll(c *gin.Context) {
 		return
 	}
 
+	// One approval, one sign-in.
+	userID, err := s.identityService.ConsumeQRLoginSession(ctx, sessionToken)
+	if errors.Is(err, identity.ErrQRLoginNotSpendable) {
+		c.JSON(404, gin.H{"error": "not_found", "error_description": "QR login session not found or expired"})
+		return
+	}
+	if err != nil {
+		writeServerOrUnavailable(c, err)
+		return
+	}
+
 	clientIP := c.ClientIP()
 	userAgent := c.GetHeader("User-Agent")
+
+	if err := s.checkCountryBlock(ctx, clientIP, userID, ""); err != nil {
+		c.JSON(403, gin.H{
+			"error":             "access_denied",
+			"error_description": "Authentication is not available from your location.",
+		})
+		return
+	}
+	if s.passwordlessNeedsMore(c, userID, oauthParams, "swk", false) {
+		return
+	}
 
 	// Create a session for this login
 	session, sessionErr := s.identityService.CreateSession(ctx, userID, oauthParams["client_id"], clientIP, userAgent, 24*time.Hour)

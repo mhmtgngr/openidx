@@ -410,6 +410,9 @@ func (s *Service) openIDXAuthMiddleware() gin.HandlerFunc {
 			middleware.AbortForTokenOrg(c, err)
 			return
 		}
+		if middleware.RefuseIfRevoked(c, tokenString, claims) {
+			return
+		}
 		c.Set("org_id", tokenOrg)
 
 		// Validate issuer

@@ -63,6 +63,7 @@ const linkErrors: Record<string, string> = {
   sso_mfa_enrollment_required: 'login.errors.ssoNeedsEnrollment',
   sso_high_risk_login: 'login.errors.ssoRefusedRisk',
   sso_sign_in_failed: 'login.errors.ssoFailed',
+  account_inactive: 'login.errors.accountInactive',
   sso_nonce_mismatch: 'login.errors.ssoNonceMismatch',
   sso_idp_error: 'login.errors.ssoIdpError',
   sso_user_not_found: 'login.errors.ssoUserNotFound',
@@ -96,6 +97,18 @@ const knownMfaMethods = (raw: string): KnownMfaMethod[] =>
     .split(',')
     .map((m) => KNOWN_MFA_METHODS.find((known) => known === m.trim()))
     .filter((m): m is KnownMfaMethod => m !== undefined)
+
+// SecondFactorAnswer is a first factor's response when the sign-in needs more.
+interface SecondFactorAnswer {
+  enroll_session?: string
+  methods?: string[]
+  mfa_required?: boolean
+  mfa_session?: string
+  mfa_methods?: string[]
+  mfa_enrollment_due?: EnrollmentDue
+  mfa_push_unseen?: PushUnseen
+  can_trust_browser?: boolean
+}
 
 // AuthResult is the completion shape shared by every authentication path.
 interface AuthResult {
@@ -721,49 +734,7 @@ export function LoginPage() {
         return
       }
 
-      if (data.enroll_session) {
-        setEnrollChallenge({
-          session: data.enroll_session,
-          methods: Array.isArray(data.methods) && data.methods.length ? data.methods : ['totp'],
-        })
-        return
-      }
-
-      // Check if MFA is required
-      if (data.mfa_required) {
-        setMfaRequired(true)
-        setMfaSession(data.mfa_session)
-        setMfaCode('')
-        setError('')
-        setEnrollmentDue(data.mfa_enrollment_due ?? null)
-        setPushUnseen(data.mfa_push_unseen ?? null)
-        // Offer "trust this browser" only when the server says this browser
-        // isn't trusted yet; the choice is sent with the verification below.
-        setCanTrustBrowser(!!data.can_trust_browser)
-        setTrustBrowserChoice(false)
-
-        // Check if multiple MFA methods are available
-        const methods = data.mfa_methods || ['totp']
-        setMfaMethods(methods)
-
-        if (methods.length > 1) {
-          // Show method selection
-          setMfaMethodSelectionStep(true)
-        } else {
-          // Single method - proceed directly
-          setSelectedMfaMethod(methods[0])
-          if (methods[0] === 'sms' || methods[0] === 'email') {
-            sendOTP(data.mfa_session, methods[0])
-          } else if (methods[0] === 'webauthn') {
-            beginWebAuthnChallenge(data.mfa_session)
-          } else if (methods[0] === 'push') {
-            beginPushChallenge(data.mfa_session)
-          } else {
-            setTimeout(() => mfaInputRef.current?.focus(), 100)
-          }
-        }
-        return
-      }
+      if (beginSecondFactor(data)) return
 
       // Redirect to the URL with the authorization code
       finishAuth(data)
@@ -773,6 +744,57 @@ export function LoginPage() {
     } finally {
       setIsSubmitting(false)
     }
+  }
+
+  // beginSecondFactor shows the step a first factor (password, passkey, QR) is
+  // answered with when the sign-in needs more: adding a required method, or a
+  // second factor. Returns true when the response was one of the two.
+  const beginSecondFactor = (data: SecondFactorAnswer): boolean => {
+    if (data.enroll_session) {
+      setEnrollChallenge({
+        session: data.enroll_session,
+        methods: Array.isArray(data.methods) && data.methods.length ? data.methods : ['totp'],
+      })
+      return true
+    }
+
+    // Check if MFA is required
+    const session = data.mfa_session
+    if (data.mfa_required && session) {
+      setMfaRequired(true)
+      setMfaSession(session)
+      setMfaCode('')
+      setError('')
+      setEnrollmentDue(data.mfa_enrollment_due ?? null)
+      setPushUnseen(data.mfa_push_unseen ?? null)
+      // Offer "trust this browser" only when the server says this browser
+      // isn't trusted yet; the choice is sent with the verification below.
+      setCanTrustBrowser(!!data.can_trust_browser)
+      setTrustBrowserChoice(false)
+
+      // Check if multiple MFA methods are available
+      const methods = data.mfa_methods || ['totp']
+      setMfaMethods(methods)
+
+      if (methods.length > 1) {
+        // Show method selection
+        setMfaMethodSelectionStep(true)
+      } else {
+        // Single method - proceed directly
+        setSelectedMfaMethod(methods[0])
+        if (methods[0] === 'sms' || methods[0] === 'email') {
+          sendOTP(session, methods[0])
+        } else if (methods[0] === 'webauthn') {
+          beginWebAuthnChallenge(session)
+        } else if (methods[0] === 'push') {
+          beginPushChallenge(session)
+        } else {
+          setTimeout(() => mfaInputRef.current?.focus(), 100)
+        }
+      }
+      return true
+    }
+    return false
   }
 
   // Send OTP for SMS/Email methods
@@ -1116,7 +1138,7 @@ export function LoginPage() {
       })
       const finishData = await finishResp.json()
       if (!finishResp.ok) throw new Error(finishData.error_description || t('login.errors.passkeyVerify'))
-      finishAuth(finishData)
+      if (!beginSecondFactor(finishData)) finishAuth(finishData)
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('login.errors.passkeyFailed')
       setError(msg)
@@ -1194,6 +1216,16 @@ export function LoginPage() {
             setQrSession(null)
             setShowQRLogin(false)
             setError(t('login.errors.qrExpired'))
+          } else if (!pollResp.ok) {
+            // The approval works once, so asking again cannot help.
+            if (qrPollingRef2.current) clearInterval(qrPollingRef2.current)
+            setQrSession(null)
+            setShowQRLogin(false)
+            setError(pollData.error_description || t('login.errors.loginFailed'))
+          } else if (beginSecondFactor(pollData)) {
+            if (qrPollingRef2.current) clearInterval(qrPollingRef2.current)
+            setQrSession(null)
+            setShowQRLogin(false)
           } else if (finishAuth(pollData)) {
             if (qrPollingRef2.current) clearInterval(qrPollingRef2.current)
           }

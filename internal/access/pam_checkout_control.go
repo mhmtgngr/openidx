@@ -132,6 +132,9 @@ func (s *Service) pamCheckoutGate(ctx context.Context, orgID, entryID, userID, a
 			      AND status = 'approved' AND expires_at > NOW()
 			    ORDER BY created_at DESC LIMIT 1
 			 )
+			   -- Again here: a second request that waited for the row reads it
+			   -- as it now is, consumed, and does not spend it twice.
+			   AND status = 'approved'
 			RETURNING id`, orgID, entryID, userID, action).Scan(&authID)
 		if err == nil {
 			return true, 0, nil // second-person authorization consumed; proceed

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"math/big"
@@ -197,8 +196,7 @@ func (s *Service) handleDeviceAuthorization(c *gin.Context) {
 	}
 	// Confidential clients still authenticate. The grant is aimed at public
 	// clients, but a client that has a secret must not be usable without it.
-	if client.Type == "confidential" &&
-		subtle.ConstantTimeCompare([]byte(client.ClientSecret), []byte(clientSecret)) != 1 {
+	if !client.secretAccepted(clientSecret) {
 		c.JSON(401, gin.H{"error": "invalid_client"})
 		return
 	}
@@ -348,8 +346,7 @@ func (s *Service) handleDeviceCodeGrant(c *gin.Context) {
 		c.JSON(401, gin.H{"error": "invalid_client"})
 		return
 	}
-	if client.Type == "confidential" &&
-		subtle.ConstantTimeCompare([]byte(client.ClientSecret), []byte(clientSecret)) != 1 {
+	if !client.secretAccepted(clientSecret) {
 		c.JSON(401, gin.H{"error": "invalid_client"})
 		return
 	}
@@ -400,6 +397,14 @@ func (s *Service) handleDeviceCodeGrant(c *gin.Context) {
 	if claimedUser == "" {
 		s.logger.Error("approved device code has no user", zap.String("device_code_id", rec.ID))
 		c.JSON(500, gin.H{"error": "server_error"})
+		return
+	}
+
+	if active, err := s.userIsActive(ctx, claimedUser); err != nil {
+		writeServerOrUnavailable(c, err)
+		return
+	} else if !active {
+		c.JSON(400, gin.H{"error": "access_denied", "error_description": "user_inactive"})
 		return
 	}
 

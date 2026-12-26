@@ -279,6 +279,8 @@ func main() {
 		OnPlatformCrossOrg:     audit.CrossOrgAuditor(db.Pool, log),
 		Logger:                 log,
 	})
+	// A verified signature does not say whether the token was revoked since.
+	router.Use(middleware.RevocationRecord(redis.RevocationDB(), log))
 	router.Use(access.HostOrganization(tenantResolver))
 
 	// Per-tenant request-cost budget (task 3.5). Mounted AFTER the tenant

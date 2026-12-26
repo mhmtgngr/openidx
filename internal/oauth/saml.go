@@ -1019,8 +1019,21 @@ func inflateAndDecode(data string) ([]byte, error) {
 	reader := flate.NewReader(strings.NewReader(string(decoded)))
 	defer reader.Close()
 
-	return io.ReadAll(reader)
+	out, err := io.ReadAll(io.LimitReader(reader, maxSAMLMessage+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > maxSAMLMessage {
+		return nil, errSAMLMessageTooLarge
+	}
+	return out, nil
 }
+
+// maxSAMLMessage bounds a message once inflated. Deflate reaches about 1000:1,
+// so the size of the request does not bound it; real messages are a few KB.
+const maxSAMLMessage = 1 << 20
+
+var errSAMLMessageTooLarge = errors.New("SAML message is larger than 1 MiB")
 
 // getBaseURL returns the base URL from the request
 func (s *Service) getBaseURL(c *gin.Context) string {

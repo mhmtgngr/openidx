@@ -871,6 +871,53 @@ describe('LoginPage', () => {
     })
   })
 
+  // A passkey or QR sign-in is answered with a second-factor step as a password
+  // sign-in is, and the page has to show it.
+  describe('a passwordless sign-in that needs a second factor', () => {
+    const answer = { mfa_required: true, mfa_session: 'mfa-1', mfa_methods: ['totp'] }
+    const respond = (byPath: Record<string, { status?: number; body: unknown }>) =>
+      vi.stubGlobal('fetch', vi.fn((url: string) => {
+        const hit = Object.entries(byPath).find(([path]) => String(url).includes(path))
+        const status = hit?.[1].status ?? 200
+        return Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(hit?.[1].body ?? {}) } as Response)
+      }))
+
+    beforeEach(() => sessionStorage.setItem('oidc_login_session', 'test-session'))
+    afterEach(() => {
+      sessionStorage.clear()
+      vi.unstubAllGlobals()
+    })
+
+    it('shows the step after a passkey', async () => {
+      vi.stubGlobal('PublicKeyCredential', class {})
+      Object.defineProperty(navigator, 'credentials', { value: { get: () => Promise.resolve({}) }, configurable: true })
+      respond({ 'passkey-begin': { body: {} }, 'passkey-finish': { body: answer } })
+      renderWithRouter(<LoginPage />)
+      await userEvent.click(await screen.findByRole('button', { name: /sign in with a passkey/i }))
+      expect(await screen.findByLabelText(/verification code/i)).toBeInTheDocument()
+    })
+
+    const startQR = async () => {
+      renderWithRouter(<LoginPage />)
+      await userEvent.click(await screen.findByRole('button', { name: /qr/i }))
+    }
+
+    it('shows the step after a QR approval', async () => {
+      respond({ 'qr-login/create': { body: { session_token: 'q' } }, 'qr-login/poll': { body: answer } })
+      await startQR()
+      expect(await screen.findByLabelText(/verification code/i, {}, { timeout: 4000 })).toBeInTheDocument()
+    })
+
+    it('says why a QR sign-in was refused, and stops asking', async () => {
+      respond({
+        'qr-login/create': { body: { session_token: 'q' } },
+        'qr-login/poll': { status: 403, body: { error: 'access_denied', error_description: 'refused by policy' } },
+      })
+      await startQR()
+      expect(await screen.findByText('refused by policy', {}, { timeout: 4000 })).toBeInTheDocument()
+    })
+  })
+
   // An MFA policy refused the sign-in for want of a method the person has not
   // added; the server opened an enrol session (MFA_INLINE_ENROLLMENT) and the
   // page sets the method up and finishes the sign-in.

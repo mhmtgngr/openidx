@@ -3,7 +3,6 @@ package oauth
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"time"
@@ -74,7 +73,7 @@ func (s *Service) revokeReplayedCode(ctx context.Context, code, clientID, client
 	if err != nil {
 		return
 	}
-	if client.Type == "confidential" && subtle.ConstantTimeCompare([]byte(client.ClientSecret), []byte(clientSecret)) != 1 {
+	if !client.mayRedeemCode(clientSecret, g.Challenge != "") {
 		return
 	}
 	if g.Challenge != "" && !VerifyPKCE(verifier, g.Challenge, g.ChallengeMethod) {

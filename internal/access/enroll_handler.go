@@ -87,7 +87,8 @@ func (s *Service) resolveEnrollSubject(c *gin.Context, req *darkEnrollRequest) (
 		token := strings.TrimPrefix(authHeader, "Bearer ")
 		if claims, verr := middleware.VerifyBearerToken(s.oauthJWKSURL, token); verr == nil {
 			if _, oerr := middleware.CheckTokenOrg(c, claims); oerr == nil {
-				if sub, _ := claims["sub"].(string); sub != "" {
+				revoked, rerr := middleware.TokenRevoked(c, token, claims)
+				if sub, _ := claims["sub"].(string); sub != "" && !revoked && rerr == nil {
 					return sub, "session", nil
 				}
 			}
