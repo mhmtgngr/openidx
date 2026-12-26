@@ -18,6 +18,9 @@
   and a sign-in the restriction could not judge is logged as a warning.
 - **The edge's access logs leave query strings out.** Sign-in links and codes
   were written there.
+- **Old backup codes no longer work.** Codes issued before they were hashed with
+  bcrypt were stored in a form that can be read back. Migration 278 removes the
+  unused ones.
 - The SSF receiver takes only security event tokens, a logout or event token
   ends no session, SMS text is escaped in NetGSM requests, and a published
   path's characters are literal in generated nginx rules.
@@ -28,3 +31,5 @@
 - An installation set to four-digit codes sends six.
 - A security event transmitter must type its tokens `secevent+jwt`, as the
   Shared Signals specification asks.
+- Migration 278 (`drop_unsalted_backup_codes`) cannot be undone. People who still
+  hold codes from before the change make a new set on their profile page.
