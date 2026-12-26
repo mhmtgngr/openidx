@@ -84,6 +84,9 @@ jobs:
       ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef"
       AUDIT_CHAIN_SECRET: conformance-audit-chain-secret-0000
       OAUTH_ISSUER: https://op.openidx.test
+      # The suite receives back-channel logout tokens on this machine, and those
+      # do not go to loopback unless the operator names the host.
+      OIDX_OUTBOUND_ALLOWLIST: localhost.emobix.co.uk
       OAUTH_JWKS_URL: http://localhost:8006/.well-known/jwks.json
       OAUTH_LOGIN_URL: https://op.openidx.test/login
       ZITI_ENABLED: "false"
