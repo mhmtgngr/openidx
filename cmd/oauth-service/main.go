@@ -238,6 +238,9 @@ func main() {
 	// DefaultOrgFallback keeps single-tenant installs on the default
 	// org — the final v1.7.0 PR flips it off.
 	orgLookup := organization.NewOrgLookup(organization.NewService(db, redis, cfg, log))
+	// A verified signature does not say whether the token was revoked since.
+	router.Use(middleware.RevocationRecord(redis.RevocationDB(), log))
+
 	router.Use(middleware.TenantResolver(orgLookup, middleware.TenantResolverConfig{
 		DefaultOrgFallback:     cfg.DefaultOrgFallback,
 		DefaultOrgID:           cfg.DefaultOrgID,
@@ -343,14 +346,7 @@ func main() {
 	// authenticated surfaces (client-management API, and the flow endpoints
 	// outside development).
 	apiKeyService := apikeys.NewService(db, redis, log)
-	// A verified signature does not say whether the token was revoked since.
-	refuseRevoked := middleware.RefuseRevokedTokens(redis.RevocationDB(), log)
-	verify := middleware.AuthWithAPIKey(cfg.OAuthJWKSURL, apiKeyService.MiddlewareValidator())
-	authMW := func(c *gin.Context) {
-		if refuseRevoked(c); !c.IsAborted() {
-			verify(c)
-		}
-	}
+	authMW := middleware.AuthWithAPIKey(cfg.OAuthJWKSURL, apiKeyService.MiddlewareValidator())
 	var flowAuth []gin.HandlerFunc
 	if cfg.Environment != "development" {
 		flowAuth = append(flowAuth, authMW)

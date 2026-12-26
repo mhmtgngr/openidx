@@ -279,6 +279,8 @@ func main() {
 		OnPlatformCrossOrg:     audit.CrossOrgAuditor(db.Pool, log),
 		Logger:                 log,
 	})
+	// A verified signature does not say whether the token was revoked since.
+	router.Use(middleware.RevocationRecord(redis.RevocationDB(), log))
 	router.Use(access.HostOrganization(tenantResolver))
 
 	// Per-tenant request-cost budget (task 3.5). Mounted AFTER the tenant
@@ -689,13 +691,9 @@ func main() {
 	// handlers) but does not hard-block unauthenticated local calls. Registering
 	// the group with no middleware in dev previously left the entire
 	// /api/v1/access surface unauthenticated (see the PAM endpoint-control fix).
-	//
-	// A verified signature does not say whether the token was revoked since, so
-	// each branch asks that too.
-	refuseRevoked := middleware.RefuseRevokedTokens(redis.RevocationDB(), log)
 	if cfg.Environment != "development" {
 		apiKeyService := apikeys.NewService(db, redis, log)
-		access.RegisterRoutes(router, accessService, middleware.AuthWithAPIKey(cfg.OAuthJWKSURL, apiKeyService.MiddlewareValidator()), refuseRevoked, cell.Guard(cfg.CellID, log))
+		access.RegisterRoutes(router, accessService, middleware.AuthWithAPIKey(cfg.OAuthJWKSURL, apiKeyService.MiddlewareValidator()), cell.Guard(cfg.CellID, log))
 	} else if cfg.AccessAPIRequireAuth {
 		// Dev mode but the box is reachable off-localhost: force the same
 		// hard-blocking auth as production so the data API refuses anonymous
@@ -704,9 +702,9 @@ func main() {
 		// and stay public.
 		apiKeyService := apikeys.NewService(db, redis, log)
 		log.Warn("ACCESS_API_REQUIRE_AUTH=true: forcing hard auth on /api/v1/access data API despite APP_ENV=development")
-		access.RegisterRoutes(router, accessService, middleware.AuthWithAPIKey(cfg.OAuthJWKSURL, apiKeyService.MiddlewareValidator()), refuseRevoked, cell.Guard(cfg.CellID, log))
+		access.RegisterRoutes(router, accessService, middleware.AuthWithAPIKey(cfg.OAuthJWKSURL, apiKeyService.MiddlewareValidator()), cell.Guard(cfg.CellID, log))
 	} else {
-		access.RegisterRoutes(router, accessService, middleware.SoftAuth(cfg.OAuthJWKSURL), refuseRevoked, cell.Guard(cfg.CellID, log))
+		access.RegisterRoutes(router, accessService, middleware.SoftAuth(cfg.OAuthJWKSURL), cell.Guard(cfg.CellID, log))
 	}
 	// After the routes, which is where the platform's names are registered.
 	go access.WarmPublishPlatform(bgCtx)

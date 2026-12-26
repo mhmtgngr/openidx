@@ -467,6 +467,9 @@ func (s *Service) openIDXAuthMiddleware() gin.HandlerFunc {
 			middleware.AbortForTokenOrg(c, err)
 			return
 		}
+		if middleware.RefuseIfRevoked(c, tokenString, claims) {
+			return
+		}
 
 		// Validate issuer
 		if iss, ok := claims["iss"].(string); ok {
@@ -3079,7 +3082,7 @@ type SignInContext struct {
 }
 
 func (s *Service) IsMFARequired(ctx context.Context, userID string, clientIP string, signIn SignInContext) (bool, *MFAPolicy, error) {
-	s.logger.Debug("Checking MFA requirements", zap.String("user_id", userID), zap.String("client_ip", clientIP))
+	s.logger.Debug("Checking MFA requirements", logsafe.String("user_id", userID), logsafe.String("client_ip", clientIP))
 
 	org, err := orgctx.From(ctx)
 	if err != nil {

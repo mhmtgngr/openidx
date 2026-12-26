@@ -254,6 +254,9 @@ func AuthWithAPIKey(jwksURL string, apiKeyValidator APIKeyValidator) gin.Handler
 			AbortForTokenOrg(c, err)
 			return
 		}
+		if RefuseIfRevoked(c, tokenString, claims) {
+			return
+		}
 
 		// Set user context
 		if sub, ok := claims["sub"].(string); ok {
@@ -371,6 +374,9 @@ func SoftAuth(jwksURL string) gin.HandlerFunc {
 		}
 		if err != nil {
 			c.Next()
+			return
+		}
+		if RefuseIfRevoked(c, parts[1], claims) {
 			return
 		}
 

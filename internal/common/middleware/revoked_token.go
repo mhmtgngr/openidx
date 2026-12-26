@@ -2,55 +2,68 @@ package middleware
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/revocation"
 )
 
-// RefuseRevokedTokens refuses a bearer token that was revoked, or whose user
-// had every token revoked (password reset, disabled account, sign out
-// everywhere). A signature stays valid until the token expires, so verifying
-// it does not answer this question.
+const revocationRecordKey = "openidx.revocation_record"
+
+type revocationRecord struct {
+	client redis.UniversalClient
+	logger *zap.Logger
+}
+
+// RevocationRecord gives the token verifiers of a router the Redis that holds
+// what was revoked. Mount it before them; RefuseIfRevoked does the asking.
+func RevocationRecord(client redis.UniversalClient, logger *zap.Logger) gin.HandlerFunc {
+	record := revocationRecord{client: client, logger: logger}
+	return func(c *gin.Context) { c.Set(revocationRecordKey, record) }
+}
+
+// TokenRevoked reports whether an access token was revoked, or its user had
+// every token revoked (password reset, disabled account, sign out everywhere).
+// A signature stays valid until the token expires, so every verifier asks this
+// once it has verified the claims. An error means Redis could not answer, and
+// the caller refuses the token; see revocation.IsAccessTokenRevoked.
 //
-// The claims are read without verifying them: the answer can only refuse, and
-// the authentication middleware still verifies the token. Anything that is not
-// a JWT (an API key, an internal service token) passes to that middleware.
-// When Redis cannot answer, the request is refused; see
-// revocation.IsAccessTokenRevoked.
-//
-// It never calls c.Next, so it can run inside another handler.
-func RefuseRevokedTokens(client redis.UniversalClient, logger *zap.Logger) gin.HandlerFunc {
-	parser := jwt.NewParser()
-	return func(c *gin.Context) {
-		scheme, token, ok := strings.Cut(c.GetHeader("Authorization"), " ")
-		if !ok || !strings.EqualFold(scheme, "bearer") {
-			return
-		}
-		claims := jwt.MapClaims{}
-		if _, _, err := parser.ParseUnverified(token, claims); err != nil {
-			return
-		}
-		var at revocation.IssuedAt
-		if iat, ok := claims["iat"].(float64); ok {
-			at.Seconds = int64(iat)
-		}
-		if us, ok := claims[revocation.GrantedAtClaim].(float64); ok && us > 0 {
-			at.GrantedMicros = int64(us)
-		}
-		sub, _ := claims["sub"].(string)
-		revoked, err := revocation.IsAccessTokenRevoked(c.Request.Context(), client, token, sub, at)
-		if err != nil {
-			logger.Error("Cannot check whether a token was revoked", zap.Error(err))
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "token status unavailable"})
-			return
-		}
-		if revoked {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "token revoked"})
-		}
+// A router without RevocationRecord does not ask:
+// TestEveryServiceAsksWhetherATokenWasRevoked keeps it mounted in each service.
+func TokenRevoked(c *gin.Context, token string, claims map[string]interface{}) (bool, error) {
+	value, _ := c.Get(revocationRecordKey)
+	record, ok := value.(revocationRecord)
+	if !ok {
+		return false, nil
 	}
+	var at revocation.IssuedAt
+	if iat, ok := claims["iat"].(float64); ok {
+		at.Seconds = int64(iat)
+	}
+	if us, ok := claims[revocation.GrantedAtClaim].(float64); ok && us > 0 {
+		at.GrantedMicros = int64(us)
+	}
+	sub, _ := claims["sub"].(string)
+	revoked, err := revocation.IsAccessTokenRevoked(c.Request.Context(), record.client, token, sub, at)
+	if err != nil {
+		record.logger.Error("Cannot check whether a token was revoked", zap.Error(err))
+	}
+	return revoked, err
+}
+
+// RefuseIfRevoked answers a request whose token TokenRevoked refuses, and
+// reports that it did.
+func RefuseIfRevoked(c *gin.Context, token string, claims map[string]interface{}) bool {
+	revoked, err := TokenRevoked(c, token, claims)
+	switch {
+	case err != nil:
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "token status unavailable"})
+	case revoked:
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "token revoked"})
+	default:
+		return false
+	}
+	return true
 }

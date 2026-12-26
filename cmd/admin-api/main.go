@@ -345,7 +345,7 @@ func main() {
 	// API v1 routes
 	v1 := router.Group("/api/v1")
 	// A verified signature does not say whether the token was revoked since.
-	v1.Use(middleware.RefuseRevokedTokens(redis.RevocationDB(), log))
+	v1.Use(middleware.RevocationRecord(redis.RevocationDB(), log))
 	if cfg.Environment != "development" {
 		// Accept both OAuth JWTs and minted API keys / service-account PATs.
 		v1.Use(middleware.AuthWithAPIKey(cfg.OAuthJWKSURL, apiKeyService.MiddlewareValidator()))

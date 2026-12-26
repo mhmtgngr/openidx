@@ -224,6 +224,9 @@ func (s *Service) handleMCPInvoke(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 		return
 	}
+	if middleware.RefuseIfRevoked(c, token, claims) {
+		return
+	}
 	clientID, _ := claims["client_id"].(string)
 	subject, _ := claims["sub"].(string)
 	roles := claimStrings(claims["roles"])

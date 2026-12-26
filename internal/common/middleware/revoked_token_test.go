@@ -5,7 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"regexp"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,36 +19,41 @@ import (
 	"github.com/openidx/openidx/internal/revocation"
 )
 
-func TestRefuseRevokedTokens(t *testing.T) {
+func TestAVerifierRefusesARevokedToken(t *testing.T) {
+	const kid = "revoked-token-kid"
+	jwks := newFlippableJWKSServer(t, kid, &accessTokenKey.PublicKey)
 	gin.SetMode(gin.TestMode)
 	mr := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	router := gin.New()
-	router.Use(RefuseRevokedTokens(client, zap.NewNop()))
-	router.GET("/", func(c *gin.Context) { c.Status(http.StatusOK) })
-	call := func(authorization string) int {
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		if authorization != "" {
-			req.Header.Set("Authorization", authorization)
+	ctx := context.Background()
+	verifiers := map[string]gin.HandlerFunc{"Auth": Auth(jwks.srv.URL), "SoftAuth": SoftAuth(jwks.srv.URL)}
+	want := func(what, bearer string, status int) {
+		t.Helper()
+		for name, auth := range verifiers {
+			r := gin.New()
+			r.Use(RevocationRecord(client, zap.NewNop()))
+			r.GET("/", auth, func(c *gin.Context) { c.Status(http.StatusOK) })
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Authorization", "Bearer "+bearer)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != status {
+				t.Errorf("%s, %s: %d %s, want %d", name, what, w.Code, w.Body.String(), status)
+			}
 		}
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-		return w.Code
 	}
 	mint := func(sub string, iat time.Time) string {
-		s, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": sub, "iat": iat.Unix()}).SignedString([]byte("k"))
+		tok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+			"sub": sub, "iat": float64(iat.Unix()), "exp": float64(time.Now().Add(time.Hour).Unix()),
+			"roles": []interface{}{"admin"}, APIAccessClaim: true, OrgIDClaim: DefaultOrgID,
+		})
+		tok.Header["kid"], tok.Header["typ"] = kid, AccessTokenType
+		signed, err := tok.SignedString(accessTokenKey)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return s
+		return signed
 	}
-	want := func(what string, got, code int) {
-		t.Helper()
-		if got != code {
-			t.Errorf("%s: %d, want %d", what, got, code)
-		}
-	}
-	ctx := context.Background()
 	past := time.Now().Add(-time.Hour)
 	one, other, cut := mint("u1", past), mint("u2", past), mint("u3", past)
 
@@ -55,30 +61,40 @@ func TestRefuseRevokedTokens(t *testing.T) {
 	if err := revocation.RevokeUserTokens(ctx, client, "u3"); err != nil {
 		t.Fatal(err)
 	}
-	want("a revoked token", call("Bearer "+one), http.StatusUnauthorized)
-	want("a revoked token, lower-case scheme", call("bearer "+one), http.StatusUnauthorized)
-	want("a token of a user who was cut off", call("Bearer "+cut), http.StatusUnauthorized)
-	want("a token issued after the cut", call("Bearer "+mint("u3", time.Now().Add(time.Minute))), http.StatusOK)
-	want("another user's token", call("Bearer "+other), http.StatusOK)
-	want("no token", call(""), http.StatusOK)
-	want("an API key", call("Bearer oidx_abc"), http.StatusOK)
-
+	want("a revoked token", one, http.StatusUnauthorized)
+	want("a token of a user who was cut off", cut, http.StatusUnauthorized)
+	want("a token issued after the cut", mint("u3", time.Now().Add(time.Minute)), http.StatusOK)
+	want("another user's token", other, http.StatusOK)
 	mr.Close()
-	want("Redis down, a token", call("Bearer "+other), http.StatusServiceUnavailable)
-	want("Redis down, no token", call(""), http.StatusOK)
+	want("no answer from Redis", other, http.StatusServiceUnavailable)
 }
 
-// Every service that verifies access tokens has to ask whether they were
-// revoked.
-func TestEveryServiceRefusesRevokedTokens(t *testing.T) {
-	mount := regexp.MustCompile(`middleware\.RefuseRevokedTokens\(redis\.RevocationDB\(\), log\)`)
-	for _, svc := range []string{"access-service", "admin-api", "audit-service", "governance-service", "identity-service", "oauth-service", "provisioning-service"} {
-		src, err := os.ReadFile("../../../cmd/" + svc + "/main.go")
+// Every service that verifies access tokens gives its verifiers the revocation
+// record, and every file that binds a verified token to a request asks it.
+func TestEveryServiceAsksWhetherATokenWasRevoked(t *testing.T) {
+	read := func(path string) string {
+		src, err := os.ReadFile("../../../" + path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !mount.Match(src) {
-			t.Errorf("%s does not mount RefuseRevokedTokens", svc)
+		return string(src)
+	}
+	for _, svc := range []string{"access-service", "admin-api", "audit-service", "governance-service", "identity-service", "oauth-service", "provisioning-service"} {
+		if !strings.Contains(read("cmd/"+svc+"/main.go"), "middleware.RevocationRecord(redis.RevocationDB(), log)") {
+			t.Errorf("%s does not mount RevocationRecord", svc)
+		}
+	}
+	cmd := exec.Command("git", "grep", "-l", "CheckTokenOrg(c, claims)", "--", "internal", ":!*_test.go")
+	cmd.Dir = "../../.."
+	out, err := cmd.Output()
+	if err != nil {
+		t.Skipf("git grep: %v", err)
+	}
+	for _, file := range strings.Fields(string(out)) {
+		src := read(file)
+		if file != "internal/common/middleware/tokenorg.go" && !strings.Contains(src, "RefuseIfRevoked(") &&
+			!strings.Contains(src, "TokenRevoked(") {
+			t.Errorf("%s verifies a token without asking whether it was revoked", file)
 		}
 	}
 }
