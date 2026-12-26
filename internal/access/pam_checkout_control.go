@@ -87,6 +87,55 @@ func (s *Service) pamRecordCheckout(ctx context.Context, orgID, entryID, princip
 	}
 }
 
+// pamClaimCheckout records the caller's lease before the secret is read. On an
+// exclusive entry it holds the entry's row while it looks for another holder, so
+// of two people asking at the same moment one gets the lease and the other the
+// holder's name. pamCheckoutGate's own look comes earlier and only spares a
+// refused caller the second-person approval.
+func (s *Service) pamClaimCheckout(ctx context.Context, orgID, entryID, principalID, action, reason string) (leaseID, holder string, err error) {
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var exclusive bool
+	if err := tx.QueryRow(ctx, `SELECT exclusive_checkout FROM pam_entries WHERE id = $1 AND org_id = $2 FOR UPDATE`,
+		entryID, orgID).Scan(&exclusive); err != nil {
+		return "", "", err
+	}
+	if exclusive {
+		err := tx.QueryRow(ctx, `
+			SELECT COALESCE(principal_id::text,'') FROM pam_active_checkouts
+			 WHERE org_id = $1 AND entry_id = $2 AND status = 'active'
+			   AND (expires_at IS NULL OR expires_at > NOW())
+			   AND principal_id IS DISTINCT FROM NULLIF($3,'')::uuid
+			 ORDER BY leased_at ASC LIMIT 1`, orgID, entryID, principalID).Scan(&holder)
+		if err == nil {
+			return "", holder, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return "", "", err
+		}
+	}
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO pam_active_checkouts (org_id, entry_id, principal_id, action, reason, break_glass, expires_at)
+		VALUES ($1,$2,$3,$4,NULLIF($5,''),false,$6) RETURNING id::text`,
+		orgID, entryID, principalID, action, reason, time.Now().Add(pamCheckoutLeaseTTL)).Scan(&leaseID); err != nil {
+		return "", "", err
+	}
+	return leaseID, "", tx.Commit(ctx)
+}
+
+// pamReleaseLease ends a lease whose secret was not handed out.
+func (s *Service) pamReleaseLease(ctx context.Context, orgID, leaseID string) {
+	if _, err := s.db.Pool.Exec(ctx, `
+		UPDATE pam_active_checkouts SET status = 'released', released_at = NOW()
+		 WHERE id = $1 AND org_id = $2 AND status = 'active'`, leaseID, orgID); err != nil {
+		s.logger.Warn("pam lease of a failed reveal not released; it ends by itself", zap.Error(err))
+	}
+}
+
 // pamCheckoutGate enforces exclusivity and dual-control for a reveal/checkout.
 // It returns (proceed, httpStatus, body):
 //   - proceed=true  → the caller may reveal; status/body are unset.

@@ -306,6 +306,7 @@ func main() {
 
 	// Initialize risk service (conditional access)
 	riskService := risk.NewService(db, redis, log)
+	riskService.SetGeoIPService(cfg.GeoIPServiceURL)
 
 	// Initialize email service
 	emailService := email.NewService(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUsername, cfg.SMTPPassword, cfg.SMTPFrom, redis, log)

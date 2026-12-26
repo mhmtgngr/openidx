@@ -304,7 +304,7 @@ func TestNginxSiteAccessLogs(t *testing.T) {
 	contentStr := string(content)
 
 	// Validate access log
-	if !strings.Contains(contentStr, "access_log /var/log/nginx/openidx-access.log;") {
+	if !strings.Contains(contentStr, "access_log /var/log/nginx/openidx-access.log main;") {
 		t.Error("Should configure access log")
 	}
 

@@ -92,49 +92,6 @@ func TestBcryptCostIsAboveTheOldDefault(t *testing.T) {
 	}
 }
 
-func TestBackupCodeMatches(t *testing.T) {
-	const code = "ABCD2345"
-
-	bcryptHash, err := bcrypt.GenerateFromPassword([]byte(code), bcrypt.MinCost)
-	if err != nil {
-		t.Fatalf("hash: %v", err)
-	}
-	sum := sha256.Sum256([]byte(code))
-	legacyHex := hex.EncodeToString(sum[:])
-
-	t.Run("bcrypt hash", func(t *testing.T) {
-		if !backupCodeMatches(string(bcryptHash), code, legacyHex) {
-			t.Error("a bcrypt-hashed code did not match")
-		}
-		if backupCodeMatches(string(bcryptHash), "WRONG123", legacyHex) {
-			t.Error("a wrong code matched a bcrypt hash")
-		}
-	})
-
-	t.Run("legacy SHA-256 rows still verify", func(t *testing.T) {
-		// Codes issued before the change must keep working; the alternative is
-		// locking users out of their second factor to fix how it is stored.
-		if !backupCodeMatches(legacyHex, code, legacyHex) {
-			t.Error("a legacy SHA-256 code did not match")
-		}
-		wrongSum := sha256.Sum256([]byte("WRONG123"))
-		if backupCodeMatches(legacyHex, "WRONG123", hex.EncodeToString(wrongSum[:])) {
-			t.Error("a wrong code matched a legacy hash")
-		}
-	})
-
-	t.Run("a legacy hash is not treated as bcrypt", func(t *testing.T) {
-		// bcrypt.CompareHashAndPassword on a non-bcrypt string returns an
-		// error, which would silently reject every legacy code.
-		if strings.HasPrefix(legacyHex, "$2") {
-			t.Skip("legacy hex happened to start with $2")
-		}
-		if !backupCodeMatches(legacyHex, code, legacyHex) {
-			t.Error("legacy hash was routed through the bcrypt comparison")
-		}
-	})
-}
-
 // ---- DB-backed ----
 
 const credentialSchema = `
@@ -305,7 +262,9 @@ func TestBackupCodesAreStoredHashedAndSpentOnce(t *testing.T) {
 	})
 }
 
-func TestLegacyBackupCodeStillVerifies(t *testing.T) {
+// A code kept as an unsalted SHA-256 can be read back from the table, so it opens
+// nothing (migration 278 removes the rows).
+func TestAnUnsaltedBackupCodeIsRefused(t *testing.T) {
 	s, db, ctx := newCredentialService(t)
 
 	// A row exactly as the previous implementation wrote it.
@@ -322,17 +281,8 @@ func TestLegacyBackupCodeStillVerifies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("validate: %v", err)
 	}
-	if !ok {
-		t.Fatal("a code issued before the bcrypt change no longer works — users would be locked out of their second factor")
-	}
-
-	// And it is spent, like any other.
-	ok, err = s.ValidateBackupCode(ctx, credUser, legacy)
-	if err != nil {
-		t.Fatalf("validate: %v", err)
-	}
 	if ok {
-		t.Error("a legacy code was accepted twice")
+		t.Error("an unsalted code was accepted")
 	}
 }
 

@@ -1966,5 +1966,12 @@ func allMigrations() []*Migration {
 			UpSQL:       assignmentsFollowApplicationUp,
 			DownSQL:     assignmentsFollowApplicationDown,
 		},
+		{
+			Version:     278,
+			Name:        "drop_unsalted_backup_codes",
+			Description: "Unused backup codes stored as an unsalted SHA-256 are removed; their holders make a new set. Used rows are kept.",
+			UpSQL:       dropUnsaltedBackupCodesUp,
+			DownSQL:     dropUnsaltedBackupCodesDown,
+		},
 	}
 }

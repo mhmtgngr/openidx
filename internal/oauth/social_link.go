@@ -134,6 +134,7 @@ func (s *Service) handleSocialLinkStart(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to start account linking"})
 		return
 	}
+	s.bindFlowToBrowser(c, state, linkStateTTL)
 
 	authURL := provider.AuthorizationURL
 	if authURL == "" {
@@ -196,6 +197,10 @@ func (s *Service) handleSocialLinkCallback(c *gin.Context) {
 		return
 	}
 
+	if !s.flowStartedHere(c, state) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid or expired state"})
+		return
+	}
 	stateJSON, err := s.redis.Client.Get(c.Request.Context(), linkStatePrefix+state).Result()
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid or expired state"})

@@ -599,7 +599,7 @@ func (s *Service) checkCountryBlock(ctx context.Context, clientIP, userID, usern
 
 	geo, err := s.riskService.GeoIPLookup(ctx, clientIP)
 	if err != nil || geo == nil || geo.CountryCode == "" {
-		s.logger.Debug("Geo-IP lookup unavailable, allowing login",
+		s.logger.Warn("country restriction not applied: the location of this sign-in could not be read",
 			zap.String("ip", clientIP), zap.Error(err))
 		return nil
 	}
@@ -3148,7 +3148,8 @@ func (s *Service) handleMFAVerify(c *gin.Context) {
 			c.JSON(401, gin.H{"error": "invalid_mfa_code", "error_description": "Push challenge has expired"})
 			return
 		}
-		valid = true
+		// One approval, one sign-in.
+		valid, verifyErr = s.identityService.SpendPushMFAChallenge(c.Request.Context(), challenge.ID, userID)
 
 	case "sms", "email":
 		// The verifier verifyStepUpFactor already uses for these two, whose own
@@ -4950,7 +4951,9 @@ func (s *Service) handleLogout(c *gin.Context) {
 	if idTokenHint != "" {
 		// Parse the ID token (don't validate expiry since it may be expired per OIDC spec,
 		// but signature must still be valid to prevent forged id_token_hint attacks).
-		if hintClaims, err := s.parseVerifiedClaims(idTokenHint, true); err == nil {
+		// Every token we sign passes that check. The console sends its access
+		// token here; a logout token or a security event names no sign-in.
+		if hintClaims, err := s.parseVerifiedClaims(idTokenHint, true); err == nil && isSignInToken(idTokenHint, hintClaims) {
 			if sub, ok := hintClaims["sub"].(string); ok {
 				userID = sub
 			}
@@ -4982,7 +4985,7 @@ func (s *Service) handleLogout(c *gin.Context) {
 	if strings.HasPrefix(authHeader, "Bearer ") {
 		bearerToken = strings.TrimPrefix(authHeader, "Bearer ")
 		if userID == "" {
-			if bearerClaims, err := s.parseVerifiedClaims(bearerToken, false); err == nil {
+			if bearerClaims, err := s.parseVerifiedClaims(bearerToken, false); err == nil && isAccessToken(bearerToken, bearerClaims) {
 				if sub, ok := bearerClaims["sub"].(string); ok {
 					userID = sub
 				}

@@ -940,7 +940,6 @@ export function SettingsPage() {
                         onChange={(e) => setSmsFormData({ ...smsFormData, otp_length: parseInt(e.target.value) })}
                         className="w-full border rounded-md px-3 py-2"
                       >
-                        <option value={4}>{t('pages.settings.sms.digits', { count: 4 })}</option>
                         <option value={6}>{t('pages.settings.sms.digits', { count: 6 })}</option>
                         <option value={8}>{t('pages.settings.sms.digits', { count: 8 })}</option>
                       </select>

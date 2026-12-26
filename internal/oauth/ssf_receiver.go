@@ -150,6 +150,12 @@ func (s *Service) validateInboundSET(ctx context.Context, setJWT string) (jwt.Ma
 	if err != nil {
 		return nil, fmt.Errorf("parse SET: %w", err)
 	}
+	// An ID token or an access token of ours is signed with the same keys; the
+	// type is what makes a token a security event (SSF 1.0, explicit typing).
+	if typ, _ := unverified.Header["typ"].(string); !strings.EqualFold(typ, "secevent+jwt") &&
+		!strings.EqualFold(typ, "application/secevent+jwt") {
+		return nil, fmt.Errorf("not a security event token (typ %q)", typ)
+	}
 	uc, _ := unverified.Claims.(jwt.MapClaims)
 	iss, _ := uc["iss"].(string)
 

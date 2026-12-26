@@ -200,6 +200,7 @@ func (s *Service) handleSSOAuthorize(c *gin.Context, q authorizeParams, idpID st
 		writeServerOrUnavailable(c, err)
 		return
 	}
+	s.bindFlowToBrowser(c, state, ssoStateTTL)
 	c.Redirect(302, authURL.String())
 }
 
@@ -332,6 +333,11 @@ func (s *Service) handleCallback(c *gin.Context) {
 		s.logAuditEvent(ctx, "authentication", "sso", action, status, userID, clientIP, userID, "user", details)
 	}
 
+	if state != "" && !s.flowStartedHere(c, state) {
+		audit("sso_login", "failure", "", map[string]interface{}{"reason": "state_of_another_browser"})
+		c.JSON(400, gin.H{"error": "invalid_state"})
+		return
+	}
 	paramsJSON, err := s.redis.Client.Get(ctx, "sso_state:"+state).Result()
 	if state == "" || err != nil {
 		audit("sso_login", "failure", "", map[string]interface{}{"reason": "invalid_state"})

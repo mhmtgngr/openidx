@@ -46,14 +46,11 @@ import (
 	"github.com/openidx/openidx/internal/wsticket"
 )
 
-// wsRelayUpgrader upgrades the browser terminal connection. The OAuth Bearer is
-// already validated by the API middleware before this handler runs, and the
-// permission gate below is the authorization check, so origin is permitted (the
-// admin console and the mobile app are both first-party).
+// wsRelayUpgrader upgrades the browser terminal connection. The handler gives it
+// the configured origins.
 var wsRelayUpgrader = websocket.Upgrader{
 	ReadBufferSize:  4096,
 	WriteBufferSize: 4096,
-	CheckOrigin:     func(r *http.Request) bool { return true },
 }
 
 // redeemWebSocketTicket authenticates a WebSocket handshake that carries a
@@ -258,11 +255,14 @@ func (s *Service) handlePamWSConnect(c *gin.Context) {
 	defer sshClient.Close()
 
 	// Everything below is committed: upgrade the socket and bridge.
-	wsConn, upErr := wsRelayUpgrader.Upgrade(c.Writer, c.Request, wsUpgradeHeader(c))
+	upgrader := wsRelayUpgrader
+	upgrader.CheckOrigin = webSocketOrigin(s.config.ConsoleOrigins())
+	wsConn, upErr := upgrader.Upgrade(c.Writer, c.Request, wsUpgradeHeader(c))
 	if upErr != nil {
 		return // Upgrade writes its own error
 	}
 	defer wsConn.Close()
+	wsConn.SetReadLimit(maxWebSocketMessage)
 
 	injected := secretType != "" || username != ""
 	sessionID := s.recordPamLaunch(c, org.ID, &entry, "ssh", "", injected, "", "")

@@ -222,6 +222,7 @@ services:
     image: ${OPENIDX_IMAGE_REGISTRY:-ghcr.io/mhmtgngr/openidx}/identity-service:${OPENIDX_VERSION:-v1.53.0}
     restart: unless-stopped
     environment:
+      - GEOIP_SERVICE_URL=${GEOIP_SERVICE_URL:-}
       - OIDX_OUTBOUND_ALLOWLIST=${OIDX_OUTBOUND_ALLOWLIST:-}
       - APP_ENV=development
       - LOG_LEVEL=${OPENIDX_LOG_LEVEL:-info}
@@ -442,6 +443,7 @@ services:
     image: ${OPENIDX_IMAGE_REGISTRY:-ghcr.io/mhmtgngr/openidx}/admin-api:${OPENIDX_VERSION:-v1.53.0}
     restart: unless-stopped
     environment:
+      - GEOIP_SERVICE_URL=${GEOIP_SERVICE_URL:-}
       - APP_ENV=development
       # Development mode would serve the admin API to anonymous callers
       # (SoftAuth). This install is reachable off-host, so require a token.
@@ -501,6 +503,7 @@ services:
     image: ${OPENIDX_IMAGE_REGISTRY:-ghcr.io/mhmtgngr/openidx}/oauth-service:${OPENIDX_VERSION:-v1.53.0}
     restart: unless-stopped
     environment:
+      - GEOIP_SERVICE_URL=${GEOIP_SERVICE_URL:-}
       - APP_ENV=development
       - PORT=8006
       - LOG_LEVEL=${OPENIDX_LOG_LEVEL:-info}
@@ -560,6 +563,7 @@ services:
     image: ${OPENIDX_IMAGE_REGISTRY:-ghcr.io/mhmtgngr/openidx}/access-service:${OPENIDX_VERSION:-v1.53.0}
     restart: unless-stopped
     environment:
+      - GEOIP_SERVICE_URL=${GEOIP_SERVICE_URL:-}
       - OIDX_OUTBOUND_ALLOWLIST=${OIDX_OUTBOUND_ALLOWLIST:-}
       - APP_ENV=development
       # The apps domain (slice 4a): the public host of a published application

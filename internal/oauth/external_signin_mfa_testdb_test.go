@@ -145,6 +145,10 @@ type externalHarness struct {
 	api      *gin.Engine
 	provider *fakeProvider
 	idp      string
+	// jar is the browser's cookies for the flows it started.
+	jar map[string]*http.Cookie
+	// beforeCallback, when set, sees the callback address before it is opened.
+	beforeCallback func(callback string)
 }
 
 func newExternalHarness(t *testing.T) *externalHarness {
@@ -167,8 +171,28 @@ func newExternalHarness(t *testing.T) *externalHarness {
 
 func (x *externalHarness) get(path string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, path, nil)
+	return x.browse(req)
+}
+
+// browse sends a request as the harness's browser, which keeps the cookies of
+// the flows it started.
+func (x *externalHarness) browse(req *http.Request) *httptest.ResponseRecorder {
+	for _, ck := range x.jar {
+		req.AddCookie(ck)
+	}
 	w := httptest.NewRecorder()
 	x.api.ServeHTTP(w, req)
+	for _, ck := range w.Result().Cookies() {
+		if strings.HasPrefix(ck.Name, "openidx_flow_") {
+			if x.jar == nil {
+				x.jar = map[string]*http.Cookie{}
+			}
+			x.jar[ck.Name] = ck
+			if ck.MaxAge < 0 {
+				delete(x.jar, ck.Name)
+			}
+		}
+	}
 	return w
 }
 
@@ -179,8 +203,7 @@ func (x *externalHarness) post(path, bearer string, body interface{}) (int, map[
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
-	w := httptest.NewRecorder()
-	x.api.ServeHTTP(w, req)
+	w := x.browse(req)
 	var out map[string]interface{}
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
 	return w.Code, out

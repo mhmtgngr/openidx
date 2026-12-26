@@ -60,9 +60,10 @@ type LoginRecord struct {
 
 // Service provides risk assessment and device management
 type Service struct {
-	db     *database.PostgresDB
-	redis  *database.RedisClient
-	logger *zap.Logger
+	db              *database.PostgresDB
+	redis           *database.RedisClient
+	logger          *zap.Logger
+	geoIPServiceURL string
 }
 
 // NewService creates a new risk service
@@ -72,6 +73,12 @@ func NewService(db *database.PostgresDB, redis *database.RedisClient, logger *za
 		redis:  redis,
 		logger: logger.With(zap.String("component", "risk")),
 	}
+}
+
+// SetGeoIPService names the operator's own location service (GEOIP_SERVICE_URL),
+// asked at <url>/<ip> in place of ip-api.com.
+func (s *Service) SetGeoIPService(url string) {
+	s.geoIPServiceURL = strings.TrimRight(strings.TrimSpace(url), "/")
 }
 
 // ComputeDeviceFingerprint generates a SHA256 fingerprint from IP subnet and User-Agent.
@@ -500,22 +507,43 @@ func (s *Service) GeoIPLookup(ctx context.Context, ip string) (*GeoResult, error
 		}
 	}
 
-	// Call ip-api.com (free tier)
+	// The operator's own service where one is configured, else ip-api.com, whose
+	// free tier is plain HTTP.
 	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Get(fmt.Sprintf("http://ip-api.com/json/%s?fields=country,countryCode,city,lat,lon,isp,query", ip))
+	lookupURL := "http://ip-api.com/json/" + ip + "?fields=status,message,country,countryCode,city,lat,lon,isp,query"
+	if s.geoIPServiceURL != "" {
+		lookupURL = s.geoIPServiceURL + "/" + ip
+	}
+	resp, err := client.Get(lookupURL)
 	if err != nil {
 		return nil, fmt.Errorf("geo-IP lookup failed: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("geo-IP lookup failed: status %d", resp.StatusCode)
+	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("geo-IP read failed: %w", err)
 	}
 
-	var result GeoResult
-	if err := json.Unmarshal(body, &result); err != nil {
+	var answer struct {
+		GeoResult
+		// The operator's service answers in the shape access-service reads.
+		SnakeCountryCode string `json:"country_code"`
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
 		return nil, fmt.Errorf("geo-IP parse failed: %w", err)
+	}
+	result := answer.GeoResult
+	if result.CountryCode == "" {
+		result.CountryCode = answer.SnakeCountryCode
+	}
+	// An answer without a country is a failed lookup. Kept for a day, it would
+	// switch the country restriction off for this address.
+	if result.CountryCode == "" {
+		return nil, fmt.Errorf("geo-IP lookup failed: no country in the answer")
 	}
 
 	// Cache for 24 hours

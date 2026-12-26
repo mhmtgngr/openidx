@@ -1608,12 +1608,24 @@ func (s *Service) handlePamRevealEntry(c *gin.Context) {
 		return
 	}
 
+	leaseID, holder, err := s.pamClaimCheckout(ctx, org.ID, entryID, userID, "reveal", req.Reason)
+	if err != nil {
+		s.logger.Error("handlePamRevealEntry: checkout not recorded", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to record the checkout"})
+		return
+	}
+	if holder != "" {
+		c.JSON(http.StatusConflict, gin.H{"error": "entry is exclusively checked out by another user", "held_by": holder})
+		return
+	}
+
 	// PAM's entry-level ACL above is the authorization; pass isAdmin=true so
 	// the vault does not also require a vault_access_grants row (these
 	// entry-backing secrets have none). Reveal still records the checkout
 	// lease and the vault.reveal audit event.
 	pt, err := s.vaultSvc.Reveal(ctx, secretID, userID, pamCallerRoles(c), req.Reason, true)
 	if err != nil {
+		s.pamReleaseLease(ctx, org.ID, leaseID)
 		if errors.Is(err, vault.ErrNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "secret not found"})
 			return
@@ -1627,11 +1639,6 @@ func (s *Service) handlePamRevealEntry(c *gin.Context) {
 		"entry_id": entryID, "reason": req.Reason, "user_id": userID,
 		// Secret value intentionally omitted.
 	})
-
-	// Record the live checkout so an exclusive entry blocks concurrent access
-	// until this lease expires or the holder checks in. Best-effort: a ledger
-	// failure must not fail a reveal the caller was already authorized for.
-	s.pamRecordCheckout(ctx, org.ID, entryID, userID, "reveal", req.Reason, false)
 
 	// Returned once; never logged. Same encoder-buffer caveat as vault reveal.
 	c.JSON(http.StatusOK, gin.H{"value": string(pt)})

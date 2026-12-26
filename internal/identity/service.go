@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/base32"
@@ -2944,11 +2943,8 @@ func (s *Service) GenerateBackupCodes(ctx context.Context, userID string, count 
 // one at a time. That is bounded work — GenerateBackupCodes caps at 20 — and it
 // is what the recovery and bypass code paths already do.
 //
-// Rows written before the move to bcrypt hold unsalted SHA-256 hex. Those still
-// verify, and a code matching a legacy hash is consumed exactly like any other,
-// so no user is locked out by the change and no re-enrollment is needed. Legacy
-// rows disappear as they are used; nothing rewrites them, because a used backup
-// code is spent either way.
+// Codes from before the move to bcrypt were kept as an unsalted SHA-256. They are
+// no longer accepted, and migration 278 removes them.
 //
 // Consumption is a conditional UPDATE rather than a read followed by a write.
 // The previous version selected a matching unused row and then marked it used
@@ -2968,8 +2964,6 @@ func (s *Service) ValidateBackupCode(ctx context.Context, userID, code string) (
 	if candidate == "" {
 		return false, nil
 	}
-	legacySum := sha256.Sum256([]byte(candidate))
-	legacyHex := hex.EncodeToString(legacySum[:])
 
 	rows, err := s.db.Pool.Query(ctx, `
 		SELECT id, code_hash FROM mfa_backup_codes
@@ -2995,7 +2989,7 @@ func (s *Service) ValidateBackupCode(ctx context.Context, userID, code string) (
 	}
 
 	for _, c := range stored {
-		if !backupCodeMatches(c.hash, candidate, legacyHex) {
+		if bcrypt.CompareHashAndPassword([]byte(c.hash), []byte(candidate)) != nil {
 			continue
 		}
 
@@ -3013,19 +3007,6 @@ func (s *Service) ValidateBackupCode(ctx context.Context, userID, code string) (
 	}
 
 	return false, nil
-}
-
-// backupCodeMatches compares a stored hash against a presented code, accepting
-// both the current bcrypt form and the legacy unsalted SHA-256 hex form.
-//
-// The legacy comparison is constant-time. It compares hashes rather than
-// secrets, but a variable-time compare over a value derived from user input is
-// the kind of detail that is easy to get wrong once and never revisit.
-func backupCodeMatches(storedHash, candidate, candidateLegacyHex string) bool {
-	if strings.HasPrefix(storedHash, "$2") {
-		return bcrypt.CompareHashAndPassword([]byte(storedHash), []byte(candidate)) == nil
-	}
-	return subtle.ConstantTimeCompare([]byte(storedHash), []byte(candidateLegacyHex)) == 1
 }
 
 // GetRemainingBackupCodes returns count of unused backup codes
@@ -5695,6 +5676,11 @@ func (s *Service) handleUpdateCurrentUser(c *gin.Context) {
 		user.SetLastName(*req.LastName)
 	}
 	if req.Enabled != nil {
+		// A person may close their own account, not reopen one that was closed.
+		if *req.Enabled && !user.Enabled {
+			c.JSON(403, gin.H{"error": "only an administrator can enable an account"})
+			return
+		}
 		user.Enabled = *req.Enabled
 	}
 
@@ -7007,6 +6993,11 @@ func (s *Service) handleAcceptInvitation(c *gin.Context) {
 	org, err := orgctx.From(ctx)
 	if err != nil {
 		c.JSON(400, gin.H{"error": "invalid or expired invitation"})
+		return
+	}
+
+	if err := s.ValidatePasswordPolicy(req.Password); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
 

@@ -53,7 +53,11 @@ func (x *externalHarness) ssoSignIn(sub, email string, extra map[string]interfac
 		claims["nonce"] = loc.Query().Get("nonce")
 	}
 	code := x.provider.codeWith(sub, email, claims)
-	return ssoRun{authorize: loc, callback: x.get("/oauth/callback?" + url.Values{"code": {code}, "state": {loc.Query().Get("state")}}.Encode())}
+	callback := "/oauth/callback?" + url.Values{"code": {code}, "state": {loc.Query().Get("state")}}.Encode()
+	if x.beforeCallback != nil {
+		x.beforeCallback(callback)
+	}
+	return ssoRun{authorize: loc, callback: x.get(callback)}
 }
 
 func refusedWith(t *testing.T, w *httptest.ResponseRecorder, reason string) {

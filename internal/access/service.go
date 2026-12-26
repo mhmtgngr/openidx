@@ -1264,6 +1264,7 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		// HTTP + WS endpoints land here behind auth; the agent-side WS is
 		// mounted on the public group below.
 		remoteSupport := NewRemoteSupportHandler(svc.logger, svc.db, agentHandler)
+		remoteSupport.upgrader.CheckOrigin = webSocketOrigin(svc.config.ConsoleOrigins())
 		// The step-up gate goes on session start, at the same enforcement point as
 		// the PAM launch: taking interactive control of a device is that same act.
 		// The operator tier goes on the session routes: the console gives Remote
