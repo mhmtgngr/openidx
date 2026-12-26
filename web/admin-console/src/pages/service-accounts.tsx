@@ -336,6 +336,7 @@ export function ServiceAccountsPage() {
                 value={keyScopes}
                 onChange={(e) => setKeyScopes(e.target.value)}
               />
+              <p className="mt-1 text-xs text-muted-foreground">{t('pages.serviceAccounts.keyDialog.scopesHelp')}</p>
             </div>
           </div>
           <DialogFooter>

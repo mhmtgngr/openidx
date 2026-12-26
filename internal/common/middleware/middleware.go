@@ -147,6 +147,14 @@ func AuthWithAPIKey(jwksURL string, apiKeyValidator APIKeyValidator) gin.Handler
 				})
 				return
 			}
+			if needed, ok := apiKeyMayCall(keyInfo.Scopes, c.Request.Method, c.FullPath()); !ok {
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+					"error":          "insufficient_scope",
+					"message":        "this API key's scopes do not cover the request",
+					"required_scope": needed,
+				})
+				return
+			}
 			// Set context from API key
 			if keyInfo.UserID != "" {
 				c.Set("user_id", keyInfo.UserID)

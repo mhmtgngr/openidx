@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/database"
@@ -244,7 +245,15 @@ func (s *Service) CreateAPIKey(ctx context.Context, name string, userID, service
 	if err != nil {
 		return "", nil, err
 	}
+	return s.insertAPIKey(ctx, s.db.Pool, org.ID, name, userID, serviceAccountID, scopes, expiresAt)
+}
 
+// execer is the pool, or a transaction on it.
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+func (s *Service) insertAPIKey(ctx context.Context, db execer, orgID, name string, userID, serviceAccountID *string, scopes []string, expiresAt *time.Time) (string, *APIKey, error) {
 	// Generate 32 random bytes and encode as hex (64 hex chars)
 	randBytes := make([]byte, 32)
 	if _, err := rand.Read(randBytes); err != nil {
@@ -260,10 +269,10 @@ func (s *Service) CreateAPIKey(ctx context.Context, name string, userID, service
 	id := uuid.New().String()
 	now := time.Now().UTC()
 
-	_, err = s.db.Pool.Exec(ctx,
+	_, err := db.Exec(ctx,
 		`INSERT INTO api_keys (id, name, key_prefix, key_hash, user_id, service_account_id, scopes, expires_at, status, created_at, org_id)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-		id, name, keyPrefix, keyHash, userID, serviceAccountID, scopes, expiresAt, "active", now, org.ID,
+		id, name, keyPrefix, keyHash, userID, serviceAccountID, scopes, expiresAt, "active", now, orgID,
 	)
 	if err != nil {
 		s.logger.Error("failed to create api key", zap.Error(err))
@@ -355,9 +364,14 @@ func (s *Service) ValidateAPIKey(ctx context.Context, rawKey string) (*APIKeyInf
 		info.ServiceAccountID = *serviceAccountID
 	}
 
-	// Cache the result in Redis with 1 hour TTL
-	if data, jsonErr := json.Marshal(info); jsonErr == nil {
-		s.redis.Client.Set(ctx, cacheKey, string(data), time.Hour)
+	// Cache the result for an hour, but never past the key's own expiry: a
+	// cached answer is not checked against it again.
+	ttl := time.Hour
+	if expiresAt != nil {
+		ttl = min(ttl, time.Until(*expiresAt))
+	}
+	if data, jsonErr := json.Marshal(info); jsonErr == nil && ttl > 0 {
+		s.redis.Client.Set(ctx, cacheKey, string(data), ttl)
 	}
 
 	// Fire-and-forget: update last_used_at
@@ -394,6 +408,62 @@ func (s *Service) ListAPIKeys(ctx context.Context, ownerID string, ownerType str
 	defer rows.Close()
 
 	return scanAPIKeys(rows)
+}
+
+// RotateServiceAccountKey revokes every active key of a service account in the
+// caller's org and creates one that replaces them, in one transaction. The new
+// key has the scopes of the newest key it replaces.
+func (s *Service) RotateServiceAccountKey(ctx context.Context, serviceAccountID string) (string, *APIKey, error) {
+	org, err := orgctx.From(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return "", nil, fmt.Errorf("begin key rotation: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := tx.Query(ctx,
+		`UPDATE api_keys SET status = 'revoked'
+		  WHERE service_account_id = $1 AND org_id = $2 AND status = 'active'
+		  RETURNING key_hash, COALESCE(scopes, '{}'), created_at`, serviceAccountID, org.ID)
+	if err != nil {
+		return "", nil, fmt.Errorf("revoke the old keys: %w", err)
+	}
+	var (
+		hashes []string
+		scopes []string
+		newest time.Time
+	)
+	for rows.Next() {
+		var hash string
+		var keyScopes []string
+		var createdAt time.Time
+		if err := rows.Scan(&hash, &keyScopes, &createdAt); err != nil {
+			rows.Close()
+			return "", nil, fmt.Errorf("revoke the old keys: %w", err)
+		}
+		hashes = append(hashes, hash)
+		if len(hashes) == 1 || createdAt.After(newest) {
+			newest, scopes = createdAt, keyScopes
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", nil, fmt.Errorf("revoke the old keys: %w", err)
+	}
+
+	plaintext, key, err := s.insertAPIKey(ctx, tx, org.ID, "auto-rotated", nil, &serviceAccountID, scopes, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", nil, fmt.Errorf("commit key rotation: %w", err)
+	}
+	for _, hash := range hashes {
+		s.redis.Client.Del(ctx, "apikey:"+hash)
+	}
+	return plaintext, key, nil
 }
 
 // RevokeAPIKey marks a single API key in the caller's org as revoked and

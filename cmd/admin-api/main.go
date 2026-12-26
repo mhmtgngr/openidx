@@ -615,6 +615,10 @@ func (a *apiKeyAdapter) CreateAPIKey(ctx context.Context, name string, userID, s
 	return a.svc.CreateAPIKey(ctx, name, userID, serviceAccountID, scopes, expiresAt)
 }
 
+func (a *apiKeyAdapter) RotateServiceAccountKey(ctx context.Context, serviceAccountID string) (string, interface{}, error) {
+	return a.svc.RotateServiceAccountKey(ctx, serviceAccountID)
+}
+
 func (a *apiKeyAdapter) ListAPIKeys(ctx context.Context, ownerID string, ownerType string) (interface{}, error) {
 	return a.svc.ListAPIKeys(ctx, ownerID, ownerType)
 }

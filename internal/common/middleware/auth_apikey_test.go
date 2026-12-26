@@ -39,7 +39,7 @@ func runAPIKeyAuth(t *testing.T, v APIKeyValidator) (reached bool, status int, s
 }
 
 func TestAuthAPIKey_ValidUserKey_AttachesIdentity(t *testing.T) {
-	v := &fakeAPIKeyValidator{info: &APIKeyInfo{KeyID: "k1", UserID: "u1", OrgID: "org-1", Scopes: []string{"read"}}}
+	v := &fakeAPIKeyValidator{info: &APIKeyInfo{KeyID: "k1", UserID: "u1", OrgID: "org-1", Scopes: []string{"read:x"}}}
 	reached, status, c := runAPIKeyAuth(t, v)
 	if !reached || status != http.StatusOK {
 		t.Fatalf("valid key: reached=%v status=%d, want true/200", reached, status)
