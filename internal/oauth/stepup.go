@@ -442,7 +442,7 @@ func (s *Service) verifyStepUpFactor(ctx context.Context, userID, method, code, 
 		if challenge.UserID != userID || challenge.Status != "approved" || time.Now().After(challenge.ExpiresAt) {
 			return false, nil
 		}
-		return true, nil
+		return s.identityService.SpendPushMFAChallenge(ctx, challenge.ID, userID)
 	default:
 		return false, fmt.Errorf("unsupported MFA method: %s", method)
 	}

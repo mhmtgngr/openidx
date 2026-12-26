@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/openidx/openidx/internal/common/netutil"
 	"github.com/openidx/openidx/internal/common/orgctx"
@@ -42,7 +43,7 @@ import (
 func (s *Service) ValidatePasswordPolicyChecks(password string) []string {
 	var violations []string
 
-	if len(password) < 8 {
+	if utf8.RuneCountInString(password) < 8 {
 		violations = append(violations, "password must be at least 8 characters long")
 	}
 

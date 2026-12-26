@@ -179,6 +179,9 @@ config:
   # receiver, never the pod or service CIDR, which would open every service in
   # the cluster to them.
   outboundAllowlist: ""
+  # The operator's own location service (GEOIP_SERVICE_URL), asked at <url>/<ip>.
+  # Empty, sign-in risk and the country restriction ask ip-api.com over HTTP.
+  geoipServiceUrl: ""
   # Bot gate at the login door (task 1.4). Per-account failure counter across
   # every source address; after loginFailChallengeAfter failures in
   # loginFailWindowSeconds the next attempt answers challenge_required.

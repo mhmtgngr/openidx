@@ -47,7 +47,7 @@ server {
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
     add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://${DOMAIN}; frame-src 'self' https://challenges.cloudflare.com; frame-ancestors 'self';" always;
 
-    access_log /var/log/nginx/openidx-access.log;
+    access_log /var/log/nginx/openidx-access.log main;
     error_log /var/log/nginx/openidx-error.log;
 
     client_max_body_size 10M;

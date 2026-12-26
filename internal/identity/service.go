@@ -5695,6 +5695,11 @@ func (s *Service) handleUpdateCurrentUser(c *gin.Context) {
 		user.SetLastName(*req.LastName)
 	}
 	if req.Enabled != nil {
+		// A person may close their own account, not reopen one that was closed.
+		if *req.Enabled && !user.Enabled {
+			c.JSON(403, gin.H{"error": "only an administrator can enable an account"})
+			return
+		}
 		user.Enabled = *req.Enabled
 	}
 
@@ -7007,6 +7012,11 @@ func (s *Service) handleAcceptInvitation(c *gin.Context) {
 	org, err := orgctx.From(ctx)
 	if err != nil {
 		c.JSON(400, gin.H{"error": "invalid or expired invitation"})
+		return
+	}
+
+	if err := s.ValidatePasswordPolicy(req.Password); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
 

@@ -710,6 +710,19 @@ func (s *Service) getPushChallenge(ctx context.Context, challengeID string) (*Pu
 	return &challenge, nil
 }
 
+// SpendPushMFAChallenge takes the user's approval of a push challenge, once: a
+// second request with the same challenge finds nothing to take.
+func (s *Service) SpendPushMFAChallenge(ctx context.Context, challengeID, userID string) (bool, error) {
+	tag, err := s.db.Pool.Exec(ctx, `
+		UPDATE mfa_push_challenges SET status = 'used'
+		 WHERE id = $1 AND user_id = $2 AND status = 'approved' AND expires_at > $3`,
+		challengeID, userID, time.Now())
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 func (s *Service) updatePushChallenge(ctx context.Context, challenge *PushMFAChallenge) error {
 	query := `
 		UPDATE mfa_push_challenges

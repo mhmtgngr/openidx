@@ -122,6 +122,7 @@ func (s *Service) handleSocialLoginInit(c *gin.Context) {
 	}
 	stateJSON, _ := json.Marshal(stateData)
 	s.redis.Client.Set(c.Request.Context(), "social_state:"+state, string(stateJSON), 10*time.Minute)
+	s.bindFlowToBrowser(c, state, 10*time.Minute)
 
 	// Build authorization URL
 	authURL := provider.AuthorizationURL
@@ -175,6 +176,11 @@ func (s *Service) handleSocialLoginCallback(c *gin.Context) {
 
 	if code == "" || state == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Missing code or state parameter"})
+		return
+	}
+
+	if !s.flowStartedHere(c, state) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid or expired state"})
 		return
 	}
 

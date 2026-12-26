@@ -315,6 +315,7 @@ func main() {
 
 	// Initialize risk/anomaly service
 	riskService := risk.NewService(db, redis, log)
+	riskService.SetGeoIPService(cfg.GeoIPServiceURL)
 
 	// Initialize SMS service
 	smsConfig := sms.Config{

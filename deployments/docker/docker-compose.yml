@@ -289,6 +289,7 @@ services:
     container_name: openidx-identity-service
     restart: unless-stopped
     environment:
+      - GEOIP_SERVICE_URL=${GEOIP_SERVICE_URL:-}
       - OIDX_OUTBOUND_ALLOWLIST=${OIDX_OUTBOUND_ALLOWLIST:-}
       - APP_ENV=development
       - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-}
@@ -518,6 +519,7 @@ services:
     container_name: openidx-admin-api
     restart: unless-stopped
     environment:
+      - GEOIP_SERVICE_URL=${GEOIP_SERVICE_URL:-}
       - APP_ENV=development
       - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-}
       - OIDX_OUTBOUND_ALLOWLIST=${OIDX_OUTBOUND_ALLOWLIST:-}
@@ -632,6 +634,7 @@ services:
     container_name: openidx-oauth-service
     restart: unless-stopped
     environment:
+      - GEOIP_SERVICE_URL=${GEOIP_SERVICE_URL:-}
       - APP_ENV=development
       # Enforcement switches (#956). The fallbacks keep an install whose .env
       # predates them on today's behaviour; scripts/generate-secrets.sh writes
@@ -1342,6 +1345,7 @@ services:
     container_name: openidx-access-service
     restart: unless-stopped
     environment:
+      - GEOIP_SERVICE_URL=${GEOIP_SERVICE_URL:-}
       - OIDX_OUTBOUND_ALLOWLIST=${OIDX_OUTBOUND_ALLOWLIST:-}
       - APP_ENV=development
       # Enforcement switches (#956). The fallbacks keep an install whose .env

@@ -126,6 +126,7 @@ data:
   # webhooks, outbound SCIM targets, SSF receivers, SAML metadata) may reach.
   # Empty: public addresses only. See config.outboundAllowlist.
   OIDX_OUTBOUND_ALLOWLIST: {{ .Values.config.outboundAllowlist | default "" | quote }}
+  GEOIP_SERVICE_URL: {{ .Values.config.geoipServiceUrl | default "" | quote }}
   # How the tenant scope reaches Postgres (global-scale plan task 2.1):
   #   session (default) — stamped on the pooled connection at checkout.
   #   local             — stamped on each transaction (SET LOCAL), which is the

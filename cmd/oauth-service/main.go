@@ -299,6 +299,7 @@ func main() {
 
 	// Initialize risk service (conditional access)
 	riskService := risk.NewService(db, redis, log)
+	riskService.SetGeoIPService(cfg.GeoIPServiceURL)
 
 	// Initialize webhook service
 	webhookService := webhooks.NewService(db, redis, log, secretCipher)

@@ -69,10 +69,10 @@ func (n *NetGSMProvider) sendOTP(ctx context.Context, phoneNumber, message strin
 		<msgheader>%s</msgheader>
 	</header>
 	<body>
-		<msg><![CDATA[%s]]></msg>
+		<msg>%s</msg>
 		<no>%s</no>
 	</body>
-</mainbody>`, n.userCode, n.password, n.msgHeader, message, normalizePhoneTR(phoneNumber))
+</mainbody>`, xmlText(n.userCode), xmlText(n.password), xmlText(n.msgHeader), xmlText(message), normalizePhoneTR(phoneNumber))
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.netgsm.com.tr/sms/send/otp", strings.NewReader(xmlBody))
 	if err != nil {
@@ -117,10 +117,10 @@ func (n *NetGSMProvider) SendMessage(ctx context.Context, phoneNumber, message s
 		<msgheader>%s</msgheader>
 	</header>
 	<body>
-		<msg><![CDATA[%s]]></msg>
+		<msg>%s</msg>
 		<no>%s</no>
 	</body>
-</mainbody>`, n.userCode, n.password, n.msgHeader, message, normalizePhoneTR(phoneNumber))
+</mainbody>`, xmlText(n.userCode), xmlText(n.password), xmlText(n.msgHeader), xmlText(message), normalizePhoneTR(phoneNumber))
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.netgsm.com.tr/sms/send/get", strings.NewReader(xmlBody))
 	if err != nil {
@@ -971,4 +971,11 @@ func normalizePhoneTR(phone string) string {
 	default:
 		return digits
 	}
+}
+
+// xmlText escapes a value for the text of an element.
+func xmlText(v string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(v))
+	return b.String()
 }

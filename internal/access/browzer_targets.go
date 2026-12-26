@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -728,7 +729,7 @@ func (tm *BrowZerTargetManager) GenerateBrowZerRouterConfig(ctx context.Context)
 				// URI from /prefix/... to /... before proxying.
 				// Use variable-based proxy_pass for runtime DNS resolution.
 				fmt.Fprintf(&b, "        set $%s %s;\n", varName, upstreamBase)
-				fmt.Fprintf(&b, "        rewrite ^%s(/.*)?$ $1 break;\n", pathTrimmed)
+				fmt.Fprintf(&b, "        rewrite ^%s(/.*)?$ $1 break;\n", regexp.QuoteMeta(pathTrimmed))
 				fmt.Fprintf(&b, "        proxy_pass $%s;\n", varName)
 				fmt.Fprintf(&b, "        proxy_redirect / %s;\n", pathWithSlash)
 				b.WriteString("        proxy_http_version 1.1;\n")
@@ -754,8 +755,8 @@ func (tm *BrowZerTargetManager) GenerateBrowZerRouterConfig(ctx context.Context)
 				// backend sees its expected paths (e.g. /apisix/admin/*). sub_filter
 				// rewrites HTML asset paths, and the webpack publicPath so async
 				// chunks load from the correct prefix.
-				fmt.Fprintf(&b, "        rewrite ^%s/?$ / break;\n", pathTrimmed)
-				fmt.Fprintf(&b, "        rewrite \"^%s/(.+\\.(?:js|mjs|css|html|htm|png|svg|ico|jpg|jpeg|gif|webp|woff2?|ttf|eot|otf|map|json|txt|xml|webmanifest))$\" /$1 break;\n", pathTrimmed)
+				fmt.Fprintf(&b, "        rewrite ^%s/?$ / break;\n", regexp.QuoteMeta(pathTrimmed))
+				fmt.Fprintf(&b, "        rewrite \"^%s/(.+\\.(?:js|mjs|css|html|htm|png|svg|ico|jpg|jpeg|gif|webp|woff2?|ttf|eot|otf|map|json|txt|xml|webmanifest))$\" /$1 break;\n", regexp.QuoteMeta(pathTrimmed))
 				fmt.Fprintf(&b, "        proxy_pass %s;\n", upstreamBase)
 				fmt.Fprintf(&b, "        proxy_redirect / %s;\n", pathWithSlash)
 				b.WriteString("        proxy_http_version 1.1;\n")

@@ -146,7 +146,7 @@ func MergeCredentials(incoming, existing *DBSMSSettings) {
 
 // ValidateOTPSettings clamps OTP settings to acceptable ranges.
 func ValidateOTPSettings(settings *DBSMSSettings) {
-	if settings.OTPLength < 4 || settings.OTPLength > 8 {
+	if settings.OTPLength < 6 || settings.OTPLength > 8 {
 		settings.OTPLength = 6
 	}
 	if settings.OTPExpiry < 60 || settings.OTPExpiry > 600 {

@@ -109,10 +109,7 @@ func NewRemoteSupportHandler(logger *zap.Logger, db *database.PostgresDB, auditA
 			ReadBufferSize:   2048,
 			WriteBufferSize:  2048,
 			HandshakeTimeout: 10 * time.Second,
-			// Origin verification is enforced by APISIX upstream; broker
-			// itself accepts any origin so localhost dev (admin console
-			// proxied through APISIX) works without per-host config.
-			CheckOrigin: func(r *http.Request) bool { return true },
+			CheckOrigin:      webSocketOrigin(nil),
 		},
 	}
 }
@@ -903,6 +900,7 @@ func (h *RemoteSupportHandler) runPeer(ctx context.Context, sessionID string, ra
 	// Read deadline + pong handler: the keepalive pings below must be answered
 	// within the window or the peer is considered dead. This gives deterministic
 	// dead-connection detection instead of relying on TCP timeouts.
+	rawConn.SetReadLimit(maxWebSocketMessage)
 	_ = rawConn.SetReadDeadline(time.Now().Add(70 * time.Second))
 	rawConn.SetPongHandler(func(string) error {
 		return rawConn.SetReadDeadline(time.Now().Add(70 * time.Second))

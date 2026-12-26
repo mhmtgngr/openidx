@@ -2059,6 +2059,26 @@ func (c *Config) GetRedisPassword() string {
 	return ""
 }
 
+// ConsoleOrigins are the origins whose pages may read a service's answers and
+// open its sockets: the configured ones and, outside production, the console's
+// development servers. A "*" in the setting is the whole list.
+func (c *Config) ConsoleOrigins() []string {
+	var out []string
+	if !c.IsProduction() {
+		out = append(out, "http://localhost:3000", "http://localhost:5173")
+	}
+	for _, o := range c.GetCORSOrigins() {
+		switch o = strings.TrimSpace(o); o {
+		case "":
+		case "*":
+			return []string{"*"}
+		default:
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
 // GetCORSOrigins returns CORS allowed origins as a slice
 func (c *Config) GetCORSOrigins() []string {
 	if c.CORSAllowedOrigins == "*" {

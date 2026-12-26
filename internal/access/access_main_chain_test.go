@@ -49,16 +49,7 @@ func accessMainChainFallback(t *testing.T, svc *Service, lookup middleware.OrgLo
 	})
 	r.Use(middleware.SecurityHeadersForEnv(cfg.IsProduction()))
 	r.Use(csrf)
-	r.Use(func(c *gin.Context) {
-		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
-		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(204)
-			return
-		}
-		c.Next()
-	})
+	r.Use(middleware.CORSAllowlist(cfg.ConsoleOrigins()))
 	r.Use(HostOrganization(tenant))
 	// main.go registers these beside RegisterRoutes: the service's own paths
 	// that an application may serve under the same names.
