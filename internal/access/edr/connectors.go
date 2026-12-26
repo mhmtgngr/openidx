@@ -42,7 +42,12 @@ func httpDo(ctx context.Context, client *http.Client, method, urlStr string, hea
 	return nil
 }
 
-func defaultClient() *http.Client { return &http.Client{Timeout: 30 * time.Second} }
+func (c Config) httpClient() *http.Client {
+	if c.Client != nil {
+		return c.Client
+	}
+	return &http.Client{Timeout: 30 * time.Second}
+}
 
 // ---------------------------------------------------------------------------
 // CrowdStrike Falcon
@@ -59,7 +64,7 @@ func newCrowdStrike(cfg Config) *crowdStrike {
 	if base == "" {
 		base = "https://api.crowdstrike.com"
 	}
-	return &crowdStrike{cfg: cfg, base: base, client: defaultClient()}
+	return &crowdStrike{cfg: cfg, base: base, client: cfg.httpClient()}
 }
 
 func (c *crowdStrike) Provider() string { return ProviderCrowdStrike }
@@ -161,7 +166,7 @@ func newIntune(cfg Config) *intune {
 	if base == "" {
 		base = "https://graph.microsoft.com"
 	}
-	return &intune{cfg: cfg, base: base, client: defaultClient()}
+	return &intune{cfg: cfg, base: base, client: cfg.httpClient()}
 }
 
 func (i *intune) Provider() string { return ProviderIntune }
@@ -273,7 +278,7 @@ type wazuh struct {
 }
 
 func newWazuh(cfg Config) *wazuh {
-	return &wazuh{cfg: cfg, base: strings.TrimRight(cfg.BaseURL, "/"), client: defaultClient()}
+	return &wazuh{cfg: cfg, base: strings.TrimRight(cfg.BaseURL, "/"), client: cfg.httpClient()}
 }
 
 func (w *wazuh) Provider() string { return ProviderWazuh }
@@ -385,7 +390,7 @@ type jamf struct {
 }
 
 func newJamf(cfg Config) *jamf {
-	return &jamf{cfg: cfg, base: strings.TrimRight(cfg.BaseURL, "/"), client: defaultClient()}
+	return &jamf{cfg: cfg, base: strings.TrimRight(cfg.BaseURL, "/"), client: cfg.httpClient()}
 }
 
 func (j *jamf) Provider() string { return ProviderJamf }

@@ -24,6 +24,7 @@ import (
 	"github.com/openidx/openidx/internal/common/leader"
 	"github.com/openidx/openidx/internal/common/logger"
 	"github.com/openidx/openidx/internal/common/middleware"
+	"github.com/openidx/openidx/internal/common/netutil"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/common/secretcrypt"
 	"github.com/openidx/openidx/internal/common/tlsutil"
@@ -80,6 +81,8 @@ func main() {
 	if err != nil {
 		log.Fatal("Failed to load configuration", zap.Error(err))
 	}
+
+	netutil.RegisterPlatformEndpoints(cfg.PlatformEndpoints()...)
 
 	// The configured level reaches the logger built above, which had to be
 	// constructed before the config existed. Without this, `log_level:` in a

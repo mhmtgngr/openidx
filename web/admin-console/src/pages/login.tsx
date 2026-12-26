@@ -62,6 +62,7 @@ interface PushUnseen {
 const linkErrors: Record<string, string> = {
   sso_mfa_enrollment_required: 'login.errors.ssoNeedsEnrollment',
   sso_high_risk_login: 'login.errors.ssoRefusedRisk',
+  concurrent_session_limit: 'login.errors.sessionLimit',
   sso_sign_in_failed: 'login.errors.ssoFailed',
   account_inactive: 'login.errors.accountInactive',
   sso_nonce_mismatch: 'login.errors.ssoNonceMismatch',
@@ -112,6 +113,9 @@ interface SecondFactorAnswer {
 
 // AuthResult is the completion shape shared by every authentication path.
 interface AuthResult {
+  concurrent_limit_reached?: boolean
+  active_sessions?: any[]
+  login_session?: string
   redirect_url?: string
   mfa_enrollment_due?: EnrollmentDue
   consent_required?: boolean
@@ -520,6 +524,16 @@ export function LoginPage() {
   // and nothing anywhere posted to /oauth/consent. Returns true when the
   // response was handled.
   const finishAuth = useCallback((data: AuthResult): boolean => {
+    // The sign-in is complete but the person is signed in in too many places:
+    // they choose one to end, whichever way they signed in.
+    if (data.concurrent_limit_reached && data.login_session) {
+      setMfaRequired(false)
+      setEnrollChallenge(null)
+      setActiveSessions(data.active_sessions || [])
+      setPendingLoginSession(data.login_session)
+      setConcurrentLimitReached(true)
+      return true
+    }
     if (data.form_post) {
       submitFormPost(data.form_post)
       return true
@@ -543,6 +557,22 @@ export function LoginPage() {
     }
     return false
   }, [completeOIDCRedirect])
+
+  useEffect(() => {
+    // A sign-in that came back by redirect and met the session limit.
+    const handedLimit = new URLSearchParams(window.location.search).get('session_limit')
+    if (handedLimit) {
+      window.history.replaceState({}, '', '/login')
+      signInGet(`/oauth/session-limit?login_session=${encodeURIComponent(handedLimit)}`)
+        .then(async (resp) => {
+          const data = await resp.json()
+          if (!resp.ok || !finishAuth(data)) {
+            setError(data.error_description || t('login.errors.loginFailed'))
+          }
+        })
+        .catch(() => setError(t('login.errors.network')))
+    }
+  }, [finishAuth, t])
 
   // Resume from the browser session. With the hint present, the page asks the
   // server to complete the pending request from the session the cookie names:
@@ -725,14 +755,6 @@ export function LoginPage() {
         return
       }
       setChallengeSiteKey('')
-
-      // Check if concurrent session limit reached
-      if (data.concurrent_limit_reached) {
-        setConcurrentLimitReached(true)
-        setActiveSessions(data.active_sessions || [])
-        setPendingLoginSession(data.login_session)
-        return
-      }
 
       if (beginSecondFactor(data)) return
 
@@ -1040,13 +1062,14 @@ export function LoginPage() {
         login_session: pendingLoginSession,
       })
       const data = await response.json()
+      setConcurrentLimitReached(false)
       if (!finishAuth(data)) {
         setError(data.error_description || t('login.errors.forceLogin'))
       }
     } catch (err) {
+      setConcurrentLimitReached(false)
       setError(t('login.errors.forceLogin'))
     }
-    setConcurrentLimitReached(false)
   }
 
   const getMfaMethodInfo = (method: string): MFAOption => {
@@ -1237,6 +1260,40 @@ export function LoginPage() {
     } finally {
       setQrLoading(false)
     }
+  }
+
+  // Choose a session to end. A screen of its own: as part of the last form below
+  // it was never drawn while a sign-in was under way.
+  if (concurrentLimitReached) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-linear-to-br from-blue-50 via-indigo-50 to-purple-50">
+        <Card className="w-full max-w-md">
+          <CardHeader>
+            <CardTitle className="text-lg">{t('login.concurrent.title')}</CardTitle>
+            <CardDescription>
+              {t('login.concurrent.description')}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {activeSessions.map((session: any) => (
+              <div key={session.id} className="flex items-center justify-between rounded-lg border p-3">
+                <div className="text-sm">
+                  <div className="font-medium">{session.ip_address}</div>
+                  <div className="text-muted-foreground truncate max-w-[200px]">{session.user_agent?.substring(0, 50)}</div>
+                  <div className="text-muted-foreground text-xs">{t('login.concurrent.lastActive', { time: new Date(session.last_seen_at).toLocaleString() })}</div>
+                </div>
+                <Button variant="destructive" size="sm" onClick={() => handleForceLogin(session.id)}>
+                  {t('login.concurrent.signOut')}
+                </Button>
+              </div>
+            ))}
+            <Button variant="outline" className="w-full" onClick={() => setConcurrentLimitReached(false)}>
+              {t('common.cancel')}
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    )
   }
 
   // Add the method the policy requires, then finish the sign-in. This replaced
@@ -2070,37 +2127,6 @@ export function LoginPage() {
 
         <AuthCardFooter />
       </Card>
-
-      {/* Concurrent Session Limit Dialog */}
-      {concurrentLimitReached && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <Card className="w-full max-w-md">
-            <CardHeader>
-              <CardTitle className="text-lg">{t('login.concurrent.title')}</CardTitle>
-              <CardDescription>
-                {t('login.concurrent.description')}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {activeSessions.map((session: any) => (
-                <div key={session.id} className="flex items-center justify-between rounded-lg border p-3">
-                  <div className="text-sm">
-                    <div className="font-medium">{session.ip_address}</div>
-                    <div className="text-muted-foreground truncate max-w-[200px]">{session.user_agent?.substring(0, 50)}</div>
-                    <div className="text-muted-foreground text-xs">{t('login.concurrent.lastActive', { time: new Date(session.last_seen_at).toLocaleString() })}</div>
-                  </div>
-                  <Button variant="destructive" size="sm" onClick={() => handleForceLogin(session.id)}>
-                    {t('login.concurrent.signOut')}
-                  </Button>
-                </div>
-              ))}
-              <Button variant="outline" className="w-full" onClick={() => setConcurrentLimitReached(false)}>
-                {t('common.cancel')}
-              </Button>
-            </CardContent>
-          </Card>
-        </div>
-      )}
 
       {/* Footer branding */}
       <div className="absolute bottom-4 text-center w-full space-y-1">

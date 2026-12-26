@@ -181,8 +181,11 @@ func (s *Service) validateInboundSET(ctx context.Context, setJWT string) (jwt.Ma
 func (s *Service) jwksKeyfunc(ctx context.Context, jwksURL string) jwt.Keyfunc {
 	return func(token *jwt.Token) (interface{}, error) {
 		kid, _ := token.Header["kid"].(string)
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, jwksURL, nil)
-		client := &http.Client{Timeout: 10 * time.Second}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, jwksURL, nil)
+		if err != nil {
+			return nil, fmt.Errorf("fetch jwks: %w", err)
+		}
+		client := orgOutboundGuard().Client(10 * time.Second)
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, fmt.Errorf("fetch jwks: %w", err)

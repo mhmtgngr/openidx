@@ -294,7 +294,7 @@ func (s *Service) forwardMCP(ctx context.Context, server *MCPServer, tool string
 		// cosmetic. Route to the tool path on the server.
 		target = "http://" + server.ZitiService + "/tools/" + tool
 	} else {
-		client = &http.Client{Timeout: 30 * time.Second}
+		client = connectorOutbound().Client(30 * time.Second)
 		target = strings.TrimRight(server.UpstreamURL, "/") + "/tools/" + tool
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))

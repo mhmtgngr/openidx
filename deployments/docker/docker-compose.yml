@@ -17,7 +17,8 @@ version: '3.9'
 # OIDX_OUTBOUND_ALLOWLIST, also empty by default, is the other direction: the
 # internal addresses that URLs an organization's administrator types in --
 # webhooks, audit-stream webhooks, outbound SCIM targets, SSF receivers, SAML
-# metadata -- may reach anyway. Empty, they reach public addresses only; name a
+# metadata -- may reach anyway. Empty, they reach public addresses only (logout,
+# SMS, EDR and MCP addresses may be private, never loopback); name a
 # receiver on your own network there (a CIDR, an address or a host name), never
 # this compose network's subnet, which would open every service in it.
 services:
@@ -288,6 +289,7 @@ services:
     container_name: openidx-identity-service
     restart: unless-stopped
     environment:
+      - OIDX_OUTBOUND_ALLOWLIST=${OIDX_OUTBOUND_ALLOWLIST:-}
       - APP_ENV=development
       - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-}
       # Single-tenant install: attach the seeded default org when no tenant
@@ -1340,6 +1342,7 @@ services:
     container_name: openidx-access-service
     restart: unless-stopped
     environment:
+      - OIDX_OUTBOUND_ALLOWLIST=${OIDX_OUTBOUND_ALLOWLIST:-}
       - APP_ENV=development
       # Enforcement switches (#956). The fallbacks keep an install whose .env
       # predates them on today's behaviour; scripts/generate-secrets.sh writes

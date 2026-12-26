@@ -210,7 +210,7 @@ func (s *Service) deliverLogoutToken(ctx context.Context, t backchannelTarget) e
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Cache-Control", "no-store")
-	client := &http.Client{Timeout: backchannelLogoutTimeout}
+	client := relyingPartyGuard().Client(backchannelLogoutTimeout)
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

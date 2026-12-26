@@ -2544,3 +2544,13 @@ func (c *Config) AssistConnectMode() string {
 	}
 	return "off" // unreachable after validate; never show cards on a value nobody chose
 }
+
+// PlatformEndpoints is the stores and controllers the platform keeps for
+// itself, as URLs. No address an organization configures may reach them
+// (netutil.RegisterPlatformEndpoints).
+func (c *Config) PlatformEndpoints() []string {
+	return []string{
+		c.DatabaseURL, c.RedisURL, c.RedisRateLimitURL, c.RedisRevocationURL, c.ElasticsearchURL,
+		c.NATSURL, c.OPAURL, c.APISIXAdminURL, c.BaoAddr,
+	}
+}

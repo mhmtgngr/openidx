@@ -222,6 +222,7 @@ services:
     image: ${OPENIDX_IMAGE_REGISTRY:-ghcr.io/mhmtgngr/openidx}/identity-service:${OPENIDX_VERSION:-v1.53.0}
     restart: unless-stopped
     environment:
+      - OIDX_OUTBOUND_ALLOWLIST=${OIDX_OUTBOUND_ALLOWLIST:-}
       - APP_ENV=development
       - LOG_LEVEL=${OPENIDX_LOG_LEVEL:-info}
       - GOMEMLIMIT=144MiB
@@ -559,6 +560,7 @@ services:
     image: ${OPENIDX_IMAGE_REGISTRY:-ghcr.io/mhmtgngr/openidx}/access-service:${OPENIDX_VERSION:-v1.53.0}
     restart: unless-stopped
     environment:
+      - OIDX_OUTBOUND_ALLOWLIST=${OIDX_OUTBOUND_ALLOWLIST:-}
       - APP_ENV=development
       # The apps domain (slice 4a): the public host of a published application
       # is <app>.<this domain> when the publisher gives none. Empty is unset.

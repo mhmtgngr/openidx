@@ -36,6 +36,13 @@ var orgOutboundGuard = func() *netutil.OutboundGuard {
 	return g
 }
 
+// relyingPartyGuard is the guard for the addresses an application registers to
+// be told about a logout. Applications live on private addresses, so those
+// pass; this host, link-local addresses (the cloud metadata endpoint) and the
+// platform's own stores do not. OIDX_OUTBOUND_ALLOWLIST is honoured here too. A
+// variable for the same reason as orgOutboundGuard.
+var relyingPartyGuard = func() *netutil.OutboundGuard { return netutil.PrivateNetworkGuard() }
+
 var (
 	outboundOnce     sync.Once
 	outboundRegistry *resilience.Registry
@@ -54,17 +61,19 @@ func (s *Service) outboundHTTPClient(target string, timeout time.Duration) *resi
 	return s.outboundClient(target, &http.Client{Timeout: timeout})
 }
 
-// outboundHTTPClientNoRedirect is outboundHTTPClient for a call whose answer
-// IS the redirect. An SP answers a back-channel SAML LogoutRequest with the
-// redirect-binding LogoutResponse it would send a browser; following it would
-// only send this service's own client back to this service's SLO endpoint.
-func (s *Service) outboundHTTPClientNoRedirect(target string, timeout time.Duration) *resilience.ResilientHTTPClient {
-	return s.outboundClient(target, &http.Client{
-		Timeout: timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	})
+// relyingPartyHTTPClient calls an address an application registered, through
+// relyingPartyGuard and without following a redirect. An SP answers a
+// back-channel SAML LogoutRequest with the redirect-binding LogoutResponse it
+// would send a browser: the redirect IS the answer, and following it would only
+// send this service's own client back to this service's SLO endpoint.
+func (s *Service) relyingPartyHTTPClient(target string, timeout time.Duration) *resilience.ResilientHTTPClient {
+	return s.outboundClient(target, relyingPartyGuard().Client(timeout))
+}
+
+// outboundGuardedHTTPClientNoRedirect is outboundGuardedHTTPClient for a
+// request that carries a secret in its body, which a redirect would pass on.
+func (s *Service) outboundGuardedHTTPClientNoRedirect(target string, timeout time.Duration) *resilience.ResilientHTTPClient {
+	return s.outboundClient(target, orgOutboundGuard().Client(timeout))
 }
 
 // outboundGuardedHTTPClient is outboundHTTPClient for a URL an organization's

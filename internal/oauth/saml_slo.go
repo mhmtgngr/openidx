@@ -715,7 +715,7 @@ func (s *Service) sendLogoutRequestToSP(ctx context.Context, logoutReq LogoutReq
 	// Not following redirects: the SP's answer to a redirect-binding
 	// LogoutRequest is a redirect carrying its LogoutResponse, meant for a
 	// browser, and it is the answer -- a 3xx here is a delivered logout.
-	client := s.outboundHTTPClientNoRedirect("saml-slo", 10*time.Second)
+	client := s.relyingPartyHTTPClient("saml-slo", 10*time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		s.logger.Warn("SAML LogoutRequest delivery failed — the SP session may outlive the IdP session",
