@@ -5757,7 +5757,7 @@ func (s *Service) handleChangePassword(c *gin.Context) {
 	case errors.As(err, &refused):
 		c.JSON(400, gin.H{"error": refused.Message})
 	case err != nil:
-		s.logger.Error("failed to change password", zap.String("user_id", userID), zap.Error(err))
+		s.logger.Error("failed to change password", logsafe.String("user_id", userID), zap.Error(err))
 		c.JSON(500, gin.H{"error": "internal server error"})
 	case len(warnings) > 0:
 		c.JSON(200, gin.H{
