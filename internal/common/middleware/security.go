@@ -123,6 +123,13 @@ func SecurityHeaders(cfg SecurityConfig) gin.HandlerFunc {
 		// Referrer-Policy: Controls referrer information sent
 		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
 
+		// An API answer is one person's data: no browser or proxy may keep it.
+		// A handler whose answer is public says so itself. Only a route of
+		// this service: a request it forwards keeps the application's header.
+		if c.FullPath() != "" && strings.HasPrefix(c.Request.URL.Path, "/api/") {
+			c.Header("Cache-Control", "no-store")
+		}
+
 		// Permissions-Policy: Restricts browser features
 		// Disables geolocation, microphone, and camera by default
 		c.Header("Permissions-Policy", "geolocation=(), microphone=(), camera=()")

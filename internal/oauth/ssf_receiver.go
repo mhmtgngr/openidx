@@ -10,6 +10,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +33,9 @@ import (
 type SSFReceiverConfig struct {
 	Issuer  string
 	JWKSURL string
+	// Audience is what the upstream calls this receiver in "aud"; empty means
+	// this installation's issuer.
+	Audience string
 }
 
 // handleSSFReceive is POST /ssf/events — the push delivery endpoint.
@@ -179,7 +183,22 @@ func (s *Service) validateInboundSET(ctx context.Context, setJWT string) (jwt.Ma
 	if !ok {
 		return nil, fmt.Errorf("invalid SET claims")
 	}
+	// An event is for the receiver its "aud" names (RFC 8417 section 2.2).
+	// Without this check, one the same transmitter sent to somebody else could
+	// be replayed here.
+	if aud, err := claims.GetAudience(); err != nil || !s.ssfReceives(iss, aud) {
+		return nil, fmt.Errorf("the SET is for another audience")
+	}
 	return claims, nil
+}
+
+// ssfReceives reports whether an event by iss for aud is for this receiver.
+func (s *Service) ssfReceives(iss string, aud []string) bool {
+	if slices.Contains(aud, s.issuer) {
+		return true
+	}
+	want := s.ssfReceiverConfig.Audience
+	return want != "" && iss == s.ssfReceiverConfig.Issuer && slices.Contains(aud, want)
 }
 
 // jwksKeyfunc returns a jwt.Keyfunc that resolves the token's kid against the

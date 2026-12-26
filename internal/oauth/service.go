@@ -494,7 +494,7 @@ func NewService(db *database.PostgresDB, redis *database.RedisClient, cfg *confi
 		dcrInitialAccessToken:    cfg.DCRInitialAccessToken,
 		dcrAllowOpenRegistration: cfg.DCRAllowOpenRegistration,
 		dcrOrgID:                 dcrOrgFromConfig(cfg),
-		ssfReceiverConfig:        SSFReceiverConfig{Issuer: cfg.SSFReceiverIssuer, JWKSURL: cfg.SSFReceiverJWKSURL},
+		ssfReceiverConfig:        SSFReceiverConfig{Issuer: cfg.SSFReceiverIssuer, JWKSURL: cfg.SSFReceiverJWKSURL, Audience: cfg.SSFReceiverAudience},
 		identityService:          idSvc,
 	}
 

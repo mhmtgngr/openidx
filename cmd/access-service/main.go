@@ -65,6 +65,10 @@ func dialGuacBrokerWithRetry(broker string, log *zap.Logger, mk func() (*access.
 	return nil
 }
 
+// maxAPIBodyBytes is the largest request the service's own routes take. The
+// largest legitimate one is an agent's command result with its 8 MiB file.
+const maxAPIBodyBytes = 16 << 20
+
 func main() {
 	// Initialize logger
 	log := logger.New()
@@ -213,6 +217,7 @@ func main() {
 	router.Use(admission)
 	router.Use(tracingMiddleware)
 	router.Use(middleware.SecurityHeadersForEnv(cfg.IsProduction()))
+	router.Use(middleware.MaxRouteBodySize(maxAPIBodyBytes, access.RecordingChunkRoute))
 	router.Use(accessLog)
 	if cfg.EnableRateLimit {
 		router.Use(middleware.DistributedRateLimit(redis.RateLimitDB(), middleware.RateLimitConfig{

@@ -310,6 +310,9 @@ type Config struct {
 	// receiver accepting only OpenIDX-issued SETs.
 	SSFReceiverIssuer  string `mapstructure:"ssf_receiver_issuer"`
 	SSFReceiverJWKSURL string `mapstructure:"ssf_receiver_jwks_url"`
+	// SSFReceiverAudience is the "aud" that transmitter uses for this
+	// installation. Empty means its OAuth issuer.
+	SSFReceiverAudience string `mapstructure:"ssf_receiver_audience"`
 
 	// ZitiPerOrgAttributes, when true, namespaces a user's Ziti group role
 	// attributes by their org (org-<org_id>-<group>) so two tenants' identically
@@ -1647,6 +1650,7 @@ func bindEnvVars(v *viper.Viper) {
 		"dcr_org_id":                          "DCR_ORG_ID",
 		"ssf_receiver_issuer":                 "SSF_RECEIVER_ISSUER",
 		"ssf_receiver_jwks_url":               "SSF_RECEIVER_JWKS_URL",
+		"ssf_receiver_audience":               "SSF_RECEIVER_AUDIENCE",
 		"ziti_per_org_attributes":             "ZITI_PER_ORG_ATTRIBUTES",
 		"eam_enabled":                         "EAM_ENABLED",
 		"eam_client_id":                       "EAM_CLIENT_ID",

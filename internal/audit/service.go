@@ -128,6 +128,16 @@ const (
 	ReportTypeCustom   ReportType = "custom"
 )
 
+// known reports whether t is a type a report can be asked for by. The type
+// becomes part of the download's file name.
+func (t ReportType) known() bool {
+	switch t {
+	case ReportTypeSOC2, ReportTypeISO27001, ReportTypeGDPR, ReportTypeHIPAA, ReportTypePCI, ReportTypeCustom:
+		return true
+	}
+	return false
+}
+
 // ReportStatus defines the status of a report
 type ReportStatus string
 
@@ -1677,6 +1687,11 @@ func (s *Service) handleGenerateReport(c *gin.Context) {
 		return
 	}
 
+	if !req.Type.known() {
+		c.JSON(400, gin.H{"error": "unknown report type"})
+		return
+	}
+
 	report, err := s.GenerateComplianceReport(c.Request.Context(), req.Type, req.StartDate, req.EndDate)
 	if err != nil {
 		apperrors.HandleErrorWithLogger(c, apperrors.Internal("generate report", err), s.logger)
@@ -1723,8 +1738,13 @@ func (s *Service) handleDownloadReport(c *gin.Context) {
 				escapeCSV(finding.Remediation))
 		}
 
+		// A report stored before the type was checked may carry any text.
+		name := report.Type
+		if !name.known() {
+			name = ReportTypeCustom
+		}
 		c.Header("Content-Type", "text/csv")
-		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s_%s.csv", report.Type, report.GeneratedAt.Format("2006-01-02")))
+		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s_%s.csv", name, report.GeneratedAt.Format("2006-01-02")))
 		c.String(200, content.String())
 	} else {
 		// Return JSON for other formats

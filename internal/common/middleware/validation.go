@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -93,6 +94,29 @@ func MaxBodySize(max int64) gin.HandlerFunc {
 		// Restore the body so downstream handlers can still read it
 		c.Request.Body = io.NopCloser(bytes.NewReader(body))
 
+		c.Next()
+	}
+}
+
+// MaxRouteBodySize limits the request body on the routes the service itself
+// registers, without reading it ahead. A request that matches no route is not
+// touched: in the access service that is an upload to a published application,
+// whose size is the application's business. exempt names routes, by their
+// registered path, that set a larger limit of their own.
+func MaxRouteBodySize(max int64, exempt ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.FullPath() == "" || c.Request.Body == nil || c.Request.Body == http.NoBody ||
+			slices.Contains(exempt, c.FullPath()) {
+			c.Next()
+			return
+		}
+		if c.Request.ContentLength > max {
+			c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{
+				"error": fmt.Sprintf("request body too large: maximum %d bytes", max),
+			})
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, max)
 		c.Next()
 	}
 }
