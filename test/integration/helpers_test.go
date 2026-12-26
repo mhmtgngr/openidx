@@ -427,7 +427,7 @@ func createTestUser(t *testing.T, username, email, password string) string {
 	// and the failure point is far from the cause (this is exactly the
 	// failure mode the integration suite ran into on PR #110 before the
 	// endpoint existed).
-	passData := fmt.Sprintf(`{"password": %q}`, password)
+	passData := fmt.Sprintf(`{"password": %q, "temporary": false}`, password)
 	pwStatus, pwBody := apiRequest(t, "POST",
 		fmt.Sprintf("%s/api/v1/identity/users/%s/set-password", identityURL, id), passData, token)
 	if pwStatus != 200 {

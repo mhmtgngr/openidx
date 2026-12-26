@@ -211,7 +211,7 @@ def create_user(identity_url, token, label, run_id, masker):
     password = new_password()
     masker.add(password)
     request("POST", "%s/api/v1/identity/users/%s/set-password" % (identity_url, user_id),
-            token=token, json_body={"password": password})
+            token=token, json_body={"password": password, "temporary": False})
     return username, password
 
 

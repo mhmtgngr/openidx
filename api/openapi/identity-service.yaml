@@ -5152,12 +5152,20 @@ paths:
       operationId: adminSetPassword
       x-openidx-handler: internal/identity.(*Service).handleAdminSetPassword
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
               type: object
-              additionalProperties: true
+              required: [password]
+              properties:
+                password:
+                  type: string
+                temporary:
+                  type: boolean
+                  description: >-
+                    Whether the next sign-in with it asks for a new password.
+                    Left out, it does, unless the account is the caller's own.
       responses:
         '200':
           description: Success

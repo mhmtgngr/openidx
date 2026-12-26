@@ -106,6 +106,7 @@ curl -X POST http://localhost:8088/api/v1/identity/users \
   }'
 
 # Set the password, with the id from the response
+# (their first sign-in asks for a new one; add "temporary": false to keep it)
 curl -X POST http://localhost:8088/api/v1/identity/users/USER_ID/set-password \
   -H "Authorization: Bearer YOUR_TOKEN" \
   -H "Content-Type: application/json" \
