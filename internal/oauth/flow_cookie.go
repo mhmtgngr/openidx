@@ -11,6 +11,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
+
+	"github.com/openidx/openidx/internal/common/logsafe"
 )
 
 // A sign-in with another provider leaves this origin and comes back with the
@@ -37,7 +39,7 @@ func (s *Service) bindFlowToBrowser(c *gin.Context, state string, ttl time.Durat
 func (s *Service) flowStartedHere(c *gin.Context, state string) bool {
 	if _, err := c.Request.Cookie(flowCookieName(state)); err != nil {
 		s.logger.Warn("refused a sign-in callback in a browser that did not start the sign-in",
-			zap.String("client_ip", c.ClientIP()))
+			zap.String("client_ip", logsafe.Clean(c.ClientIP())))
 		return false
 	}
 	http.SetCookie(c.Writer, s.flowCookie(c, state, "", -1))

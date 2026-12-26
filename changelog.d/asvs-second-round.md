@@ -4,6 +4,8 @@
   cookie set when the flow began, so an address someone else prepared signs
   nobody in and links nothing.
 - **One push approval is one sign-in.** It could be used again until it expired.
+  The request is now also stored in the organization it was made in, not always
+  in the default one.
 - **An exclusive entry goes to one person** when two ask at the same moment.
 - **Sockets of remote support and of the terminal** open only from pages of this
   site or of `CORS_ALLOWED_ORIGINS`, and a message is at most 1 MiB.

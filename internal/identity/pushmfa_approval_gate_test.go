@@ -49,7 +49,7 @@ var pushGateSchema = []string{
 		status VARCHAR(20) DEFAULT 'pending', session_info JSONB,
 		created_at TIMESTAMPTZ DEFAULT NOW(), expires_at TIMESTAMPTZ NOT NULL,
 		responded_at TIMESTAMPTZ, ip_address VARCHAR(45), user_agent TEXT,
-		location VARCHAR(255))`,
+		location VARCHAR(255), org_id UUID NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS enrolled_agents (
 		agent_id VARCHAR(64) PRIMARY KEY, status VARCHAR(20) NOT NULL DEFAULT 'active',
 		enrolled_by_user_id UUID, org_id UUID)`,

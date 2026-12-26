@@ -647,16 +647,22 @@ func (s *Service) updatePushDeviceLastUsed(ctx context.Context, deviceID string)
 }
 
 func (s *Service) storePushChallenge(ctx context.Context, challenge *PushMFAChallenge) error {
+	// Without org_id the row takes the column's default, the default
+	// organization, and the row policy refuses it in every other one.
+	org, err := orgctx.From(ctx)
+	if err != nil {
+		return err
+	}
 	sessionInfoJSON, _ := json.Marshal(challenge.SessionInfo)
 
 	query := `
 		INSERT INTO mfa_push_challenges
 		(id, user_id, device_id, challenge_code, status, session_info,
-		 created_at, expires_at, ip_address, user_agent, location)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		 created_at, expires_at, ip_address, user_agent, location, org_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 	`
 
-	_, err := s.db.Pool.Exec(ctx, query,
+	_, err = s.db.Pool.Exec(ctx, query,
 		challenge.ID,
 		challenge.UserID,
 		challenge.DeviceID,
@@ -668,6 +674,7 @@ func (s *Service) storePushChallenge(ctx context.Context, challenge *PushMFAChal
 		challenge.IPAddress,
 		challenge.UserAgent,
 		challenge.Location,
+		org.ID,
 	)
 
 	return err
@@ -713,10 +720,14 @@ func (s *Service) getPushChallenge(ctx context.Context, challengeID string) (*Pu
 // SpendPushMFAChallenge takes the user's approval of a push challenge, once: a
 // second request with the same challenge finds nothing to take.
 func (s *Service) SpendPushMFAChallenge(ctx context.Context, challengeID, userID string) (bool, error) {
+	org, err := orgctx.From(ctx)
+	if err != nil {
+		return false, err
+	}
 	tag, err := s.db.Pool.Exec(ctx, `
 		UPDATE mfa_push_challenges SET status = 'used'
-		 WHERE id = $1 AND user_id = $2 AND status = 'approved' AND expires_at > $3`,
-		challengeID, userID, time.Now())
+		 WHERE id = $1 AND user_id = $2 AND org_id = $4 AND status = 'approved' AND expires_at > $3`,
+		challengeID, userID, time.Now(), org.ID)
 	if err != nil {
 		return false, err
 	}

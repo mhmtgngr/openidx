@@ -1,10 +1,12 @@
 package identity
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -96,5 +98,44 @@ func TestAPersonCannotReopenTheirClosedAccount(t *testing.T) {
 	}
 	if w.Code != http.StatusForbidden || enabled {
 		t.Errorf("status %d, enabled %v", w.Code, enabled)
+	}
+}
+
+// A push challenge belongs to the organization it was asked in, on the real
+// schema, and is approved and spent there only.
+func TestAPushChallengeBelongsToItsOrganization(t *testing.T) {
+	db, cleanup := setupMigratedDB(t)
+	if db == nil {
+		return
+	}
+	defer cleanup()
+	base := orgctx.With(t.Context(), orgctx.Org{ID: "00000000-0000-0000-0000-000000000010"})
+	one := func(ctx context.Context, q string, args ...any) (v string) {
+		t.Helper()
+		if err := db.Pool.QueryRow(ctx, q, args...).Scan(&v); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		return v
+	}
+	org := one(base, `INSERT INTO organizations (name, slug) VALUES ('Push', 'push-' || gen_random_uuid()) RETURNING id::text`)
+	ctx := orgctx.With(t.Context(), orgctx.Org{ID: org})
+	user := one(ctx, `INSERT INTO users (org_id, username, email) VALUES ($1, 'push-' || gen_random_uuid(), gen_random_uuid() || '@example.test') RETURNING id::text`, org)
+	device := one(ctx, `INSERT INTO mfa_push_devices (user_id, device_token, platform, enabled, org_id) VALUES ($1, gen_random_uuid()::text, 'android', true, $2) RETURNING id::text`, user, org)
+	id := one(ctx, `SELECT gen_random_uuid()::text`)
+	svc := NewService(db, nil, &config.Config{}, zap.NewNop())
+	if err := svc.storePushChallenge(ctx, &PushMFAChallenge{ID: id, UserID: user, DeviceID: device, ChallengeCode: "42",
+		Status: "approved", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := one(ctx, `SELECT org_id::text FROM mfa_push_challenges WHERE id = $1`, id); got != org {
+		t.Errorf("challenge stored in organization %s, want %s", got, org)
+	}
+	for _, step := range []struct {
+		ctx  context.Context
+		want bool
+	}{{base, false}, {ctx, true}} {
+		if ok, err := svc.SpendPushMFAChallenge(step.ctx, id, user); err != nil || ok != step.want {
+			t.Errorf("spent = %v, %v; want %v", ok, err, step.want)
+		}
 	}
 }
