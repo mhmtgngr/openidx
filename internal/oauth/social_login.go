@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/externalid"
@@ -36,6 +37,10 @@ var ErrSocialDomainNotAllowed = errors.New("this sign-in method is not available
 // provider, so an account must be created by other means first.
 var ErrSocialAutoCreateDisabled = errors.New("no account exists for this sign-in method; please contact your administrator")
 
+// ErrSocialEmailRequired: the provider gave no email address, and an account
+// cannot be created without one.
+var ErrSocialEmailRequired = errors.New("the sign-in provider did not share an email address, which an account needs")
+
 // ErrSocialPartnerRefused: the person belongs to a partner organization
 // that cannot take them now (vendor suspended, no valid sponsor, contract
 // ended).
@@ -52,13 +57,16 @@ type SocialTokens struct {
 
 // SocialUserInfo represents user information from a social provider
 type SocialUserInfo struct {
-	ID        string `json:"id"`
-	Email     string `json:"email"`
-	Name      string `json:"name"`
-	FirstName string `json:"first_name,omitempty"`
-	LastName  string `json:"last_name,omitempty"`
-	Picture   string `json:"picture,omitempty"`
-	Provider  string `json:"provider"`
+	ID    string `json:"id"`
+	Email string `json:"email"`
+	// EmailVerified is whether the provider vouches that Email is the
+	// person's. Anybody can type any address into many of them.
+	EmailVerified bool   `json:"email_verified"`
+	Name          string `json:"name"`
+	FirstName     string `json:"first_name,omitempty"`
+	LastName      string `json:"last_name,omitempty"`
+	Picture       string `json:"picture,omitempty"`
+	Provider      string `json:"provider"`
 }
 
 // SocialProviderConfig holds the configuration for a social identity provider
@@ -255,6 +263,13 @@ func (s *Service) handleSocialLoginCallback(c *gin.Context) {
 			})
 			return
 		}
+		if errors.Is(err, ErrSocialEmailRequired) {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error":             "email_required",
+				"error_description": err.Error(),
+			})
+			return
+		}
 		if errors.Is(err, ErrSocialPartnerRefused) {
 			c.JSON(http.StatusForbidden, gin.H{
 				"error":             ssoErrPartnerNotRegistered,
@@ -306,6 +321,9 @@ func (s *Service) handleSocialLoginCallback(c *gin.Context) {
 				// The provider proved one factor. The password login's own
 				// decision says whether that is enough (external_signin_mfa.go).
 				if s.externalSignInNeedsMore(c, userID, oauthParams, loginSession, "social", providerID) {
+					return
+				}
+				if s.sessionLimitRedirects(c, userID, oauthParams, finishedSignIn{}) {
 					return
 				}
 				// Create a session linked to this login
@@ -416,7 +434,7 @@ func (s *Service) exchangeCodeForTokens(ctx context.Context, provider *SocialPro
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
-	client := s.outboundHTTPClient("social-"+provider.ProviderType+"-token", 30*time.Second)
+	client := s.outboundGuardedHTTPClientNoRedirect("social-"+provider.ProviderType+"-token", 30*time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("token exchange request failed: %w", err)
@@ -459,7 +477,7 @@ func (s *Service) fetchSocialUserInfo(ctx context.Context, provider *SocialProvi
 		req.Header.Set("User-Agent", "OpenIDX")
 	}
 
-	client := s.outboundHTTPClient("social-"+provider.ProviderType+"-userinfo", 30*time.Second)
+	client := s.outboundGuardedHTTPClient("social-"+provider.ProviderType+"-userinfo", 30*time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("userinfo request failed: %w", err)
@@ -520,6 +538,7 @@ func (s *Service) parseGoogleUserInfo(body []byte, info *SocialUserInfo) error {
 
 	info.ID = data.Sub
 	info.Email = data.Email
+	info.EmailVerified = data.EmailVerified
 	info.Name = data.Name
 	info.FirstName = data.GivenName
 	info.LastName = data.FamilyName
@@ -542,7 +561,9 @@ func (s *Service) parseGitHubUserInfo(ctx context.Context, body []byte, accessTo
 
 	info.ID = fmt.Sprintf("%d", data.ID)
 	info.Name = data.Name
+	// GitHub shows only an address its owner has verified, here and below.
 	info.Email = data.Email
+	info.EmailVerified = data.Email != ""
 	info.Picture = data.AvatarURL
 
 	// GitHub may not return email in user endpoint if it's private.
@@ -553,6 +574,7 @@ func (s *Service) parseGitHubUserInfo(ctx context.Context, body []byte, accessTo
 			s.logger.Warn("Failed to fetch GitHub primary email", zap.Error(err))
 		} else {
 			info.Email = email
+			info.EmailVerified = true
 		}
 	}
 
@@ -640,6 +662,9 @@ func (s *Service) parseMicrosoftUserInfo(body []byte, info *SocialUserInfo) erro
 	if info.Email == "" {
 		info.Email = data.UserPrincipalName
 	}
+	// A tenant's administrator can write any address into mail. The user
+	// principal name is on a domain the tenant has proven it owns.
+	info.EmailVerified = info.Email != "" && strings.EqualFold(info.Email, data.UserPrincipalName)
 
 	return nil
 }
@@ -656,6 +681,12 @@ func (s *Service) parseGenericUserInfo(body []byte, info *SocialUserInfo) error 
 		info.ID, _ = data["id"].(string)
 	}
 	info.Email, _ = data["email"].(string)
+	switch v := data["email_verified"].(type) {
+	case bool:
+		info.EmailVerified = v
+	case string: // some providers send the claim as text
+		info.EmailVerified = strings.EqualFold(v, "true")
+	}
 	info.Name, _ = data["name"].(string)
 	info.FirstName, _ = data["given_name"].(string)
 	info.LastName, _ = data["family_name"].(string)
@@ -715,12 +746,22 @@ func (s *Service) linkOrCreateSocialUser(ctx context.Context, providerID string,
 		return existingUserID, nil
 	}
 
-	// Not linked yet - check if a user with this email exists
-	if userInfo.Email != "" {
+	// Without an address there is no account to create: every such person got
+	// the one user row whose address is empty.
+	userInfo.Email = strings.TrimSpace(userInfo.Email)
+	if userInfo.Email == "" {
+		return "", ErrSocialEmailRequired
+	}
+
+	// Not linked yet - check if a user with this email exists, in any spelling
+	{
 		var userID string
 		err := s.db.Pool.QueryRow(ctx,
-			"SELECT id FROM users WHERE email = $1 AND org_id = $2", userInfo.Email, org.ID).Scan(&userID)
+			"SELECT id FROM users WHERE lower(email) = lower($1) AND org_id = $2 LIMIT 1", userInfo.Email, org.ID).Scan(&userID)
 
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", fmt.Errorf("look up the user by email: %w", err)
+		}
 		if err == nil {
 			// User exists but has no linked social account for this provider.
 			// Refuse to auto-link to prevent account takeover; the user must
@@ -745,13 +786,27 @@ func (s *Service) linkOrCreateSocialUser(ctx context.Context, providerID string,
 		return "", ErrSocialAutoCreateDisabled
 	}
 
+	// The address's domain admits a person: to a provider limited to some
+	// domains, and to a partner organization. An address nobody has verified
+	// admits nobody.
+	if !userInfo.EmailVerified && len(policy.allowedDomains) > 0 {
+		s.logger.Warn("Social login blocked: the provider has not verified the email and is limited to some domains",
+			zap.String("provider_id", providerID))
+		return "", ErrSocialDomainNotAllowed
+	}
+
 	// A person whose email domain belongs to a partner organization that
 	// onboards by federation becomes that vendor's external user, not an
 	// internal one (federated_provisioning.go). A vendor that takes only
 	// invitations is not matched here: its people need an invitation.
-	if userInfo.Email != "" {
+	{
 		v, verr := s.resolveVendorForClaims(ctx, org.ID, "", identity.JITPolicy{}, userInfo.Email)
 		if verr == nil {
+			if !userInfo.EmailVerified {
+				s.logger.Warn("Social login blocked: unverified email on a partner organization's domain",
+					zap.String("vendor_org_id", v.ID))
+				return "", ErrSocialPartnerRefused
+			}
 			uid, perr := s.provisionFederatedExternal(ctx, org.ID, v, federatedPerson{
 				Email: userInfo.Email, Username: s.deriveSocialUsername(userInfo), FirstName: userInfo.FirstName,
 				LastName: userInfo.LastName, EmailVerified: true,
@@ -779,24 +834,20 @@ func (s *Service) linkOrCreateSocialUser(ctx context.Context, providerID string,
 	userID := uuid.New().String()
 	username := s.deriveSocialUsername(userInfo)
 
-	_, err = s.db.Pool.Exec(ctx, `
+	// An address that is taken by now, by a sign-in that ran beside this one or
+	// by another organization, is a conflict. It used to be answered with the
+	// account that has the address.
+	tag, err := s.db.Pool.Exec(ctx, `
 		INSERT INTO users (id, username, email, first_name, last_name, enabled, email_verified, external_user_id, org_id)
-		VALUES ($1, $2, $3, $4, $5, true, true, $6, $7)
-		ON CONFLICT (email) DO UPDATE SET
-			first_name = COALESCE(EXCLUDED.first_name, users.first_name),
-			last_name = COALESCE(EXCLUDED.last_name, users.last_name),
-			updated_at = NOW()
-		RETURNING id
-	`, userID, username, userInfo.Email, userInfo.FirstName, userInfo.LastName, userInfo.ID, org.ID)
-
+		VALUES ($1, $2, $3, $4, $5, true, $8, $6, $7)
+		ON CONFLICT (email) DO NOTHING
+	`, userID, username, userInfo.Email, userInfo.FirstName, userInfo.LastName, userInfo.ID, org.ID, userInfo.EmailVerified)
 	if err != nil {
 		return "", fmt.Errorf("failed to create user: %w", err)
 	}
-
-	// On conflict, the userID from RETURNING may differ from what we generated
-	// Re-fetch to be safe
-	_ = s.db.Pool.QueryRow(ctx,
-		"SELECT id FROM users WHERE email = $1 AND org_id = $2", userInfo.Email, org.ID).Scan(&userID)
+	if tag.RowsAffected() == 0 {
+		return "", ErrSocialAccountConflict
+	}
 
 	// Create the social account link
 	if linkErr := s.createSocialAccountLink(ctx, org.ID, providerID, userID, userInfo); linkErr != nil {

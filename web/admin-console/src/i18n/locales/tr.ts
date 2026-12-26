@@ -1141,6 +1141,7 @@ const tr: typeof en = {
       linkUnavailable: 'Oturum açma geçici olarak kullanılamıyor. Birazdan yeniden deneyin.',
       ssoNeedsEnrollment:
         'Kuruluşunuz eklemediğiniz bir oturum açma yöntemi gerektiriyor ve ekleme süresi doldu. Bir yöneticiden atlama kodu isteyin.',
+      sessionLimit: 'Kuruluşunuzun izin verdiği kadar yerde oturumunuz açık. Başka bir yerde oturumu kapatıp yeniden deneyin.',
       ssoRefusedRisk: 'Bu oturum açma buradan reddedildi. Daha önce kullandığınız bir cihazdan deneyin veya bir yöneticiye başvurun.',
       ssoFailed: 'Bu oturum açma tamamlanamadı. Yeniden deneyin.',
       accountInactive: 'Bu hesap kapalı. Yöneticinize başvurun.',

@@ -1148,6 +1148,7 @@ const en = {
       linkUnavailable: 'Sign-in is temporarily unavailable. Try again in a moment.',
       ssoNeedsEnrollment:
         'Your organization requires a sign-in method you have not added, and the time to add one has passed. Ask an administrator for a bypass code.',
+      sessionLimit: 'You are signed in in as many places as your organization allows. Sign out somewhere else, then try again.',
       ssoRefusedRisk: 'This sign-in was refused from here. Try again from a device you have used before, or ask an administrator.',
       ssoFailed: 'This sign-in could not be completed. Try again.',
       accountInactive: 'This account is disabled. Ask your administrator.',

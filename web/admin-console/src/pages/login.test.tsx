@@ -164,6 +164,44 @@ describe('LoginPage', () => {
       })
     })
 
+    it('asks which session to end when the second factor meets the session limit', async () => {
+      const user = await reachMFAScreen(false)
+      jsonOnce({
+        concurrent_limit_reached: true,
+        login_session: 'held-1',
+        active_sessions: [{ id: 'old-1', ip_address: '203.0.113.7', user_agent: 'Firefox', last_seen_at: '2026-01-01T00:00:00Z' }],
+      })
+      await user.type(screen.getByLabelText(/verification code/i), '123456')
+      await user.click(screen.getByRole('button', { name: /^verify$/i }))
+      await screen.findByText('203.0.113.7')
+
+      jsonOnce({ error: 'server_error', error_description: 'not now' })
+      const row = screen.getByText('203.0.113.7').closest('.border') as HTMLElement
+      await user.click(row.querySelector('button') as HTMLElement)
+      await screen.findByText('not now')
+      const [url, init] = fetchMock.mock.calls[2]
+      expect(String(url)).toContain('/oauth/force-login')
+      expect(JSON.parse((init as RequestInit).body as string)).toEqual({ terminate_session_id: 'old-1', login_session: 'held-1' })
+    })
+
+    it('reads the sessions to choose from after a sign-in that came back by redirect', async () => {
+      window.location.search = '?session_limit=held-2'
+      fetchMock.mockImplementation((url: string) =>
+        String(url).includes('/oauth/session-limit?login_session=held-2')
+          ? Promise.resolve({
+              ok: true,
+              json: () => Promise.resolve({
+                concurrent_limit_reached: true,
+                login_session: 'held-2',
+                active_sessions: [{ id: 'old-2', ip_address: '203.0.113.8', user_agent: 'Safari', last_seen_at: '2026-01-01T00:00:00Z' }],
+              }),
+            } as Response)
+          : Promise.resolve({ ok: false, json: () => Promise.resolve({}) } as Response)
+      )
+      renderWithRouter(<LoginPage />)
+      await screen.findByText('203.0.113.8')
+    })
+
     it('defaults to not trusting the browser', async () => {
       const user = await reachMFAScreen(true)
 
@@ -431,7 +469,7 @@ describe('LoginPage', () => {
       expect(source.match(/completeOIDCRedirect\(pendingRedirect\.url\)/g) ?? []).toHaveLength(1)
       const redirectReads = source.match(/\.redirect_url\b/g) ?? []
       expect(redirectReads, 'redirect_url is read inside finishAuth only').toHaveLength(3)
-      expect(source.match(/finishAuth\(/g) ?? [], 'eight completion paths (inline enrolment included), the consent decision and the browser-session resume').toHaveLength(10)
+      expect(source.match(/finishAuth\(/g) ?? [], 'eight completion paths (inline enrolment included), the consent decision, the browser-session resume and the session limit').toHaveLength(11)
     })
   })
 

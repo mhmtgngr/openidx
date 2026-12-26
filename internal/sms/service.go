@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // ErrSMSSendingDisabled is returned by SendOTP/SendMessage when the service
@@ -416,9 +418,8 @@ func NewWebhookProvider(webhookURL, apiKey string, logger *zap.Logger) (*Webhook
 	return &WebhookProvider{
 		webhookURL: webhookURL,
 		apiKey:     apiKey,
-		client: &http.Client{
-			Timeout: 30 * time.Second,
-		},
+		// The gateway may be on the operator's own network, never this host.
+		client: netutil.PrivateNetworkGuard().Client(30 * time.Second),
 		logger: logger,
 	}, nil
 }

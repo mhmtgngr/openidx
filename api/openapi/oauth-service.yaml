@@ -1874,6 +1874,36 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
 
+  /oauth/session-limit:
+    get:
+      tags: [Authorization]
+      summary: List the sessions a held sign-in may end
+      description: >-
+        A finished sign-in that meets the concurrent-session limit is held for
+        five minutes while the person chooses a session to end. The login page
+        reads the choices here when the sign-in came back by redirect, and
+        completes it with POST /oauth/force-login.
+      operationId: getSessionLimit
+      x-openidx-handler: internal/oauth.(*Service).handleSessionLimit
+      parameters:
+        - name: login_session
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The live sessions of the person signing in
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
   /oauth/logout:
     get:
       tags: [Logout]

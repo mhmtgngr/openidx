@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // BambooHRConnector reads the employee directory from BambooHR's REST API and
@@ -35,8 +37,17 @@ func NewBambooHRConnector(cfg HRISConfig, logger *zap.Logger) *BambooHRConnector
 		cfg:     cfg,
 		baseURL: bambooHRBaseURL(cfg.BaseURL, cfg.Subdomain),
 		logger:  logger.With(zap.String("component", "bamboohr-connector")),
-		client:  &http.Client{Timeout: 30 * time.Second},
+		client:  HRISHTTPClient(),
 	}
+}
+
+// HRISHTTPClient makes the client an HRIS connector calls its provider with. It
+// reaches public addresses, and what OIDX_OUTBOUND_ALLOWLIST names:
+// an organization's administrator types the base URL. A variable so tests can use a
+// server on loopback.
+var HRISHTTPClient = func() *http.Client {
+	g, _ := netutil.DefaultOutboundGuard()
+	return g.Client(30 * time.Second)
 }
 
 // bambooHRBaseURL is where the connector sends the API key: an explicit base

@@ -140,7 +140,12 @@ func TestSSOCallbackDoesNotMatchAnEmailSubstring(t *testing.T) {
 	run = x.ssoSignIn("attacker2-"+x.suffix, victimEmail, nil, nil)
 	refusedWith(t, run.callback, ssoErrUserNotFound)
 
-	// A verified exact email links, and the link is written.
+	// Nor does an address the account itself has not verified.
+	run = x.ssoSignIn("alice-early-"+x.suffix, victimEmail, map[string]interface{}{"email_verified": true}, nil)
+	refusedWith(t, run.callback, ssoErrUserNotFound)
+
+	// An exact email verified on both sides links, and the link is written.
+	x.exec(`UPDATE users SET email_verified = true WHERE id = $1::uuid`, victim)
 	run = x.ssoSignIn("alice-sub-"+x.suffix, victimEmail, map[string]interface{}{"email_verified": true}, nil)
 	issuedCode(t, run.callback)
 	if got := x.scalar(`SELECT COALESCE(external_user_id,'') FROM users WHERE id = $1::uuid`, victim); got != "alice-sub-"+x.suffix {

@@ -1834,6 +1834,7 @@ func RegisterRoutes(router *gin.Engine, svc *Service, clientMgmtAuth gin.Handler
 		oauth.GET("/logout", svc.handleLogout)
 		oauth.POST("/logout-all", svc.handleLogoutAll)
 		oauth.POST("/force-login", svc.handleForceLogin)
+		oauth.GET("/session-limit", noStore, svc.handleSessionLimit)
 		oauth.GET("/session-info", svc.handleSessionInfo)
 	}
 
@@ -2664,24 +2665,7 @@ func (s *Service) handleLogin(c *gin.Context) {
 	// No MFA required — proceed with authorization code
 
 	// Check concurrent session limits before creating a new session
-	action, activeSessions, concErr := s.checkConcurrentSessions(c.Request.Context(), user.ID, oauthParams["client_id"])
-	if concErr != nil && action == "denied" {
-		c.JSON(403, gin.H{
-			"error":             "concurrent_session_limit",
-			"error_description": "Maximum number of concurrent sessions reached.",
-		})
-		return
-	}
-	if action == "prompt_user" {
-		// Store user_id in the login session data so force-login can resume
-		oauthParams["user_id"] = user.ID
-		pendingData, _ := json.Marshal(oauthParams)
-		s.redis.Client.Set(c.Request.Context(), "login_session:"+req.LoginSession, string(pendingData), 5*time.Minute)
-		c.JSON(200, gin.H{
-			"concurrent_limit_reached": true,
-			"active_sessions":          activeSessions,
-			"login_session":            req.LoginSession,
-		})
+	if s.sessionLimitStops(c, user.ID, oauthParams, finishedSignIn{methods: []string{"pwd"}}) {
 		return
 	}
 
@@ -3234,6 +3218,12 @@ func (s *Service) handleMFAVerify(c *gin.Context) {
 	federatedIdP := oauthParams["idp"]
 	delete(oauthParams, paramFirstFactor)
 	delete(oauthParams, "idp")
+
+	if s.sessionLimitStops(c, userID, oauthParams, finishedSignIn{
+		methods: mfaAuthMethods(firstFactor, req.Method), idp: federatedIdP, trustedBrowser: trustedBrowserID,
+	}) {
+		return
+	}
 
 	// Create a session linked to this MFA-verified login
 	session, sessionErr := s.identityService.CreateSession(c.Request.Context(), userID, oauthParams["client_id"], clientIP, userAgent, 24*time.Hour)
@@ -4709,43 +4699,16 @@ func (s *Service) checkConcurrentSessions(ctx context.Context, userID, clientID 
 
 	switch policy.ConcurrentSessionStrategy {
 	case "terminate_oldest":
-		// Terminate oldest session
-		var oldestID string
-		err := s.db.Pool.QueryRow(ctx, `
-			SELECT s.id FROM sessions s
-			WHERE s.user_id = $1 AND s.org_id = $2 AND (s.revoked IS NULL OR s.revoked = false) AND s.expires_at > NOW()
-			ORDER BY `+nativeClientSQL+` ASC, s.started_at ASC LIMIT 1
-		`, userID, org.ID).Scan(&oldestID)
-		if err == nil && oldestID != "" {
-			s.revokeSessionWithRedis(ctx, oldestID)
+		// Down to one below the limit, so the new session fits. Ending only the
+		// oldest one left an account that was over the limit over it.
+		if err := s.retireOldestSessions(ctx, userID, org.ID, count-policy.MaxConcurrentSessions+1); err != nil {
+			return "", nil, err
 		}
 		return "", nil, nil
 	case "prompt_user":
-		// Return active sessions for user to choose
-		rows, err := s.db.Pool.Query(ctx, `
-			SELECT id, ip_address, user_agent, started_at, last_seen_at
-			FROM sessions
-			WHERE user_id = $1 AND org_id = $2 AND (revoked IS NULL OR revoked = false) AND expires_at > NOW()
-			ORDER BY last_seen_at DESC
-		`, userID, org.ID)
+		sessions, err := s.activeSessions(ctx, userID)
 		if err != nil {
 			return "", nil, err
-		}
-		defer rows.Close()
-		var sessions []map[string]interface{}
-		for rows.Next() {
-			var id, ip, ua string
-			var startedAt, lastSeen time.Time
-			if err := rows.Scan(&id, &ip, &ua, &startedAt, &lastSeen); err != nil {
-				continue
-			}
-			sessions = append(sessions, map[string]interface{}{
-				"id":           id,
-				"ip_address":   ip,
-				"user_agent":   ua,
-				"started_at":   startedAt,
-				"last_seen_at": lastSeen,
-			})
 		}
 		return "prompt_user", sessions, nil
 	default: // deny_new
@@ -4810,6 +4773,13 @@ func (s *Service) handleForceLogin(c *gin.Context) {
 	clientIP := c.ClientIP()
 	userAgent := c.Request.UserAgent()
 
+	// The sign-in is spent. An account further over the limit is asked again.
+	s.redis.Client.Del(c.Request.Context(), sessionKey)
+	done := releaseSignIn(oauthParams)
+	if s.sessionLimitStops(c, userID, oauthParams, done) {
+		return
+	}
+
 	// Create session and issue code
 	session, sessionErr := s.identityService.CreateSession(c.Request.Context(), userID, oauthParams["client_id"], clientIP, userAgent, 24*time.Hour)
 	if sessionErr != nil {
@@ -4817,13 +4787,17 @@ func (s *Service) handleForceLogin(c *gin.Context) {
 	}
 	if session != nil {
 		oauthParams["session_id"] = session.ID
-		// Conservative: record pwd only (under-reporting amr never over-grants
-		// trust). The pre-force-login MFA state isn't reliably available here.
-		s.recordSessionAuthMethods(c.Request.Context(), session.ID, []string{"pwd"})
+		if len(done.methods) > 0 {
+			s.recordSessionAuthMethods(c.Request.Context(), session.ID, done.methods)
+		}
+		if done.idp != "" {
+			s.recordSessionIdP(c.Request.Context(), session.ID, done.idp)
+		}
 	}
-
-	s.redis.Client.Del(c.Request.Context(), sessionKey)
-	s.issueAuthorizationCode(c, oauthParams, userID)
+	if len(done.backupCodes) > 0 {
+		c.Set(ctxEnrollBackupCodes, done.backupCodes)
+	}
+	s.issueAuthorizationCodeWithTrust(c, oauthParams, userID, done.trustedBrowser)
 }
 
 // revokeAllUserSessions revokes all active sessions for a user

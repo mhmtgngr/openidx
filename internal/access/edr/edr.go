@@ -13,6 +13,7 @@ package edr
 
 import (
 	"context"
+	"net/http"
 	"strings"
 )
 
@@ -78,6 +79,8 @@ type Config struct {
 	TenantID     string
 	APIUser      string
 	APIToken     string
+	// Client makes the requests; nil is a plain client with a timeout.
+	Client *http.Client
 }
 
 // Connector pulls devices from an EDR/MDM.

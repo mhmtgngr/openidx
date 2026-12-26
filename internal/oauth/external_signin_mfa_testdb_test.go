@@ -155,6 +155,10 @@ func newExternalHarness(t *testing.T) *externalHarness {
 	h.issuer.identityService = idSvc
 	h.issuer.idpCipher = secretcrypt.NewNoop()
 	p := newFakeProvider(t)
+	// The provider is on loopback, which the real guard refuses.
+	prev := orgOutboundGuard
+	orgOutboundGuard = relyingPartyGuard
+	t.Cleanup(func() { orgOutboundGuard = prev })
 	idp := h.scalar(`INSERT INTO identity_providers (name, provider_type, issuer_url, client_id, client_secret, scopes, enabled, org_id)
 		VALUES ('Fed', 'oidc', $1, 'fed-client', 'fed-secret', '["openid","email"]', true, $2::uuid) RETURNING id::text`,
 		p.srv.URL, middleware.DefaultOrgID)

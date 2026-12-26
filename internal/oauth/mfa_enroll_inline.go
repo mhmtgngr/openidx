@@ -457,6 +457,9 @@ func (s *Service) completeInlineEnrollment(c *gin.Context, data map[string]strin
 	if firstFactor != "fed" {
 		firstFactor = "pwd"
 	}
+	if s.sessionLimitStops(c, userID, oauthParams, finishedSignIn{methods: mfaAuthMethods(firstFactor, method), backupCodes: codes}) {
+		return
+	}
 	session, serr := s.identityService.CreateSession(ctx, userID, oauthParams["client_id"], clientIP, c.GetHeader("User-Agent"), 24*time.Hour)
 	if serr != nil {
 		s.logger.Warn("inline enrolment: session not created", zap.Error(serr))

@@ -281,6 +281,9 @@ func (s *Service) connectorForSource(ctx context.Context, id string) (edr.Connec
 	conn, err := edr.New(edr.Config{
 		Provider: provider, BaseURL: baseURL, ClientID: clientID, ClientSecret: secret,
 		TenantID: tenantID, APIUser: apiUser, APIToken: token,
+		// An organization's administrator types the address: it may be
+		// private, never this host or the platform's stores.
+		Client: connectorOutbound().Client(30 * time.Second),
 	})
 	if err != nil {
 		return nil, nil, err

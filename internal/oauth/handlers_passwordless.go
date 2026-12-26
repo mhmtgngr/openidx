@@ -374,6 +374,11 @@ func (s *Service) handlePasskeyFinish(c *gin.Context) {
 		return
 	}
 
+	if s.sessionLimitStops(c, userID, oauthParams, finishedSignIn{methods: passkeyAuthMethods(userVerified)}) {
+		s.redis.Client.Del(ctx, "passkey_session:"+req.LoginSession)
+		return
+	}
+
 	// Create a session for this login
 	session, sessionErr := s.identityService.CreateSession(ctx, userID, oauthParams["client_id"], clientIP, userAgent, 24*time.Hour)
 	if sessionErr != nil {
@@ -574,6 +579,10 @@ func (s *Service) handleMagicLinkVerify(c *gin.Context) {
 	if reason := s.magicLinkNeedsMore(c, userID, clientIP, userAgent, oauthParams["client_id"]); reason != "" {
 		back := url.Values{"login_session": {loginSession}, "error": {reason}}
 		c.Redirect(302, "/login?"+back.Encode())
+		return
+	}
+
+	if s.sessionLimitRedirects(c, userID, oauthParams, finishedSignIn{}) {
 		return
 	}
 
@@ -816,6 +825,11 @@ func (s *Service) handleQRLoginPoll(c *gin.Context) {
 		return
 	}
 	if s.passwordlessNeedsMore(c, userID, oauthParams, "swk", false) {
+		return
+	}
+
+	if s.sessionLimitStops(c, userID, oauthParams, finishedSignIn{}) {
+		s.redis.Client.Del(ctx, "qr_oauth:"+sessionToken)
 		return
 	}
 

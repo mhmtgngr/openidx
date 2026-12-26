@@ -483,6 +483,13 @@ func (s *Service) handleCallback(c *gin.Context) {
 		return
 	}
 
+	if s.sessionLimitRedirects(c, user.ID, pending, finishedSignIn{methods: methods, idp: idp.ID.String()}) {
+		if loginSession != "" {
+			s.redis.Client.Del(ctx, "login_session:"+loginSession)
+		}
+		return
+	}
+
 	session, serr := s.identityService.CreateSession(ctx, user.ID, originalParams["client_id"], clientIP, c.GetHeader("User-Agent"), 24*time.Hour)
 	if serr != nil {
 		s.logger.Warn("SSO: could not create the session", zap.Error(serr))
@@ -567,6 +574,18 @@ func (s *Service) resolveFederatedUser(ctx context.Context, c *gin.Context, idp 
 	email := strings.TrimSpace(mapped.Email)
 	if email != "" && (claims.EmailVerified || idp.JITPolicy.LinkByEmail) {
 		if u, gerr := s.identityService.GetUserByEmail(ctx, email); gerr == nil && u != nil && strings.EqualFold(u.GetEmail(), email) {
+			// The address must be proven on this side too. A person can set
+			// their own to one nobody here has yet, and would otherwise be
+			// handed the sign-in of whoever really has it. An administrator
+			// who enters addresses by hand turns link_by_email on.
+			if !u.EmailVerified && !idp.JITPolicy.LinkByEmail {
+				s.logger.Warn("SSO: the account with this email has not verified it; not linked. "+
+					"Verify the address, or turn link_by_email on for the provider",
+					zap.String("user_id", u.ID), zap.String("idp_id", idp.ID.String()))
+				s.logAuditEvent(ctx, "authentication", "sso", "sso_link_refused", "failure", u.ID, clientIP, u.ID, "user",
+					map[string]interface{}{"idp_id": idp.ID.String(), "reason": "local_email_unverified"})
+				return nil, ssoErrUserNotFound
+			}
 			tag, uerr := s.db.Pool.Exec(ctx,
 				`UPDATE users SET idp_id = $1, external_user_id = $2 WHERE id = $3 AND org_id = $4 AND external_user_id IS NULL`,
 				idp.ID, externalID, u.ID, org.ID)
@@ -587,6 +606,17 @@ func (s *Service) resolveFederatedUser(ctx context.Context, c *gin.Context, idp 
 		return nil, ssoErrUserNotFound
 	}
 	if email == "" {
+		return nil, ssoErrUserNotFound
+	}
+	// An account has this address, in some spelling, and was not linked above.
+	// A second one beside it is not the answer.
+	var taken bool
+	if err := s.db.Pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower($1) AND org_id = $2)`,
+		email, org.ID).Scan(&taken); err != nil {
+		return nil, externalErrUnavailable
+	}
+	if taken {
 		return nil, ssoErrUserNotFound
 	}
 	if federatedPopulation(idp.JITPolicy, claims.Raw, claims.PreferredUsername, claims.UPN) == identity.PopulationExternal {
