@@ -185,41 +185,50 @@ OpenIDX is tested against in CI.
 
 ## API Keys
 
-For simple service authentication, you can use API keys instead of OAuth.
+A script or service can call the Admin API, the Access API and the application
+management endpoints with an API key instead of an OAuth token. A key belongs to
+a user or to a service account of one organization.
 
 ### Creating an API Key
 
+In the console: **Service accounts** > **Create API Key**. Or, for your own user:
+
 ```bash
-curl -X POST http://localhost:8005/api/v1/apikeys \
-  -H "Authorization: Bearer ADMIN_TOKEN" \
+curl -X POST http://localhost:8005/api/v1/api-keys \
+  -H "Authorization: Bearer <access-token>" \
   -H "Content-Type: application/json" \
   -d '{
-    "name": "Monitoring Service",
-    "scopes": ["audit.read", "audit.events"],
-    "expires_at": "2025-12-31T23:59:59Z"
+    "name": "reporting",
+    "scopes": ["read:users", "read:audit"],
+    "expires_at": "2027-12-31T23:59:59Z"
   }'
 ```
 
-Response:
+The answer holds the key once, as `key`. Store it securely: it is not shown
+again.
 
-```json
-{
-  "id": "ak_1234567890",
-  "key": "ak_live_abc123def456...",
-  "name": "Monitoring Service",
-  "scopes": ["audit.read", "audit.events"],
-  "created_at": "2024-01-01T00:00:00Z",
-  "expires_at": "2025-12-31T23:59:59Z"
-}
-```
+### Scopes
 
-**Important**: Store the `key` value securely. It will not be shown again.
+A scope is `read:<resource>` or `write:<resource>`. The resource is the first
+part of the path after `/api/v1`; the audit paths (`audit-log`,
+`audit-retention`, `audit-archives`, `login-history`) share `audit`.
+
+| Request | Scope |
+|---------|-------|
+| `GET /api/v1/users` | `read:users` |
+| `DELETE /api/v1/users/{id}` | `write:users` |
+| `GET /api/v1/audit-log` | `read:audit` |
+| `POST /api/v1/access/routes` | `write:access` |
+
+`write` does not include `read`. Outside its scopes a key gets 403
+`insufficient_scope`, with the scope it needs in `required_scope`. A key without
+scopes is not limited by them. Scopes only narrow a key: they give it no role.
 
 ### Using an API Key
 
 ```bash
-curl http://localhost:8004/api/v1/audit/events \
-  -H "Authorization: Bearer ak_live_abc123def456..."
+curl http://localhost:8005/api/v1/users \
+  -H "Authorization: Bearer oidx_..."
 ```
 
 ## Multi-Factor Authentication

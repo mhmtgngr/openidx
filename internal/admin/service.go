@@ -355,6 +355,7 @@ type APIKeyManager interface {
 	CreateAPIKey(ctx context.Context, name string, userID, serviceAccountID *string, scopes []string, expiresAt *time.Time) (string, interface{}, error)
 	ListAPIKeys(ctx context.Context, ownerID string, ownerType string) (interface{}, error)
 	RevokeAPIKey(ctx context.Context, keyID string) error
+	RotateServiceAccountKey(ctx context.Context, serviceAccountID string) (string, interface{}, error)
 }
 
 // WebhookManager defines the interface for webhook operations
@@ -2609,6 +2610,17 @@ func (s *Service) handleListServiceAccountAPIKeys(c *gin.Context) {
 	c.JSON(200, gin.H{"api_keys": keys})
 }
 
+// validAPIKeyScopes answers 400 for a scope that would limit a key to nothing.
+func validAPIKeyScopes(c *gin.Context, scopes []string) bool {
+	for _, scope := range scopes {
+		if !middleware.ValidAPIKeyScope(scope) {
+			c.JSON(400, gin.H{"error": fmt.Sprintf("invalid scope %q: use read:<resource> or write:<resource>, for example read:users", scope)})
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Service) handleCreateServiceAccountAPIKey(c *gin.Context) {
 	if s.apiKeyService == nil {
 		c.JSON(500, gin.H{"error": "API key service not available"})
@@ -2623,6 +2635,9 @@ func (s *Service) handleCreateServiceAccountAPIKey(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	if !validAPIKeyScopes(c, req.Scopes) {
 		return
 	}
 
@@ -2648,6 +2663,9 @@ func (s *Service) handleCreateUserAPIKey(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	if !validAPIKeyScopes(c, req.Scopes) {
 		return
 	}
 

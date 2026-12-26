@@ -2962,6 +2962,7 @@ const tr: typeof en = {
         description: 'Bu servis hesabı için yeni bir API anahtarı üretin.',
         nameLabel: 'Anahtar Adı',
         scopesLabel: 'Kapsamlar (virgülle ayrılmış)',
+        scopesHelp: 'Anahtar yalnızca bu kapsamların adlandırdığı uçlara erişir. Kapsam yazılmazsa sınırlanmaz.',
         creating: 'Oluşturuluyor...',
       },
       showKeyDialog: {

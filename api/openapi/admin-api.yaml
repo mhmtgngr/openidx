@@ -1507,6 +1507,12 @@ paths:
     post:
       tags: [API Keys]
       summary: Create user API key
+      description: >-
+        `scopes` limits the key: `read:<resource>` for GET and HEAD,
+        `write:<resource>` for the rest, where the resource is the first part of
+        the path after `/api/v1` (`read:users`, `write:access`). The audit paths
+        share `audit`. A key without scopes is not limited by them. Any other
+        form of scope answers 400.
       operationId: createUserAPIKey
       x-openidx-handler: internal/admin.(*Service).handleCreateUserAPIKey
       requestBody:
@@ -6479,6 +6485,12 @@ paths:
     post:
       tags: [Service Accounts]
       summary: Create service account API key
+      description: >-
+        `scopes` limits the key: `read:<resource>` for GET and HEAD,
+        `write:<resource>` for the rest, where the resource is the first part of
+        the path after `/api/v1` (`read:users`, `write:access`). The audit paths
+        share `audit`. A key without scopes is not limited by them. Any other
+        form of scope answers 400.
       operationId: createServiceAccountAPIKey
       x-openidx-handler: internal/admin.(*Service).handleCreateServiceAccountAPIKey
       requestBody:
@@ -6513,6 +6525,9 @@ paths:
     post:
       tags: [Service Accounts]
       summary: Rotate service account key
+      description: >-
+        Revokes every active key of the service account and answers with one
+        that replaces them. It has the scopes of the newest key it replaces.
       operationId: rotateServiceAccountKey
       x-openidx-handler: internal/admin.(*Service).handleRotateServiceAccountKey
       requestBody:

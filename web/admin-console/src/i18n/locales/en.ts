@@ -2973,6 +2973,7 @@ const en = {
         description: 'Generate a new API key for this service account.',
         nameLabel: 'Key Name',
         scopesLabel: 'Scopes (comma-separated)',
+        scopesHelp: 'The key reaches only what these scopes name. Without scopes it is not limited.',
         creating: 'Creating...',
       },
       showKeyDialog: {

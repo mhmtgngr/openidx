@@ -544,7 +544,8 @@ func (s *Service) handleRemoveIPThreat(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "IP threat removed"})
 }
 
-// handleRotateServiceAccountKey rotates a service account's API key
+// handleRotateServiceAccountKey revokes a service account's keys and answers
+// with one that replaces them.
 func (s *Service) handleRotateServiceAccountKey(c *gin.Context) {
 	saID := c.Param("id")
 
@@ -553,36 +554,10 @@ func (s *Service) handleRotateServiceAccountKey(c *gin.Context) {
 		return
 	}
 
-	// Revoke all existing keys for this service account
-	keys, err := s.apiKeyService.ListAPIKeys(c.Request.Context(), saID, "service_account")
+	plaintext, newKey, err := s.apiKeyService.RotateServiceAccountKey(c.Request.Context(), saID)
 	if err != nil {
-		s.logger.Error("Failed to list service account keys", zap.Error(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to list existing keys"})
-		return
-	}
-
-	if keySlice, ok := keys.([]interface{}); ok {
-		for _, k := range keySlice {
-			if km, ok := k.(map[string]interface{}); ok {
-				if id, ok := km["id"].(string); ok {
-					if status, ok := km["status"].(string); ok && status == "active" {
-						if err := s.apiKeyService.RevokeAPIKey(c.Request.Context(), id); err != nil {
-							s.logger.Error("Failed to revoke old key during rotation", zap.String("key_id", id), zap.Error(err))
-							c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to revoke existing key"})
-							return
-						}
-					}
-				}
-			}
-		}
-	}
-
-	// Create a new key
-	scopes := []string{"service_account"}
-	plaintext, newKey, err := s.apiKeyService.CreateAPIKey(c.Request.Context(), "auto-rotated", nil, &saID, scopes, nil)
-	if err != nil {
-		s.logger.Error("Failed to create rotated key", zap.Error(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create new key"})
+		s.logger.Error("Failed to rotate the service account's key", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to rotate the key"})
 		return
 	}
 
