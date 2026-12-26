@@ -1,5 +1,9 @@
 # OpenIDX Design Pattern Examples
 
+> **Archived.** This is examples for that proposal that was not adopted. The packages it describes
+> (`container`, `plugin`, `provider`, `handlers`) were never used by a service and
+> have been removed.
+
 This document shows how to use the design patterns implemented in OpenIDX.
 
 ## Table of Contents

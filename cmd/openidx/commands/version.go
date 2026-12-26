@@ -102,7 +102,7 @@ func NewInfoCommand() *cobra.Command {
 				{"Repository", "github.com/mhmtgngr/openidx"},
 				{"License", "Apache-2.0"},
 				{"Documentation", "mhmtgngr.github.io/openidx"},
-				{"Go Version", "1.26+"},
+				{"Go Version", "1.27+"},
 				{"Node Version", "20+"},
 			}
 

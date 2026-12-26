@@ -1,5 +1,9 @@
 # OpenIDX Design Patterns Review
 
+> **Archived.** This is a review and a proposal that was not adopted. The packages it describes
+> (`container`, `plugin`, `provider`, `handlers`) were never used by a service and
+> have been removed.
+
 ## Executive Summary
 
 This document reviews the current design patterns in OpenIDX and proposes improvements to make the codebase more modular and extensible - like Lego blocks that can be easily added, removed, and extended.

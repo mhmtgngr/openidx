@@ -26,6 +26,9 @@ die() { echo "prod-smoke: $*" >&2; exit 1; }
   die "deployments/docker holds an install (.env or data); this is for a clean checkout"
 
 export ENABLE_OPA_AUTHZ=true OPA_AUTHZ_MODE=enforce
+# Only the address the checks below use. Some hosted CI machines run a proxy of
+# their own on 127.0.0.2:443, and then the edge cannot have every address.
+export EDGE_BIND_ADDRESS="${EDGE_BIND_ADDRESS:-127.0.0.1}"
 export OPENIDX_ADMIN_PASSWORD_FILE="$WORK/password" ADMIN_TOKEN_FILE="$WORK/token"
 
 say "first run"

@@ -137,7 +137,7 @@ func TestGroupLifecycleEventsReachTheWebhookService(t *testing.T) {
 		return w
 	}
 
-	if w := do(http.MethodPut, "/groups/"+groupID, `{"name":"wh-group","description":"renamed"}`); w.Code != 200 {
+	if w := do(http.MethodPut, "/groups/"+groupID, `{"displayName":"wh-group","attributes":{"description":"renamed"}}`); w.Code != 200 {
 		t.Fatalf("update group: %d %s", w.Code, w.Body.String())
 	}
 	if w := do(http.MethodPost, "/groups/"+groupID+"/members", `{"user_id":"`+member+`"}`); w.Code != 200 {

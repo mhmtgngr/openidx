@@ -15,7 +15,7 @@ are reported by the same CI job as the `npm-licenses` artifact and are not liste
 
 | Licence | Count |
 |---------|-------|
-| Apache-2.0 | 94 |
+| Apache-2.0 | 93 |
 | MIT | 72 |
 | BSD-3-Clause | 33 |
 | BSD-2-Clause | 7 |
@@ -23,7 +23,7 @@ are reported by the same CI job as the `npm-licenses` artifact and are not liste
 | BSD-2-Clause-FreeBSD | 1 |
 | BSL-1.0 | 1 |
 | MPL-2.0 | 1 |
-| **Total** | **211** |
+| **Total** | **210** |
 
 ## Modules and packages
 
@@ -213,7 +213,6 @@ are reported by the same CI job as the `npm-licenses` artifact and are not liste
 | [go.opentelemetry.io/otel](https://pkg.go.dev/go.opentelemetry.io/otel?tab=licenses) | Apache-2.0 |
 | [go.opentelemetry.io/otel/exporters/otlp/otlptrace](https://pkg.go.dev/go.opentelemetry.io/otel/exporters/otlp/otlptrace?tab=licenses) | Apache-2.0 |
 | [go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc](https://pkg.go.dev/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc?tab=licenses) | Apache-2.0 |
-| [go.opentelemetry.io/otel/exporters/stdout/stdouttrace](https://pkg.go.dev/go.opentelemetry.io/otel/exporters/stdout/stdouttrace?tab=licenses) | Apache-2.0 |
 | [go.opentelemetry.io/otel/log](https://pkg.go.dev/go.opentelemetry.io/otel/log?tab=licenses) | Apache-2.0 |
 | [go.opentelemetry.io/otel/metric](https://pkg.go.dev/go.opentelemetry.io/otel/metric?tab=licenses) | Apache-2.0 |
 | [go.opentelemetry.io/otel/sdk](https://pkg.go.dev/go.opentelemetry.io/otel/sdk?tab=licenses) | Apache-2.0 |

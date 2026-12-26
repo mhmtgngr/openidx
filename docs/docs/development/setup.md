@@ -6,7 +6,7 @@ This guide covers setting up a full development environment for OpenIDX, includi
 
 | Tool | Version | Purpose |
 |------|---------|---------|
-| Go | 1.26 (`go.mod` pins the `go1.26.8` toolchain) | Backend development |
+| Go | 1.27 (`go.mod` pins the `go1.27.5` toolchain) | Backend development |
 | Node.js | 22.13+ | Frontend development |
 | npm | 9+ | Package management |
 | Docker | 24+ | Container runtime |
@@ -22,8 +22,8 @@ This guide covers setting up a full development environment for OpenIDX, includi
 
 ```bash
 # Go
-wget https://go.dev/dl/go1.26.8.linux-amd64.tar.gz
-sudo tar -C /usr/local -xzf go1.26.8.linux-amd64.tar.gz
+wget https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+sudo tar -C /usr/local -xzf go1.27.5.linux-amd64.tar.gz
 export PATH=$PATH:/usr/local/go/bin
 
 # Node.js
@@ -327,7 +327,7 @@ Workspace settings (`.vscode/settings.json`):
 ### GoLand / IntelliJ IDEA
 
 1. Open the project directory
-2. Go to Settings → Go → GOROOT → Select Go 1.26
+2. Go to Settings → Go → GOROOT → Select Go 1.27
 3. Enable "Go Modules integration"
 4. Settings → Editor → Code Style → Go → Import "Run goimports on save"
 

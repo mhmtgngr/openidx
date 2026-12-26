@@ -404,21 +404,21 @@ interface TokenResponse {
 
 interface User {
   id: string;
-  email: string;
-  first_name: string;
-  last_name: string;
-  created_at: string;
-  updated_at: string;
-  role_id?: string;
-  active: boolean;
+  userName: string;
+  name?: { givenName?: string; familyName?: string };
+  emails?: { value: string; primary?: boolean }[];
+  enabled: boolean;
+  emailVerified: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 interface Group {
   id: string;
-  name: string;
-  description?: string;
-  created_at: string;
-  member_count?: number;
+  displayName: string;
+  attributes?: Record<string, string>;
+  memberCount?: number;
+  createdAt: string;
 }
 
 interface AccessReview {
@@ -473,11 +473,13 @@ async function exampleListUsers() {
 async function exampleCreateUser() {
   try {
     const newUser = await client.createUser({
-      email: 'newuser@example.com',
-      first_name: 'John',
-      last_name: 'Doe',
-      password: 'SecurePassword123!',
-      role_id: 'role-id-here'
+      userName: 'newuser',
+      name: { givenName: 'John', familyName: 'Doe' },
+      emails: [{ value: 'newuser@example.com', primary: true }],
+      enabled: true
+    });
+    await client.post(`/api/v1/identity/users/${newUser.id}/set-password`, {
+      password: 'SecurePassword123!'
     });
     console.log('Created user:', newUser);
   } catch (error) {

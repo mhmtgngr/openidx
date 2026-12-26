@@ -1712,6 +1712,10 @@ func (s *Service) handleCreateApplication(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	if strings.TrimSpace(app.Name) == "" {
+		c.JSON(400, gin.H{"error": "name is required", "code": "name_required"})
+		return
+	}
 	if err := s.CreateApplication(c.Request.Context(), &app); err != nil {
 		s.logger.Error("failed to create application", zap.Error(err))
 		c.JSON(500, gin.H{"error": "internal server error"})
@@ -1756,6 +1760,12 @@ func (s *Service) handleUpdateApplication(c *gin.Context) {
 	var updates map[string]interface{}
 	if err := c.ShouldBindJSON(&updates); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	// Only the fields in the body change, so a missing name is fine and an empty
+	// one is not.
+	if name, ok := updates["name"].(string); ok && strings.TrimSpace(name) == "" {
+		c.JSON(400, gin.H{"error": "name must not be empty", "code": "name_required"})
 		return
 	}
 

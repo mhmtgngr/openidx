@@ -41,7 +41,6 @@ openidx/
 │       ├── database/       # Database clients
 │       ├── logger/         # Structured logging
 │       └── middleware/     # HTTP middleware
-├── pkg/                    # Public libraries
 ├── api/openapi/            # OpenAPI 3.0 specifications
 ├── web/admin-console/      # React frontend
 ├── deployments/            # Docker, Kubernetes, Terraform

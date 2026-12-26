@@ -99,11 +99,17 @@ curl -X POST http://localhost:8088/api/v1/identity/users \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer YOUR_TOKEN" \
   -d '{
-    "email": "apiuser@example.com",
-    "first_name": "API",
-    "last_name": "User",
-    "password": "ApiUser123!"
+    "userName": "apiuser",
+    "name": {"givenName": "API", "familyName": "User"},
+    "emails": [{"value": "apiuser@example.com", "primary": true}],
+    "enabled": true
   }'
+
+# Set the password, with the id from the response
+curl -X POST http://localhost:8088/api/v1/identity/users/USER_ID/set-password \
+  -H "Authorization: Bearer YOUR_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"password": "ApiUser12345!"}'
 
 # List all users
 curl http://localhost:8088/api/v1/identity/users \
@@ -462,17 +468,17 @@ curl http://localhost:8088/api/v1/identity/users/me \
 curl -X POST http://localhost:8088/api/v1/identity/users \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"email":"new@example.com","first_name":"New","last_name":"User","password":"Password123!"}'
+  -d '{"userName":"new","name":{"givenName":"New","familyName":"User"},"emails":[{"value":"new@example.com","primary":true}],"enabled":true}'
 
 # Get user
 curl http://localhost:8088/api/v1/identity/users/USER_ID \
   -H "Authorization: Bearer $TOKEN"
 
-# Update user
+# Update user (the whole record: a field left out is cleared)
 curl -X PUT http://localhost:8088/api/v1/identity/users/USER_ID \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"first_name":"Updated"}'
+  -d '{"userName":"new","name":{"givenName":"Updated","familyName":"User"},"emails":[{"value":"new@example.com","primary":true}],"enabled":true,"emailVerified":true}'
 
 # Delete user
 curl -X DELETE http://localhost:8088/api/v1/identity/users/USER_ID \
@@ -486,7 +492,7 @@ curl -X DELETE http://localhost:8088/api/v1/identity/users/USER_ID \
 curl -X POST http://localhost:8088/api/v1/identity/groups \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"name":"Developers","description":"Development team"}'
+  -d '{"displayName":"Developers","attributes":{"description":"Development team"}}'
 
 # Add user to group
 curl -X POST http://localhost:8088/api/v1/identity/groups/GROUP_ID/members \

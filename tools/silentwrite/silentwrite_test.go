@@ -215,7 +215,7 @@ func TestNoWriteIsSilentWithoutAReason(t *testing.T) {
 	var findings []finding
 	scanned := 0
 
-	for _, dir := range []string{"internal", "cmd", "pkg"} {
+	for _, dir := range []string{"internal", "cmd"} {
 		err := filepath.Walk(filepath.Join(root, dir), func(path string, info os.FileInfo, err error) error {
 			if err != nil {
 				return err

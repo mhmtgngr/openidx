@@ -33,25 +33,37 @@ type TokenResponse struct {
 	Scope        string `json:"scope,omitempty"`
 }
 
+// Name is a user's name
+type Name struct {
+	GivenName  string `json:"givenName,omitempty"`
+	FamilyName string `json:"familyName,omitempty"`
+}
+
+// Email is one of a user's addresses
+type Email struct {
+	Value   string `json:"value"`
+	Primary bool   `json:"primary,omitempty"`
+}
+
 // User represents an OpenIDX user
 type User struct {
-	ID        string    `json:"id"`
-	Email     string    `json:"email"`
-	FirstName string    `json:"first_name"`
-	LastName  string    `json:"last_name"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-	RoleID    string    `json:"role_id,omitempty"`
-	Active    bool      `json:"active"`
+	ID            string    `json:"id"`
+	UserName      string    `json:"userName"`
+	Name          *Name     `json:"name,omitempty"`
+	Emails        []Email   `json:"emails,omitempty"`
+	Enabled       bool      `json:"enabled"`
+	EmailVerified bool      `json:"emailVerified"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 // Group represents an OpenIDX group
 type Group struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Description string    `json:"description,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	MemberCount int       `json:"member_count,omitempty"`
+	ID          string            `json:"id"`
+	DisplayName string            `json:"displayName"`
+	Attributes  map[string]string `json:"attributes,omitempty"`
+	MemberCount int               `json:"memberCount,omitempty"`
+	CreatedAt   time.Time         `json:"createdAt"`
 }
 
 // APIError represents an API error response
@@ -334,11 +346,10 @@ func (c *IdentityClient) GetUser(ctx context.Context, userID string) (*User, err
 
 // CreateUser creates a new user
 type CreateUserRequest struct {
-	Email     string `json:"email"`
-	FirstName string `json:"first_name"`
-	LastName  string `json:"last_name"`
-	Password  string `json:"password"`
-	RoleID    string `json:"role_id,omitempty"`
+	UserName string  `json:"userName"`
+	Name     *Name   `json:"name,omitempty"`
+	Emails   []Email `json:"emails"`
+	Enabled  bool    `json:"enabled"`
 }
 
 func (c *IdentityClient) CreateUser(ctx context.Context, req *CreateUserRequest) (*User, error) {
@@ -355,11 +366,13 @@ func (c *IdentityClient) CreateUser(ctx context.Context, req *CreateUserRequest)
 	return &user, nil
 }
 
-// UpdateUser updates a user
+// UpdateUserRequest is the whole record: a field left out is cleared
 type UpdateUserRequest struct {
-	FirstName *string `json:"first_name,omitempty"`
-	LastName  *string `json:"last_name,omitempty"`
-	Active    *bool   `json:"active,omitempty"`
+	UserName      string  `json:"userName"`
+	Name          *Name   `json:"name,omitempty"`
+	Emails        []Email `json:"emails"`
+	Enabled       bool    `json:"enabled"`
+	EmailVerified bool    `json:"emailVerified"`
 }
 
 func (c *IdentityClient) UpdateUser(ctx context.Context, userID string, req *UpdateUserRequest) (*User, error) {
@@ -592,11 +605,10 @@ func exampleCreateUser(ctx context.Context) {
 	)
 
 	user, err := client.CreateUser(ctx, &CreateUserRequest{
-		Email:     "newuser@example.com",
-		FirstName: "John",
-		LastName:  "Doe",
-		Password:  "SecurePassword123!",
-		RoleID:    "role-id-here",
+		UserName: "newuser",
+		Name:     &Name{GivenName: "John", FamilyName: "Doe"},
+		Emails:   []Email{{Value: "newuser@example.com", Primary: true}},
+		Enabled:  true,
 	})
 
 	if err != nil {
@@ -604,7 +616,7 @@ func exampleCreateUser(ctx context.Context) {
 		return
 	}
 
-	fmt.Printf("Created user: %s (%s)\n", user.ID, user.Email)
+	fmt.Printf("Created user: %s (%s)\n", user.ID, user.UserName)
 }
 
 func exampleCreateAccessReview(ctx context.Context) {
