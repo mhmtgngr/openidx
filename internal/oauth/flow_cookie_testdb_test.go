@@ -11,6 +11,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"go.uber.org/zap"
 
+	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/middleware"
 )
 
@@ -53,6 +54,26 @@ func TestTheFlowCookieReachesTheIssuerFromATenantsHost(t *testing.T) {
 		ck := w.Result().Cookies()[0]
 		if ck.Domain != tc.want || !ck.Secure || !ck.HttpOnly || ck.SameSite != http.SameSiteLaxMode {
 			t.Errorf("%+v: cookie %+v", tc, ck)
+		}
+	}
+}
+
+// The Secure flag follows the console's own cookie: off only where no TLS is
+// served outside production.
+func TestTheFlowCookiesSecureFlag(t *testing.T) {
+	for _, tc := range []struct {
+		issuer, env string
+		want        bool
+	}{
+		{"https://id.example.test", "development", true},
+		{"http://id.example.test", "production", true},
+		{"http://localhost:8080", "development", false},
+	} {
+		s := &Service{issuer: tc.issuer, config: &config.Config{Environment: tc.env}, logger: zap.NewNop()}
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+		if got := s.flowCookie(c, "st", "1", 60).Secure; got != tc.want {
+			t.Errorf("%+v: Secure = %v", tc, got)
 		}
 	}
 }

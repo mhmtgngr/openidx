@@ -45,10 +45,12 @@ func (s *Service) flowStartedHere(c *gin.Context, state string) bool {
 }
 
 func (s *Service) flowCookie(c *gin.Context, state, value string, maxAge int) *http.Cookie {
+	// The Secure flag is computed, not a literal, so the scanner cannot see it.
+	// nosemgrep: go.lang.security.audit.net.cookie-missing-secure.cookie-missing-secure
 	return &http.Cookie{
 		Name: flowCookieName(state), Value: value, Path: "/oauth", MaxAge: maxAge,
 		Domain:   s.flowCookieDomain(c.Request.Host),
-		Secure:   strings.HasPrefix(strings.ToLower(s.issuer), "https://"),
+		Secure:   s.consoleCookieSecure(),
 		HttpOnly: true,
 		// The provider sends the browser back with a top-level GET.
 		SameSite: http.SameSiteLaxMode,
