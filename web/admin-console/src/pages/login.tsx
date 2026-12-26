@@ -17,6 +17,7 @@ import { LanguageSwitcher } from '../components/language-switcher'
 import { AuthCardFooter, PoweredBy } from '../components/auth-card-footer'
 import { TurnstileChallenge } from '../components/turnstile-challenge'
 import { MfaInlineEnroll } from '../components/mfa-inline-enroll'
+import { PasswordChangeStep } from '../components/password-change-step'
 
 interface MFAOption {
   method: string
@@ -113,6 +114,8 @@ interface SecondFactorAnswer {
 
 // AuthResult is the completion shape shared by every authentication path.
 interface AuthResult {
+  password_change_required?: boolean
+  password_change_session?: string
   concurrent_limit_reached?: boolean
   active_sessions?: any[]
   login_session?: string
@@ -259,6 +262,7 @@ export function LoginPage() {
   // Concurrent session state
   const [concurrentLimitReached, setConcurrentLimitReached] = useState(false)
   const [activeSessions, setActiveSessions] = useState<any[]>([])
+  const [passwordChangeSession, setPasswordChangeSession] = useState('')
   const [pendingLoginSession, setPendingLoginSession] = useState('')
 
   // Passkey state
@@ -524,6 +528,13 @@ export function LoginPage() {
   // and nothing anywhere posted to /oauth/consent. Returns true when the
   // response was handled.
   const finishAuth = useCallback((data: AuthResult): boolean => {
+    // Everything is proven, but the password is one somebody else chose.
+    if (data.password_change_required && data.password_change_session) {
+      setMfaRequired(false)
+      setEnrollChallenge(null)
+      setPasswordChangeSession(data.password_change_session)
+      return true
+    }
     // The sign-in is complete but the person is signed in in too many places:
     // they choose one to end, whichever way they signed in.
     if (data.concurrent_limit_reached && data.login_session) {
@@ -1260,6 +1271,22 @@ export function LoginPage() {
     } finally {
       setQrLoading(false)
     }
+  }
+
+  if (passwordChangeSession) {
+    return (
+      <PasswordChangeStep
+        session={passwordChangeSession}
+        currentPassword={password}
+        onDone={(result) => {
+          setPasswordChangeSession('')
+          setPassword('')
+          if (!finishAuth(result)) {
+            setError(result.error_description || t('login.errors.loginFailed'))
+          }
+        }}
+      />
+    )
   }
 
   // Choose a session to end. A screen of its own: as part of the last form below

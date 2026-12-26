@@ -1300,6 +1300,15 @@ const en = {
       signInOpenidx: 'Sign in with OpenIDX',
       securedBy: 'Secured by OpenIDX authentication',
     },
+    passwordChange: {
+      title: 'Choose a new password',
+      description: 'An administrator set your password or asked you to change it. Choose one only you know to finish signing in. Your other sessions will be signed out.',
+      current: 'Current password',
+      new: 'New password',
+      confirm: 'Repeat the new password',
+      mismatch: 'The new passwords do not match.',
+      submit: 'Change password and sign in',
+    },
     concurrent: {
       title: 'Session Limit Reached',
       description: 'You have reached the maximum number of active sessions. Please sign out of an existing session to continue.',

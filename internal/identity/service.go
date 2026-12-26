@@ -2111,7 +2111,7 @@ func (s *Service) ValidatePasswordPolicy(password string) error {
 func (s *Service) UpdatePassword(ctx context.Context, userID, newPassword, keepSessionID string) error {
 	s.logger.Info("Updating password", zap.String("user_id", userID))
 
-	ended, changed, err := s.writePassword(ctx, userID, newPassword, keepSessionID)
+	ended, changed, err := s.writePassword(ctx, userID, newPassword, keepSessionID, false)
 	if err != nil || !changed {
 		return err
 	}
@@ -2123,8 +2123,9 @@ func (s *Service) UpdatePassword(ctx context.Context, userID, newPassword, keepS
 // writePassword enforces the policy, stores the new hash and, in the same
 // transaction, ends the sessions the change ends (endSessionsOnPasswordChange):
 // either both happen or neither does. It reports changed=false, and ends
-// nothing, when no user with that id exists in the caller's organization.
-func (s *Service) writePassword(ctx context.Context, userID, password, keepSessionID string) (ended []string, changed bool, err error) {
+// nothing, when no user with that id exists in the caller's organization. A
+// temporary password is good for one sign-in, which asks for another.
+func (s *Service) writePassword(ctx context.Context, userID, password, keepSessionID string, temporary bool) (ended []string, changed bool, err error) {
 	if err := s.ValidatePasswordPolicy(password); err != nil {
 		return nil, false, err
 	}
@@ -2145,9 +2146,9 @@ func (s *Service) writePassword(ctx context.Context, userID, password, keepSessi
 
 	tag, err := tx.Exec(ctx, `
 		UPDATE users
-		SET password_hash = $2, password_changed_at = $3, password_must_change = false
+		SET password_hash = $2, password_changed_at = $3, password_must_change = $5
 		WHERE id = $1 AND org_id = $4
-	`, userID, hash, time.Now(), org.ID)
+	`, userID, hash, time.Now(), org.ID, temporary)
 	if err != nil {
 		return nil, false, err
 	}
@@ -2456,11 +2457,12 @@ func (s *Service) onFailedLogin(ctx context.Context, userID, username, reason st
 // user holds: a password is set for someone because theirs is lost or no
 // longer trusted, and a session opened under it is not trusted either. A user
 // changing their own password goes through UpdatePassword, which keeps the
-// session the change was made from.
-func (s *Service) SetPassword(ctx context.Context, userID string, password string) error {
+// session the change was made from. temporary makes the next sign-in with it
+// ask for a new one (MustChangePassword).
+func (s *Service) SetPassword(ctx context.Context, userID string, password string, temporary bool) error {
 	s.logger.Info("Setting password", zap.String("user_id", userID))
 
-	ended, changed, err := s.writePassword(ctx, userID, password, "")
+	ended, changed, err := s.writePassword(ctx, userID, password, "", temporary)
 	if err != nil || !changed {
 		return err
 	}
@@ -2475,7 +2477,7 @@ func (s *Service) SetPassword(ctx context.Context, userID string, password strin
 		outcomeAction = "user.password_changed"
 	}
 	s.logAuditEvent(ctx, "identity", "security", outcomeAction, "success",
-		actor, userID, "user", map[string]interface{}{"sessions_ended": len(ended)})
+		actor, userID, "user", map[string]interface{}{"sessions_ended": len(ended), "temporary": temporary})
 	return nil
 }
 
@@ -5747,105 +5749,24 @@ func (s *Service) handleChangePassword(c *gin.Context) {
 		return
 	}
 
-	ctx := c.Request.Context()
-
-	org, err := orgctx.From(ctx)
-	if err != nil {
-		c.JSON(500, gin.H{"error": "failed to verify password"})
-		return
-	}
-
-	// Check if user is from an LDAP directory
-	var source *string
-	var directoryID *string
-	var username string
-	var passwordHash string
-	err = s.db.Pool.QueryRow(ctx, `
-		SELECT username, source, directory_id, password_hash FROM users WHERE id = $1 AND org_id = $2
-	`, userID, org.ID).Scan(&username, &source, &directoryID, &passwordHash)
-
-	if err != nil {
-		s.logger.Error("Failed to get user info", zap.String("user_id", userID), zap.Error(err))
-		c.JSON(500, gin.H{"error": "failed to verify password"})
-		return
-	}
-
-	if source != nil && *source == "azure_ad" {
-		c.JSON(400, gin.H{"error": "Password is managed by Azure Active Directory. Use the Azure AD portal or your organization's self-service password reset."})
-		return
-	}
-
 	// The session the request's token was minted on survives the change;
 	// every other session of the user ends with the old password.
-	keepSessionID := c.GetString("session_id")
-
-	if source != nil && (*source == "ldap" || *source == "active_directory") && directoryID != nil && s.directoryService != nil {
-		// LDAP/AD user — change password via directory
-		if err := s.directoryService.ChangePassword(ctx, *directoryID, username, req.CurrentPassword, req.NewPassword); err != nil {
-			s.logger.Warn("Directory password change failed", zap.String("user_id", userID), zap.Error(err))
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-		// The directory has already accepted the new password, and that cannot
-		// be undone from here, so this is the one place a failed write must not
-		// turn into a failed request: answering 500 would send the person back
-		// to a form that wants the OLD password, which no longer works. What it
-		// must not do either is answer a bare success when a half did not
-		// happen. So: the truth, every half of it, and an error in the log.
-		var warnings []string
-
-		// The other sessions end whether or not the record below is written:
-		// the old password is gone either way.
-		if err := s.RevokeUserSessionsOnPasswordChange(ctx, userID, keepSessionID); err != nil {
-			s.logger.Error("directory password changed, but the user's other sessions were not ended",
-				logsafe.String("user_id", userID), zap.Error(err))
-			warnings = append(warnings, "Your other sessions could not be signed out; sign them out from your Sessions page, or contact your administrator.")
-		}
-
-		// Update password_changed_at in local DB (but NOT the hash — password
-		// stays in directory). If this fails, password_must_change is still
-		// true and the next sign-in will ask them to change a password they
-		// just changed, again, with no way out.
-		if _, err := s.db.Pool.Exec(ctx,
-			`UPDATE users SET password_changed_at = NOW(), password_must_change = false WHERE id = $1 AND org_id = $2`,
-			userID, org.ID,
-		); err != nil {
-			s.logger.Error("directory password changed but the local record was not updated; "+
-				"password_must_change is still set and the user will be prompted again",
-				logsafe.String("user_id", userID), zap.Error(err))
-			warnings = append([]string{"Your account record could not be updated, so you may be asked to change it again at your next sign-in — contact your administrator if that happens."}, warnings...)
-		}
-		if len(warnings) > 0 {
-			c.JSON(200, gin.H{
-				"status":  "password changed",
-				"warning": "Your password was changed. " + strings.Join(warnings, " "),
-			})
-			return
-		}
-		c.JSON(200, gin.H{"status": "password changed"})
-		return
-	}
-
-	// Local user — verify the current password (Argon2id, or bcrypt for a
-	// credential not yet upgraded).
-	if ok, _, verr := pwhash.Verify(passwordHash, req.CurrentPassword); verr != nil || !ok {
-		if verr != nil {
-			s.logger.Error("Stored password hash is unreadable",
-				zap.String("user_id", logsafe.Clean(userID)), zap.Error(verr))
-		}
-		c.JSON(400, gin.H{"error": "current password is incorrect"})
-		return
-	}
-
-	// Set the new password, and end the user's other sessions in the same
-	// transaction.
-	if err := s.UpdatePassword(ctx, userID, req.NewPassword, keepSessionID); err != nil {
-		s.logger.Error("failed to set password", zap.String("user_id", userID), zap.Error(err))
+	warnings, err := s.ChangeOwnPassword(c.Request.Context(), userID, req.CurrentPassword, req.NewPassword, c.GetString("session_id"))
+	var refused *PasswordChangeError
+	switch {
+	case errors.As(err, &refused):
+		c.JSON(400, gin.H{"error": refused.Message})
+	case err != nil:
+		s.logger.Error("failed to change password", logsafe.String("user_id", userID), zap.Error(err))
 		c.JSON(500, gin.H{"error": "internal server error"})
-		return
+	case len(warnings) > 0:
+		c.JSON(200, gin.H{
+			"status":  "password changed",
+			"warning": "Your password was changed. " + strings.Join(warnings, " "),
+		})
+	default:
+		c.JSON(200, gin.H{"status": "password changed"})
 	}
-
-	c.JSON(200, gin.H{"status": "password changed"})
 }
 
 func (s *Service) handleGetPasswordInfo(c *gin.Context) {
@@ -6243,7 +6164,7 @@ func (s *Service) handleResetPassword(c *gin.Context) {
 	}
 
 	if _, err = tx.Exec(ctx,
-		"UPDATE users SET password_hash = $1, password_changed_at = NOW(), updated_at = NOW() WHERE id = $2 AND org_id = $3",
+		"UPDATE users SET password_hash = $1, password_changed_at = NOW(), password_must_change = false, updated_at = NOW() WHERE id = $2 AND org_id = $3",
 		hashedPassword, userID, org.ID); err != nil {
 		c.JSON(500, gin.H{"error": "Failed to update password"})
 		return
@@ -6437,10 +6358,17 @@ func (s *Service) handleAdminSetPassword(c *gin.Context) {
 
 	var req struct {
 		Password string `json:"password" binding:"required"`
+		// Left out, the password is temporary unless it is the caller's own:
+		// someone else knows it.
+		Temporary *bool `json:"temporary"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
+	}
+	temporary := userIDStr != c.GetString("user_id")
+	if req.Temporary != nil {
+		temporary = *req.Temporary
 	}
 
 	// Reject empty / clearly too-short passwords up front. SetPassword will
@@ -6473,7 +6401,7 @@ func (s *Service) handleAdminSetPassword(c *gin.Context) {
 		return
 	}
 
-	if err := s.SetPassword(ctx, userIDStr, req.Password); err != nil {
+	if err := s.SetPassword(ctx, userIDStr, req.Password, temporary); err != nil {
 		s.logger.Error("admin set-password failed",
 			zap.String("target_user_id", userIDStr),
 			zap.Error(err))
@@ -6487,7 +6415,7 @@ func (s *Service) handleAdminSetPassword(c *gin.Context) {
 			zap.String("target_user_id", userIDStr))
 	}
 
-	c.JSON(200, gin.H{"status": "password set"})
+	c.JSON(200, gin.H{"status": "password set", "temporary": temporary})
 }
 
 // handleGetMySessions returns the calling user's own active sessions. The
@@ -7138,7 +7066,7 @@ func (s *Service) grantInvitedAccess(ctx context.Context, userID, orgID, hashedP
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	tag, err := tx.Exec(ctx,
-		"UPDATE users SET password_hash = $1, password_changed_at = NOW() WHERE id = $2 AND org_id = $3",
+		"UPDATE users SET password_hash = $1, password_changed_at = NOW(), password_must_change = false WHERE id = $2 AND org_id = $3",
 		hashedPassword, userID, orgID)
 	if err != nil {
 		return fmt.Errorf("set the password: %w", err)

@@ -1874,6 +1874,46 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
 
+  /oauth/login/change-password:
+    post:
+      tags: [Authorization]
+      summary: Choose a new password and finish the sign-in
+      description: >-
+        A sign-in with a password an administrator set or reset answers
+        `password_change_required` with a `password_change_session` once every
+        factor is proven. This takes the new password and answers what the
+        sign-in would have. It ends the person's other sessions. A refused
+        password (`password_change_refused`) can be tried again for five
+        minutes.
+      operationId: loginChangePassword
+      x-openidx-handler: internal/oauth.(*Service).handleLoginChangePassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password_change_session, current_password, new_password]
+              properties:
+                password_change_session:
+                  type: string
+                current_password:
+                  type: string
+                new_password:
+                  type: string
+      responses:
+        '200':
+          description: What the sign-in ends with, a redirect or a consent challenge
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
   /oauth/session-limit:
     get:
       tags: [Authorization]

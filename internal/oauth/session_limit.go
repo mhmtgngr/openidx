@@ -74,7 +74,7 @@ func (s *Service) checkSessionLimit(c *gin.Context, userID string, oauthParams m
 			"error_description": "Maximum number of concurrent sessions reached.",
 		}
 	case "prompt_user":
-		login, perr := s.holdSignIn(ctx, userID, oauthParams, done)
+		login, perr := s.holdSignIn(ctx, "login_session:", userID, oauthParams, done)
 		if perr != nil {
 			s.logger.Error("the sign-in could not be kept while a session is chosen", zap.Error(perr))
 			return http.StatusServiceUnavailable, gin.H{
@@ -97,6 +97,10 @@ func (s *Service) checkSessionLimit(c *gin.Context, userID string, oauthParams m
 // sessionLimitStops answers an API sign-in the limit stops. It returns true
 // when it has written the response.
 func (s *Service) sessionLimitStops(c *gin.Context, userID string, oauthParams map[string]string, done finishedSignIn) bool {
+	// A password that must be changed is changed first (password_change.go).
+	if s.passwordChangeStops(c, userID, oauthParams, done) {
+		return true
+	}
 	status, body := s.checkSessionLimit(c, userID, oauthParams, done)
 	if status == 0 {
 		return false
@@ -125,8 +129,8 @@ func (s *Service) sessionLimitRedirects(c *gin.Context, userID string, oauthPara
 }
 
 // holdSignIn keeps a finished sign-in for the five minutes the person has to
-// choose which session to end, and returns the login_session that names it.
-func (s *Service) holdSignIn(ctx context.Context, userID string, oauthParams map[string]string, done finishedSignIn) (string, error) {
+// answer what is still asked, and returns the token that names it under prefix.
+func (s *Service) holdSignIn(ctx context.Context, prefix, userID string, oauthParams map[string]string, done finishedSignIn) (string, error) {
 	held := maps.Clone(oauthParams)
 	if held == nil {
 		held = map[string]string{}
@@ -142,7 +146,7 @@ func (s *Service) holdSignIn(ctx context.Context, userID string, oauthParams map
 		return "", err
 	}
 	login := GenerateRandomToken(32)
-	if err := s.redis.Client.Set(ctx, "login_session:"+login, string(raw), 5*time.Minute).Err(); err != nil {
+	if err := s.redis.Client.Set(ctx, prefix+login, string(raw), 5*time.Minute).Err(); err != nil {
 		return "", err
 	}
 	return login, nil

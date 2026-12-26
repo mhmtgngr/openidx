@@ -1293,6 +1293,15 @@ const tr: typeof en = {
       signInOpenidx: 'OpenIDX ile oturum aç',
       securedBy: 'OpenIDX kimlik doğrulamasıyla güvence altında',
     },
+    passwordChange: {
+      title: 'Yeni parola belirleyin',
+      description: 'Parolanızı bir yönetici belirledi ya da değiştirmenizi istedi. Girişi tamamlamak için yalnızca sizin bildiğiniz bir parola seçin. Diğer oturumlarınız kapatılır.',
+      current: 'Mevcut parola',
+      new: 'Yeni parola',
+      confirm: 'Yeni parola (tekrar)',
+      mismatch: 'Yeni parolalar aynı değil.',
+      submit: 'Parolayı değiştir ve giriş yap',
+    },
     concurrent: {
       title: 'Oturum Sınırına Ulaşıldı',
       description: 'Etkin oturum sayısı üst sınırına ulaştınız. Devam etmek için mevcut bir oturumu kapatın.',

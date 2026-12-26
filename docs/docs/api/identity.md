@@ -156,7 +156,9 @@ none needs no proof. A request without the proof, or with a wrong one, gets
 `reauthentication_unavailable` means the change needs a password the account
 does not have here (it signs in through an identity provider). An administrator
 can then set a password (`POST /users/:id/set-password`) or issue an MFA bypass
-code (`POST /mfa/bypass-codes`); both need the admin role. A new address is
+code (`POST /mfa/bypass-codes`); both need the admin role. The
+next sign-in with a password set that way asks for a new one; `"temporary":
+false` in the request keeps it. A new address is
 unverified until the link sent to it is followed.
 
 ## MFA — SMS and email codes

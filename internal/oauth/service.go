@@ -1835,6 +1835,7 @@ func RegisterRoutes(router *gin.Engine, svc *Service, clientMgmtAuth gin.Handler
 		oauth.POST("/logout-all", svc.handleLogoutAll)
 		oauth.POST("/force-login", svc.handleForceLogin)
 		oauth.GET("/session-limit", noStore, svc.handleSessionLimit)
+		oauth.POST("/login/change-password", noStore, svc.handleLoginChangePassword)
 		oauth.GET("/session-info", svc.handleSessionInfo)
 	}
 
@@ -4771,11 +4772,16 @@ func (s *Service) handleForceLogin(c *gin.Context) {
 		return
 	}
 
-	clientIP := c.ClientIP()
-	userAgent := c.Request.UserAgent()
-
 	// The sign-in is spent. An account further over the limit is asked again.
 	s.redis.Client.Del(c.Request.Context(), sessionKey)
+	s.completeHeldSignIn(c, userID, oauthParams)
+}
+
+// completeHeldSignIn ends a sign-in holdSignIn kept: what it proved goes to the
+// session it creates.
+func (s *Service) completeHeldSignIn(c *gin.Context, userID string, oauthParams map[string]string) {
+	clientIP := c.ClientIP()
+	userAgent := c.Request.UserAgent()
 	done := releaseSignIn(oauthParams)
 	if s.sessionLimitStops(c, userID, oauthParams, done) {
 		return
@@ -4784,7 +4790,7 @@ func (s *Service) handleForceLogin(c *gin.Context) {
 	// Create session and issue code
 	session, sessionErr := s.identityService.CreateSession(c.Request.Context(), userID, oauthParams["client_id"], clientIP, userAgent, 24*time.Hour)
 	if sessionErr != nil {
-		s.logger.Warn("Failed to create session during force-login", zap.Error(sessionErr))
+		s.logger.Warn("Failed to create the session of a held sign-in", zap.Error(sessionErr))
 	}
 	if session != nil {
 		oauthParams["session_id"] = session.ID

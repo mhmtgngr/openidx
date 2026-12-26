@@ -482,7 +482,7 @@ func TestCrossOrgIsolation(t *testing.T) {
 		// B's user gets a password from the platform admin, working inside B.
 		const passwordB = "XorgUserB@123"
 		status, body = apiRequestWithOrg(t, "POST", identityURL+"/api/v1/identity/users/"+userB+"/set-password",
-			fmt.Sprintf(`{"password":%q}`, passwordB), saToken, slugB)
+			fmt.Sprintf(`{"password":%q,"temporary":false}`, passwordB), saToken, slugB)
 		require.Equal(t, 200, status, "set B's user's password from inside B: %v", body)
 
 		var roleB string

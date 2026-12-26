@@ -228,7 +228,7 @@ func TestPasswords_requireOrgContext(t *testing.T) {
 	const strongPw = "Str0ngPassw0rd!"
 
 	t.Run("SetPassword", func(t *testing.T) {
-		assertNoOrgContext(t, s.SetPassword(ctx, "u-1", strongPw))
+		assertNoOrgContext(t, s.SetPassword(ctx, "u-1", strongPw, true))
 	})
 	t.Run("UpdatePassword", func(t *testing.T) {
 		assertNoOrgContext(t, s.UpdatePassword(ctx, "u-1", strongPw, ""))

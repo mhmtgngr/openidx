@@ -51,7 +51,7 @@ user_id="$(printf '%s' "$BODY" | jq -r '.id // empty')"
 [ -n "$user_id" ] || exit 1
 trap 'call "$ADMIN" DELETE "/api/v1/identity/users/$user_id" || true' EXIT
 call "$ADMIN" POST "/api/v1/identity/users/$user_id/set-password" "$(jq -nc --arg p "$password" '{password:$p}')"
-expect "200 204" "the administrator sets their password"
+expect "200 204" "the administrator sets their temporary password"
 
 verifier="$(openssl rand -hex 32)"
 challenge="$(printf '%s' "$verifier" | openssl dgst -binary -sha256 | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
@@ -62,6 +62,15 @@ location="$(curl -s -o /dev/null --max-time 20 -w '%{redirect_url}' -G "$URL/oau
 answer="$(jq -nc --arg u "$name" --arg p "$password" --arg s "$(query "$location" login_session)" \
   '{username:$u,password:$p,login_session:$s}' \
   | curl -s --max-time 30 "$URL/oauth/login" -H 'Content-Type: application/json' --data-binary @-)"
+held="$(printf '%s' "$answer" | jq -r '.password_change_session // empty')"
+if [ -z "$held" ]; then
+  echo "  FAIL the sign-in asks for a new password: $(printf '%s' "$answer" | jq -c 'del(.code,.redirect_url,.access_token)' | head -c 200)"
+  exit 1
+fi
+echo "  PASS the sign-in asks for a new password"
+answer="$(jq -nc --arg s "$held" --arg p "$password" --arg n "Bb2!$(openssl rand -hex 12)" \
+  '{password_change_session:$s,current_password:$p,new_password:$n}' \
+  | curl -s --max-time 30 "$URL/oauth/login/change-password" -H 'Content-Type: application/json' --data-binary @-)"
 code="$(printf '%s' "$answer" | jq -r '.code // empty')"
 [ -n "$code" ] || code="$(query "$(printf '%s' "$answer" | jq -r '.redirect_url // empty')" code)"
 USER_TOKEN="$(curl -s --max-time 30 "$URL/oauth/token" --data-urlencode grant_type=authorization_code \

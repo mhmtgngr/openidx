@@ -164,6 +164,41 @@ describe('LoginPage', () => {
       })
     })
 
+    it('asks for a new password when an administrator chose the current one', async () => {
+      const user = await reachMFAScreen(false)
+      jsonOnce({ password_change_required: true, password_change_session: 'held-pw' })
+      await user.type(screen.getByLabelText(/verification code/i), '123456')
+      await user.click(screen.getByRole('button', { name: /^verify$/i }))
+      const next = await screen.findByLabelText('New password')
+      const submit = screen.getByRole('button', { name: /change password and sign in/i })
+
+      await user.type(next, 'Mine0nly-Pass!')
+      await user.type(screen.getByLabelText('Repeat the new password'), 'other')
+      await user.click(submit)
+      await screen.findByText('The new passwords do not match.')
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+
+      await user.clear(screen.getByLabelText('Repeat the new password'))
+      await user.type(screen.getByLabelText('Repeat the new password'), 'Mine0nly-Pass!')
+      fetchMock.mockResolvedValueOnce({
+        ok: false,
+        json: () => Promise.resolve({ error: 'password_change_refused', error_description: 'too plain' }),
+      } as Response)
+      await user.click(submit)
+      await screen.findByText('too plain')
+
+      jsonOnce({ redirect_url: 'https://app.example.com/callback?code=abc' })
+      await user.click(submit)
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4))
+      const [url, init] = fetchMock.mock.calls[3]
+      expect(String(url)).toContain('/oauth/login/change-password')
+      expect(JSON.parse((init as RequestInit).body as string)).toMatchObject({
+        password_change_session: 'held-pw',
+        new_password: 'Mine0nly-Pass!',
+      })
+      await waitFor(() => expect(window.location.href).toContain('code=abc'))
+    })
+
     it('asks which session to end when the second factor meets the session limit', async () => {
       const user = await reachMFAScreen(false)
       jsonOnce({
@@ -469,7 +504,7 @@ describe('LoginPage', () => {
       expect(source.match(/completeOIDCRedirect\(pendingRedirect\.url\)/g) ?? []).toHaveLength(1)
       const redirectReads = source.match(/\.redirect_url\b/g) ?? []
       expect(redirectReads, 'redirect_url is read inside finishAuth only').toHaveLength(3)
-      expect(source.match(/finishAuth\(/g) ?? [], 'eight completion paths (inline enrolment included), the consent decision, the browser-session resume and the session limit').toHaveLength(11)
+      expect(source.match(/finishAuth\(/g) ?? [], 'eight completion paths (inline enrolment included), the consent decision, the browser-session resume, the session limit and the password change').toHaveLength(12)
     })
   })
 
