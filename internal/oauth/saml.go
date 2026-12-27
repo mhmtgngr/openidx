@@ -405,7 +405,7 @@ func (s *Service) handleIdPSSO(c *gin.Context) {
 	// redirect binding, or an enveloped signature in the XML -- must verify
 	// against the SP's registered certificate. A signed request whose
 	// signature we cannot validate must never be trusted.
-	signed, verr := verifyInboundSignature(msg, sp)
+	signed, verr := verifyInboundSignature(msg, sp, s.config != nil && s.config.SAMLAllowSHA1)
 	if verr != nil {
 		s.logger.Warn("AuthnRequest signature verification failed",
 			zap.String("sp_entity_id", sp.EntityID), zap.Error(verr))

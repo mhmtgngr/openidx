@@ -52,6 +52,10 @@ Handling is best effort. There is no service-level agreement.
 - **Acknowledgement:** we aim to acknowledge a report within 7 days.
 - **Assessment:** we confirm the issue, rate it with CVSS v3.1, and tell you
   what we plan to do.
+- **Time to fix:** we aim to release a fix within 7 days for a critical issue,
+  30 days for a high one and 90 days for a medium one, counted from its
+  assessment. The same targets apply to a known vulnerability in a dependency
+  that OpenIDX is exposed to.
 - **Fix and release:** the fix ships in a release. The advisory, and a CVE
   where one applies, is published when that release is available.
 - **Disclosure:** coordinated. We ask for up to 90 days from the report to a

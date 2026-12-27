@@ -334,6 +334,7 @@ type Service struct {
 	// ssfReceiverConfig trusts an upstream SSF transmitter's issuer + JWKS for
 	// inbound SET validation. Empty = only OpenIDX-issued SETs are accepted.
 	ssfReceiverConfig SSFReceiverConfig
+	grantNotices      grantTypeNotices
 	identityService   *identity.Service
 	// eamAuthority overrides Entra's sign-in host for the external
 	// authentication method (eam.go); empty is login.microsoftonline.com.
@@ -3655,7 +3656,13 @@ func (s *Service) handleToken(c *gin.Context) {
 	}
 
 	grantType := c.PostForm("grant_type")
-	defer func() { countTokenGrant(grantType, c.Writer.Status()) }()
+	defer func() {
+		countTokenGrant(grantType, c.Writer.Status())
+		if c.Writer.Status() == 200 {
+			clientID, _, _ := clientCredentials(c)
+			s.noteUnregisteredGrant(c.Request.Context(), clientID, grantType)
+		}
+	}()
 
 	switch grantType {
 	case "authorization_code":
@@ -4954,6 +4961,7 @@ func (s *Service) handleLogout(c *gin.Context) {
 	// way to know which client's registered URIs may be redirected to below.
 	var hintClientID string
 
+	var hintSubject string
 	if idTokenHint != "" {
 		// Parse the ID token (don't validate expiry since it may be expired per OIDC spec,
 		// but signature must still be valid to prevent forged id_token_hint attacks).
@@ -4961,7 +4969,7 @@ func (s *Service) handleLogout(c *gin.Context) {
 		// token here; a logout token or a security event names no sign-in.
 		if hintClaims, err := s.parseVerifiedClaims(idTokenHint, true); err == nil && isSignInToken(idTokenHint, hintClaims) {
 			if sub, ok := hintClaims["sub"].(string); ok {
-				userID = sub
+				userID, hintSubject = sub, sub
 			}
 			hintClientID = audienceClientID(hintClaims)
 		}
@@ -5012,6 +5020,14 @@ func (s *Service) handleLogout(c *gin.Context) {
 		}
 	}
 
+	if s.logoutNeedsConfirmation(c, hintSubject, bearerToken != "") {
+		writeLogoutQuestion(c, map[string]string{
+			"id_token_hint": idTokenHint, "client_id": requestedClientID,
+			"post_logout_redirect_uri": postLogoutRedirectURI, "state": logoutState,
+		})
+		return
+	}
+
 	// The browser session (SSO cookie) ends regardless of how — or whether —
 	// the caller identified the user: the cookie IS a credential for the
 	// next /oauth/authorize, and a logout that left it in place would sign
@@ -5058,6 +5074,10 @@ func (s *Service) handleLogout(c *gin.Context) {
 				s.logger.Info("post-logout redirect allowed by the origin fallback; register post_logout_redirect_uris to tighten it",
 					zap.String("client_id", logsafe.Clean(hintClientID)))
 			}
+			if c.PostForm("confirmed") != "" {
+				writeLoggedOut(c, withLogoutState(postLogoutRedirectURI, logoutState))
+				return
+			}
 			c.Redirect(302, withLogoutState(postLogoutRedirectURI, logoutState))
 			return
 		}
@@ -5071,6 +5091,10 @@ func (s *Service) handleLogout(c *gin.Context) {
 		return
 	}
 
+	if c.PostForm("confirmed") != "" {
+		writeLoggedOut(c, "")
+		return
+	}
 	c.JSON(200, gin.H{"status": "logged_out"})
 }
 

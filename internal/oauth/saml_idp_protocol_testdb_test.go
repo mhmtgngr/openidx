@@ -526,7 +526,7 @@ func TestSAMLIdPResponsesAreSignedAndEncryptedAsRegistered(t *testing.T) {
 			"sp_entity_id": {sp.entityID}, "RelayState": {"relay-1"}}.Encode(), nil, true)
 	}
 	verifyWithIdP := func(el *etree.Element) error {
-		return verifyEnvelopedRootSignature(el, h.idp.cert)
+		return verifyEnvelopedRootSignature(el, h.idp.cert, false)
 	}
 
 	t.Run("signed Response around a signed Assertion", func(t *testing.T) {
@@ -638,7 +638,7 @@ func TestSAMLIdPInitiatedSSO(t *testing.T) {
 		t.Fatalf("posted to %q with RelayState %q", action, relay)
 	}
 	root := doc.Root()
-	if err := verifyEnvelopedRootSignature(root, h.idp.cert); err != nil {
+	if err := verifyEnvelopedRootSignature(root, h.idp.cert, false); err != nil {
 		t.Fatal(err)
 	}
 	// Unsolicited: no InResponseTo anywhere, which is how an SP tells.
@@ -750,7 +750,7 @@ func TestSAMLIdPRefusesLogoutRequestsItCannotTrust(t *testing.T) {
 		if loc.Query().Get("RelayState") != "relay-9" {
 			t.Fatalf("RelayState %q not returned", loc.Query().Get("RelayState"))
 		}
-		if err := verifyRedirectBindingSignature(loc.RawQuery, "SAMLResponse", h.idp.cert); err != nil {
+		if err := verifyRedirectBindingSignature(loc.RawQuery, "SAMLResponse", h.idp.cert, false); err != nil {
 			t.Fatalf("the LogoutResponse signature does not verify with the IdP certificate: %v", err)
 		}
 		raw, _ := inflateAndDecode(loc.Query().Get("SAMLResponse"))

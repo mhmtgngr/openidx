@@ -22,12 +22,6 @@ interface Settings {
   security: {
     password_policy: {
       min_length: number
-      require_uppercase: boolean
-      require_lowercase: boolean
-      require_numbers: boolean
-      require_special: boolean
-      max_age: number
-      history: number
     }
     session_timeout: number
     max_failed_logins: number
@@ -258,7 +252,7 @@ export function SettingsPage() {
     }
   }
 
-  const updatePasswordPolicy = (field: keyof Settings['security']['password_policy'], value: number | boolean) => {
+  const updatePasswordPolicy = (field: keyof Settings['security']['password_policy'], value: number) => {
     if (formData) {
       setFormData({
         ...formData,
@@ -422,70 +416,13 @@ export function SettingsPage() {
                       <Input id="settings-min-length"
                         type="number"
                         min={8}
-                        max={32}
+                        max={128}
                         value={formData.security.password_policy.min_length}
                         onChange={(e) => updatePasswordPolicy('min_length', parseInt(e.target.value))}
                       />
                     </div>
-                    <div className="space-y-2">
-                      <label htmlFor="settings-max-age" className="text-sm font-medium">{t('pages.settings.password.maxAge')}</label>
-                      <Input id="settings-max-age"
-                        type="number"
-                        min={0}
-                        max={365}
-                        value={formData.security.password_policy.max_age}
-                        onChange={(e) => updatePasswordPolicy('max_age', parseInt(e.target.value))}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <label htmlFor="settings-history" className="text-sm font-medium">{t('pages.settings.password.history')}</label>
-                      <Input id="settings-history"
-                        type="number"
-                        min={0}
-                        max={24}
-                        value={formData.security.password_policy.history}
-                        onChange={(e) => updatePasswordPolicy('history', parseInt(e.target.value))}
-                      />
-                    </div>
                   </div>
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <label className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={formData.security.password_policy.require_uppercase}
-                        onChange={(e) => updatePasswordPolicy('require_uppercase', e.target.checked)}
-                        className="rounded"
-                      />
-                      <span className="text-sm">{t('pages.settings.password.requireUppercase')}</span>
-                    </label>
-                    <label className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={formData.security.password_policy.require_lowercase}
-                        onChange={(e) => updatePasswordPolicy('require_lowercase', e.target.checked)}
-                        className="rounded"
-                      />
-                      <span className="text-sm">{t('pages.settings.password.requireLowercase')}</span>
-                    </label>
-                    <label className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={formData.security.password_policy.require_numbers}
-                        onChange={(e) => updatePasswordPolicy('require_numbers', e.target.checked)}
-                        className="rounded"
-                      />
-                      <span className="text-sm">{t('pages.settings.password.requireNumbers')}</span>
-                    </label>
-                    <label className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={formData.security.password_policy.require_special}
-                        onChange={(e) => updatePasswordPolicy('require_special', e.target.checked)}
-                        className="rounded"
-                      />
-                      <span className="text-sm">{t('pages.settings.password.requireSpecial')}</span>
-                    </label>
-                  </div>
+                  <p className="text-sm text-muted-foreground">{t('pages.settings.password.rules')}</p>
                 </CardContent>
               </Card>
 

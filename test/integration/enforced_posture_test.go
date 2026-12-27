@@ -124,7 +124,7 @@ func TestEnforcedAssignmentDeniesAndAudits(t *testing.T) {
 	nonce := fmt.Sprintf("%d", time.Now().UnixNano())
 	appID, appClientID := seedEnforcedApplication(t, db, nonce)
 
-	const password = "Enforced@123"
+	const password = "Enforced@123-q7Zr"
 	username := "enforced-user-" + nonce
 	userID := createTestUser(t, username, username+"@openidx.local", password)
 

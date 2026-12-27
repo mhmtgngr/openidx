@@ -7022,14 +7022,9 @@ const en = {
       },
       password: {
         title: 'Password Policy',
-        desc: 'Configure password requirements',
+        desc: 'What a new password must meet',
         minLength: 'Minimum Length',
-        maxAge: 'Password Max Age (days)',
-        history: 'Password History',
-        requireUppercase: 'Require Uppercase',
-        requireLowercase: 'Require Lowercase',
-        requireNumbers: 'Require Numbers',
-        requireSpecial: 'Require Special Characters',
+        rules: "There is no rule about kinds of characters and passwords do not expire. A new password is refused when it is among the most common ones, is based on the person's name or address, or has appeared in a known data breach.",
       },
       session: {
         title: 'Session & Lockout',

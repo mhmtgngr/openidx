@@ -7841,23 +7841,34 @@ components:
           properties:
             password_policy:
               type: object
+              description: >-
+                `min_length` is applied to every new password. The other
+                properties are accepted and stored for older clients, and
+                nothing applies them.
               properties:
                 min_length:
                   type: integer
+                  minimum: 8
+                  maximum: 128
+                  default: 12
                 require_uppercase:
                   type: boolean
+                  deprecated: true
                 require_lowercase:
                   type: boolean
+                  deprecated: true
                 require_numbers:
                   type: boolean
+                  deprecated: true
                 require_special:
                   type: boolean
+                  deprecated: true
                 max_age:
                   type: integer
-                  description: Days until password expires
+                  deprecated: true
                 history:
                   type: integer
-                  description: Number of previous passwords to remember
+                  deprecated: true
             session_timeout:
               type: integer
               description: Minutes

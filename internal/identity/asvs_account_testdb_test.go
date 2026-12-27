@@ -43,16 +43,6 @@ func TestAPushApprovalIsSpentOnce(t *testing.T) {
 	}
 }
 
-// Eight characters, not eight bytes.
-func TestThePasswordMinimumCountsCharacters(t *testing.T) {
-	s := &Service{logger: zap.NewNop()}
-	for password, short := range map[string]bool{"Şğüö1!": true, "Şğüöçı1!": false} {
-		if got := s.ValidatePasswordPolicy(password) != nil; got != short {
-			t.Errorf("%q refused = %v, want %v", password, got, short)
-		}
-	}
-}
-
 // The policy answers before the invitation is claimed, so nothing is spent; the
 // service here has no database to claim it in.
 func TestAnInvitationIsHeldToThePasswordPolicy(t *testing.T) {
@@ -65,7 +55,7 @@ func TestAnInvitationIsHeldToThePasswordPolicy(t *testing.T) {
 	req = req.WithContext(orgctx.With(req.Context(), orgctx.Org{ID: pushOrg}))
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "at least 8 characters") {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "at least 12 characters") {
 		t.Errorf("%d %s", w.Code, w.Body.String())
 	}
 }

@@ -41,6 +41,11 @@ front door; this directory is the full depth behind it.
 | [COMPLIANCE-CONTROL-MAPPING.md](./COMPLIANCE-CONTROL-MAPPING.md) | SOC 2 / ISO 27001:2022 → capability → evidence |
 | [OPENBAO_KEK.md](./OPENBAO_KEK.md) | Vault KEKs from OpenBao instead of env |
 | [security/pentest-scope.md](./security/pentest-scope.md) | Scope for the independent penetration test, and the steps to apply for the OpenSSF Best Practices badge |
+| [security/cryptography.md](./security/cryptography.md) | Every algorithm, key and certificate, and how each is replaced |
+| [security/authentication-and-limits.md](./security/authentication-and-limits.md) | Ways to sign in, their strength, session lifetimes and rate limits |
+| [security/authorization-rules.md](./security/authorization-rules.md) | Who may do what, by service, record and field |
+| [security/data-classification.md](./security/data-classification.md) | What data is kept, its sensitivity and its protection |
+| [security/logging-inventory.md](./security/logging-inventory.md) | What each component logs, where, and for how long |
 
 ## Concepts & architecture (product docs)
 

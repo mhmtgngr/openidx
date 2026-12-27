@@ -2,15 +2,18 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/email"
 )
 
 // EmailTemplate represents an admin-customizable email template
@@ -143,6 +146,30 @@ func (s *Service) handleUpdateEmailTemplate(c *gin.Context) {
 		return
 	}
 
+	// The template is checked as it will be stored, so a mistake is found here
+	// and not by the person who waits for the mail.
+	if req.Subject != nil || req.HTMLBody != nil || req.TextBody != nil {
+		var slug string
+		var next email.TemplateText
+		err := s.db.Pool.QueryRow(c.Request.Context(), `
+			SELECT slug, COALESCE($3, subject), COALESCE($4, html_body), COALESCE($5, text_body, '')
+			FROM email_templates WHERE id = $1 AND org_id = $2
+		`, id, org.ID, req.Subject, req.HTMLBody, req.TextBody).Scan(&slug, &next.Subject, &next.HTML, &next.Text)
+		if errors.Is(err, pgx.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Template not found"})
+			return
+		}
+		if err != nil {
+			s.logger.Error("Failed to read email template", zap.Error(err))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update template"})
+			return
+		}
+		if err := email.CheckTemplate(slug, next); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid template: " + err.Error()})
+			return
+		}
+	}
+
 	userID, _ := c.Get("user_id")
 	userIDStr, _ := userID.(string)
 
@@ -219,21 +246,27 @@ func (s *Service) handlePreviewEmailTemplate(c *gin.Context) {
 	// resolves (RFC 6761): they are examples, and they used to point at a
 	// domain the project does not own, one click from an administrator.
 	sampleData := map[string]string{
-		"FirstName":     "John",
-		"LastName":      "Doe",
-		"Username":      "jdoe",
-		"Email":         "jdoe@example.com",
-		"LoginURL":      "https://app.example.invalid/login",
-		"ResetLink":     "https://app.example.invalid/reset?token=sample",
-		"VerifyLink":    "https://app.example.invalid/verify?token=sample",
-		"InviteLink":    "https://app.example.invalid/invite?token=sample",
-		"InviterName":   "Admin User",
-		"ExpiryDate":    time.Now().Add(72 * time.Hour).Format("January 2, 2006"),
-		"ExpiryMinutes": "15",
-		"OTPCode":       "123456",
+		"Name":             "John",
+		"OrganizationName": "Example Ltd",
+		"MagicLink":        "https://app.example.invalid/magic?token=sample",
+		"LoginLink":        "https://app.example.invalid/login",
+		"EnrollLink":       "https://app.example.invalid/enroll",
+		"ExpiryHours":      "24",
+		"FirstName":        "John",
+		"LastName":         "Doe",
+		"Username":         "jdoe",
+		"Email":            "jdoe@example.com",
+		"LoginURL":         "https://app.example.invalid/login",
+		"ResetLink":        "https://app.example.invalid/reset?token=sample",
+		"VerifyLink":       "https://app.example.invalid/verify?token=sample",
+		"InviteLink":       "https://app.example.invalid/invite?token=sample",
+		"InviterName":      "Admin User",
+		"ExpiryDate":       time.Now().Add(72 * time.Hour).Format("January 2, 2006"),
+		"ExpiryMinutes":    "15",
+		"OTPCode":          "123456",
 	}
 
-	html, err := renderTemplatePreview(htmlBody, sampleData)
+	html, err := email.RenderHTML(htmlBody, sampleData)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid template", "details": err.Error()})
 		return
@@ -260,42 +293,14 @@ func (s *Service) handleResetEmailTemplate(c *gin.Context) {
 		return
 	}
 
-	defaults := map[string]struct{ Subject, HTML, Text string }{
-		"welcome": {
-			Subject: "Welcome to OpenIDX",
-			HTML:    `<html><body><h1>Welcome, {{.FirstName}}!</h1><p>Your account has been created. You can now log in at <a href="{{.LoginURL}}">{{.LoginURL}}</a>.</p><p>Username: {{.Username}}</p></body></html>`,
-			Text:    "Welcome, {{.FirstName}}! Your account has been created. Log in at {{.LoginURL}}. Username: {{.Username}}",
-		},
-		"password-reset": {
-			Subject: "Reset Your Password",
-			HTML:    `<html><body><h1>Password Reset</h1><p>Hi {{.FirstName}}, click the link below to reset your password:</p><p><a href="{{.ResetLink}}">Reset Password</a></p><p>This link expires in {{.ExpiryMinutes}} minutes.</p></body></html>`,
-			Text:    "Hi {{.FirstName}}, reset your password: {{.ResetLink}} (expires in {{.ExpiryMinutes}} minutes)",
-		},
-		"invitation": {
-			Subject: "You are Invited to OpenIDX",
-			HTML:    `<html><body><h1>You are Invited!</h1><p>{{.InviterName}} has invited you to join OpenIDX.</p><p><a href="{{.InviteLink}}">Accept Invitation</a></p><p>This invitation expires on {{.ExpiryDate}}.</p></body></html>`,
-			Text:    "{{.InviterName}} has invited you to join OpenIDX. Accept: {{.InviteLink}} (expires {{.ExpiryDate}})",
-		},
-		"verification": {
-			Subject: "Verify Your Email",
-			HTML:    `<html><body><h1>Verify Your Email</h1><p>Hi {{.FirstName}}, please verify your email address by clicking the link below:</p><p><a href="{{.VerifyLink}}">Verify Email</a></p></body></html>`,
-			Text:    "Hi {{.FirstName}}, verify your email: {{.VerifyLink}}",
-		},
-		"otp": {
-			Subject: "Your One-Time Password",
-			HTML:    `<html><body><h1>Your OTP Code</h1><p>Your one-time password is: <strong>{{.OTPCode}}</strong></p><p>This code expires in {{.ExpiryMinutes}} minutes. Do not share this code with anyone.</p></body></html>`,
-			Text:    "Your OTP code is: {{.OTPCode}}. Expires in {{.ExpiryMinutes}} minutes.",
-		},
-	}
-
-	def, ok := defaults[slug]
+	def, ok := email.StoredDefaults[slug]
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "No default available for this template"})
 		return
 	}
 
 	_, err = s.db.Pool.Exec(c.Request.Context(),
-		"UPDATE email_templates SET subject = $1, html_body = $2, text_body = $3, updated_at = NOW() WHERE id = $4 AND org_id = $5",
+		"UPDATE email_templates SET subject = $1, html_body = $2, text_body = $3, enabled = true, updated_by = NULL, updated_at = NOW() WHERE id = $4 AND org_id = $5",
 		def.Subject, def.HTML, def.Text, id, org.ID)
 	if err != nil {
 		s.logger.Error("Failed to reset email template", zap.Error(err))

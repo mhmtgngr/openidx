@@ -6987,14 +6987,9 @@ const tr: typeof en = {
       },
       password: {
         title: 'Parola Politikası',
-        desc: 'Parola gereksinimlerini yapılandırın',
+        desc: 'Yeni bir parolanın sağlaması gerekenler',
         minLength: 'Asgari Uzunluk',
-        maxAge: 'Parola Azami Yaşı (gün)',
-        history: 'Parola Geçmişi',
-        requireUppercase: 'Büyük Harf Zorunlu',
-        requireLowercase: 'Küçük Harf Zorunlu',
-        requireNumbers: 'Rakam Zorunlu',
-        requireSpecial: 'Özel Karakter Zorunlu',
+        rules: "Karakter türü zorunluluğu yoktur ve parolaların süresi dolmaz. Yeni parola en yaygın parolalardan biriyse, kişinin adına ya da adresine dayanıyorsa veya bilinen bir veri sızıntısında geçmişse reddedilir.",
       },
       session: {
         title: 'Oturum ve Kilitleme',

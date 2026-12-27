@@ -12,7 +12,7 @@ import (
 func TestUserProfile(t *testing.T) {
 	const username = "profile-test-user"
 	const email = "profile-test@openidx.local"
-	const password = "Profile@123"
+	const password = "Profile@123-q7Zr"
 
 	userID := createTestUser(t, username, email, password)
 	defer deleteTestUser(t, userID)
@@ -68,7 +68,7 @@ func TestUserProfile(t *testing.T) {
 func TestChangePassword(t *testing.T) {
 	const username = "password-test-user"
 	const email = "password-test@openidx.local"
-	const password = "Original@123"
+	const password = "Original@123-q7Zr"
 	const newPassword = "Changed@456"
 
 	userID := createTestUser(t, username, email, password)

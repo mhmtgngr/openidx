@@ -19,6 +19,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/url"
@@ -204,7 +205,7 @@ func parseSAMLCertificate(stored string) (*x509.Certificate, error) {
 // is removed first, so the only key that can make it verify is the one
 // registered for the service provider; a message that names its own
 // certificate does not get to choose who it is trusted as.
-func verifyEnvelopedRootSignature(root *etree.Element, cert *x509.Certificate) error {
+func verifyEnvelopedRootSignature(root *etree.Element, cert *x509.Certificate, allowSHA1 bool) error {
 	if root == nil {
 		return fmt.Errorf("empty message")
 	}
@@ -212,6 +213,9 @@ func verifyEnvelopedRootSignature(root *etree.Element, cert *x509.Certificate) e
 	for _, sig := range el.ChildElements() {
 		if sig.Tag != "Signature" || sig.NamespaceURI() != XMLDSigNamespace {
 			continue
+		}
+		if !allowSHA1 && usesSHA1(sig) {
+			return errSAMLSHA1
 		}
 		for _, child := range sig.ChildElements() {
 			if child.Tag == "KeyInfo" {
@@ -227,6 +231,23 @@ func verifyEnvelopedRootSignature(root *etree.Element, cert *x509.Certificate) e
 		return fmt.Errorf("signature validation failed: %w", err)
 	}
 	return nil
+}
+
+// errSAMLSHA1 refuses a signature that rests on SHA-1, for which two documents
+// with one digest can be made.
+var errSAMLSHA1 = errors.New("the message is signed with SHA-1, which is refused; have the partner sign with RSA-SHA256, or set SAML_ALLOW_SHA1")
+
+// usesSHA1 reports whether sig, or a digest it covers, names SHA-1.
+func usesSHA1(sig *etree.Element) bool {
+	for _, el := range sig.FindElements(".//*") {
+		if el.Tag != "SignatureMethod" && el.Tag != "DigestMethod" {
+			continue
+		}
+		if alg := el.SelectAttrValue("Algorithm", ""); strings.HasSuffix(strings.ToLower(alg), "sha1") {
+			return true
+		}
+	}
+	return false
 }
 
 // hasEnvelopedSignature reports whether root carries an XML-DSig <Signature>
@@ -246,9 +267,8 @@ func hasEnvelopedSignature(root *etree.Element) bool {
 
 // redirectSignatureAlgorithms maps the SigAlg URIs of the HTTP-Redirect binding
 // to the x509 algorithm that checks them. It is the set the POST binding
-// accepts: goxmldsig verifies embedded signatures through the same
-// Certificate.CheckSignature, which still accepts RSA-SHA1. Anything else is
-// refused by name.
+// accepts. RSA-SHA1 is in it for SAML_ALLOW_SHA1. Anything else is refused by
+// name.
 var redirectSignatureAlgorithms = map[string]x509.SignatureAlgorithm{
 	"http://www.w3.org/2000/09/xmldsig#rsa-sha1":        x509.SHA1WithRSA,
 	"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256": x509.SHA256WithRSA,
@@ -266,7 +286,7 @@ var redirectSignatureAlgorithms = map[string]x509.SignatureAlgorithm{
 // The errors name what is wrong without quoting the query: they end up in the
 // log through the handler's zap.Error, and every byte of rawQuery is the
 // caller's.
-func verifyRedirectBindingSignature(rawQuery, messageParam string, cert *x509.Certificate) error {
+func verifyRedirectBindingSignature(rawQuery, messageParam string, cert *x509.Certificate, allowSHA1 bool) error {
 	raw := map[string]string{}
 	for _, part := range strings.Split(rawQuery, "&") {
 		key, value, _ := strings.Cut(part, "=")
@@ -293,6 +313,9 @@ func verifyRedirectBindingSignature(rawQuery, messageParam string, cert *x509.Ce
 	algo, known := redirectSignatureAlgorithms[sigAlg]
 	if !known {
 		return fmt.Errorf("unsupported signature algorithm")
+	}
+	if algo == x509.SHA1WithRSA && !allowSHA1 {
+		return errSAMLSHA1
 	}
 	sigRaw, err := url.QueryUnescape(raw["Signature"])
 	if err != nil {

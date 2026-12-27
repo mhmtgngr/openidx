@@ -407,11 +407,7 @@ curl -X PUT "$ADMIN_BASE_URL/api/v1/settings" \
       "methods": ["totp", "webauthn"]
     },
     "password_policy": {
-      "min_length": 12,
-      "require_uppercase": true,
-      "require_lowercase": true,
-      "require_numbers": true,
-      "require_symbols": true
+      "min_length": 12
     }
   }'
 ```

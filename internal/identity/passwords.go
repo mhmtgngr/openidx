@@ -9,77 +9,12 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/openidx/openidx/internal/common/netutil"
 	"github.com/openidx/openidx/internal/common/orgctx"
 
 	"github.com/openidx/openidx/internal/common/pwhash"
 )
-
-// Password policy.
-//
-// There used to be two of these. This one, reached from the reset-password
-// handler, is unicode-aware and requires a special character. A second copy in
-// service.go, reached from UpdatePassword and admin password set, compared
-// against ASCII ranges and required no special character. So the same password
-// was accepted or rejected depending on which door the user came through, and
-// a password set through one path could not have been set through the other.
-//
-// This is now the single implementation; ValidatePasswordPolicy wraps it. The
-// stricter of the two was kept: the reset path already enforced it, so no
-// password that exists today becomes invalid, whereas relaxing it would have
-// silently lowered the bar on a path that already met it.
-//
-// Note for later: NIST SP 800-63B §5.1.1.2 advises against composition rules
-// like these in favor of length plus a breached-password check — which this
-// service already has in CheckPasswordBreached. Dropping the character-class
-// requirements would be defensible, but it is a product decision and a
-// deliberate loosening, so it is not folded into a consolidation change.
-
-// ValidatePasswordPolicyChecks validates a password against policy requirements
-// and returns a list of all violation messages. An empty slice means the password is valid.
-func (s *Service) ValidatePasswordPolicyChecks(password string) []string {
-	var violations []string
-
-	if utf8.RuneCountInString(password) < 8 {
-		violations = append(violations, "password must be at least 8 characters long")
-	}
-
-	hasUpper := false
-	hasLower := false
-	hasDigit := false
-	hasSpecial := false
-
-	for _, ch := range password {
-		switch {
-		case unicode.IsUpper(ch):
-			hasUpper = true
-		case unicode.IsLower(ch):
-			hasLower = true
-		case unicode.IsDigit(ch):
-			hasDigit = true
-		case unicode.IsPunct(ch) || unicode.IsSymbol(ch):
-			hasSpecial = true
-		}
-	}
-
-	if !hasUpper {
-		violations = append(violations, "password must contain at least one uppercase letter")
-	}
-	if !hasLower {
-		violations = append(violations, "password must contain at least one lowercase letter")
-	}
-	if !hasDigit {
-		violations = append(violations, "password must contain at least one digit")
-	}
-	if !hasSpecial {
-		violations = append(violations, "password must contain at least one special character")
-	}
-
-	return violations
-}
 
 // CheckPasswordHistory checks whether the given password was previously used by the user.
 // Returns true if the password was previously used.
@@ -134,9 +69,17 @@ func (s *Service) SavePasswordHistory(ctx context.Context, userID, passwordHash 
 	return nil
 }
 
+// breachClient asks Have I Been Pwned. The person who chose the password is
+// waiting for the answer.
+var breachClient = &http.Client{
+	Timeout:       3 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 // CheckCompromisedPassword checks if a password has been exposed in known data breaches
 // using the HaveIBeenPwned k-anonymity API.
 // Uses SSRF protection to ensure requests only go to the legitimate HIBP API.
+// The answer is padded, so its size says nothing about the prefix.
 func (s *Service) CheckCompromisedPassword(ctx context.Context, password string) (bool, int, error) {
 	h := sha1.New()
 	h.Write([]byte(password))
@@ -145,7 +88,7 @@ func (s *Service) CheckCompromisedPassword(ctx context.Context, password string)
 	prefix := fullHash[:5]
 	suffix := fullHash[5:]
 
-	url := fmt.Sprintf("https://api.pwnedpasswords.com/range/%s", prefix)
+	url := "https://api.pwnedpasswords.com/range/" + prefix
 
 	// SSRF protection: validate URL before making request
 	if err := netutil.KnownPublicAPIs.HIBP.ValidateURL(url); err != nil {
@@ -157,8 +100,9 @@ func (s *Service) CheckCompromisedPassword(ctx context.Context, password string)
 		return false, 0, fmt.Errorf("failed to create HIBP request: %w", err)
 	}
 	req.Header.Set("User-Agent", "OpenIDX-Security-Check")
+	req.Header.Set("Add-Padding", "true")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := breachClient.Do(req)
 	if err != nil {
 		return false, 0, fmt.Errorf("HIBP API request failed: %w", err)
 	}
@@ -168,7 +112,7 @@ func (s *Service) CheckCompromisedPassword(ctx context.Context, password string)
 		return false, 0, fmt.Errorf("HIBP API returned status %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return false, 0, fmt.Errorf("failed to read HIBP response: %w", err)
 	}
@@ -183,7 +127,8 @@ func (s *Service) CheckCompromisedPassword(ctx context.Context, password string)
 		if strings.ToUpper(parts[0]) == suffix {
 			var count int
 			fmt.Sscanf(parts[1], "%d", &count)
-			return true, count, nil
+			// A padding line has the count 0.
+			return count > 0, count, nil
 		}
 	}
 

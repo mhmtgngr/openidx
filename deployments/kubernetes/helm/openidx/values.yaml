@@ -182,6 +182,14 @@ config:
   # The operator's own location service (GEOIP_SERVICE_URL), asked at <url>/<ip>.
   # Empty, sign-in risk and the country restriction ask ip-api.com over HTTP.
   geoipServiceUrl: ""
+
+  # Refuse a new password found in a known data breach (PASSWORD_BREACH_CHECK).
+  # Asks api.pwnedpasswords.com with five characters of a hash; false on a
+  # network with no way out.
+  passwordBreachCheck: true
+
+  # Accept SAML messages signed with SHA-1 (SAML_ALLOW_SHA1).
+  samlAllowSha1: false
   # Bot gate at the login door (task 1.4). Per-account failure counter across
   # every source address; after loginFailChallengeAfter failures in
   # loginFailWindowSeconds the next attempt answers challenge_required.

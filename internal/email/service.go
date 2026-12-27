@@ -8,9 +8,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/openidx/openidx/internal/common/database"
 	"go.uber.org/zap"
@@ -26,6 +31,7 @@ type Service struct {
 	redis     *database.RedisClient
 	logger    *zap.Logger
 	templates *template.Template
+	store     TemplateStore
 }
 
 // EmailMessage represents an email to be sent, used for async queue serialization.
@@ -34,6 +40,10 @@ type EmailMessage struct {
 	Subject      string                 `json:"subject"`
 	TemplateName string                 `json:"template_name"`
 	Data         map[string]interface{} `json:"data"`
+
+	// Custom is the organization's own text, already filled in. The mail is
+	// queued with it because the queue's reader has no organization.
+	Custom *TemplateText `json:"custom,omitempty"`
 }
 
 // NewService creates a new email service with the given SMTP configuration.
@@ -58,9 +68,14 @@ func (s *Service) Send(ctx context.Context, to, subject, templateName string, da
 	if err := s.templates.ExecuteTemplate(&body, templateName+".html", data); err != nil {
 		return fmt.Errorf("failed to render template %s: %w", templateName, err)
 	}
+	return s.deliver(to, TemplateText{Subject: subject, HTML: body.String()})
+}
 
-	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=\"UTF-8\"\r\n\r\n%s",
-		s.from, to, subject, body.String())
+func (s *Service) deliver(to string, text TemplateText) error {
+	msg, err := composeMessage(s.from, to, text)
+	if err != nil {
+		return err
+	}
 
 	addr := fmt.Sprintf("%s:%d", s.host, s.port)
 
@@ -69,12 +84,50 @@ func (s *Service) Send(ctx context.Context, to, subject, templateName string, da
 		auth = smtp.PlainAuth("", s.username, s.password, s.host)
 	}
 
-	if err := smtp.SendMail(addr, auth, s.from, []string{to}, []byte(msg)); err != nil {
+	if err := smtp.SendMail(addr, auth, s.from, []string{to}, msg); err != nil {
 		return fmt.Errorf("failed to send email to %s: %w", to, err)
 	}
 
-	s.logger.Info("email sent", zap.String("to", to), zap.String("subject", subject))
+	s.logger.Info("email sent", zap.String("to", to), zap.String("subject", text.Subject))
 	return nil
+}
+
+// composeMessage writes the mail. A line break in an address is refused and
+// one in the subject becomes a space, because either would start a header.
+func composeMessage(from, to string, text TemplateText) ([]byte, error) {
+	if strings.ContainsAny(from+to, "\r\n") {
+		return nil, fmt.Errorf("an email address contains a line break")
+	}
+	subject := strings.Join(strings.FieldsFunc(text.Subject, unicode.IsControl), " ")
+	var msg bytes.Buffer
+	fmt.Fprintf(&msg, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\n",
+		from, to, mime.QEncoding.Encode("UTF-8", subject))
+	if text.Text == "" {
+		fmt.Fprintf(&msg, "Content-Type: text/html; charset=\"UTF-8\"\r\n\r\n%s", text.HTML)
+		return msg.Bytes(), nil
+	}
+	parts := multipart.NewWriter(&msg)
+	fmt.Fprintf(&msg, "Content-Type: multipart/alternative; boundary=%q\r\n\r\n", parts.Boundary())
+	for _, p := range []struct{ kind, body string }{{"text/plain", text.Text}, {"text/html", text.HTML}} {
+		w, err := parts.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {p.kind + "; charset=\"UTF-8\""},
+			"Content-Transfer-Encoding": {"quoted-printable"},
+		})
+		if err != nil {
+			return nil, err
+		}
+		q := quotedprintable.NewWriter(w)
+		if _, err := q.Write([]byte(p.body)); err != nil {
+			return nil, err
+		}
+		if err := q.Close(); err != nil {
+			return nil, err
+		}
+	}
+	if err := parts.Close(); err != nil {
+		return nil, err
+	}
+	return msg.Bytes(), nil
 }
 
 // SendAsync enqueues an email message for asynchronous delivery via the Redis queue.
@@ -84,6 +137,7 @@ func (s *Service) SendAsync(ctx context.Context, to, subject, templateName strin
 		Subject:      subject,
 		TemplateName: templateName,
 		Data:         data,
+		Custom:       s.customText(ctx, templateName, data),
 	}
 
 	payload, err := json.Marshal(msg)
@@ -131,7 +185,13 @@ func (s *Service) ProcessQueue(ctx context.Context) {
 			continue
 		}
 
-		if err := s.Send(ctx, msg.To, msg.Subject, msg.TemplateName, msg.Data); err != nil {
+		var sendErr error
+		if msg.Custom != nil {
+			sendErr = s.deliver(msg.To, *msg.Custom)
+		} else {
+			sendErr = s.Send(ctx, msg.To, msg.Subject, msg.TemplateName, msg.Data)
+		}
+		if err := sendErr; err != nil {
 			s.logger.Error("failed to send queued email",
 				zap.String("to", msg.To),
 				zap.String("subject", msg.Subject),
@@ -145,15 +205,17 @@ func (s *Service) ProcessQueue(ctx context.Context) {
 // SendVerificationEmail sends an email verification link to the user.
 func (s *Service) SendVerificationEmail(ctx context.Context, to, userName, token, baseURL string) error {
 	return s.SendAsync(ctx, to, "Verify your email", "verification", map[string]interface{}{
-		"Name":  userName,
-		"Token": token,
-		"URL":   baseURL + "/verify-email?token=" + token,
+		"ExpiryHours": 24,
+		"Name":        userName,
+		"Token":       token,
+		"URL":         baseURL + "/verify-email?token=" + token,
 	})
 }
 
 // SendInvitationEmail sends an invitation email on behalf of the inviter.
 func (s *Service) SendInvitationEmail(ctx context.Context, to, inviterName, token, baseURL string) error {
 	return s.SendAsync(ctx, to, "You've been invited to OpenIDX", "invitation", map[string]interface{}{
+		"ExpiryDate":  time.Now().AddDate(0, 0, 7).UTC().Format("2006-01-02"),
 		"InviterName": inviterName,
 		"Token":       token,
 		"URL":         baseURL + "/accept-invite?token=" + token,
@@ -161,11 +223,12 @@ func (s *Service) SendInvitationEmail(ctx context.Context, to, inviterName, toke
 }
 
 // SendPasswordResetEmail sends a password reset link to the user.
-func (s *Service) SendPasswordResetEmail(ctx context.Context, to, userName, token, baseURL string) error {
+func (s *Service) SendPasswordResetEmail(ctx context.Context, to, userName, token, baseURL string, validFor time.Duration) error {
 	return s.SendAsync(ctx, to, "Reset your password", "password-reset", map[string]interface{}{
-		"Name":  userName,
-		"Token": token,
-		"URL":   baseURL + "/reset-password?token=" + token,
+		"ExpiryMinutes": int(validFor.Minutes()),
+		"Name":          userName,
+		"Token":         token,
+		"URL":           baseURL + "/reset-password?token=" + token,
 	})
 }
 

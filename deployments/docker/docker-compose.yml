@@ -290,6 +290,7 @@ services:
     restart: unless-stopped
     environment:
       - GEOIP_SERVICE_URL=${GEOIP_SERVICE_URL:-}
+      - PASSWORD_BREACH_CHECK=${PASSWORD_BREACH_CHECK:-true}
       - OIDX_OUTBOUND_ALLOWLIST=${OIDX_OUTBOUND_ALLOWLIST:-}
       - APP_ENV=development
       - OIDX_TRUSTED_PROXIES=${OIDX_TRUSTED_PROXIES:-}
@@ -635,6 +636,8 @@ services:
     restart: unless-stopped
     environment:
       - GEOIP_SERVICE_URL=${GEOIP_SERVICE_URL:-}
+      - PASSWORD_BREACH_CHECK=${PASSWORD_BREACH_CHECK:-true}
+      - SAML_ALLOW_SHA1=${SAML_ALLOW_SHA1:-false}
       - APP_ENV=development
       # Enforcement switches (#956). The fallbacks keep an install whose .env
       # predates them on today's behaviour; scripts/generate-secrets.sh writes

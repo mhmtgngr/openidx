@@ -883,8 +883,8 @@ func TestSAMLAssertionSignRoundTrip(t *testing.T) {
 		if err := d.ReadFromString(doc); err != nil {
 			t.Fatalf("parse: %v", err)
 		}
-		return verifyEnvelopedRootSignature(d.Root(), cert),
-			verifyEnvelopedRootSignature(findAssertionElement(d.Root()), cert)
+		return verifyEnvelopedRootSignature(d.Root(), cert, false),
+			verifyEnvelopedRootSignature(findAssertionElement(d.Root()), cert, false)
 	}
 
 	// Both signatures must validate against that cert.

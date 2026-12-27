@@ -228,7 +228,7 @@ func (s *Service) handleSPInitiatedSLO(c *gin.Context, msg *samlInbound) {
 		return
 	}
 
-	state, verr := verifyInboundSignature(msg, sp)
+	state, verr := verifyInboundSignature(msg, sp, s.config != nil && s.config.SAMLAllowSHA1)
 	if verr != nil {
 		s.logger.Warn("LogoutRequest signature verification failed",
 			zap.String("sp_entity_id", sp.EntityID), zap.Error(verr))

@@ -13,7 +13,7 @@ import (
 func TestMFASetupFlow(t *testing.T) {
 	const username = "mfa-test-user"
 	const email = "mfa-test@openidx.local"
-	const password = "MfaTest@123"
+	const password = "MfaTest@123-q7Zr"
 
 	userID := createTestUser(t, username, email, password)
 	defer deleteTestUser(t, userID)
@@ -58,7 +58,7 @@ func TestMFASetupFlow(t *testing.T) {
 func TestMFAProfileStatus(t *testing.T) {
 	const username = "mfa-status-user"
 	const email = "mfa-status@openidx.local"
-	const password = "MfaStatus@123"
+	const password = "MfaStatus@123-q7Zr"
 
 	userID := createTestUser(t, username, email, password)
 	defer deleteTestUser(t, userID)
@@ -82,7 +82,7 @@ func TestMFAProfileStatus(t *testing.T) {
 func TestMFADisableWithoutEnroll(t *testing.T) {
 	const username = "mfa-disable-user"
 	const email = "mfa-disable@openidx.local"
-	const password = "MfaDisable@123"
+	const password = "MfaDisable@123-q7Zr"
 
 	userID := createTestUser(t, username, email, password)
 	defer deleteTestUser(t, userID)
