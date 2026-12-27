@@ -144,7 +144,7 @@ func TestTheDesktopClientLooksWhereTheAgentListens(t *testing.T) {
 
 	// And the directory rule, which is the half that actually differs between
 	// machines: XDG_RUNTIME_DIR when set, ~/.openidx/run otherwise.
-	if !strings.Contains(dart, ".openidx${sep}run") || strings.Contains(dart, "systemTemp") {
+	if !strings.Contains(dart, "/.openidx/run/") || strings.Contains(dart, "systemTemp") {
 		t.Error("the Dart client does not fall back to ~/.openidx/run alone, which is where socketPath() goes")
 	}
 	if !strings.Contains(dart, "XDG_RUNTIME_DIR") {
