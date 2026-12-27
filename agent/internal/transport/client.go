@@ -56,6 +56,10 @@ var ErrAgentAuthInvalid = errors.New("the server does not accept this device's c
 
 // Client is an HTTP client for communicating with the OpenIDX access API.
 type Client struct {
+	// dialOverlay opens overlay connections for a process that may not read
+	// the overlay key itself. Nil when there is no one to ask.
+	dialOverlay func(service string) (net.Conn, error)
+
 	baseURL    string
 	authToken  string
 	agentID    string
@@ -261,9 +265,13 @@ func (c *Client) SendConsent(sessionID, decision string) error {
 	return nil
 }
 
-// DialServiceConn is not supported over the plain HTTPS transport; remote
-// support falls back to a public WebSocket dial when this returns an error.
+// DialServiceConn is not supported over the plain HTTPS transport, unless the
+// Windows service can dial for us (NewTransport); remote support falls back to
+// a public WebSocket dial when this returns an error.
 func (c *Client) DialServiceConn(serviceName string) (net.Conn, error) {
+	if c.dialOverlay != nil {
+		return c.dialOverlay(serviceName)
+	}
 	return nil, fmt.Errorf("ziti service dial not supported on HTTPS transport")
 }
 

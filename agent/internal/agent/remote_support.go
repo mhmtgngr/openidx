@@ -246,6 +246,12 @@ func (a *Agent) signalURL(wsPath string) (string, error) {
 	return u.String(), nil
 }
 
+// DialOverlay opens a connection to an overlay service with this device's
+// identity. The Windows service offers it to programs in the user's session.
+func (a *Agent) DialOverlay(service string) (net.Conn, error) {
+	return (*a.overlay.Load()).DialServiceConn(service)
+}
+
 // dialSignaling opens the remote-support signaling WebSocket. When the server
 // advertised a Ziti service (rs.ZitiService) and the agent has a Ziti-backed
 // transport, it dials the broker over the OVERLAY (zero-trust, no public port):

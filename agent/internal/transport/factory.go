@@ -4,6 +4,8 @@ import (
 	"os"
 
 	"go.uber.org/zap"
+
+	"github.com/openidx/openidx/agent/internal/overlaypipe"
 )
 
 // NewTransport creates the appropriate transport based on available identity.
@@ -17,6 +19,12 @@ func NewTransport(serverURL, authToken, agentID, zitiIdentityFile, zitiServiceNa
 	https := NewClient(serverURL, authToken, agentID)
 	if zitiIdentityFile != "" {
 		if _, err := os.Stat(zitiIdentityFile); err == nil {
+			if overlaypipe.Needed(zitiIdentityFile) {
+				// The key belongs to the service, which dials for us.
+				logger.Info("Using HTTPS transport; overlay connections go through the OpenIDX service")
+				https.dialOverlay = overlaypipe.Dial
+				return https
+			}
 			ziti, err := NewZitiClient(zitiIdentityFile, zitiServiceName, serverURL, authToken, agentID)
 			if err != nil {
 				logger.Warn("Failed to create Ziti transport, using HTTPS only",
