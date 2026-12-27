@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 // Controller v1.6.12 answers 404 to POST /identities/{id}/re-enroll. A device
@@ -37,7 +38,7 @@ func TestReEnrollFallsBackToCreatingAnEnrollment(t *testing.T) {
 	defer srv.Close()
 
 	zm := newTestZitiManager(t, srv.URL)
-	jwt, err := zm.ReEnrollIdentity(context.Background(), "id1")
+	jwt, err := zm.ReEnrollIdentity(context.Background(), "id1", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

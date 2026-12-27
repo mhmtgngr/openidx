@@ -427,13 +427,17 @@ func (s *Service) executeDeviceRevoke(ctx context.Context, orgID, agentID, zitiI
 		}
 	} else if zitiIdentityID != "" {
 		res.Warnings = append(res.Warnings,
-			"ziti: controller not connected — network sessions not severed (revoked agent's identity delete deferred)")
+			"ziti: controller not connected — network sessions not severed (the identity is kept on the device; revoke it again once connected)")
 	}
 
 	// Ziti mirror + IAM: mark the agent revoked and untrust the known device.
+	// An identity that could not be deleted stays named on the row, so revoking
+	// again tries it again.
 	if _, err := s.db.Pool.Exec(ctx,
-		`UPDATE enrolled_agents SET status = 'revoked', ziti_identity_id = NULL WHERE agent_id = $1 AND org_id = $2`,
-		agentID, orgID); err != nil {
+		`UPDATE enrolled_agents SET status = 'revoked',
+		        ziti_identity_id = CASE WHEN $3 THEN NULL ELSE ziti_identity_id END
+		  WHERE agent_id = $1 AND org_id = $2`,
+		agentID, orgID, res.ZitiIdentityDeleted); err != nil {
 		warn("revoke_agent", err)
 	} else {
 		res.AgentRevoked = true

@@ -69,7 +69,7 @@ type Client struct {
 	enrollKey, enrollKeyKind string
 }
 
-// SetSigner installs the device-key signer for posture reports.
+// SetSigner installs the device-key signer for posture reports and enrolment.
 func (c *Client) SetSigner(s RequestSigner) { c.signer = s }
 
 // SetEnrollmentDeviceKey makes Enroll send the device's public key (base64
@@ -123,6 +123,12 @@ func (c *Client) Enroll(token string) (*EnrollResponse, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
+	// Signed with the device key it names, the request proves it comes from
+	// this device, which a server asks for before a person may take over a
+	// device already enrolled.
+	if err := sign(req, c.signer, body); err != nil {
+		return nil, err
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

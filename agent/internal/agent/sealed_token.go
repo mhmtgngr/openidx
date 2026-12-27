@@ -84,6 +84,7 @@ func (a *Agent) reenrolFromSealedToken() bool {
 	if a.deviceKey != nil {
 		if pub, err := devicekey.PublicKeyBase64(a.deviceKey); err == nil {
 			client.SetEnrollmentDeviceKey(pub, a.deviceKey.Kind())
+			client.SetSigner(devicekey.Signer{Key: a.deviceKey})
 		}
 	}
 	resp, err := client.Enroll(token)

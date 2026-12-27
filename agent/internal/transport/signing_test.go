@@ -82,8 +82,12 @@ func TestAReportIsSignedWhenASignerIsInstalled(t *testing.T) {
 
 func TestEnrollSendsTheDeviceKeyWhenThereIsOne(t *testing.T) {
 	var sent map[string]any
+	var raw []byte
+	var signedWith string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewDecoder(r.Body).Decode(&sent)
+		raw, _ = io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &sent)
+		signedWith = r.Header.Get(headerKeySignature)
 		_, _ = w.Write([]byte(`{"agent_id":"a","device_id":"d","auth_token":"t","device_key_bound":true}`))
 	}))
 	defer srv.Close()
@@ -96,13 +100,21 @@ func TestEnrollSendsTheDeviceKeyWhenThereIsOne(t *testing.T) {
 	if _, ok := sent["device_key"]; ok {
 		t.Fatal("no key was set, so none may be sent")
 	}
+	if signedWith != "" {
+		t.Fatal("no signer was set, so nothing may be signed")
+	}
 	c.SetEnrollmentDeviceKey("BASE64KEY", "tpm")
+	signer := newRecordingSigner(t)
+	c.SetSigner(signer)
 	if resp, err = c.Enroll("enroll-token"); err != nil {
 		t.Fatal(err)
 	}
 	dk, ok := sent["device_key"].(map[string]any)
 	if !ok || dk["public_key"] != "BASE64KEY" || dk["kind"] != "tpm" {
 		t.Fatalf("device_key sent: %#v", sent["device_key"])
+	}
+	if !signer.verifies(t, http.MethodPost, "/api/v1/access/agent/enroll", raw, signedWith) {
+		t.Fatal("the enrolment is not signed over the bytes the server received")
 	}
 	if !resp.DeviceKeyBound {
 		t.Fatal("device_key_bound from the server is read")
