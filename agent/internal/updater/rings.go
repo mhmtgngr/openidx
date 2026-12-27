@@ -120,10 +120,14 @@ func CheckTarget(ctx context.Context, t *Target, fallbackURL, current string, tr
 	if t != nil && t.Paused {
 		return Result{State: "held", Version: current, At: now}
 	}
-	m, err := Fetch(ctx, url, trust)
-	if err == nil && t != nil && t.TargetVersion != "" && !sameVersion(m.Version, t.TargetVersion) {
-		if v := VersionedManifestURL(url, t.TargetVersion); v != "" {
-			m, err = Fetch(ctx, v, trust)
+	pin := ""
+	if t != nil {
+		pin = t.TargetVersion
+	}
+	m, err := fetch(ctx, url, trust, pin)
+	if pin != "" && (err != nil || !sameVersion(m.Version, pin)) {
+		if v := VersionedManifestURL(url, pin); v != "" {
+			m, err = fetch(ctx, v, trust, pin)
 		}
 	}
 	if err != nil {

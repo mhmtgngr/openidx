@@ -12,8 +12,36 @@ Where the certificate lives:
 | `agent/packaging/openidx-codesign.cer` | Public half used by packaging and the trust script |
 | `agent/internal/updater/release-publisher.cer` | Byte copy embedded in the agent: the pinned manifest publisher (a test keeps the two identical) |
 | `agent/internal/updater/release-publisher-next.cer` | Optional second pinned publisher, embedded. Empty means none |
-| `WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PASSWORD` (repo secrets) | Private key: signs the exe, the MSI and `latest.json` in CI |
+| `WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PASSWORD` (secrets of the `release-signing` environment) | Private key: signs the exe, the MSI and `latest.json` in CI |
 | `AGENT_MANIFEST_SIGNING_KEY` (box env) | Same private key, PEM: re-signs the box mirror's `latest.json` and the downloads manifest |
+
+## Who can sign
+
+Only a release build reads the key: a pushed `agent-v*` tag, or a dispatch of
+*Agent Build & Release* with `release` ticked. It runs in the GitHub
+environment `release-signing`. Pull-request and `main` builds are unsigned.
+
+Set the environment up once, under Settings > Environments:
+
+1. Create `release-signing`, add a required reviewer, and limit it to `main`
+   and tags matching `agent-v*`.
+2. Add `WINDOWS_CERT_PFX_BASE64` and `WINDOWS_CERT_PASSWORD` to the environment
+   and delete the repository secrets of the same names. While they are
+   repository secrets, a branch that changes the workflow can still read them.
+
+## Manifests expire
+
+`latest.json` carries `expires`, and `signature_v2` covers it. An agent refuses
+a channel manifest past that date, so an old manifest cannot hold a fleet on an
+old version. `signature` stays for agents that do not know the expiry.
+
+- A release signs for 90 days. *Agent Channel Refresh* signs the published
+  manifest again on the 3rd of each month and waits for the environment's
+  reviewer. Approve at least one run in three. If the date passes, agents stay
+  on their version and report the update as failed until the next signature.
+- The box mirror signs each answer for 7 days and needs nothing.
+- A version the server names (`update_pin_version`, a ring) installs from its
+  own manifest whatever its age.
 
 ## Now: self-signed
 

@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -32,21 +33,43 @@ import (
 
 // updateManifestSigningDomain must equal signingDomain in
 // agent/internal/updater/trust.go.
-const updateManifestSigningDomain = "openidx-agent-update-manifest/v1"
+const (
+	updateManifestSigningDomain   = "openidx-agent-update-manifest/v1"
+	updateManifestSigningDomainV2 = "openidx-agent-update-manifest/v2"
+)
+
+// updateManifestValidity is how long an agent takes a manifest served here as
+// the newest version. Each request is answered with a fresh one.
+const updateManifestValidity = 7 * 24 * time.Hour
 
 // mirrorManifest is latest.json as the agent reads it (updater.Manifest).
 type mirrorManifest struct {
-	Version   string `json:"version"`
-	URL       string `json:"url"`
-	SHA256    string `json:"sha256"`
+	Version string `json:"version"`
+	URL     string `json:"url"`
+	SHA256  string `json:"sha256"`
+	// Signature covers the fields above; agents from before Expires read it.
 	Signature string `json:"signature"`
+	Expires   string `json:"expires"`
+	// SignatureV2 covers Expires too.
+	SignatureV2 string `json:"signature_v2"`
 }
 
-// updateManifestSigningInput is byte-for-byte updater.signingInput.
+// updateManifestSigningInput is byte-for-byte updater.signingInput, and
+// updateManifestSigningInputV2 updater.signingInputV2.
 func updateManifestSigningInput(m *mirrorManifest) ([]byte, error) {
+	return canonicalUpdateManifest(updateManifestSigningDomain,
+		[][2]string{{"version", m.Version}, {"url", m.URL}, {"sha256", m.SHA256}})
+}
+
+func updateManifestSigningInputV2(m *mirrorManifest) ([]byte, error) {
+	return canonicalUpdateManifest(updateManifestSigningDomainV2,
+		[][2]string{{"version", m.Version}, {"url", m.URL}, {"sha256", m.SHA256}, {"expires", m.Expires}})
+}
+
+func canonicalUpdateManifest(domain string, fields [][2]string) ([]byte, error) {
 	var b strings.Builder
-	b.WriteString(updateManifestSigningDomain + "\n")
-	for _, f := range [][2]string{{"version", m.Version}, {"url", m.URL}, {"sha256", m.SHA256}} {
+	b.WriteString(domain + "\n")
+	for _, f := range fields {
 		if strings.ContainsAny(f[1], "\n\r") {
 			return nil, fmt.Errorf("manifest field %q contains a line break", f[0])
 		}
@@ -56,16 +79,25 @@ func updateManifestSigningInput(m *mirrorManifest) ([]byte, error) {
 }
 
 func signUpdateManifest(key *rsa.PrivateKey, m *mirrorManifest) error {
-	input, err := updateManifestSigningInput(m)
-	if err != nil {
-		return err
+	m.Expires = time.Now().Add(updateManifestValidity).UTC().Format(time.RFC3339)
+	for _, s := range []struct {
+		form func(*mirrorManifest) ([]byte, error)
+		into *string
+	}{
+		{updateManifestSigningInput, &m.Signature},
+		{updateManifestSigningInputV2, &m.SignatureV2},
+	} {
+		input, err := s.form(m)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(input)
+		sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+		if err != nil {
+			return err
+		}
+		*s.into = base64.StdEncoding.EncodeToString(sig)
 	}
-	sum := sha256.Sum256(input)
-	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
-	if err != nil {
-		return err
-	}
-	m.Signature = base64.StdEncoding.EncodeToString(sig)
 	return nil
 }
 

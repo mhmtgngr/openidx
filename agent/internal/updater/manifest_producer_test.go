@@ -1,7 +1,13 @@
 package updater
 
 import (
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -54,7 +60,7 @@ func generatorStep(t *testing.T) string {
 func TestTheReleaseManifestCarriesEverythingFetchRequires(t *testing.T) {
 	step := generatorStep(t)
 
-	for _, field := range []string{"version", "url", "sha256", "signature"} {
+	for _, field := range []string{"version", "url", "sha256", "signature", "expires", "signature_v2"} {
 		// The generator builds the object as `@{ version = ...; url = ...; ... }`.
 		if !regexp.MustCompile(`\b` + field + `\s*=`).MatchString(step) {
 			t.Errorf("the release manifest generator does not set %q. Fetch rejects a "+
@@ -136,40 +142,43 @@ func TestTheReleaseRefusesToPublishAnUnsignedManifest(t *testing.T) {
 func TestTheProducersCanonicalFormIsTheOneTheAgentVerifies(t *testing.T) {
 	step := generatorStep(t)
 
-	block := regexp.MustCompile(`(?s)\$lines\s*=\s*@\((.*?)\)`).FindStringSubmatch(step)
-	if block == nil {
-		t.Fatal("the generator no longer builds the signing input as `$lines = @( ... )`. " +
-			"This test cannot read it, and nothing else compares the two languages' canonical forms.")
-	}
-	quoted := regexp.MustCompile(`"([^"]*)"`).FindAllStringSubmatch(block[1], -1)
-	if len(quoted) == 0 {
-		t.Fatal("the generator's $lines array holds no quoted strings")
-	}
-
 	const (
 		ver = "1.34.0"
 		url = "https://github.com/mhmtgngr/openidx/releases/download/agent-v1.34.0/OpenIDX-1.34.0.msi"
+		exp = "2027-03-01T00:00:00Z"
 	)
 	sha := strings.Repeat("ab", 32)
-	repl := strings.NewReplacer("$ver", ver, "$url", url, "$sha", sha)
+	repl := strings.NewReplacer("$ver", ver, "$url", url, "$sha", sha, "$exp", exp)
+	manifest := &Manifest{Version: ver, URL: url, SHA256: sha, Expires: exp}
 
-	lines := make([]string, 0, len(quoted))
-	for _, q := range quoted {
-		lines = append(lines, repl.Replace(q[1]))
-	}
-	// `($lines -join "`n") + "`n"` — LF-joined with one trailing newline.
-	producer := strings.Join(lines, "\n") + "\n"
+	for array, form := range map[string]func(*Manifest) ([]byte, error){"lines": signingInput, "linesV2": signingInputV2} {
+		block := regexp.MustCompile(`(?s)\$` + array + `\s*=\s*@\((.*?)\)`).FindStringSubmatch(step)
+		if block == nil {
+			t.Fatalf("the generator no longer builds the signing input as `$%s = @( ... )`. "+
+				"This test cannot read it, and nothing else compares the two languages' canonical forms.", array)
+		}
+		quoted := regexp.MustCompile(`"([^"]*)"`).FindAllStringSubmatch(block[1], -1)
+		if len(quoted) == 0 {
+			t.Fatalf("the generator's $%s array holds no quoted strings", array)
+		}
+		lines := make([]string, 0, len(quoted))
+		for _, q := range quoted {
+			lines = append(lines, repl.Replace(q[1]))
+		}
+		// `($lines -join "`n") + "`n"` — LF-joined with one trailing newline.
+		producer := strings.Join(lines, "\n") + "\n"
 
-	want, err := signingInput(&Manifest{Version: ver, URL: url, SHA256: sha})
-	if err != nil {
-		t.Fatalf("signingInput: %v", err)
-	}
-	if producer != string(want) {
-		t.Errorf("the release signs a different message from the one the agent verifies.\n"+
-			"  release  (%d bytes): %q\n"+
-			"  agent    (%d bytes): %q\n"+
-			"Every manifest published this way would be refused by every agent.",
-			len(producer), producer, len(want), string(want))
+		want, err := form(manifest)
+		if err != nil {
+			t.Fatalf("the agent's canonical form: %v", err)
+		}
+		if producer != string(want) {
+			t.Errorf("$%s: the release signs a different message from the one the agent verifies.\n"+
+				"  release  (%d bytes): %q\n"+
+				"  agent    (%d bytes): %q\n"+
+				"Every manifest published this way would be refused by every agent.",
+				array, len(producer), producer, len(want), string(want))
+		}
 	}
 
 	// And the join must be LF with a trailing newline, which the comparison
@@ -192,5 +201,63 @@ func TestTheDocumentedManifestURLIsHTTPS(t *testing.T) {
 		if !strings.HasPrefix(m[1], "https://") {
 			t.Errorf("a documented update_manifest_url is %q, which this agent will not fetch", m[1])
 		}
+	}
+}
+
+// The monthly refresh signs with a shell script. What it writes has to pass
+// Verify, and it must not turn a manifest nobody signed into a signed one.
+func TestTheRefreshedManifestVerifies(t *testing.T) {
+	for _, tool := range []string{"bash", "openssl", "python3"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not installed", tool)
+		}
+	}
+	pub, stranger := publisher(t), impostor(t)
+	dir := t.TempDir()
+	write := func(name string, b []byte) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	key := write("key.pem", pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(pub.key)}))
+	cert := write("pub.cer", pub.cert.Raw)
+	refresh := func(m *Manifest) (*Manifest, error) {
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := write("latest.json", b)
+		if out, err := exec.Command("bash", "../../../scripts/refresh-agent-manifest.sh", in, key, cert, "90").CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("%w: %s", err, out)
+		}
+		var got Manifest
+		b, _ = os.ReadFile(in)
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Fatal(err)
+		}
+		return &got, nil
+	}
+
+	old := pub.signedManifest(t, "1.2.0", "https://example.com/OpenIDX-1.2.0.msi", strings.Repeat("a", 64))
+	old.Expires, old.SignatureV2 = "", "" // as releases before the expiry were
+	if err := Verify(old, pub.trust()); err == nil {
+		t.Fatal("a manifest without an expiry verifies")
+	}
+	got, err := refresh(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Verify(got, pub.trust()); err != nil {
+		t.Errorf("the refreshed manifest is refused: %v", err)
+	}
+	if got.Version != old.Version || got.URL != old.URL || got.SHA256 != old.SHA256 || got.Signature != old.Signature {
+		t.Errorf("the refresh changed more than the expiry: %+v", got)
+	}
+
+	forged := stranger.signedManifest(t, "9.9.9", "https://evil.example.com/a.msi", strings.Repeat("b", 64))
+	if _, err := refresh(forged); err == nil {
+		t.Error("the refresh signed a manifest the publisher never signed")
 	}
 }

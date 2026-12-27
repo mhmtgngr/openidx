@@ -79,7 +79,18 @@ type Manifest struct {
 	// made by the pinned release publisher. Verified by Verify, which Fetch
 	// calls before returning; there is no path that returns an unverified
 	// manifest.
+	//
+	// It does not cover Expires. Agents released before Expires existed read only this one; this
+	// agent accepts it alone only for a version the server named (fetch).
 	Signature string `json:"signature"`
+	// Expires is when this manifest stops being an answer to "what is the
+	// newest version", RFC 3339 in UTC. Without it, whoever controls the feed
+	// could keep serving an old, correctly signed manifest and hold a fleet on
+	// a version with a known defect.
+	Expires string `json:"expires"`
+	// SignatureV2 is Signature's scheme over signingInputV2: every field
+	// above but Signature.
+	SignatureV2 string `json:"signature_v2"`
 }
 
 // requireSecureURL rejects a URL this package must not fetch from.
@@ -131,6 +142,15 @@ func validDigest(s string) bool {
 // trust is a required parameter and its zero value trusts nobody: a caller that
 // has no anchor to offer gets a refusal, never a pass. See trust.go.
 func Fetch(ctx context.Context, manifestURL string, trust Trust) (*Manifest, error) {
+	return fetch(ctx, manifestURL, trust, "")
+}
+
+// fetch is Fetch, for a version the server named when pinned is not empty. A
+// manifest for exactly that version is accepted on its first signature and
+// whatever its age: the server chose the version over its own channel, so an
+// old manifest is not a way to hold the device back, and a pin may name a
+// release from before manifests expired.
+func fetch(ctx context.Context, manifestURL string, trust Trust, pinned string) (*Manifest, error) {
 	if err := requireSecureURL("manifest URL", manifestURL); err != nil {
 		return nil, err
 	}
@@ -166,7 +186,11 @@ func Fetch(ctx context.Context, manifestURL string, trust Trust) (*Manifest, err
 	// caller sees the manifest at all: the shape checks above produce precise
 	// errors about a malformed document, and this one answers the different
 	// question of whether the document is ours.
-	if err := Verify(&m, trust); err != nil {
+	verify := Verify
+	if pinned != "" && sameVersion(m.Version, pinned) {
+		verify = verifyPinned
+	}
+	if err := verify(&m, trust); err != nil {
 		return nil, fmt.Errorf("manifest at %s: %w", manifestURL, err)
 	}
 	return &m, nil
