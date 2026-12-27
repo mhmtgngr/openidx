@@ -90,20 +90,23 @@ func TestTheGoAgentsTunnelStatusIsRead(t *testing.T) {
 
 func TestTunnelPolicyState(t *testing.T) {
 	v, other := "0123456789abcdef", "fedcba9876543210"
+	clean, gaps := &agentTunnelStatus{}, &agentTunnelStatus{PolicyGaps: []string{"name_resolution"}}
 	for _, c := range []struct {
-		reported  *string
-		hasStatus bool
-		current   string
-		want      string
+		reported *string
+		status   *agentTunnelStatus
+		current  string
+		want     string
 	}{
-		{&v, true, v, "applied"},
-		{&other, true, v, "pending"},
-		{nil, true, v, "pending"},
-		{&v, false, v, ""},
-		{&v, true, "", ""},
+		{&v, clean, v, "applied"},
+		{&v, gaps, v, "applied_with_gaps"},
+		{&other, clean, v, "pending"},
+		{&other, gaps, v, "pending"},
+		{nil, clean, v, "pending"},
+		{&v, nil, v, ""},
+		{&v, clean, "", ""},
 	} {
-		if got := tunnelPolicyState(c.reported, c.hasStatus, c.current); got != c.want {
-			t.Errorf("tunnelPolicyState(%v, %v, %q) = %q, want %q", c.reported, c.hasStatus, c.current, got, c.want)
+		if got := tunnelPolicyState(c.reported, c.status, c.current); got != c.want {
+			t.Errorf("tunnelPolicyState(%v, %v, %q) = %q, want %q", c.reported, c.status, c.current, got, c.want)
 		}
 	}
 }
