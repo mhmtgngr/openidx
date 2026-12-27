@@ -216,7 +216,7 @@ func (p *PAMSessionRiskScorer) audit(ctx context.Context, a activePAMSession, sc
 		INSERT INTO audit_events (id, event_type, category, action, outcome, actor_id, target_type, resource_id, details, created_at, org_id)
 		VALUES (gen_random_uuid(), 'pam.session.risk_suspend', 'privileged_access', 'session.risk_suspend', 'success', $1, 'pam_entry_session', $2, $3, NOW(), $4)`,
 		a.UserID, a.SessionID,
-		fmt.Sprintf(`{"score":%d,"mode":"%s","reason":%q}`, score, mode, reason), a.OrgID); err != nil {
+		detailsJSON(map[string]any{"score": score, "mode": mode, "reason": reason}), a.OrgID); err != nil {
 		p.logger.Warn("pam risk: audit insert failed", zap.Error(err))
 	}
 }

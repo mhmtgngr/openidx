@@ -302,8 +302,8 @@ func (zm *ZitiManager) rotateIdentityCert(ctx context.Context, certID, associate
 		`INSERT INTO audit_events (id, event_type, actor_id, target_type, resource_id, details, created_at)
 		 VALUES ($1, 'certificate.rotate', 'system', 'ziti_certificate', $2, $3, NOW())`,
 		uuid.New().String(), certID,
-		fmt.Sprintf(`{"old_cert_id":"%s","new_cert_id":"%s","name":"%s","ziti_identity":"%s","method":"re-enrollment"}`,
-			certID, newID, name, zitiID))
+		detailsJSON(map[string]any{"old_cert_id": certID, "new_cert_id": newID, "name": name,
+			"ziti_identity": zitiID, "method": "re-enrollment"}))
 	if err != nil {
 		zm.logger.Warn("Failed to log certificate rotation audit event", zap.Error(err))
 	}

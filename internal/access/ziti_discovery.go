@@ -337,7 +337,7 @@ func (s *Service) importZitiService(ctx context.Context, req *ImportServiceReque
 			    resource_ids = $1,
 			    enabled_at = NOW()
 			WHERE route_id = $2 AND feature_name = 'ziti' AND org_id = $3
-		`, fmt.Sprintf(`{"ziti_service_id": "%s", "ziti_service_name": "%s"}`, req.ZitiID, service.Name), routeID, org.ID); ferr != nil {
+		`, detailsJSON(map[string]any{"ziti_service_id": req.ZitiID, "ziti_service_name": service.Name}), routeID, org.ID); ferr != nil {
 			s.logger.Error("imported a ziti service but could not mark the route's ziti feature enabled; "+
 				"the feature panel will show it as off",
 				zap.String("route_id", routeID), zap.Error(ferr))

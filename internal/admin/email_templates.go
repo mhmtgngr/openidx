@@ -3,7 +3,6 @@ package admin
 import (
 	"encoding/json"
 	"fmt"
-	"html/template"
 	"net/http"
 	"strings"
 	"time"
@@ -234,19 +233,13 @@ func (s *Service) handlePreviewEmailTemplate(c *gin.Context) {
 		"OTPCode":       "123456",
 	}
 
-	tmpl, err := template.New("preview").Parse(htmlBody)
+	html, err := renderTemplatePreview(htmlBody, sampleData)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid template syntax", "details": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid template", "details": err.Error()})
 		return
 	}
 
-	var buf strings.Builder
-	if err := tmpl.Execute(&buf, sampleData); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Template execution error", "details": err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"html": buf.String()})
+	c.JSON(http.StatusOK, gin.H{"html": html})
 }
 
 func (s *Service) handleResetEmailTemplate(c *gin.Context) {

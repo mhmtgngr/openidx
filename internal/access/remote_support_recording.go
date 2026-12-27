@@ -424,6 +424,10 @@ func (h *RemoteSupportHandler) SetRecordingStore(s recordingStore) {
 // purely a safety net against an upload buffer claiming infinite memory.
 const maxRecordingChunkBytes int64 = 50 * 1024 * 1024
 
+// RecordingChunkRoute is the route that takes those chunks. It is exempt from
+// the service's body limit, which is smaller.
+const RecordingChunkRoute = "/api/v1/access/remote-support/sessions/:id/recording/chunk"
+
 // HandleUploadRecordingChunk appends one MediaRecorder chunk to the
 // session's recording. Called from the admin viewer's MediaRecorder
 // ondataavailable handler. Chunks must be uploaded in order; the handler

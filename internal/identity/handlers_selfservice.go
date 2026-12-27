@@ -259,6 +259,16 @@ func (s *Service) handleRevokeUserConsent(c *gin.Context) {
 		return
 	}
 
+	// The recorded consent goes first. While it stood, the application's next
+	// authorization request was approved without asking the person again.
+	if _, err := s.db.Pool.Exec(c.Request.Context(),
+		"DELETE FROM oauth_user_consents WHERE user_id = $1 AND client_id = $2 AND org_id = $3",
+		userID, clientID, org.ID); err != nil {
+		s.logger.Error("Failed to remove the recorded consent", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to revoke authorization"})
+		return
+	}
+
 	// Delete refresh tokens
 	_, err = s.db.Pool.Exec(c.Request.Context(),
 		"DELETE FROM oauth_refresh_tokens WHERE user_id = $1 AND client_id = $2 AND org_id = $3",

@@ -228,7 +228,7 @@ func (cv *ContinuousVerifier) verifyActiveSessions(ctx context.Context) {
 				`INSERT INTO audit_events (id, event_type, actor_id, target_type, resource_id, details, created_at, org_id)
 				 VALUES (gen_random_uuid(), 'session.revoked.continuous_verify', $1, 'proxy_session', $2, $3, NOW(), $4)`,
 				sess.UserID, sess.SessionID,
-				fmt.Sprintf(`{"reason":"%s","risk_score":%d}`, decision.Reason, decision.RiskScore), sess.OrgID); err != nil {
+				detailsJSON(map[string]any{"reason": decision.Reason, "risk_score": decision.RiskScore}), sess.OrgID); err != nil {
 				cv.svc.logger.Error("continuous verification revoked a session and could not audit it",
 					logsafe.String("session_id", sess.SessionID),
 					logsafe.String("reason", decision.Reason), zap.Error(err))

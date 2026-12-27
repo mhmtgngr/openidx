@@ -1717,6 +1717,10 @@ func (s *Service) handleCreateApplication(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "name is required", "code": "name_required"})
 		return
 	}
+	if !safeAppLink(app.BaseURL) {
+		c.JSON(400, gin.H{"error": errUnsafeAppLink})
+		return
+	}
 	if err := s.CreateApplication(c.Request.Context(), &app); err != nil {
 		s.logger.Error("failed to create application", zap.Error(err))
 		c.JSON(500, gin.H{"error": "internal server error"})
@@ -1767,6 +1771,10 @@ func (s *Service) handleUpdateApplication(c *gin.Context) {
 	// one is not.
 	if name, ok := updates["name"].(string); ok && strings.TrimSpace(name) == "" {
 		c.JSON(400, gin.H{"error": "name must not be empty", "code": "name_required"})
+		return
+	}
+	if link, ok := updates["base_url"].(string); ok && !safeAppLink(link) {
+		c.JSON(400, gin.H{"error": errUnsafeAppLink})
 		return
 	}
 

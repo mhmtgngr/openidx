@@ -125,6 +125,8 @@ not.
 
 1. Validates the signature — against OpenIDX's own keys for self-issued SETs, or
    a configured upstream's JWKS (`SSF_RECEIVER_ISSUER` + `SSF_RECEIVER_JWKS_URL`).
+   The event's `aud` must name this installation: its OAuth issuer, or
+   `SSF_RECEIVER_AUDIENCE` for the upstream.
 2. Dedups by `jti` (a re-delivered event is applied at most once).
 3. Applies the CAEP event. **session-revoked / account-disabled / account-purged
    / credential-change** revoke *all* the subject's OpenIDX sessions (the Redis

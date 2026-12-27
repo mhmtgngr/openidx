@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // ─── syslog / CEF sink ──────────────────────────────────────────────────────
@@ -102,9 +103,26 @@ func priFor(outcome string) int {
 	return facility*8 + sev
 }
 
+// singleLine replaces control characters in the text of an event with spaces.
+// An actor or an action may be text a caller typed, and a collector that splits
+// on line ends would read what follows one as a message of its own.
+func singleLine(e siemEvent) siemEvent {
+	for _, f := range []*string{&e.ID, &e.EventType, &e.Category, &e.Action, &e.Outcome, &e.OrgID,
+		&e.ActorID, &e.ActorType, &e.ActorIP, &e.TargetID, &e.Target} {
+		*f = strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+				return ' '
+			}
+			return r
+		}, *f)
+	}
+	return e
+}
+
 // formatSyslog renders an event as an RFC 5424 message with a structured-data
 // block carrying the audit fields. APP-NAME is "openidx", MSGID is the action.
 func formatSyslog(hostname string, e siemEvent) string {
+	e = singleLine(e)
 	ts := e.Timestamp.UTC().Format(time.RFC3339Nano)
 	sd := "[openidx@0" +
 		sdParam("event_id", e.ID) +
@@ -132,6 +150,7 @@ func formatSyslog(hostname string, e siemEvent) string {
 // formatCEF renders an ArcSight CEF payload wrapped in an RFC 5424 syslog frame.
 // CEF:0|Vendor|Product|Version|SignatureID|Name|Severity|Extension
 func formatCEF(hostname string, e siemEvent) string {
+	e = singleLine(e)
 	sev := 3
 	switch strings.ToLower(e.Outcome) {
 	case "failure", "denied", "error":
