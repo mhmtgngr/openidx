@@ -86,7 +86,8 @@ type agentTunnelStatus struct {
 	// PolicyGaps are the parts of that policy the device cannot enforce on its
 	// platform: "full_tunnel" (the policy asks for a full tunnel and the
 	// tunneler only intercepts the resources), "block_direct" (no firewall
-	// hook to refuse direct traffic to the corporate ranges).
+	// hook to refuse direct traffic to the corporate ranges), "name_resolution"
+	// (the agent was to answer the resources' names and cannot).
 	PolicyGaps []string `json:"policy_gaps,omitempty"`
 	// LastError is why the tunnel, or applying the policy, last failed.
 	LastError string `json:"last_error,omitempty"`
@@ -103,7 +104,7 @@ var agentTunnelStates = map[string]string{"connected": "up", "degraded": "down"}
 // tunnelModes and tunnelPolicyGaps are the vocabularies of Mode and PolicyGaps.
 var (
 	tunnelModes      = map[string]bool{"split": true, "full": true}
-	tunnelPolicyGaps = map[string]bool{"full_tunnel": true, "block_direct": true}
+	tunnelPolicyGaps = map[string]bool{"full_tunnel": true, "block_direct": true, "name_resolution": true}
 )
 
 const maxTunnelErrorLen = 512

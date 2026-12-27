@@ -28,6 +28,7 @@
 #      reusable token stamped from a repository variable: anyone who downloaded
 #      the script could enrol a machine into the organization.
 #
+#   h. only a release reads the signing key, in the release-signing environment.
 #   g. install/upgrade/uninstall smoke jobs (msi-smoke, nfpm-smoke on
 #      debian:bookworm and rockylinux:9) still gate the packages.
 #
@@ -36,7 +37,8 @@
 #          validates a published, versioned latest.json: semver version (equal
 #          to --version when given), an https URL under releases/download/
 #          agent-v<version>/ naming OpenIDX-<version>.msi, a 64-hex sha256 and
-#          a non-empty base64 signature.
+#          a non-empty base64 signature, plus an expiry in the future and the
+#          signature_v2 that covers it.
 #
 # OPENIDX_REPO_ROOT overrides the repository root (used by the .test.sh).
 set -euo pipefail
@@ -52,6 +54,7 @@ if [ "${1:-}" = "--manifest" ]; then
   field() { python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get(sys.argv[1],""))' "$1" <<<"$json" 2>/dev/null || true; }
   python3 -c 'import json,sys; json.loads(sys.stdin.read())' <<<"$json" 2>/dev/null || { m "not JSON"; exit 1; }
   v="$(field version)"; u="$(field url)"; h="$(field sha256)"; sg="$(field signature)"
+  ex="$(field expires)"; s2="$(field signature_v2)"
   # X.Y.Z, or a pre-release X.Y.Z-beta.N that feeds the agent-beta channel.
   [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]] || m "version '$v' is not X.Y.Z or X.Y.Z-pre"
   [ -z "$want" ] || [ "$v" = "$want" ] || m "version is $v, release is $want"
@@ -59,6 +62,9 @@ if [ "${1:-}" = "--manifest" ]; then
     m "url '$u' is not the versioned agent-v$v/OpenIDX-$v.msi asset (never releases/latest)"
   [[ "$h" =~ ^[0-9a-f]{64}$ ]] || m "sha256 '$h' is not 64 lowercase hex"
   { [ -n "$sg" ] && base64 -d >/dev/null 2>&1 <<<"$sg"; } || m "signature is missing or not base64"
+  { [ -n "$s2" ] && base64 -d >/dev/null 2>&1 <<<"$s2"; } || m "signature_v2 is missing or not base64; agents refuse the manifest"
+  { [[ "$ex" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] && [[ "$ex" > "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]]; } ||
+    m "expires '$ex' is not a future UTC time"
   [ "$bad" -eq 0 ] && echo "check-agent-release: latest.json ok ($v)"
   exit "$bad"
 fi
@@ -118,6 +124,15 @@ grep -qF 'updater.DefaultManifestURL=$AGENT_STAMP_MANIFEST' <<<"$body" ||
   finding "release builds are not stamped with the channel, so a device enrolled from the console's link never updates"
 grep -qF 'DefaultManifestURL=$AGENT_STAMP_MANIFEST' <<<"$(grep -A3 'CHANNEL_ARG=(' "$wf" || true)" ||
   finding "the release MSI does not default UPDATE_MANIFEST_URL to the channel"
+
+# Only a release reads the signing key, in the release-signing environment.
+gate="(startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release))"
+grep -qF "environment: \${{ $gate && 'release-signing' || '' }}" <<<"$body" ||
+  finding "a release does not run in the release-signing environment, so nobody approves the use of the key"
+while IFS= read -r l; do
+  grep -qF "$gate && secrets." <<<"$l" ||
+    finding "a build that is not a release reads the signing key: ${l#"${l%%[![:space:]]*}"}"
+done < <(grep -E 'secrets\.WINDOWS_CERT_' <<<"$body" || true)
 
 # e. No URL at releases/latest/download for the agent.
 if hits=$(grep -rnE 'https://github\.com/[^[:space:]"]*/releases/latest/download/' \

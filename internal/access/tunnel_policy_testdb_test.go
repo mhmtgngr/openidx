@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/config"
@@ -88,9 +89,9 @@ func TestTunnelPolicyDeliveryAndRolloutOnTheMigratedSchema(t *testing.T) {
 	}
 	current := p.Version
 
-	// Three devices: one applied the current version, one an old one, one
-	// reports no tunnel at all.
-	for _, id := range []string{"agent-now", "agent-old", "agent-none"} {
+	// Four devices: one applied the current version, one applied it with a part
+	// it cannot enforce, one an old one, one reports no tunnel at all.
+	for _, id := range []string{"agent-now", "agent-gaps", "agent-old", "agent-none"} {
 		if _, err := db.Pool.Exec(ctx, `INSERT INTO enrolled_agents (agent_id, device_id, auth_token_hash, status, org_id)
 			VALUES ($1, $1, 'x', 'active', $2)`, id, org); err != nil {
 			t.Fatalf("seed agent: %v", err)
@@ -98,6 +99,8 @@ func TestTunnelPolicyDeliveryAndRolloutOnTheMigratedSchema(t *testing.T) {
 	}
 	h := NewAgentAPIHandler(zap.NewNop(), db, nil, &config.Config{})
 	h.recordTunnelStatus(ctx, "agent-now", &agentTunnelStatus{State: "connected", Mode: "split", PolicyVersion: current})
+	h.recordTunnelStatus(ctx, "agent-gaps", &agentTunnelStatus{State: "connected", PolicyVersion: current,
+		PolicyGaps: []string{"name_resolution"}})
 	h.recordTunnelStatus(ctx, "agent-old", &agentTunnelStatus{State: "degraded", PolicyVersion: defaultVersion,
 		PolicyGaps: []string{"block_direct"}, LastError: "nft: not installed"})
 
@@ -116,8 +119,33 @@ func TestTunnelPolicyDeliveryAndRolloutOnTheMigratedSchema(t *testing.T) {
 		t.Fatalf("load org policy: %v", err)
 	}
 	d, err := countTunnelPolicyDevices(ctx, db, org, o)
-	if err != nil || d != (tunnelPolicyDevices{Applied: 1, Pending: 1, Unreported: 1}) {
+	if err != nil || d != (tunnelPolicyDevices{Applied: 1, AppliedWithGaps: 1, Pending: 1, Unreported: 1}) {
 		t.Errorf("devices = %+v, %v", d, err)
+	}
+	registry := prometheus.NewPedanticRegistry()
+	registry.MustRegister(&agentFleetCollector{db: db, logger: zap.NewNop()})
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics := map[string]float64{}
+	for _, f := range families {
+		for _, m := range f.GetMetric() {
+			name := f.GetName()
+			for _, l := range m.GetLabel() {
+				name += " " + l.GetValue()
+			}
+			metrics[name] = m.GetGauge().GetValue()
+		}
+	}
+	if want := map[string]float64{
+		"openidx_agents_by_state active":             4,
+		"openidx_tunnel_policy_pending":              1,
+		"openidx_tunnel_policy_gaps block_direct":    1,
+		"openidx_tunnel_policy_gaps full_tunnel":     0,
+		"openidx_tunnel_policy_gaps name_resolution": 1,
+	}; !reflect.DeepEqual(metrics, want) {
+		t.Errorf("metrics = %v, want %v", metrics, want)
 	}
 
 	// The console's two reads: the policy with its rollout, and the fleet.
@@ -155,7 +183,7 @@ func TestTunnelPolicyDeliveryAndRolloutOnTheMigratedSchema(t *testing.T) {
 			t.Errorf("agent-old's tunnel status = %+v", a.TunnelStatus)
 		}
 	}
-	if want := map[string]string{"agent-now": "applied", "agent-old": "pending", "agent-none": ""}; !reflect.DeepEqual(state, want) {
+	if want := map[string]string{"agent-now": "applied", "agent-gaps": "applied_with_gaps", "agent-old": "pending", "agent-none": ""}; !reflect.DeepEqual(state, want) {
 		t.Errorf("policy states = %v, want %v", state, want)
 	}
 

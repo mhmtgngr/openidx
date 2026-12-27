@@ -1,7 +1,6 @@
 package oauth
 
 import (
-	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -118,7 +117,7 @@ func (c *OAuthClient) secretAccepted(presented string) bool {
 	if !c.isConfidential() && c.Type != "confidential" {
 		return true
 	}
-	return c.ClientSecret != "" && subtle.ConstantTimeCompare([]byte(c.ClientSecret), []byte(presented)) == 1
+	return c.ClientSecret != "" && c.secretMatches(presented)
 }
 
 // mayRedeemCode is secretAccepted for an authorization code. The console mints
@@ -159,7 +158,7 @@ func (s *Service) authenticateConfidentialClient(c *gin.Context) (*OAuthClient, 
 	if err != nil {
 		return nil, err
 	}
-	if !client.isConfidential() || subtle.ConstantTimeCompare([]byte(client.ClientSecret), []byte(secret)) != 1 {
+	if !client.isConfidential() || !client.secretMatches(secret) {
 		return nil, errClientNotAuthenticated
 	}
 	return client, nil

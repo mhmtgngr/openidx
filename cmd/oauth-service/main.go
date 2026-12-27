@@ -320,6 +320,7 @@ func main() {
 
 	// Start background session expiry worker
 	oauthService.StartSessionWorker(ctx)
+	oauthService.StartClientSecretUpkeep(ctx)
 
 	// SSF/CAEP transmitter: drain the SET outbox and push signed security event
 	// tokens to subscribed receivers. Idle until a stream is configured.

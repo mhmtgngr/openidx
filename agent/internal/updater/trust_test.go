@@ -2,6 +2,7 @@ package updater
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -9,8 +10,11 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
@@ -90,10 +94,22 @@ func (p *testPublisher) trust() Trust {
 }
 
 // sign produces what the release workflow produces: base64 RSA PKCS#1 v1.5 over
-// SHA-256 of the canonical form.
+// SHA-256 of the canonical form that covers the expiry.
 func (p *testPublisher) sign(t *testing.T, m *Manifest) string {
 	t.Helper()
+	input, err := signingInputV2(m)
+	return p.signInput(t, input, err)
+}
+
+// signV1 signs the form without the expiry, all that older agents read.
+func (p *testPublisher) signV1(t *testing.T, m *Manifest) string {
+	t.Helper()
 	input, err := signingInput(m)
+	return p.signInput(t, input, err)
+}
+
+func (p *testPublisher) signInput(t *testing.T, input []byte, err error) string {
+	t.Helper()
 	if err != nil {
 		t.Fatalf("signingInput: %v", err)
 	}
@@ -112,8 +128,10 @@ func (p *testPublisher) pemCert() string {
 // signedManifest returns a manifest this publisher has signed.
 func (p *testPublisher) signedManifest(t *testing.T, version, url, sha string) *Manifest {
 	t.Helper()
-	m := &Manifest{Version: version, URL: url, SHA256: sha}
-	m.Signature = p.sign(t, m)
+	m := &Manifest{Version: version, URL: url, SHA256: sha,
+		Expires: time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)}
+	m.Signature = p.signV1(t, m)
+	m.SignatureV2 = p.sign(t, m)
 	return m
 }
 
@@ -183,7 +201,7 @@ func TestTheReleaseTrustIsUsable(t *testing.T) {
 // signingInput and bump signingDomain.
 func TestTheSignatureCoversEveryManifestField(t *testing.T) {
 	base := &Manifest{Version: "1.0.0", URL: "https://example.com/a.msi", SHA256: strings.Repeat("a", 64)}
-	baseline, err := signingInput(base)
+	baseline, err := signingInputV2(base)
 	if err != nil {
 		t.Fatalf("signingInput: %v", err)
 	}
@@ -191,8 +209,8 @@ func TestTheSignatureCoversEveryManifestField(t *testing.T) {
 	typ := reflect.TypeOf(*base)
 	for i := 0; i < typ.NumField(); i++ {
 		f := typ.Field(i)
-		if f.Name == "Signature" {
-			continue // the signature cannot sign itself
+		if f.Name == "Signature" || f.Name == "SignatureV2" {
+			continue // a signature cannot sign itself
 		}
 		if f.Type.Kind() != reflect.String {
 			t.Fatalf("Manifest.%s is %s; this test only knows how to mutate strings. Teach it, "+
@@ -200,13 +218,13 @@ func TestTheSignatureCoversEveryManifestField(t *testing.T) {
 		}
 		mutated := *base
 		reflect.ValueOf(&mutated).Elem().Field(i).SetString("attacker-chosen")
-		got, err := signingInput(&mutated)
+		got, err := signingInputV2(&mutated)
 		if err != nil {
-			t.Fatalf("signingInput(%s mutated): %v", f.Name, err)
+			t.Fatalf("signingInputV2(%s mutated): %v", f.Name, err)
 		}
 		if string(got) == string(baseline) {
 			t.Errorf("Manifest.%s (json %q) is outside the signature: a manifest can carry any value "+
-				"for it and still verify. Add it to signingInput and bump signingDomain.",
+				"for it and still verify. Add it to signingInputV2 and bump signingDomain.",
 				f.Name, f.Tag.Get("json"))
 		}
 	}
@@ -265,17 +283,17 @@ func TestVerifyAcceptsOnlyThePublishersSignature(t *testing.T) {
 	}{
 		{
 			name:   "no signature at all",
-			mutate: func(m *Manifest) { m.Signature = "" },
+			mutate: func(m *Manifest) { m.SignatureV2 = "" },
 			reason: "the shape every manifest had before this change",
 		},
 		{
 			name:   "signature is not base64",
-			mutate: func(m *Manifest) { m.Signature = "not base64 !!" },
+			mutate: func(m *Manifest) { m.SignatureV2 = "not base64 !!" },
 			reason: "malformed rather than wrong",
 		},
 		{
 			name:   "signature is empty base64",
-			mutate: func(m *Manifest) { m.Signature = base64.StdEncoding.EncodeToString(nil) },
+			mutate: func(m *Manifest) { m.SignatureV2 = base64.StdEncoding.EncodeToString(nil) },
 			reason: "decodes fine, verifies nothing",
 		},
 		{
@@ -537,5 +555,51 @@ func TestUpdateTrustedCertReplacesBothPins(t *testing.T) {
 	tr, err := TrustForConfig(impostor(t).pemCert())
 	if err != nil || len(tr.certs) != 1 || !tr.certs[0].Equal(impostor(t).cert) {
 		t.Fatalf("got %s, %v", tr.Describe(), err)
+	}
+}
+
+// An old manifest the publisher really signed is what someone who controls the
+// feed has. It must not answer "you are up to date", with its expiry or
+// stripped of it; a version the server named is taken whatever its age.
+func TestAnExpiredManifestHoldsNobodyBack(t *testing.T) {
+	pub := publisher(t)
+	const installed = "1.2.0"
+	old := pub.signedManifest(t, installed, "https://example.com/OpenIDX-1.2.0.msi", strings.Repeat("a", 64))
+	old.Expires = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	old.SignatureV2 = pub.sign(t, old)
+	extended, stripped, bare := *old, *old, *old
+	extended.Expires = time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	stripped.Expires = ""
+	bare.Expires, bare.SignatureV2 = "", ""
+	fresh := pub.signedManifest(t, installed, old.URL, old.SHA256)
+
+	check := func(m *Manifest, target *Target) Result {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(m)
+		}))
+		defer srv.Close()
+		return CheckTarget(context.Background(), target, srv.URL+"/latest.json", installed, pub.trust())
+	}
+
+	if r := check(fresh, nil); r.State != "ok" {
+		t.Fatalf("a current manifest: %+v, want ok", r)
+	}
+	if r := check(old, nil); r.State != "failed" || !strings.Contains(r.Error, "expired") {
+		t.Errorf("an expired manifest: %+v, want failed for the expiry", r)
+	}
+	for name, m := range map[string]*Manifest{"a later expiry": &extended, "no expiry": &stripped, "only the first signature": &bare} {
+		if r := check(m, nil); r.State != "failed" {
+			t.Errorf("%s: %+v, want failed", name, r)
+		}
+		if r := check(m, &Target{TargetVersion: "1.3.0"}); r.State != "failed" {
+			t.Errorf("%s, with another version pinned: %+v, want failed", name, r)
+		}
+	}
+	if r := check(&bare, &Target{TargetVersion: installed}); r.State != "ok" {
+		t.Errorf("the version the server named, from before manifests expired: %+v, want ok", r)
+	}
+	forged := impostor(t).signedManifest(t, installed, old.URL, old.SHA256)
+	if r := check(forged, &Target{TargetVersion: installed}); r.State != "failed" {
+		t.Errorf("a pinned version signed by someone else: %+v, want failed", r)
 	}
 }
