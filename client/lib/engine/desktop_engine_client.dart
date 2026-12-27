@@ -72,17 +72,16 @@ class EngineEndpointResolver {
   /// temp directory, where another account could answer in the engine's place.
   String unixSocketPath() {
     final env = _environment ?? Platform.environment;
-    final sep = Platform.pathSeparator;
     final runtimeDir = env['XDG_RUNTIME_DIR'];
     if (runtimeDir != null && runtimeDir.isNotEmpty) {
-      return '$runtimeDir$sep$socketName';
+      return '$runtimeDir/$socketName';
     }
     final home = env['HOME'];
     if (home == null || home.isEmpty) {
       throw const EngineException(
           0, 'no control socket: neither XDG_RUNTIME_DIR nor HOME is set');
     }
-    return '$home$sep.openidx${sep}run$sep$socketName';
+    return '$home/.openidx/run/$socketName';
   }
 
   /// The Windows endpoint files, in the order [resolve] tries them:

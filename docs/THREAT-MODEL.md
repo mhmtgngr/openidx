@@ -107,7 +107,7 @@ UI shows must be the access the enforcement points grant
 | A2 | OAuth tokens & sessions (access ≤1 h, refresh long-lived) | Signed JWTs client-side; session + revocation state in Redis/PG | Impersonation until expiry/revocation |
 | A3 | Privileged credentials & SSH CA private key | `vault_secrets` (envelope-encrypted, §4.6) | Direct compromise of customer servers |
 | A4 | Session recordings (screen/terminal) | Filesystem or S3, per-chunk AEAD | Disclosure of everything privileged users saw/typed |
-| A5 | Audit trail | PostgreSQL (`unified_audit_events`, HMAC chain) + Elasticsearch | Undetectable abuse; failed audits |
+| A5 | Audit trail | PostgreSQL: `audit_events` (HMAC chain) and `unified_audit_events` (not chained) + Elasticsearch | Undetectable abuse; failed audits |
 | A6 | Tenant separation itself | PostgreSQL RLS policies | Cross-org data breach — the worst case for a shared install |
 | A7 | Ziti PKI, service/dial policies | Ziti controller | Network access to every dark service |
 | A8 | Platform secrets: JWT signing key, vault/recording KEKs, DB and APISIX admin credentials | Operator's secret store / env / OpenBao | Platform-wide forgery or decryption |
@@ -272,10 +272,14 @@ disk. S3 backend inherits the same framing.
 
 Enrollment is QR + OAuth; Android adds **Play Integrity** verification
 (`internal/access/play_integrity.go`) and posture checks feed policy. Remote
-support (WebRTC) sessions are recorded under §4.7's crypto, with retention
-and legal hold. TURN credentials are minted short-lived
-(`internal/access/turn_credentials.go`). A stolen device holds only its own
-Ziti identity: policies limit what it can dial, and the kill switch severs it.
+support (WebRTC) runs in the staff member's browser. Recording a staff session
+is optional and that browser uploads it, so it is no evidence against that
+person; a vendor's session is recorded by the broker. Recordings use §4.7's
+crypto, with retention and legal hold. TURN credentials are minted short-lived
+(`internal/access/turn_credentials.go`). A stolen device holds its own Ziti
+identity, which carries its user's groups and application attributes while the
+agent is active, so it reaches what that user may reach until the device is
+revoked or the kill switch severs it.
 An administrator's revoke of an agent stands: the agent's credential is
 refused on every agent route, and an enrolment that names the revoked
 agent's device fingerprint, by enrollment token or by OAuth, is refused too

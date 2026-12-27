@@ -22,13 +22,25 @@ import (
 // chmod on the next line. The path is a fixed name under $XDG_RUNTIME_DIR or
 // /tmp, so it is not a window an attacker has to find.
 
+// shortTempDir is t.TempDir with a short name. macOS takes a socket path of at
+// most 103 bytes, and t.TempDir there spends most of them on its own.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "oidx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 // TestTheBindItselfIsOwnerOnly is the one that observes the WINDOW rather than
 // the state after it closed. It calls the bind alone, under the umask a systemd
 // service inherits, and reads the mode with no chmod in between — so it fails if
 // the umask narrowing is ever dropped, which reading the mode after newListener
 // would not, because the chmod would have repaired it by then.
 func TestTheBindItselfIsOwnerOnly(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "probe.sock")
+	path := filepath.Join(shortTempDir(t), "probe.sock")
 
 	prev := umaskForTest(t, 0o022)
 	defer umaskForTest(t, prev)
@@ -61,7 +73,7 @@ func TestControlSocketIsOwnerOnlyFromTheMomentItExists(t *testing.T) {
 	// XDG_RUNTIME_DIR is what socketPath() prefers, so pointing it at a temp
 	// directory puts the real listener under this test's control without
 	// touching the developer's own socket.
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
 
 	// A umask that would leave the socket group- and world-readable if the
 	// bind did not narrow it — the value a systemd service typically inherits.
@@ -144,7 +156,7 @@ func TestTheDesktopClientLooksWhereTheAgentListens(t *testing.T) {
 // TestWithoutARuntimeDirTheSocketIsInThePrivateHome: never in the shared temp
 // directory, and the directory is closed to others even if it was open before.
 func TestWithoutARuntimeDirTheSocketIsInThePrivateHome(t *testing.T) {
-	home := t.TempDir()
+	home := shortTempDir(t)
 	t.Setenv("XDG_RUNTIME_DIR", "")
 	t.Setenv("HOME", home)
 	dir := filepath.Join(home, ".openidx", "run")
@@ -166,7 +178,7 @@ func TestWithoutARuntimeDirTheSocketIsInThePrivateHome(t *testing.T) {
 }
 
 func TestALinkedSocketDirectoryIsRefused(t *testing.T) {
-	home := t.TempDir()
+	home := shortTempDir(t)
 	t.Setenv("XDG_RUNTIME_DIR", "")
 	t.Setenv("HOME", home)
 	if err := os.Mkdir(filepath.Join(home, ".openidx"), 0o700); err != nil {
@@ -184,7 +196,7 @@ func TestALinkedSocketDirectoryIsRefused(t *testing.T) {
 // TestTheSocketServesOnlyItsOwnUser asks the kernel who connected: this user is
 // let in, and the same connection is refused when another user is expected.
 func TestTheSocketServesOnlyItsOwnUser(t *testing.T) {
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
 	ln, addr, _, err := newListener()
 	if err != nil {
 		t.Fatalf("newListener: %v", err)
