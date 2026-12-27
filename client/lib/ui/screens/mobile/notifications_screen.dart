@@ -8,6 +8,19 @@ import '../../../state/api_providers.dart';
 class NotificationsScreen extends ConsumerWidget {
   const NotificationsScreen({super.key});
 
+  /// Runs one mark-read call and reloads the list, or says that it failed.
+  Future<void> _mark(
+      BuildContext context, WidgetRef ref, Future<void> Function() call) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await call();
+      ref.invalidate(notificationsProvider);
+    } on Object catch (e) {
+      messenger.showSnackBar(
+          SnackBar(content: Text('Could not mark as read: $e')));
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notifications = ref.watch(notificationsProvider);
@@ -19,10 +32,8 @@ class NotificationsScreen extends ConsumerWidget {
           IconButton(
             tooltip: 'Mark all read',
             icon: const Icon(Icons.mark_email_read_outlined),
-            onPressed: () async {
-              await ref.read(notificationsApiProvider).markRead();
-              ref.invalidate(notificationsProvider);
-            },
+            onPressed: () => _mark(
+                context, ref, ref.read(notificationsApiProvider).markAllRead),
           ),
         ],
       ),
@@ -46,11 +57,14 @@ class NotificationsScreen extends ConsumerWidget {
               separatorBuilder: (_, __) => const Divider(height: 1),
               itemBuilder: (context, i) => _NotificationTile(
                 notification: items[i],
-                onTap: () async {
-                  await ref
-                      .read(notificationsApiProvider)
-                      .markRead(ids: [items[i].id]);
-                  ref.invalidate(notificationsProvider);
+                onTap: () {
+                  if (items[i].read) return;
+                  _mark(
+                      context,
+                      ref,
+                      () => ref
+                          .read(notificationsApiProvider)
+                          .markRead([items[i].id]));
                 },
               ),
             );

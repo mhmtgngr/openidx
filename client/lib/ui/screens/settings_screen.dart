@@ -9,6 +9,32 @@ import 'doctor_screen.dart';
 import 'enroll_screen.dart';
 import 'mobile/control_logs_screen.dart';
 
+/// Turns the app lock's way around off: without it a failed unlock offers
+/// "Continue", so that nobody is locked out of their codes.
+class StrictLockTile extends ConsumerWidget {
+  const StrictLockTile({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return SwitchListTile(
+      secondary: const Icon(Icons.lock_outline),
+      title: const Text('Never skip the lock'),
+      subtitle: const Text(
+          'No "Continue" when unlocking fails. If this phone cannot unlock, '
+          'you cannot reach your codes on it.'),
+      value: ref.watch(appLockProvider).strict,
+      onChanged: (v) async {
+        final messenger = ScaffoldMessenger.of(context);
+        final done = await ref.read(appLockProvider.notifier).setStrict(v);
+        if (!done) {
+          messenger.showSnackBar(const SnackBar(
+              content: Text('Not changed: unlock once to turn this on.')));
+        }
+      },
+    );
+  }
+}
+
 /// Settings: shows the connected server, signs out, or quits the app.
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -105,6 +131,9 @@ class SettingsScreen extends ConsumerWidget {
               value: ref.watch(appLockProvider).enabled,
               onChanged: (v) => ref.read(appLockProvider.notifier).setEnabled(v),
             ),
+          if ((Platform.isIOS || Platform.isAndroid) &&
+              ref.watch(appLockProvider).enabled)
+            const StrictLockTile(),
           // Control logs viewer — mobile only (the engine runs in-process via
           // the gomobile plugin, which exposes its log tail over the channel).
           if (Platform.isIOS || Platform.isAndroid)

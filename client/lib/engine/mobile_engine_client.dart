@@ -193,10 +193,9 @@ class MobileEngineClient implements EngineClient {
   @override
   Future<String> zitiDial(String service) async {
     await _ensureStarted();
-    final json = await _guard(() => _engine.zitiDial(service), 'zitiDial');
-    final map = _decodeMap(json, 'zitiDial');
-    final addr = map['addr'] ?? map['url'] ?? map['local_addr'];
-    return addr is String ? addr : '';
+    // The in-process engine returns the bare address (127.0.0.1:port); only the
+    // desktop agent's loopback server wraps it in JSON.
+    return (await _guard(() => _engine.zitiDial(service), 'zitiDial')).trim();
   }
 
   @override
