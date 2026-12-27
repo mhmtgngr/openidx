@@ -140,6 +140,17 @@ export function AgentFleetPage() {
     queryFn: () => api.get<AgentRecord[]>('/api/v1/access/agents'),
   })
 
+  // The QR installs the hosted Android agent. The server answers 503 while no
+  // APK is published, and then a device that scans it has nothing to install.
+  const { error: apkError } = useQuery({
+    queryKey: ['agent-apk-info'],
+    queryFn: () => api.get('/api/v1/access/agent/apk-info'),
+    enabled: qrOpen,
+    retry: false,
+  })
+  const apkMissing =
+    (apkError as { response?: { status?: number } } | null)?.response?.status === 503
+
   const generateQrMutation = useMutation({
     mutationFn: () =>
       api.post<QrPayloadResponse>('/api/v1/access/agent/qr', {
@@ -494,6 +505,9 @@ export function AgentFleetPage() {
           {!qrData ? (
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">{t('pages.agentFleet.qr.intro')}</p>
+              {apkMissing && (
+                <p role="alert" className="text-sm text-destructive">{t('pages.agentFleet.qr.apkMissing')}</p>
+              )}
               <div>
                 <label className="text-sm font-medium">{t('pages.agentFleet.qr.description')}</label>
                 <Input
@@ -518,7 +532,7 @@ export function AgentFleetPage() {
                 </Button>
                 <Button
                   onClick={() => generateQrMutation.mutate()}
-                  disabled={generateQrMutation.isPending}
+                  disabled={generateQrMutation.isPending || apkMissing}
                 >
                   {generateQrMutation.isPending
                     ? t('pages.agentFleet.qr.generating')

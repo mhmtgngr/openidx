@@ -9300,6 +9300,8 @@ const en = {
         expires: 'Expires',
         apk: 'APK',
         downloadApk: 'Download APK ({{checksum}})',
+        apkMissing:
+          'No Android agent is published on this server yet, so a device that scans the QR would have nothing to install. Publish the APK first, or use the OpenIDX mobile app.',
         noChecksum: 'no checksum',
         copyJson: 'Copy JSON',
         done: 'Done',

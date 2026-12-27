@@ -45,20 +45,19 @@ every user's topic; subscribers re-fetch push-config.
 
 ## Mobile app subscription
 
-The OpenIDX mobile app subscribes automatically
-(the client's notification subscriber, mounted in the authenticated
-app group): it fetches push-config with its session token, opens a WebSocket
-to `{base}/{topic}/ws`, and shows each message as a local notification
-(expo-notifications) — tapping opens the in-app notification list.
+The Flutter app (`client/lib/mobile/ntfy_inbox.dart`) fetches push-config with
+its session and polls `{base}/{topic}/json` every three seconds while it is in
+the foreground. When a message asks for a sign-in approval, the app opens the
+approve screen. It looks at nothing else on the topic.
 
-- **Foreground-only by design**: the socket closes in the background (RN
-  freezes sockets there) and reconnects on return with ntfy's `since=`
-  parameter, so messages that arrived while away are caught up and shown.
-  True closed-app delivery would require the vendor push services this
-  integration deliberately avoids; the in-app list remains the source of
-  truth.
-- No-ops cleanly when push-config reports `enabled:false` (server without
-  ntfy) and on web builds.
+- **Foreground only, and no system notification.** Polling stops in the
+  background. On return the app asks for the last two minutes again, so a
+  challenge that is still open appears then. Alerting a closed app would need
+  the vendor push services this integration deliberately avoids.
+- The poll carries no OpenIDX token: topics are read anonymously, and a topic is
+  an unguessable HMAC of the user id.
+- It does nothing when push-config reports `enabled:false` (a server without
+  ntfy).
 
 ## Security notes
 
