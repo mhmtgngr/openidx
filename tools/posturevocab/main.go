@@ -30,7 +30,7 @@
 // WHAT IT DERIVES. Both halves come from the tree, never from a list someone
 // maintains:
 //
-//   - Go: the check names registered in agent/ (registry.Register calls), and
+//   - Go: the check names registered in agent/ (the builtinChecks table), and
 //     for each, the platforms it can examine — derived from where the check
 //     DECLINES, that is from the branch that returns a result with
 //     `Unsupported: true`. A check that never declines is
@@ -373,7 +373,9 @@ func printCensus(goChecks, kotlinChecks map[string]coverage) {
 	}
 }
 
-var reRegister = regexp.MustCompile(`\.Register\("([a-z_]+)",\s*&checks\.(\w+)\{\}\)`)
+// reRegister matches both ways a check gets its name: an entry of the agent's
+// builtinChecks table, and a direct registry.Register call.
+var reRegister = regexp.MustCompile(`(?:\.Register\(|\n\s*)"([a-z_]+)"[:,]\s*&checks\.(\w+)\{\}`)
 
 // scanGoChecks finds every check the Go agent registers and works out which
 // platforms each one implements.
