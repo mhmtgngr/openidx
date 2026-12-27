@@ -6,7 +6,9 @@
 > posture and OpenZiti are one implementation rather than two. Every API
 > contract, endpoint, payload and sequence below is still current and is why
 > this document is kept; the `mobile/src/...` file references are historical
-> and point at code that is no longer in the tree.
+> and point at code that is no longer in the tree. The Flutter app does not call
+> `POST /api/v1/access/enroll`: its engine enrols the phone as an agent
+> (`/api/v1/access/agent/enroll*`) and gets its overlay identity there.
 
 **Audience:** the developer building the native Android (Kotlin / Jetpack Compose)
 OpenIDX app. This is the concrete plan to add **OpenZiti** so the app reaches

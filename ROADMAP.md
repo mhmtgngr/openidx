@@ -114,6 +114,7 @@ scope, an ADR.
 | Global-scale cell architecture and DDoS programme (`docs/archive/2026-09-13-*`) | The one real deployment runs on a single VM; the scale targets are years ahead of demand | The first customer or MSP that needs more than one region |
 | New pillars: WASM app virtualization, Windows app delivery | They widen scope before the core is verified | M1 exits and a design partner asks |
 | Separate Kotlin Android agent (`agent-android/`) | It duplicates the Flutter app and has no tests | A customer needs Android Enterprise device-owner mode |
+| Flutter desktop app (`client/` on Windows, macOS and Linux) | The Windows agent's tray does the same work, and the app does not carry the agent | A customer needs one end-user app on every desktop |
 
 ## Open decisions (the maintainer's)
 

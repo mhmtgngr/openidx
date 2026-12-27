@@ -140,6 +140,11 @@ nav:
       - Database: reference/database.md
 
   - Guides:
+      - Clients:
+          - The Agent's Tunnel: guides/AGENT-TUNNEL.md
+          - Windows MFA Without a Phone: guides/windows/mfa-without-a-phone.md
+          - Push MFA Delivery to the Phone: guides/mobile/push-mfa-delivery.md
+          - Push Notifications over ntfy: guides/NTFY_PUSH_NOTIFICATIONS.md
       - Security:
           - OpenIDX Threat Model: guides/THREAT-MODEL.md
           - OpenIDX Production Hardening Checklist: guides/SECURITY-HARDENING.md
