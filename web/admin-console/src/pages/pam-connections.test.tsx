@@ -310,6 +310,17 @@ describe('PamConnectionsPage', () => {
     expect(terminal).toBeDisabled()
   })
 
+  it('opens a browser-terminal entry through the broker where every session is recorded', async () => {
+    pam.listEntries.mockResolvedValue({
+      entries: [{ ...rdpEntry, id: 'e3', name: 'jump-ssh', entry_type: 'ssh', port: 22, renderer: 'wasm-ssh', record_session: false }],
+    })
+    pam.brokerStatus.mockResolvedValue({ available: true, reach_modes: ['direct'], records_every_session: true })
+    renderPage()
+    await waitFor(() => expect(pam.brokerStatus).toHaveBeenCalled())
+    fireEvent.click(await screen.findByRole('button', { name: /^connect/i }))
+    await waitFor(() => expect(pam.connect).toHaveBeenCalled())
+  })
+
   it('marks an RDP entry whose certificate is not checked, and one that is pinned', async () => {
     pam.listEntries.mockResolvedValue({
       entries: [

@@ -343,7 +343,9 @@ export function PamConnectionsPage() {
   // enforced server-side for both paths.
   const { guard: guardNotice, notice: sessionNotice } = useSessionNotice()
   const launch = (entry: PamEntry) => guardNotice(entry, () => {
-    if (entry.renderer === 'wasm-ssh') {
+    // The browser terminal records nothing, so where every session is recorded
+    // the entry opens through the broker.
+    if (entry.renderer === 'wasm-ssh' && !broker?.records_every_session) {
       setTerminalEntry(entry)
       return
     }

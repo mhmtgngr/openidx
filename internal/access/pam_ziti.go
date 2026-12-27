@@ -454,6 +454,9 @@ func (s *Service) handlePamBrokerStatus(c *gin.Context) {
 		"direct_broker": directOK,
 		"ziti_broker":   zitiOK,
 		"require_ztna":  s.pamZTNAModeNameFor(c),
+		// The browser terminal records nothing, so where every session is
+		// recorded the console opens SSH entries through the broker.
+		"records_every_session": s.pamPolicyFor(c.Request.Context(), getOrgID(c)).RecordInternal,
 	})
 }
 
