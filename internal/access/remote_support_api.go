@@ -61,11 +61,15 @@ import (
 // captures (.../remote-support/[sponsored/]sessions/<id>...), or it loses
 // the affinity.
 type RemoteSupportHandler struct {
-	logger               *zap.Logger
-	db                   *database.PostgresDB
-	auditAgent           *AgentAPIHandler
-	turn                 *TurnMinter
-	recordingStore       recordingStore
+	logger         *zap.Logger
+	db             *database.PostgresDB
+	auditAgent     *AgentAPIHandler
+	turn           *TurnMinter
+	recordingStore recordingStore
+	// recordingUnencrypted: production, and the store has no key
+	// (remote_support_policy.go).
+	recordingUnencrypted bool
+	unattendedGate       func(*gin.Context) bool
 	defaultRetentionDays int
 	// guacRecordingsRoot is the configured GuacamoleRecordingPath (directory).
 	// The Guac retention sweeper uses it to guard against accidentally deleting
@@ -313,9 +317,8 @@ func withGate(gate gin.HandlerFunc, handlers ...gin.HandlerFunc) []gin.HandlerFu
 // same enforcement point. It had no gate at all: the group it is mounted on
 // carries promoteWebSocketBearer and authentication and nothing else, the
 // handler checks tenancy and shape but neither role nor freshness, and the
-// device-side consent that looks like a second control is CHOSEN BY THE CALLER
-// -- consent_required is a field in the start request, and it defaults to
-// false. So any authenticated caller in the tenant could take control of any
+// device-side consent that looks like a second control was CHOSEN BY THE CALLER
+// (the organization's policy decides now, remote_support_policy.go). So any authenticated caller in the tenant could take control of any
 // enrolled device in it.
 //
 // It survived because the census that exists to catch exactly this
@@ -332,6 +335,8 @@ func withGate(gate gin.HandlerFunc, handlers ...gin.HandlerFunc) []gin.HandlerFu
 func (h *RemoteSupportHandler) RegisterRemoteSupportAdminRoutes(r *gin.RouterGroup, stepUp, admin, operator gin.HandlerFunc) {
 	r.GET("/remote-support/sessions", withGate(operator, h.HandleListSessions)...)
 	r.POST("/remote-support/sessions", withGate(operator, withGate(stepUp, h.HandleStartSession)...)...)
+	r.GET("/remote-support/policy", withGate(operator, h.HandleGetSupportPolicy)...)
+	r.PUT("/remote-support/policy", withGate(admin, h.HandleSetSupportPolicy)...)
 	r.GET("/remote-support/sessions/:id", withGate(operator, h.HandleGetSession)...)
 	r.POST("/remote-support/sessions/:id/end", withGate(operator, h.HandleEndSession)...)
 	// Admin-side WebSocket — the browser viewer connects here.
@@ -367,10 +372,11 @@ type startSessionRequest struct {
 	// (VP8 frames streamed through the broker — full-Ziti, no STUN). Empty uses
 	// the server default (REMOTE_SUPPORT_TRANSPORT).
 	Transport string `json:"transport"`
-	// ConsentRequired: when true, the person at the device must Allow the
-	// session (attended support) before the admin can view/control. Servers /
-	// unattended targets leave this false (today's behavior).
-	ConsentRequired bool `json:"consent_required"`
+	// ConsentRequired: whether the person at the device must Allow the session
+	// before the admin can view or control it. Left out, the organization's
+	// policy decides; false against that policy is an unattended session
+	// (remote_support_policy.go).
+	ConsentRequired *bool `json:"consent_required"`
 	// RecordingRetentionDays: per-session retention override. nil means
 	// "use the per-org policy or default". 0 means "infinite". Positive
 	// values cap the recording lifetime to that many days.
@@ -441,10 +447,10 @@ func (h *RemoteSupportHandler) HandleStartSession(c *gin.Context) {
 	// device carries no tenant -- so a session opened here for another
 	// organization's device would be picked up by that device, and the caller
 	// would be looking at a screen in a tenant they do not belong to.
-	var enrolled int
+	var platform string
 	if err := h.db.Pool.QueryRow(c.Request.Context(),
-		`SELECT 1 FROM enrolled_agents WHERE agent_id = $1 AND org_id = $2`,
-		req.AgentID, sessionOrg).Scan(&enrolled); err != nil {
+		`SELECT COALESCE(platform, '') FROM enrolled_agents WHERE agent_id = $1 AND org_id = $2`,
+		req.AgentID, sessionOrg).Scan(&platform); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "agent not found"})
 			return
@@ -454,14 +460,9 @@ func (h *RemoteSupportHandler) HandleStartSession(c *gin.Context) {
 		return
 	}
 
-	// Resolve the media transport: explicit request wins, else the server
-	// default (REMOTE_SUPPORT_TRANSPORT), else 'webrtc'.
-	transport := strings.ToLower(strings.TrimSpace(req.Transport))
-	if transport == "" {
-		transport = defaultRemoteSupportTransport()
-	}
-	if transport != "webrtc" && transport != "relay" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "transport must be 'webrtc' or 'relay'"})
+	// Consent, recording and transport, under the organization's policy.
+	terms, ok := h.resolveStartTerms(c, sessionOrg, platform, &req)
+	if !ok {
 		return
 	}
 
@@ -519,7 +520,9 @@ func (h *RemoteSupportHandler) HandleStartSession(c *gin.Context) {
 		}
 	}
 
-	recordingEnabled := req.Record && h.recordingStore != nil
+	// The viewer's own capture: Android's, or a plain request where the broker
+	// does not record.
+	recordingEnabled := terms.browserRecord || (req.Record && !terms.serverRecording && h.recordingProblem() == "")
 	var retentionArg interface{}
 	if req.RecordingRetentionDays != nil {
 		retentionArg = *req.RecordingRetentionDays
@@ -559,12 +562,12 @@ func (h *RemoteSupportHandler) HandleStartSession(c *gin.Context) {
         INSERT INTO remote_support_sessions
             (id, agent_id, admin_user_id, status, mode, ice_servers, notes,
              recording_enabled, org_id, recording_retention_days,
-             consent_required, consent_status, transport)
+             consent_required, consent_status, transport, server_recording, recording_format)
         VALUES ($1, $2, NULLIF($3,'')::uuid, 'pending', $4, $5::jsonb, $6,
-                $7, $8::uuid, $9, $10, $11, $12)
+                $7, $8::uuid, $9, $10, $11, $12, $13, CASE WHEN $13 THEN 'ivf' ELSE 'webm' END)
     `, id, req.AgentID, adminID, mode, string(ice), req.Notes,
 		recordingEnabled, orgArg, retentionArg,
-		req.ConsentRequired, consentStatusFor(req.ConsentRequired), transport)
+		terms.consent, consentStatusFor(terms.consent), terms.transport, terms.serverRecording)
 	if err != nil {
 		h.logger.Error("HandleStartSession: insert failed", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to start session"})
@@ -575,8 +578,17 @@ func (h *RemoteSupportHandler) HandleStartSession(c *gin.Context) {
 	if mintedTurn {
 		auditDetail += " turn=minted"
 	}
-	if recordingEnabled {
-		auditDetail += " recording=on"
+	switch {
+	case terms.serverRecording:
+		auditDetail += " recording=server"
+	case recordingEnabled:
+		auditDetail += " recording=browser"
+	default:
+		auditDetail += " recording=none"
+	}
+	auditDetail += " consent_required=" + yesNo(terms.consent)
+	if terms.unattended {
+		auditDetail += " unattended=yes notes=" + req.Notes
 	}
 	h.audit(c.Request.Context(), "remote_support.session_started", id, "success", auditDetail)
 
@@ -589,9 +601,10 @@ func (h *RemoteSupportHandler) HandleStartSession(c *gin.Context) {
 		"agent_ws":          "/api/v1/access/agent/remote-support/sessions/" + id + "/ws",
 		"ice_servers":       ice,
 		"recording_enabled": recordingEnabled,
-		"transport":         transport,
-		"consent_required":  req.ConsentRequired,
-		"consent_status":    consentStatusFor(req.ConsentRequired),
+		"server_recording":  terms.serverRecording,
+		"transport":         terms.transport,
+		"consent_required":  terms.consent,
+		"consent_status":    consentStatusFor(terms.consent),
 	})
 }
 
@@ -861,6 +874,16 @@ func (h *RemoteSupportHandler) HandleAgentWS(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "auth token mismatch"})
+		return
+	}
+	joins, err := h.deviceMayJoin(c.Request.Context(), id, agentID)
+	if err != nil {
+		h.logger.Error("could not check a device's consent", logsafe.String("session_id", id), zap.Error(err))
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "could not check the session's consent"})
+		return
+	}
+	if !joins {
+		c.JSON(http.StatusForbidden, gin.H{"error": "the person at the device has not allowed this session", "code": "consent_pending"})
 		return
 	}
 	conn, err := h.upgrader.Upgrade(c.Writer, c.Request, nil)

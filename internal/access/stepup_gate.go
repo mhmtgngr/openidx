@@ -98,11 +98,20 @@ func (s *Service) adminWriteNeedsFreshMFA(c *gin.Context) bool {
 // freshMFAAllows evaluates the gate and, when it refuses, writes the 403 and
 // aborts. It returns whether the request may proceed.
 func (s *Service) freshMFAAllows(c *gin.Context, enforcementPoint, action string) bool {
-	mode := s.stepUpMode()
-	if mode == stepup.ModeOff {
+	if safeMethod(c.Request.Method) {
 		return true
 	}
-	if safeMethod(c.Request.Method) {
+	return s.freshFactorAt(c, s.stepUpMode(), enforcementPoint, action)
+}
+
+// freshFactor is freshMFAAllows under a mode the caller names, for an act that
+// needs a fresh factor whatever STEPUP_GATE says.
+func (s *Service) freshFactor(c *gin.Context, mode stepup.Mode, action string) bool {
+	return s.freshFactorAt(c, mode, appaccess.EnforcementPointPAMLaunch, action)
+}
+
+func (s *Service) freshFactorAt(c *gin.Context, mode stepup.Mode, enforcementPoint, action string) bool {
+	if mode == stepup.ModeOff {
 		return true
 	}
 

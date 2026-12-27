@@ -5625,6 +5625,17 @@ const tr: typeof en = {
         description:
           'Siz bağlıyken kullanıcı, cihazda kapatılamayan bir uyarı şeridi görür.',
       },
+      policy: {
+        title: 'Oturum kuralları',
+        consent: 'Cihaz başındaki kişiye sor',
+        consentHint: 'Oturum ancak kişi izin verince başlar. Sormadan yalnızca bir yönetici, gerekçe yazarak ve ikinci faktörle başlatabilir.',
+        recording: 'Kaydedilemeyen oturumu reddet',
+        recordingHint: 'Kayıt deposu kuruluysa oturumlar sunucuda kaydedilir. Kurulu değilken oturumların reddedilmesi için bunu açın.',
+        notConfigured: 'Bu sunucuda kayıt deposu kurulu değil; oturumlar kaydedilmiyor.',
+        keyMissing: 'Kayıt deposunun şifreleme anahtarı yok; oturumlar reddediliyor. RECORDINGS_ENCRYPTION_KEY değerini ayarlayın.',
+        saved: 'Oturum kuralları kaydedildi',
+        saveFailed: 'Oturum kuralları kaydedilemedi',
+      },
       retention: {
         title: 'Kayıt saklama',
         sourcePolicy: 'kuruluş politikası',
@@ -5670,9 +5681,10 @@ const tr: typeof en = {
         notes: 'Notlar',
         notesPlaceholder: 'kayıt numarası, kullanıcının bildirdiği sorun vb.',
         consent:
-          'Cihaz onayı gereksin (eşlikli) — görüntüleyip kontrol edebilmeniz için kullanıcının İzin Ver’e tıklaması gerekir. Kişiye ait makinelerde önerilir.',
-        record:
-          'Oturumu kaydet (tarayıcı cihaz ekranını yakalar; parçalar OpenIDX’e yüklenir. Cihazdaki şerit yine "oturum etkin" der; kaydın kendisi sunucu tarafı denetimdir.)',
+          'Cihaz başındaki kişiye sor — görüntüleyip kontrol edebilmeniz için İzin Ver’e tıklaması gerekir.',
+        unattendedHint: 'Sormadan: yalnızca yöneticiler. Gerekçeyi notlara yazın; ikinci faktörünüz istenebilir.',
+        recorded: 'Bu oturum sunucuda kaydedilir. Telefonda kaydı tarayıcınız yapar.',
+        recordedNeedsChrome: 'Oturumlar sunucuda kaydedilir; bilgisayar görüntülemek için Chrome ya da Edge gerekir. Telefonlar bu tarayıcıda çalışır.',
         starting: 'Başlatılıyor…',
         start: 'Başlat',
       },

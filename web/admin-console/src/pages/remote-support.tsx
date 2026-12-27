@@ -24,6 +24,7 @@ import { QueryError } from '../components/query-error'
 import { RemoteSupportViewer } from '../components/remote-support/remote-support-viewer'
 import { RelayRenderer } from '../components/remote-support/relay-renderer'
 import { ConfirmAction } from '../components/confirm-action'
+import { Switch } from '../components/ui/switch'
 import { RecordingPlayer } from '../components/remote-support/recording-player'
 import { fetchRecording, saveRecording } from '../lib/remote-support-recording'
 
@@ -166,6 +167,8 @@ export function RemoteSupportPage() {
           <Video className="mr-2 h-4 w-4" /> {t('pages.remoteSupport.startSession')}
         </Button>
       </div>
+
+      <SupportPolicyCard />
 
       <RetentionPolicyCard />
 
@@ -419,6 +422,77 @@ interface RetentionPolicyResponse {
   updated_by?: string
 }
 
+interface SupportPolicy {
+  consent_required: boolean
+  recording_required: boolean
+  // '' when the server can record sessions.
+  recording_problem?: '' | 'recording_unavailable' | 'recording_key_missing'
+}
+
+function useSupportPolicy() {
+  return useQuery({
+    queryKey: ['remote-support-policy'],
+    queryFn: () => api.get<SupportPolicy>('/api/v1/access/remote-support/policy'),
+  })
+}
+
+/** The organization's rules for remote support. Administrators change them. */
+function SupportPolicyCard() {
+  const { t } = useTranslation()
+  const { toast } = useToast()
+  const qc = useQueryClient()
+  const { data } = useSupportPolicy()
+  const save = useMutation({
+    mutationFn: (p: SupportPolicy) =>
+      api.put<SupportPolicy>('/api/v1/access/remote-support/policy', {
+        consent_required: p.consent_required,
+        recording_required: p.recording_required,
+      }),
+    onSuccess: (resp) => {
+      qc.setQueryData(['remote-support-policy'], resp)
+      toast({ title: t('pages.remoteSupport.policy.saved') })
+    },
+    onError: (err: any) =>
+      toast({
+        title: err?.response?.data?.error || t('pages.remoteSupport.policy.saveFailed'),
+        variant: 'destructive',
+      }),
+  })
+  if (!data || data.consent_required === undefined) return null
+  const row = (key: 'consent_required' | 'recording_required', label: string, hint: string) => (
+    <div className="flex items-start justify-between gap-4">
+      <div>
+        <label htmlFor={`support-${key}`} className="text-sm font-medium">{label}</label>
+        <p className="text-xs text-muted-foreground">{hint}</p>
+      </div>
+      <Switch
+        id={`support-${key}`}
+        checked={data[key]}
+        disabled={save.isPending}
+        onCheckedChange={(on: boolean) => save.mutate({ ...data, [key]: on })}
+      />
+    </div>
+  )
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base">{t('pages.remoteSupport.policy.title')}</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {row('consent_required', t('pages.remoteSupport.policy.consent'), t('pages.remoteSupport.policy.consentHint'))}
+        {row('recording_required', t('pages.remoteSupport.policy.recording'), t('pages.remoteSupport.policy.recordingHint'))}
+        {data.recording_problem && (
+          <p className="text-xs text-amber-600">
+            {data.recording_problem === 'recording_key_missing'
+              ? t('pages.remoteSupport.policy.keyMissing')
+              : t('pages.remoteSupport.policy.notConfigured')}
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 /**
  * Per-tenant recording-retention editor. Reads the caller's org policy
  * (falls back to the server's configured default when no row exists) and
@@ -648,8 +722,12 @@ function StartSessionDialog({ onClose, onStarted }: StartSessionDialogProps) {
   const [agentId, setAgentId] = useState('')
   const [mode, setMode] = useState<'interactive' | 'view'>('interactive')
   const [notes, setNotes] = useState('')
-  const [record, setRecord] = useState(false)
-  const [consentRequired, setConsentRequired] = useState(false)
+  const { data: policy } = useSupportPolicy()
+  const serverRecords = policy?.recording_problem === ''
+  // Asking the person at the device follows the policy until someone changes it.
+  const [askChoice, setAskChoice] = useState<boolean>()
+  const asks = askChoice ?? policy?.consent_required ?? true
+  const unattended = !asks && policy?.consent_required !== false
   // Default to the zero-trust relay transport on browsers that can decode it
   // (Chromium). It carries media over the Ziti overlay too and enables pop-out.
   // Falls back to WebRTC automatically on browsers without WebCodecs.
@@ -682,9 +760,9 @@ function StartSessionDialog({ onClose, onStarted }: StartSessionDialogProps) {
         agent_id: agentId,
         mode,
         notes,
-        record,
-        consent_required: consentRequired,
-        ...(transport ? { transport } : {}),
+        consent_required: asks,
+        // The server records over the relay, and picks the transport itself.
+        ...(transport && !serverRecords ? { transport } : {}),
       }),
     onSuccess: (data) => {
       toast({ title: t('pages.remoteSupport.toasts.created') })
@@ -754,29 +832,37 @@ function StartSessionDialog({ onClose, onStarted }: StartSessionDialogProps) {
               <option value="view">{t('pages.remoteSupport.startDialog.modeView')}</option>
             </select>
           </div>
-          <div>
-            <label htmlFor="remote-support-connection" className="text-sm font-medium">{t('pages.remoteSupport.startDialog.connection')}</label>
-            <select id="remote-support-connection"
-              value={transport}
-              onChange={(e) => setTransport(e.target.value as '' | 'webrtc' | 'relay')}
-              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-            >
-              <option value="relay" disabled={!supportsRelay()}>
-                {supportsRelay()
-                  ? t('pages.remoteSupport.startDialog.relayRecommended')
-                  : t('pages.remoteSupport.startDialog.relayUnsupported')}
-              </option>
-              <option value="webrtc">{t('pages.remoteSupport.startDialog.webrtc')}</option>
-              <option value="">{t('pages.remoteSupport.startDialog.serverDefault')}</option>
-            </select>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {transport === 'relay'
-                ? t('pages.remoteSupport.startDialog.relayHint')
-                : transport === 'webrtc'
-                  ? t('pages.remoteSupport.startDialog.webrtcHint')
-                  : t('pages.remoteSupport.startDialog.defaultHint')}
+          {serverRecords ? (
+            <p className="text-xs text-muted-foreground">
+              {supportsRelay()
+                ? t('pages.remoteSupport.startDialog.recorded')
+                : t('pages.remoteSupport.startDialog.recordedNeedsChrome')}
             </p>
-          </div>
+          ) : (
+            <div>
+              <label htmlFor="remote-support-connection" className="text-sm font-medium">{t('pages.remoteSupport.startDialog.connection')}</label>
+              <select id="remote-support-connection"
+                value={transport}
+                onChange={(e) => setTransport(e.target.value as '' | 'webrtc' | 'relay')}
+                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+              >
+                <option value="relay" disabled={!supportsRelay()}>
+                  {supportsRelay()
+                    ? t('pages.remoteSupport.startDialog.relayRecommended')
+                    : t('pages.remoteSupport.startDialog.relayUnsupported')}
+                </option>
+                <option value="webrtc">{t('pages.remoteSupport.startDialog.webrtc')}</option>
+                <option value="">{t('pages.remoteSupport.startDialog.serverDefault')}</option>
+              </select>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {transport === 'relay'
+                  ? t('pages.remoteSupport.startDialog.relayHint')
+                  : transport === 'webrtc'
+                    ? t('pages.remoteSupport.startDialog.webrtcHint')
+                    : t('pages.remoteSupport.startDialog.defaultHint')}
+              </p>
+            </div>
+          )}
           <div>
             <label className="text-sm font-medium">{t('pages.remoteSupport.startDialog.notes')}</label>
             <Input
@@ -788,25 +874,20 @@ function StartSessionDialog({ onClose, onStarted }: StartSessionDialogProps) {
           <label className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"
-              checked={consentRequired}
-              onChange={(e) => setConsentRequired(e.target.checked)}
+              checked={asks}
+              onChange={(e) => setAskChoice(e.target.checked)}
             />
             {t('pages.remoteSupport.startDialog.consent')}
           </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={record}
-              onChange={(e) => setRecord(e.target.checked)}
-            />
-            {t('pages.remoteSupport.startDialog.record')}
-          </label>
+          {unattended && (
+            <p className="text-xs text-amber-600">{t('pages.remoteSupport.startDialog.unattendedHint')}</p>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>{t('common.cancel')}</Button>
           <Button
             onClick={() => startMutation.mutate()}
-            disabled={!agentId || startMutation.isPending}
+            disabled={!agentId || (unattended && !notes.trim()) || startMutation.isPending}
           >
             <Play className="mr-1 h-4 w-4" />
             {startMutation.isPending

@@ -1980,5 +1980,12 @@ func allMigrations() []*Migration {
 			UpSQL:       deviceQuarantineUp,
 			DownSQL:     deviceQuarantineDown,
 		},
+		{
+			Version:     280,
+			Name:        "remote_support_policies",
+			Description: "An organization's rules for staff remote support: whether the person at the device must allow a session (yes unless changed) and whether a session that cannot be recorded is refused. Org-scoped under FORCE RLS.",
+			UpSQL:       remoteSupportPolicyUp,
+			DownSQL:     remoteSupportPolicyDown,
+		},
 	}
 }
