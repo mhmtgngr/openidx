@@ -9208,6 +9208,8 @@ const tr: typeof en = {
         expires: 'Bitiş',
         apk: 'APK',
         downloadApk: 'APK indir ({{checksum}})',
+        apkMissing:
+          'Bu sunucuda henüz bir Android ajanı yayımlanmadı; QR kodunu okutan cihazın kuracağı bir şey olmaz. Önce APK dosyasını yayımlayın ya da OpenIDX mobil uygulamasını kullanın.',
         noChecksum: 'sağlama toplamı yok',
         copyJson: 'JSON’u kopyala',
         done: 'Bitti',

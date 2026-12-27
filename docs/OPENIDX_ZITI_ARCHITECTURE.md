@@ -519,8 +519,11 @@ enrolled and (for Tier 2) device-trusted, or you will lock yourself out.
 - Enroll each admin via native tunneler or BrowZer. The public enroll door is
   `POST /api/v1/access/enroll` (Tier 0, rate-limited, audited) — it exchanges a
   valid session/token for a Ziti enrollment JWT.
-- Confirm device-trust: `GET /api/v1/access/my-devices` must show the device as
-  trusted (this is what grants `#device-trusted` → Tier-2 dial).
+- Confirm device-trust. For a device with the agent, `#device-trusted` (Tier-2
+  dial) comes from the agent: with `POSTURE_DEVICE_TRUST_GATE=enforce` it must be
+  active, reporting and compliant, which the Agent Fleet page shows. The trust
+  shown by `GET /api/v1/access/my-devices` is the sign-in's and does not grant
+  it.
 - Do not run `scripts/register-console-dark-app.sh`: it is no longer usable and
   exits with an error. The route it wrote claims the reserved service name
   `openidx-console`, which the reconciler does not converge. The dark service of
