@@ -7444,7 +7444,7 @@ const en = {
           'The bundled tunneler intercepts only network resources, so devices keep running split and report the full tunnel as not enforced.',
         blockDirectScope:
           'Enforced by the agent on Linux devices where it runs as root (nftables). Windows and macOS devices report it as not enforced.',
-        rollout: 'Applied on {{applied}} devices · pending on {{pending}} · {{unreported}} not reporting a tunnel',
+        rollout: 'Applied on {{applied}} devices · in part on {{gaps}} · pending on {{pending}} · {{unreported}} not reporting a tunnel',
         version: 'Policy version {{version}}',
         saved: 'Network policy saved',
         saveFailed: 'Could not save the network policy',
@@ -9244,10 +9244,12 @@ const en = {
       tunnelGapNames: {
         full_tunnel: 'full tunnel',
         block_direct: 'blocking direct corporate access',
+        name_resolution: 'answering resource names',
       },
       tunnelLastError: 'Last error: {{error}}',
       policyStates: {
         applied: 'Policy applied',
+        applied_with_gaps: 'Policy applied in part',
         pending: 'Policy pending',
       },
       policyAppliedDetail: 'Runs policy version {{version}} since {{when}}',

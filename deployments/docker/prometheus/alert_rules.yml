@@ -127,3 +127,56 @@ groups:
           runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#circuitbreakeropen"
           summary: "Circuit breaker {{ $labels.name }} is open"
           description: "Circuit breaker {{ $labels.name }} has been open for more than 1 minute, indicating a downstream dependency failure."
+
+  - name: openidx-tunnel
+    rules:
+      - alert: OpenIDXAgentTunnelDown
+        # Devices whose agent is still reporting in while their OpenZiti
+        # tunneler is not up (or has not been seen up) for 15 minutes: the
+        # device is on and its network resources are unreachable. A device
+        # that is switched off reports nothing and is not counted.
+        expr: openidx_tunnel_agents_down > 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxagenttunneldown"
+          summary: "{{ $value }} device(s) report in with their tunnel down"
+          description: "{{ $value }} active device(s) have reported in during the last 15m while their OpenZiti tunneler was not up for 15m. The Agent Fleet page shows which (Tunnel column); check the tunneler service on the device and its enrolment."
+
+      - alert: OpenIDXAgentUpdateFailing
+        # Devices whose last self-update attempt failed (download, signature,
+        # digest or installer). One laptop on a bad network is noise; several
+        # at once is a broken release or feed.
+        expr: openidx_agents_update_failing >= 3
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxagentupdatefailing"
+          summary: "{{ $value }} device(s) report a failed agent update"
+          description: "{{ $value }} active device(s) reported a failed self-update in the last 24h. The Agent Fleet page shows each device's update state; check the release feed (latest.json signature, MSI URL) and consider pausing the organization's update ring in Agent settings."
+
+      - alert: OpenIDXAgentsMostlySilent
+        # More than half of the devices seen in the last day have stopped
+        # reporting for longer than AGENT_LIVENESS_TIMEOUT, so they are no
+        # longer trusted and lose what requires a trusted device. Laptops
+        # closing one by one never get here; the agents failing to reach the
+        # server (edge, certificate, access-service) does.
+        expr: openidx_agents_silent >= 3 and openidx_agents_silent > 0.5 * openidx_agents_recent
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxagentsmostlysilent"
+          summary: "{{ $value }} device(s) stopped reporting; most of the fleet is silent"
+          description: "Over half of the devices that reported in during the last 24h have not reported within AGENT_LIVENESS_TIMEOUT and are no longer trusted. Check that agents can reach /api/v1/access/agent/report (edge, TLS, access-service health); the Agent Fleet page shows each device's last report."
+
+      - alert: OpenIDXTunnelDialFailures
+        # Dial failures the tunnelers report, summed across the fleet. A
+        # sustained rate means a network resource's service is unreachable
+        # from its hosting router, or its dial policy refuses the devices.
+        expr: sum(rate(openidx_tunnel_dial_failures_total[10m])) > 0.1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxtunneldialfailures"
+          summary: "Tunnel dial failures above 6/min"
+          description: "Device tunnelers report {{ $value | humanize }} dial failures per second over 10m. Check the network resource's converge state (GET /api/v1/access/network-resources), the hosting router's reach to the target, and the Dial policy (ACCESS_ASSIGNMENT_ENFORCE, require_device_trust)."

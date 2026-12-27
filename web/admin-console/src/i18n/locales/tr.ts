@@ -7401,7 +7401,7 @@ const tr: typeof en = {
           'Paketle gelen tünelleyici yalnızca ağ kaynaklarını yakalar; cihazlar bölünmüş tünelde kalır ve tam tüneli uygulanamadı olarak bildirir.',
         blockDirectScope:
           'Ajanın root olarak çalıştığı Linux cihazlarda ajan tarafından uygulanır (nftables). Windows ve macOS cihazları bunu uygulanamadı olarak bildirir.',
-        rollout: '{{applied}} cihazda uygulandı · {{pending}} cihazda bekliyor · {{unreported}} cihaz tünel bildirmiyor',
+        rollout: '{{applied}} cihazda uygulandı · {{gaps}} cihazda kısmen · {{pending}} cihazda bekliyor · {{unreported}} cihaz tünel bildirmiyor',
         version: 'Politika sürümü {{version}}',
         saved: 'Ağ politikası kaydedildi',
         saveFailed: 'Ağ politikası kaydedilemedi',
@@ -9152,10 +9152,12 @@ const tr: typeof en = {
       tunnelGapNames: {
         full_tunnel: 'tam tünel',
         block_direct: 'doğrudan kurumsal erişimi engelleme',
+        name_resolution: 'kaynak adlarını çözme',
       },
       tunnelLastError: 'Son hata: {{error}}',
       policyStates: {
         applied: 'Politika uygulandı',
+        applied_with_gaps: 'Politika kısmen uygulandı',
         pending: 'Politika bekliyor',
       },
       policyAppliedDetail: '{{when}} tarihinden beri politika sürümü {{version}} çalışıyor',
