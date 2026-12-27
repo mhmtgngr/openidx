@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/pquerna/otp/totp"
 	"go.uber.org/zap"
 
@@ -100,13 +102,15 @@ func TestTheSignInTakesNoMoreOTPGuessesThanTheLimit(t *testing.T) {
 	// challenge writes a pending email challenge for code, returning its id.
 	challenge := func(code string) string {
 		t.Helper()
-		sum := sha256.Sum256([]byte(code))
+		challengeID := uuid.NewString()
+		mac := hmac.New(sha256.New, []byte("otp-code:"+h.issuer.config.EncryptionKey))
+		mac.Write([]byte(challengeID + ":" + code))
 		return h.scalar(`INSERT INTO mfa_otp_challenges
-			(user_id, org_id, method, recipient, code_hash, attempts, max_attempts, status,
+			(id, user_id, org_id, method, recipient, code_hash, attempts, max_attempts, status,
 			 ip_address, user_agent, created_at, expires_at)
-			VALUES ($1::uuid, $2::uuid, 'email', $3, $4, 0, 3, 'pending',
+			VALUES ($5::uuid, $1::uuid, $2::uuid, 'email', $3, $4, 0, 3, 'pending',
 			 '203.0.113.9', 'test', NOW(), NOW() + INTERVAL '5 minutes')
-			RETURNING id::text`, user, middleware.DefaultOrgID, username+"@example.test", hex.EncodeToString(sum[:]))
+			RETURNING id::text`, user, middleware.DefaultOrgID, username+"@example.test", hex.EncodeToString(mac.Sum(nil)), challengeID)
 	}
 
 	verify := func(mfaSession, code string) int {

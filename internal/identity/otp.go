@@ -3,6 +3,7 @@ package identity
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -540,7 +541,8 @@ func (s *Service) createOTPChallenge(ctx context.Context, userID, method, recipi
 
 	// Generate code
 	code := generateOTPCode(cfg.CodeLength)
-	codeHash := hashOTPCode(code)
+	challengeID := uuid.New().String()
+	codeHash := s.hashOTPCode(challengeID, code)
 
 	// One clock reading for both, so the stored lifetime is exactly the one the
 	// administrator configured. Two calls to time.Now() put whatever elapsed
@@ -549,7 +551,7 @@ func (s *Service) createOTPChallenge(ctx context.Context, userID, method, recipi
 	// nearly does.
 	now := time.Now()
 	challenge := &OTPChallenge{
-		ID:          uuid.New().String(),
+		ID:          challengeID,
 		UserID:      userID,
 		Method:      method,
 		Recipient:   recipient,
@@ -605,7 +607,7 @@ func (s *Service) verifyOTPCode(ctx context.Context, userID, method, code string
 	challenge.Attempts = attempts
 
 	// Verify code
-	if subtle.ConstantTimeCompare([]byte(hashOTPCode(code)), []byte(challenge.CodeHash)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(s.hashOTPCode(challenge.ID, code)), []byte(challenge.CodeHash)) != 1 {
 		if attempts >= challenge.MaxAttempts {
 			s.failOTPChallenge(ctx, challenge.ID)
 			return nil, fmt.Errorf("invalid OTP code, maximum attempts exceeded")
@@ -859,10 +861,15 @@ func repeatString(s string, count int) string {
 	return result
 }
 
-// hashOTPCode creates a SHA256 hash of the OTP code
-func hashOTPCode(code string) string {
-	h := sha256.New()
-	h.Write([]byte(code))
+// hashOTPCode is an HMAC of the code under ENCRYPTION_KEY, bound to its
+// challenge. A plain digest of six digits is undone by trying them all.
+func (s *Service) hashOTPCode(challengeID, code string) string {
+	var key string
+	if s.cfg != nil {
+		key = s.cfg.EncryptionKey
+	}
+	h := hmac.New(sha256.New, []byte("otp-code:"+key))
+	h.Write([]byte(challengeID + ":" + code))
 	return hex.EncodeToString(h.Sum(nil))
 }
 
