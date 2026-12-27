@@ -38,7 +38,7 @@ func TestJWKSEndpoint(t *testing.T) {
 func TestOAuthLoginFlow(t *testing.T) {
 	const username = "oauth-flow-test-user"
 	const email = "oauth-flow-test@openidx.local"
-	const password = "OAuthFlow@123"
+	const password = "OAuthFlow@123-q7Zr"
 
 	// Setup
 	userID := createTestUser(t, username, email, password)
@@ -75,7 +75,7 @@ func TestOAuthLoginFlow(t *testing.T) {
 func TestTokenRefresh(t *testing.T) {
 	const username = "refresh-test-user"
 	const email = "refresh-test@openidx.local"
-	const password = "Refresh@123"
+	const password = "Refresh@123-q7Zr"
 
 	userID := createTestUser(t, username, email, password)
 	defer deleteTestUser(t, userID)
@@ -95,7 +95,7 @@ func TestUserInfoEndpoint(t *testing.T) {
 	t.Run("valid token returns user info", func(t *testing.T) {
 		const username = "userinfo-test-user"
 		const email = "userinfo-test@openidx.local"
-		const password = "UserInfo@123"
+		const password = "UserInfo@123-q7Zr"
 
 		userID := createTestUser(t, username, email, password)
 		defer deleteTestUser(t, userID)

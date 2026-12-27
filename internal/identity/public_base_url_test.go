@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -74,7 +75,7 @@ func (r *recordingEmailer) SendInvitationEmail(ctx context.Context, to, inviterN
 	return nil
 }
 
-func (r *recordingEmailer) SendPasswordResetEmail(ctx context.Context, to, userName, token, baseURL string) error {
+func (r *recordingEmailer) SendPasswordResetEmail(ctx context.Context, to, userName, token, baseURL string, _ time.Duration) error {
 	r.resetBaseURL = baseURL
 	return nil
 }

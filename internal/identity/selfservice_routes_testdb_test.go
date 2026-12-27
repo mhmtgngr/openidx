@@ -227,7 +227,7 @@ func (m *recordingMailer) SendVerificationEmail(_ context.Context, to, _, _, _ s
 func (m *recordingMailer) SendInvitationEmail(_ context.Context, to, _, _, _ string) error {
 	return m.record(to)
 }
-func (m *recordingMailer) SendPasswordResetEmail(_ context.Context, to, _, _, _ string) error {
+func (m *recordingMailer) SendPasswordResetEmail(_ context.Context, to, _, _, _ string, _ time.Duration) error {
 	return m.record(to)
 }
 func (m *recordingMailer) SendWelcomeEmail(_ context.Context, to, _, _ string) error {

@@ -310,6 +310,7 @@ func main() {
 
 	// Initialize email service
 	emailService := email.NewService(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUsername, cfg.SMTPPassword, cfg.SMTPFrom, redis, log)
+	emailService.SetTemplateStore(db.Pool)
 
 	// Initialize API key service
 	apiKeyService := apikeys.NewService(db, redis, log)

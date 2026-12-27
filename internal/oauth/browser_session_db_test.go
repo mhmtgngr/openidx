@@ -469,7 +469,7 @@ func TestLogoutRevokesTheBrowserSession(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-	req := httptest.NewRequest(http.MethodGet, "/oauth/logout", nil)
+	req := httptest.NewRequest(http.MethodPost, "/oauth/logout", nil)
 	req.AddCookie(&http.Cookie{Name: gatecookie.SSO(true), Value: token})
 	c.Request = req.WithContext(orgctx.With(ctx, orgctx.Org{ID: ssoTestOrg}))
 	svc.handleLogout(c)

@@ -97,7 +97,7 @@ const (
 // the caller requires one: a message that claims a signature it cannot back is
 // not a message this IdP acts on. Whether an UNSIGNED message is acceptable is
 // the caller's decision, made on the returned state.
-func verifyInboundSignature(msg *samlInbound, sp *SAMLServiceProvider) (signatureState, error) {
+func verifyInboundSignature(msg *samlInbound, sp *SAMLServiceProvider, allowSHA1 bool) (signatureState, error) {
 	embedded := hasEnvelopedSignature(msg.root)
 	if !msg.detachedSignature && !embedded {
 		return messageUnsigned, nil
@@ -107,12 +107,12 @@ func verifyInboundSignature(msg *samlInbound, sp *SAMLServiceProvider) (signatur
 		return messageUnsigned, fmt.Errorf("the message is signed but the service provider's certificate is unusable: %w", err)
 	}
 	if msg.detachedSignature {
-		if err := verifyRedirectBindingSignature(msg.rawQuery, msg.param, cert); err != nil {
+		if err := verifyRedirectBindingSignature(msg.rawQuery, msg.param, cert, allowSHA1); err != nil {
 			return messageUnsigned, fmt.Errorf("query signature: %w", err)
 		}
 	}
 	if embedded {
-		if err := verifyEnvelopedRootSignature(msg.root, cert); err != nil {
+		if err := verifyEnvelopedRootSignature(msg.root, cert, allowSHA1); err != nil {
 			return messageUnsigned, fmt.Errorf("XML signature: %w", err)
 		}
 	}

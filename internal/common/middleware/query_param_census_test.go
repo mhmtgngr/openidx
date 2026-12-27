@@ -34,6 +34,7 @@ import (
 // The reasons are grouped: a per-name sentence for eighty pagination parameters
 // would be noise, and noise is what stops being read.
 var publicQueryParams = map[string]string{
+	"ui_locales": "the language the sign-out page is shown in",
 	// Pagination, sorting and windowing. Nothing here identifies a subject or
 	// authorises anything; they are the shape of the page being asked for.
 	"page": "pagination", "page_size": "pagination", "limit": "pagination",

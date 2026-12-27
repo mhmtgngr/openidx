@@ -214,6 +214,8 @@ func (s *Service) SendMagicLinkEmail(ctx context.Context, to, magicLinkURL strin
 	return s.emailService.SendAsync(ctx, to, "Your OpenIDX sign-in link", "magic-link", map[string]interface{}{
 		"MagicLinkURL": magicLinkURL,
 		"ExpiresIn":    "15 minutes",
+		// ExpiryMinutes is the name the Email Templates page documents.
+		"ExpiryMinutes": 15,
 	})
 }
 

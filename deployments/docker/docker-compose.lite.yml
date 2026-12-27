@@ -223,6 +223,7 @@ services:
     restart: unless-stopped
     environment:
       - GEOIP_SERVICE_URL=${GEOIP_SERVICE_URL:-}
+      - PASSWORD_BREACH_CHECK=${PASSWORD_BREACH_CHECK:-true}
       - OIDX_OUTBOUND_ALLOWLIST=${OIDX_OUTBOUND_ALLOWLIST:-}
       - APP_ENV=development
       - LOG_LEVEL=${OPENIDX_LOG_LEVEL:-info}
@@ -504,6 +505,8 @@ services:
     restart: unless-stopped
     environment:
       - GEOIP_SERVICE_URL=${GEOIP_SERVICE_URL:-}
+      - PASSWORD_BREACH_CHECK=${PASSWORD_BREACH_CHECK:-true}
+      - SAML_ALLOW_SHA1=${SAML_ALLOW_SHA1:-false}
       - APP_ENV=development
       - PORT=8006
       - LOG_LEVEL=${OPENIDX_LOG_LEVEL:-info}

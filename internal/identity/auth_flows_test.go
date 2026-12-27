@@ -27,9 +27,8 @@ import (
 const (
 	authOrgA = "11111111-0000-0000-0000-00000000000a"
 	authOrgB = "22222222-0000-0000-0000-00000000000b"
-	// Satisfies every ValidatePasswordPolicyChecks rule (length, upper, lower,
-	// digit, special) so a rejection in these tests means a real failure and
-	// not a policy violation.
+	// Satisfies the password rules, so a rejection in these tests means a real
+	// failure.
 	authGoodPassword = "Str0ng-Pass!x"
 )
 

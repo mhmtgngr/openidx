@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
@@ -559,76 +560,10 @@ func (h *SettingsHandler) ValidatePassword(c *gin.Context) {
 	}
 
 	// Check minimum length
-	if len(req.Password) < policy.MinLength {
+	if utf8.RuneCountInString(req.Password) < policy.MinLength {
 		result["valid"] = false
 		result["errors"] = append(result["errors"].([]string),
 			fmt.Sprintf("Password must be at least %d characters", policy.MinLength))
-	}
-
-	// Check uppercase requirement
-	if policy.RequireUppercase {
-		hasUpper := false
-		for _, ch := range req.Password {
-			if ch >= 'A' && ch <= 'Z' {
-				hasUpper = true
-				break
-			}
-		}
-		if !hasUpper {
-			result["valid"] = false
-			result["errors"] = append(result["errors"].([]string), "Password must contain at least one uppercase letter")
-		}
-	}
-
-	// Check lowercase requirement
-	if policy.RequireLowercase {
-		hasLower := false
-		for _, ch := range req.Password {
-			if ch >= 'a' && ch <= 'z' {
-				hasLower = true
-				break
-			}
-		}
-		if !hasLower {
-			result["valid"] = false
-			result["errors"] = append(result["errors"].([]string), "Password must contain at least one lowercase letter")
-		}
-	}
-
-	// Check numbers requirement
-	if policy.RequireNumbers {
-		hasNumber := false
-		for _, ch := range req.Password {
-			if ch >= '0' && ch <= '9' {
-				hasNumber = true
-				break
-			}
-		}
-		if !hasNumber {
-			result["valid"] = false
-			result["errors"] = append(result["errors"].([]string), "Password must contain at least one number")
-		}
-	}
-
-	// Check special characters requirement
-	if policy.RequireSpecial {
-		hasSpecial := false
-		specialChars := "!@#$%^&*()_+-=[]{}|;:,.<>?"
-		for _, ch := range req.Password {
-			for _, sc := range specialChars {
-				if ch == sc {
-					hasSpecial = true
-					break
-				}
-			}
-			if hasSpecial {
-				break
-			}
-		}
-		if !hasSpecial {
-			result["valid"] = false
-			result["errors"] = append(result["errors"].([]string), "Password must contain at least one special character")
-		}
 	}
 
 	// Check forbidden words

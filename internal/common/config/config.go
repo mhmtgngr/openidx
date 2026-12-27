@@ -761,6 +761,14 @@ type Config struct {
 	ContinuousVerifyEnabled  bool `mapstructure:"continuous_verify_enabled"`
 	ContinuousVerifyInterval int  `mapstructure:"continuous_verify_interval"`
 
+	// PasswordBreachCheck asks api.pwnedpasswords.com whether a new password
+	// has appeared in a data breach. It is sent five characters of a hash.
+	PasswordBreachCheck bool `mapstructure:"password_breach_check"`
+
+	// SAMLAllowSHA1 accepts a SAML message signed with RSA-SHA1 or with a SHA-1
+	// digest, for a partner that cannot sign with anything newer.
+	SAMLAllowSHA1 bool `mapstructure:"saml_allow_sha1"`
+
 	// GeoIP service (optional)
 	GeoIPServiceURL string `mapstructure:"geoip_service_url"`
 
@@ -1302,6 +1310,7 @@ func setDefaults(v *viper.Viper, serviceName string) {
 	v.SetDefault("opa_authz_mode", "enforce")
 	v.SetDefault("stepup_gate", "off")
 	v.SetDefault("mfa_inline_enrollment", true)
+	v.SetDefault("password_breach_check", true)
 	v.SetDefault("saml_idp_enabled", false)
 	v.SetDefault("bot_gate", "off")
 	v.SetDefault("login_fail_challenge_after", 5)
@@ -1572,6 +1581,9 @@ func setDefaults(v *viper.Viper, serviceName string) {
 func bindEnvVars(v *viper.Viper) {
 	// Common environment variable mappings
 	envMappings := map[string]string{
+		"password_breach_check": "PASSWORD_BREACH_CHECK",
+		"saml_allow_sha1":       "SAML_ALLOW_SHA1",
+
 		"database_url":                        "DATABASE_URL",
 		"database_bypass_url":                 "DATABASE_BYPASS_URL",
 		"rls_mode":                            "RLS_MODE",

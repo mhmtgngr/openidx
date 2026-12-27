@@ -275,6 +275,7 @@ func main() {
 	// service also drains it so it can deliver its own mail without depending
 	// on another service being up.
 	emailService := email.NewService(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUsername, cfg.SMTPPassword, cfg.SMTPFrom, redis, log)
+	emailService.SetTemplateStore(db.Pool)
 	identityService.SetEmailService(emailService)
 
 	// One ENCRYPTION_KEY cipher for what this service keeps sealed at rest:

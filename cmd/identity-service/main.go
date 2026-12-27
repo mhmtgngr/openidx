@@ -309,6 +309,7 @@ func main() {
 
 	// Initialize email service
 	emailService := email.NewService(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUsername, cfg.SMTPPassword, cfg.SMTPFrom, redis, log)
+	emailService.SetTemplateStore(db.Pool)
 
 	// Initialize webhook service
 	webhookService := webhooks.NewService(db, redis, log, secretCipher)

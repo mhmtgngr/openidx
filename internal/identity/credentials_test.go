@@ -29,49 +29,6 @@ import (
 //   - The failed-login counter read, incremented in Go, and wrote back, so
 //     simultaneous attempts collapsed into one and lockout arrived late.
 
-func TestPasswordPolicyIsOneImplementation(t *testing.T) {
-	s := &Service{logger: zap.NewNop()}
-
-	// The exact disagreement that existed: no special character. The old
-	// ValidatePasswordPolicy accepted this; ValidatePasswordPolicyChecks
-	// rejected it. Whichever answer is right, both doors must give it.
-	const noSpecial = "Passw0rdd"
-
-	err := s.ValidatePasswordPolicy(noSpecial)
-	violations := s.ValidatePasswordPolicyChecks(noSpecial)
-
-	if (err == nil) != (len(violations) == 0) {
-		t.Fatalf("the two entry points disagree: ValidatePasswordPolicy=%v, checks=%v", err, violations)
-	}
-	if err == nil {
-		t.Error("expected the special-character requirement to be enforced on both paths")
-	}
-
-	t.Run("a compliant password passes both", func(t *testing.T) {
-		const good = "Passw0rd!"
-		if err := s.ValidatePasswordPolicy(good); err != nil {
-			t.Errorf("ValidatePasswordPolicy(%q) = %v", good, err)
-		}
-		if v := s.ValidatePasswordPolicyChecks(good); len(v) != 0 {
-			t.Errorf("checks(%q) = %v", good, v)
-		}
-	})
-
-	t.Run("the error names every violation", func(t *testing.T) {
-		// A caller that only sees "password too short" fixes the length and
-		// gets rejected again for a reason it was never told.
-		err := s.ValidatePasswordPolicy("abc")
-		if err == nil {
-			t.Fatal("expected an error")
-		}
-		for _, want := range []string{"8 characters", "uppercase", "digit", "special"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("error %q does not mention %q", err, want)
-			}
-		}
-	})
-}
-
 func TestBcryptCostIsAboveTheOldDefault(t *testing.T) {
 	// bcrypt.DefaultCost is 10; the codebase had one site on 12 and the rest on
 	// 10. Unifying downward would have silently weakened that one site.

@@ -289,7 +289,7 @@ func (s *Service) SetDirectoryService(ds DirectoryAuthenticator) {
 type EmailSender interface {
 	SendVerificationEmail(ctx context.Context, to, userName, token, baseURL string) error
 	SendInvitationEmail(ctx context.Context, to, inviterName, token, baseURL string) error
-	SendPasswordResetEmail(ctx context.Context, to, userName, token, baseURL string) error
+	SendPasswordResetEmail(ctx context.Context, to, userName, token, baseURL string, validFor time.Duration) error
 	SendWelcomeEmail(ctx context.Context, to, userName, baseURL string) error
 	SendAsync(ctx context.Context, to, subject, templateName string, data map[string]interface{}) error
 }
@@ -2091,19 +2091,6 @@ func (s *Service) publicBaseURL() string {
 	return "http://localhost:3000"
 }
 
-// ValidatePasswordPolicy validates a password against policy requirements
-func (s *Service) ValidatePasswordPolicy(password string) error {
-	// Delegates to the single policy implementation (passwords.go). This used
-	// to be a second, weaker copy: ASCII-range comparisons and no special
-	// character requirement, so it accepted passwords the reset-password path
-	// rejected.
-	violations := s.ValidatePasswordPolicyChecks(password)
-	if len(violations) == 0 {
-		return nil
-	}
-	return errors.New(strings.Join(violations, "; "))
-}
-
 // UpdatePassword is a user changing their own password. It enforces the
 // policy, and it ends every other session the user holds: keepSessionID, the
 // session the change was made from, is the one that survives. An empty
@@ -2126,11 +2113,17 @@ func (s *Service) UpdatePassword(ctx context.Context, userID, newPassword, keepS
 // nothing, when no user with that id exists in the caller's organization. A
 // temporary password is good for one sign-in, which asks for another.
 func (s *Service) writePassword(ctx context.Context, userID, password, keepSessionID string, temporary bool) (ended []string, changed bool, err error) {
-	if err := s.ValidatePasswordPolicy(password); err != nil {
-		return nil, false, err
-	}
 	org, err := orgctx.From(ctx)
 	if err != nil {
+		return nil, false, err
+	}
+	var username, address string
+	if err := s.db.Pool.QueryRow(ctx,
+		"SELECT COALESCE(username, ''), COALESCE(email, '') FROM users WHERE id = $1 AND org_id = $2", userID, org.ID,
+	).Scan(&username, &address); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, fmt.Errorf("read the account: %w", err)
+	}
+	if err := s.CheckNewPassword(ctx, password, username, address); err != nil {
 		return nil, false, err
 	}
 	hash, err := pwhash.Hash(password)
@@ -6087,7 +6080,7 @@ func (s *Service) handleForgotPassword(c *gin.Context) {
 		s.db.Pool.QueryRow(ctx,
 			"SELECT first_name FROM users WHERE id = $1 AND org_id = $2", userID, org.ID).Scan(&firstName)
 		baseURL := s.publicBaseURL()
-		if err := s.emailService.SendPasswordResetEmail(ctx, req.Email, firstName, token, baseURL); err != nil {
+		if err := s.emailService.SendPasswordResetEmail(ctx, req.Email, firstName, token, baseURL, time.Hour); err != nil {
 			s.logger.Error("Failed to send password reset email", zap.Error(err))
 		}
 	}
@@ -6105,15 +6098,36 @@ func (s *Service) handleResetPassword(c *gin.Context) {
 		return
 	}
 
-	if violations := s.ValidatePasswordPolicyChecks(req.Password); len(violations) > 0 {
-		c.JSON(400, gin.H{"error": "password_policy_violation", "violations": violations})
-		return
-	}
-
 	ctx := c.Request.Context()
 	org, err := orgctx.From(ctx)
 	if err != nil {
 		c.JSON(400, gin.H{"error": "Invalid or expired reset token"})
+		return
+	}
+
+	// Whose token it is, for the rule about names. It is claimed below; one
+	// that is not good is refused before the password is judged.
+	var username, address string
+	if err := s.db.Pool.QueryRow(ctx, `
+		SELECT COALESCE(u.username, ''), COALESCE(u.email, '')
+		FROM password_reset_tokens t JOIN users u ON u.id = t.user_id AND u.org_id = t.org_id
+		WHERE t.token = $1 AND t.org_id = $2 AND t.expires_at > NOW() AND t.used_at IS NULL
+	`, req.Token, org.ID).Scan(&username, &address); err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			s.logger.Error("could not read a password reset token", zap.Error(err))
+			c.JSON(500, gin.H{"error": "Failed to reset password"})
+			return
+		}
+		c.JSON(400, gin.H{"error": "Invalid or expired reset token"})
+		return
+	}
+	if err := s.CheckNewPassword(ctx, req.Password, username, address); err != nil {
+		var refused *PasswordPolicyError
+		if errors.As(err, &refused) {
+			c.JSON(400, gin.H{"error": "password_policy_violation", "violations": refused.Violations})
+			return
+		}
+		c.JSON(500, gin.H{"error": "Failed to process password"})
 		return
 	}
 
@@ -6325,7 +6339,7 @@ func (s *Service) handleAdminResetPassword(c *gin.Context) {
 
 	if s.emailService != nil {
 		baseURL := s.publicBaseURL()
-		if err := s.emailService.SendPasswordResetEmail(ctx, email, firstName, token, baseURL); err != nil {
+		if err := s.emailService.SendPasswordResetEmail(ctx, email, firstName, token, baseURL, 24*time.Hour); err != nil {
 			s.logger.Error("Failed to send password reset email", zap.Error(err))
 			c.JSON(500, gin.H{"error": "Failed to send reset email"})
 			return
@@ -6402,6 +6416,11 @@ func (s *Service) handleAdminSetPassword(c *gin.Context) {
 	}
 
 	if err := s.SetPassword(ctx, userIDStr, req.Password, temporary); err != nil {
+		var refused *PasswordPolicyError
+		if errors.As(err, &refused) {
+			c.JSON(400, gin.H{"error": refused.Error()})
+			return
+		}
 		s.logger.Error("admin set-password failed",
 			zap.String("target_user_id", userIDStr),
 			zap.Error(err))
@@ -6924,7 +6943,7 @@ func (s *Service) handleAcceptInvitation(c *gin.Context) {
 		return
 	}
 
-	if err := s.ValidatePasswordPolicy(req.Password); err != nil {
+	if err := s.CheckNewPassword(ctx, req.Password, req.Username); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}

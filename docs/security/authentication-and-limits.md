@@ -1,0 +1,163 @@
+# Authentication, sessions, limits and uploads
+
+For operators and ASVS 5.0 level 2 reviewers (6.1.1-6.1.3, 7.1.1-7.1.3, 2.1.3, 5.1.1, 15.1.3).
+Values are code defaults; configuration and the console's Security tab can change many of them.
+The production Compose file sets other defaults for some: `RATE_LIMIT_REQUESTS` 600, `BOT_GATE` and `STEPUP_GATE` `enforce` (`deployments/docker/docker-compose.prod.yml`).
+Settings reference: `docs/docs/deployment/configuration.md`, `internal/common/config/config.go`.
+
+## 1. Sign-in pathways
+
+"MFA evaluation" is `evaluateMFA`: enrolled factors, MFA policies, adaptive risk and remembered browser; external (vendor) users are always challenged with a strong factor (`internal/oauth/mfa_policy.go`).
+"Session limit" is the concurrent-session check in section 3 (`internal/oauth/session_limit.go`).
+
+| Pathway | Factors | Policy and risk | Session limit | Source |
+|---|---|---|---|---|
+| Password (`/oauth/login`) | Password, then a second factor when required | Bot gate, country block, risk, MFA evaluation, clientless device-trust gate | Yes | `internal/oauth/service.go` |
+| Second factor (`/oauth/mfa-verify`) | TOTP, WebAuthn, push, SMS, email code, backup or bypass code, as offered | Only methods the evaluation offered | Yes | `internal/oauth/service.go` |
+| Passkey, including native apps (`/oauth/passkey-*`, `/oauth/native/login-init`) | Passkey; with user verification it counts as two factors | Country block, MFA evaluation; a verified passkey is challenged further only by a policy that names methods without passkeys | Yes | `internal/oauth/handlers_passwordless.go`, `passwordless_mfa.go` |
+| Magic link | Mailbox (one factor) | MFA evaluation; refused when a second factor, enrollment or denial applies | Yes | `internal/oauth/handlers_passwordless.go` |
+| QR | Approval from a signed-in user | Country block, MFA evaluation | Yes | `internal/oauth/handlers_passwordless.go`, `internal/identity/passwordless.go` |
+| Phone sign-in | Push approval with number match on an enrolled device | Pinned to the push method | Yes, at verification | `internal/oauth/passwordless_phone.go` |
+| Social provider | Provider sign-in, then a second factor when required | MFA evaluation | Yes, for a pending authorization request | `internal/oauth/social_login.go`, `external_signin_mfa.go` |
+| Upstream SSO (OIDC) | Provider sign-in, then a second factor when required | MFA evaluation | Yes | `internal/oauth/sso_federation.go` |
+| Existing browser session (`/oauth/authorize`) | Session cookie | Session live, `max_age`, application assignment gate | No new session | `internal/oauth/browser_session.go` |
+| SAML IdP, IdP-initiated | Session cookie | Off unless `SAML_IDP_ENABLED`; relies on the checks made when the browser session was created | No new session | `internal/oauth/saml.go` |
+| Device flow | A signed-in user approves a user code (10 minutes) | User must still be active at redemption | No session row is created | `internal/oauth/device_flow.go` |
+| Refresh token | Refresh token, plus client secret if the client has one | User active, session live, reuse revokes the token family, family lifetime cap | No new session | `internal/oauth/service.go` |
+| Client credentials | Confidential client secret | Registered scopes only | No session | `internal/oauth/service.go` |
+| Token exchange | Confidential client and a live access token | Client must hold the grant; audience and revocation checked | - | `internal/oauth/token_exchange.go` |
+| Entra external method (`/eam/`) | Second factor for an Entra sign-in | MFA evaluation; configured tenants only | - | `internal/oauth/eam.go` |
+| API key (`oidx_`) | Bearer key, on services that enable it | `read:`/`write:` scope per resource, expiry, revocation | No session | `internal/common/middleware/middleware.go`, `internal/apikeys/service.go` |
+| Endpoint agent | Enrollment token, or an access token with `agent.enroll`; then the agent's own token, plus a device signature once a key is registered | Revoked agents refused; enrollment quota | No session | `internal/access/agent_api.go`, `agent_auth.go` |
+| AI agent (MCP) | OAuth client named by an active agent record | Per-organization allowlist | - | `internal/access/mcp_endpoint.go` |
+
+- SP-initiated SAML sign-on is refused (`internal/oauth/saml.go`).
+- SAML messages signed with RSA-SHA1, or with a SHA-1 digest, are refused unless `SAML_ALLOW_SHA1=true` (`internal/oauth/saml_signing.go`).
+- Application assignment is checked when a browser authorization code is issued (`internal/oauth/service.go`).
+
+Password rule (`internal/identity/password_rules.go`): a minimum length (12 by default, set in the console, never below 8), a list of common passwords, a check against the username, the email address and the product name, and an optional check against known breaches (`PASSWORD_BREACH_CHECK`). There is no character-class rule.
+
+## 2. Rate limits, lockout and bot gate
+
+| Control | Default | Source |
+|---|---|---|
+| Request limit per client address | 100 per 60 s (`RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW`) | `internal/common/middleware/ratelimit.go` |
+| Sign-in tier: password login, phone init, MFA verify and send, step-up verify, magic link, token, identity login/forgot/reset | 20 per 60 s (`RATE_LIMIT_AUTH_*`) | same |
+| Redis unavailable | Sign-in tier: per-replica local counter for up to 60 s, then 503. Other routes: allowed | `ratelimit.go`, `ratelimit_fallback.go` |
+| Per username on `/oauth/login` and `/eam/` | Off (`RATE_LIMIT_PER_USER`) | `internal/common/middleware/ratelimit_username.go` |
+| Status polls (push, QR) | Not counted | `ratelimit.go` |
+| Account lockout | 5 failures, 15 minutes (Security tab) | `internal/identity/service.go` |
+| TOTP lockout | 5 failures, 15 minutes | `internal/identity/service.go` |
+| Email/SMS code | 5 minutes, 3 attempts, 5 codes per hour | `internal/identity/otp.go` |
+| Phone call code | 5 minutes, 3 attempts | `internal/identity/phone_call_mfa.go` |
+| Magic link request | 3 per address per 10 minutes; 5 per account per hour; link lasts 15 minutes | `handlers_passwordless.go`, `internal/identity/passwordless.go` |
+| Bot gate | `BOT_GATE=off`; `observe` or `enforce` asks for a challenge after 5 failures per typed username in 15 minutes, or on a low edge score | `internal/botgate/botgate.go` |
+
+How lockout by another person is limited:
+
+- The lock expires by itself.
+- The per-address sign-in limit slows a single source.
+- With `BOT_GATE=enforce`, a typed name with repeated failures is challenged before the password is checked; with no challenge verifier configured it waits out the window (`internal/botgate/botgate.go`).
+- A wrong password given as re-authentication proof counts against the same lockout (`internal/identity/factor_proof.go`).
+
+The client address depends on the trusted proxy configuration (`internal/common/middleware/trustedproxies.go`).
+
+## 3. Sessions
+
+| Item | Default | Source |
+|---|---|---|
+| Browser idle timeout | 30 minutes; 0 turns it off | `internal/oauth/session_policy.go` |
+| Browser absolute timeout, from sign-in | 24 hours; 0 turns this sweep off | `session_policy.go`, `session_worker.go` |
+| Expiry sweep | Every 60 s, using the global values | `internal/oauth/session_worker.go` |
+| Activity that resets idle | Code exchange, refresh, access proxy use | `internal/oauth/service.go`, `internal/access/proxy_login_activity.go` |
+| Console | Signs out after the idle timeout in the browser | `web/admin-console/src/components/layout.tsx` |
+| Single sign-on cookie | 24 hours | `internal/oauth/browser_session.go` |
+| Access token | 1 hour, per client; ceiling 7 days | `internal/oauth/service.go`, `internal/revocation/revocation.go` |
+| Native clients | Idle = refresh token lifetime (30 days desktop, 14 phone); absolute = 90-day family cap | `session_policy.go`, `internal/migrations/sql_v187.go` |
+| Concurrent sessions | 10, `terminate_oldest`; also `deny_new`, `prompt_user`; per application override | `session_policy.go` |
+| Published application (proxy) route | Idle 900 s, absolute 43200 s, per route | `internal/access/service.go` |
+| Privileged (PAM) session | Maximum 8 hours; idle timeout off; per organization | `internal/pamgrant/pamgrant.go`, `internal/access/pam_policy.go` |
+| Step-up freshness | 15 minutes (`STEPUP_MAX_AGE`, or the Security tab's reauthentication interval); gate `STEPUP_GATE`, `off` by default | `internal/stepup/window.go`, `config.go` |
+
+Who can end sessions:
+
+| Actor | Action | Source |
+|---|---|---|
+| User | List own sessions; end one of them | `internal/identity/service.go` |
+| User | `POST /oauth/logout-all`: all own sessions and refresh tokens | `internal/oauth/service.go` |
+| User or relying party | `/oauth/logout`: ends the identified user's sessions and refresh tokens. A `GET` from a signed-in browser asks for confirmation, unless it carries an ID token of that person or a bearer token | `internal/oauth/service.go`, `logout_confirm.go` |
+| User at the session limit | Choose a session to end (`/oauth/force-login`) | `internal/oauth/service.go` |
+| Admin, operator | End any session in the organization | `internal/identity/service.go` |
+| Admin | End one session or all of a user's sessions | `internal/admin/sessions.go` |
+| System | Idle, absolute and native-lifetime sweeps; session limit eviction; received shared signals | `internal/oauth/session_worker.go`, `session_limit.go`, `ssf_receiver.go` |
+
+How lifetimes relate:
+
+- Ending a session revokes its refresh tokens, and the refresh grant requires a live session (`internal/oauth/session_policy.go`).
+- Refreshing does not extend the absolute timeout, which counts from sign-in.
+- An access token is self-contained until it expires unless a revocation check covers it.
+
+### Comparison with NIST SP 800-63B-4 reauthentication
+
+This is a comparison, not a compliance claim.
+
+| Level | NIST overall / inactivity | OpenIDX browser default (24 h / 30 min) |
+|---|---|---|
+| AAL1 | 30 days / none required | Shorter |
+| AAL2 | 24 hours / 1 hour (recommended) | Within both values |
+| AAL3 | 12 hours / 15 minutes | Longer than both; an operator would have to lower them |
+
+Native clients use 30 or 14 days idle and 90 days overall, longer than the AAL2 values. They are bound to the client, not to the browser policy.
+
+## 4. Uploads
+
+Request body limits per service (`cmd/*/main.go`): oauth, governance, audit 1 MiB; provisioning, admin API 5 MiB; identity 10 MiB; access 16 MiB on its own API routes (recording chunks have their own). A proxy in front may set a lower or higher limit (`deployments/`).
+
+| Feature | Type accepted | Size limit | Source |
+|---|---|---|---|
+| User import | CSV file | 10 MiB request | `internal/identity/service.go` |
+| Network resource import | CSV body or file | First 2 MiB is read | `internal/access/network_resources_handlers.go` |
+| Platform and BrowZer certificates | PEM certificate and private key, parsed before use | 16 MiB request | `internal/access/platform_certs.go`, `browzer_config.go` |
+| PAM import (RDM) | JSON export in a JSON body | 16 MiB request; 5000 objects | `internal/access/pam_import.go` |
+| Windows application discovery | JSON report in a JSON body | 16 MiB request | `internal/access/windows_apps_launch.go` |
+| Remote support recording | Media chunks | 50 MiB per chunk | `internal/access/remote_support_recording.go` |
+| Agent posture report | JSON | 4 MiB read | `internal/access/agent_api.go`, `agent_device_key.go` |
+| Agent diagnostics | Diagnostic bundle | 64 KiB | `internal/diagnose/bundle.go` |
+| Agent command artifact | Base64 in JSON | 8 MiB artifact | `internal/access/agent_commands.go` |
+| SAML service provider metadata | XML text in a JSON field | 1 MiB request | `internal/oauth/saml_sp.go` |
+
+SCIM bulk is not supported (`internal/provisioning/scim_handlers.go`).
+
+## 5. Global limits, per-user limits and costly operations
+
+| Limit | Scope | Default | Source |
+|---|---|---|---|
+| Request rate | Client address, partitioned by organization | Section 2 | `internal/common/middleware/ratelimit.go` |
+| Requests in flight (`ADMISSION_MAX_INFLIGHT`) | Service process | 0 (off) | `internal/common/middleware/admission.go` |
+| Cost budget (`RATELIMIT_COST_MODE`, `_BUDGET`) | Organization | `off`, 0 | `internal/common/middleware/ratelimit_cost.go` |
+| Concurrent sessions | User | 10 | `internal/oauth/session_policy.go` |
+| One-time codes and magic links | User or address | Section 2 | section 2 sources |
+| Device enrollment tokens (`AGENT_ENROLLMENT_QUOTA_PER_HOUR`) | Organization | 100 per hour | `internal/common/config/config.go` |
+| Access request duration (`ACCESS_REQUEST_MAX_DURATION_HOURS`) | Request | 2160 hours | `config.go` |
+| SCIM list results | Request | 200 | `internal/provisioning/scim_handlers.go` |
+
+| Costly operation | What bounds it | Source |
+|---|---|---|
+| Password verification (Argon2id, memory-heavy) | Sign-in rate tier; cost class 5 | `ratelimit_cost.go`, `internal/common/pwhash` |
+| Token issuance, sign-in and second-factor steps | Cost class 5 | `ratelimit_cost.go` |
+| Analytics, reports, audit search, bulk operations, campaigns | Cost class 10 | `ratelimit_cost.go` |
+| Imports | Sizes in section 4 | section 4 sources |
+| Calls to Ziti and Guacamole | 8 s timeout and circuit breaker | `config.go` |
+| Calls to AI providers | 60 s timeout | `config.go` |
+
+Cost classes only refuse requests when a budget is set and the mode is `enforce`.
+
+## Not covered
+
+- The general request limiter counts by client address (and optionally typed username), not by signed-in account.
+- Admission control and the organization cost budget are off until configured.
+- Controls differ between pathways; section 1 lists what each runs. Browser session limits apply to browser sessions; device flow tokens follow the token lifetimes in this document.
+- The remember-me duration and bind-to-IP settings are stored, but no sign-in or session check applies them.
+- The expiry sweep does not use per-application timeout overrides.
+- No sign-in through an upstream SAML identity provider.
+- Uploads have no malware scanning and no per-user storage quota.

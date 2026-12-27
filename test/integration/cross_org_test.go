@@ -480,7 +480,7 @@ func TestCrossOrgIsolation(t *testing.T) {
 		assert.Equal(t, "reserved_role_name", body["error"])
 
 		// B's user gets a password from the platform admin, working inside B.
-		const passwordB = "XorgUserB@123"
+		const passwordB = "XorgUserB@123-q7Zr"
 		status, body = apiRequestWithOrg(t, "POST", identityURL+"/api/v1/identity/users/"+userB+"/set-password",
 			fmt.Sprintf(`{"password":%q,"temporary":false}`, passwordB), saToken, slugB)
 		require.Equal(t, 200, status, "set B's user's password from inside B: %v", body)
@@ -623,7 +623,7 @@ func seedPlatformAdmin(t *testing.T, db *pgxpool.Pool, suffix string) (username,
 	const defaultOrgID = "00000000-0000-0000-0000-000000000010" // config default_org_id
 
 	username = "xorg-superadmin-" + suffix
-	password = "XorgSuper@123"
+	password = "XorgSuper@123-q7Zr"
 	userID := createTestUser(t, username, "xorg-super-"+suffix+"@example.test", password)
 	t.Cleanup(func() { deleteTestUser(t, userID) })
 

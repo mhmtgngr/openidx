@@ -2,7 +2,10 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -834,70 +837,24 @@ func TestValidatePasswordWithForbiddenWords(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// TestPasswordValidationCombinations tests various password combinations
-func TestPasswordValidationCombinations(t *testing.T) {
+// With no organization on the request the default policy answers.
+func TestValidatePasswordChecksLengthAndWords(t *testing.T) {
+	gin.SetMode(gin.TestMode)
 	handler := newTestSettingsHandler()
-
-	tests := []struct {
-		name     string
-		password string
-		wantErr  bool
-	}{
-		{"valid all requirements", "SecureP@ss123", false},
-		{"too short", "Short1!", true},
-		{"no uppercase", "lowercase1!", true},
-		{"no lowercase", "UPPERCASE1!", true},
-		{"no numbers", "NoNumbers!", true},
-		{"no special", "NoSpecial123", true},
-		{"exactly 12 chars valid", "Valid@12Chars", false},
-		{"long valid password", "ThisIsAVeryLongSecurePassword@12345", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings := &Settings{
-				General: GeneralSection{
-					OrganizationName: "Test",
-					SupportEmail:     "test@test.com",
-					DefaultLanguage:  "en",
-					DefaultTimezone:  "UTC",
-					SessionTimeout:   3600,
-				},
-				Security: SecuritySection{
-					PasswordPolicy: PasswordPolicySettings{
-						MinLength:        12,
-						RequireUppercase: true,
-						RequireLowercase: true,
-						RequireNumbers:   true,
-						RequireSpecial:   true,
-						MaxAge:           90,
-						HistoryCount:     5,
-					},
-					MFA: MFASettings{
-						AllowedMethods: []string{"totp"},
-					},
-					Session: SessionSettings{
-						IdleTimeoutMinutes:     30,
-						AbsoluteTimeoutMinutes: 480,
-						MaxConcurrentSessions:  5,
-					},
-				},
-				Auth: AuthSection{
-					LockoutPolicy: LockoutPolicy{Enabled: true},
-				},
-				Branding: BrandingSection{
-					PrimaryColor:   "#2563eb",
-					SecondaryColor: "#1e40af",
-					LoginPageTitle: "Test",
-				},
-			}
-
-			// Validate settings structure (not the password itself)
-			err := handler.ValidateSettings(settings)
-			// Settings validation should pass
-			if !tt.wantErr {
-				assert.NoError(t, err)
-			}
-		})
+	for password, valid := range map[string]bool{
+		"correct horse battery": true,
+		"Şğüö1!":                false,
+		"my password is long":   false,
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		body, _ := json.Marshal(map[string]string{"password": password})
+		c.Request = httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+		handler.ValidatePassword(c)
+		var got struct {
+			Valid bool `json:"valid"`
+		}
+		assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+		assert.Equal(t, valid, got.Valid, password)
 	}
 }

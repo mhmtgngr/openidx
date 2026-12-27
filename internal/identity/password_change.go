@@ -2,8 +2,8 @@ package identity
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strings"
 
 	"go.uber.org/zap"
 
@@ -96,8 +96,10 @@ func (s *Service) ChangeOwnPassword(ctx context.Context, userID, current, next, 
 		}
 		return nil, &PasswordChangeError{"current password is incorrect"}
 	}
-	if violations := s.ValidatePasswordPolicyChecks(next); len(violations) > 0 {
-		return nil, &PasswordChangeError{strings.Join(violations, "; ")}
+	err = s.UpdatePassword(ctx, userID, next, keepSessionID)
+	var refused *PasswordPolicyError
+	if errors.As(err, &refused) {
+		return nil, &PasswordChangeError{refused.Error()}
 	}
-	return nil, s.UpdatePassword(ctx, userID, next, keepSessionID)
+	return nil, err
 }

@@ -49,7 +49,7 @@ func (m *linkMailer) SendVerificationEmail(context.Context, string, string, stri
 func (m *linkMailer) SendInvitationEmail(context.Context, string, string, string, string) error {
 	return nil
 }
-func (m *linkMailer) SendPasswordResetEmail(context.Context, string, string, string, string) error {
+func (m *linkMailer) SendPasswordResetEmail(context.Context, string, string, string, string, time.Duration) error {
 	return nil
 }
 func (m *linkMailer) SendWelcomeEmail(context.Context, string, string, string) error { return nil }

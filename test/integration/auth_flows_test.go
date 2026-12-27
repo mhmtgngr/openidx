@@ -35,7 +35,7 @@ func generateCodeVerifier() string {
 func TestOAuthAuthorizationCodeFlow(t *testing.T) {
 	const username = "auth-flow-test-user"
 	const email = "auth-flow-test@openidx.local"
-	const password = "AuthFlow@123"
+	const password = "AuthFlow@123-q7Zr"
 
 	// Setup
 	userID := createTestUser(t, username, email, password)
@@ -171,9 +171,9 @@ func TestOAuthAuthorizationCodeFlow(t *testing.T) {
 func TestPKCEFlow(t *testing.T) {
 	const username = "pkce-test-user"
 	const email = "pkce-test@openidx.local"
-	// Needs a lowercase letter to satisfy ValidatePasswordPolicy
+	// Long enough for the password rules
 	// (the bare "PKCE" tag has none, so set-password 500'd).
-	const password = "PkceFlow@123"
+	const password = "PkceFlow@123-q7Zr"
 
 	// Setup
 	userID := createTestUser(t, username, email, password)
@@ -268,7 +268,7 @@ func TestPKCEFlow(t *testing.T) {
 func TestMFATOTPFlow(t *testing.T) {
 	const username = "mfa-totp-user"
 	const email = "mfa-totp@openidx.local"
-	const password = "MfaTotp@123"
+	const password = "MfaTotp@123-q7Zr"
 
 	userID := createTestUser(t, username, email, password)
 	defer deleteTestUser(t, userID)
@@ -392,7 +392,7 @@ func TestMFATOTPFlow(t *testing.T) {
 func TestSessionManagement(t *testing.T) {
 	const username = "session-test-user"
 	const email = "session-test@openidx.local"
-	const password = "Session@123"
+	const password = "Session@123-q7Zr"
 
 	userID := createTestUser(t, username, email, password)
 	defer deleteTestUser(t, userID)
@@ -485,7 +485,7 @@ func TestSessionManagement(t *testing.T) {
 func TestTokenRevocation(t *testing.T) {
 	const username = "revoke-test-user"
 	const email = "revoke-test@openidx.local"
-	const password = "Revoke@123"
+	const password = "Revoke@123-q7Zr"
 
 	userID := createTestUser(t, username, email, password)
 	defer deleteTestUser(t, userID)
@@ -554,7 +554,7 @@ func TestTokenRevocation(t *testing.T) {
 func TestLogoutFlow(t *testing.T) {
 	const username = "logout-test-user"
 	const email = "logout-test@openidx.local"
-	const password = "Logout@123"
+	const password = "Logout@123-q7Zr"
 
 	userID := createTestUser(t, username, email, password)
 	defer deleteTestUser(t, userID)
@@ -607,7 +607,7 @@ func TestLogoutFlow(t *testing.T) {
 func TestWebAuthnFlow(t *testing.T) {
 	const username = "webauthn-test-user"
 	const email = "webauthn-test@openidx.local"
-	const password = "WebAuthn@123"
+	const password = "WebAuthn@123-q7Zr"
 
 	userID := createTestUser(t, username, email, password)
 	defer deleteTestUser(t, userID)
@@ -655,7 +655,7 @@ func TestWebAuthnFlow(t *testing.T) {
 func TestConcurrentSessions(t *testing.T) {
 	const username = "concurrent-test-user"
 	const email = "concurrent-test@openidx.local"
-	const password = "Concurrent@123"
+	const password = "Concurrent@123-q7Zr"
 
 	userID := createTestUser(t, username, email, password)
 	defer deleteTestUser(t, userID)
@@ -679,7 +679,7 @@ func TestConcurrentSessions(t *testing.T) {
 func TestTokenExpiration(t *testing.T) {
 	const username = "expire-test-user"
 	const email = "expire-test@openidx.local"
-	const password = "Expire@123"
+	const password = "Expire@123-q7Zr"
 
 	userID := createTestUser(t, username, email, password)
 	defer deleteTestUser(t, userID)
@@ -704,7 +704,7 @@ func TestTokenExpiration(t *testing.T) {
 func TestInvalidScopes(t *testing.T) {
 	const username = "scope-test-user"
 	const email = "scope-test@openidx.local"
-	const password = "Scope@123"
+	const password = "Scope@123-q7Zr"
 
 	userID := createTestUser(t, username, email, password)
 	defer deleteTestUser(t, userID)

@@ -1968,6 +1968,12 @@ paths:
         returned on that redirect. `client_id` identifies the relying party
         when no `id_token_hint` is sent, and must match the hint's audience
         when both are present.
+
+
+        When the browser is signed in and the request carries neither a bearer
+        token nor an `id_token_hint` of that person, nothing ends yet: the
+        answer is a page that asks for confirmation and posts back to this
+        endpoint.
       operationId: logout
       x-openidx-handler: internal/oauth.(*Service).handleLogout
       parameters:
