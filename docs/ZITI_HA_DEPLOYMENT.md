@@ -143,6 +143,10 @@ was tightened:
   user's `#device-trusted` attribute in the same request, so dial policies
   keyed on device trust stop matching as soon as the last trusted device is
   gone.
+- **Device identities**: a device's own `#device-trusted` does not come from
+  these approvals. Under `POSTURE_DEVICE_TRUST_GATE` it follows the agent's
+  compliance and whether the agent still reports
+  (`internal/access/device_identity.go`).
 - **Control-plane continuity**: every one of these sync paths rides the
   management-API failover pool above, so a single controller failure no
   longer stalls IAM/PAM enforcement into the overlay.

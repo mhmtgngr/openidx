@@ -44,8 +44,8 @@ not as a multi-connector integration project.
 > context yields zero rows — and a merge-blocking CI linter (`tools/orgscope`)
 > fails the build on any tenant-table query missing an `org_id` predicate. See
 > [docs/SECURITY-TENANCY.md](./docs/SECURITY-TENANCY.md) for the trust boundary.
-> One gap is open: the application's own database role can switch the
-> row-level-security bypass on, so one SQL injection could lift the boundary
+> Background work that crosses tenants uses a separate database role; in
+> production the application's own role cannot switch the bypass on
 > ([#964](https://github.com/mhmtgngr/openidx/issues/964)).
 
 ### Why OpenIDX?
@@ -134,7 +134,7 @@ checked against the code, the tests and the docs on `main` on 2026-09-24.
 |---|---|---|---|
 | Windows endpoint agent | Beta | Its tests run in CI, also on a Windows runner. It is signed with the project's self-signed certificate, which Windows trusts only where you distribute it. | [agent/packaging/wix/README.md](agent/packaging/wix/README.md) |
 | Mobile app (Flutter, Android and iOS) | Beta | Its tests run in CI. It cannot be published yet: the app ID is a placeholder, the released APK is debug-signed and the iOS build is unsigned. | [#966] |
-| Desktop app (Flutter shell) | Experimental | The step that bundles the agent into it is not done. | [#966] |
+| Desktop app (Flutter shell) | Experimental | It does not carry the agent. On hold. | [ROADMAP.md](ROADMAP.md#on-hold), [#966] |
 | Android device-owner agent (Kotlin): enrollment, kiosk, remote support | Experimental | It has no tests and duplicates the Flutter app. On hold. | [ROADMAP.md](ROADMAP.md#on-hold), [#966] |
 
 ### Platform

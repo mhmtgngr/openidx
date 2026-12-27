@@ -52,8 +52,8 @@ Two consequences worth saying out loud:
 
 | Path | Who presents what | Starts as |
 |---|---|---|
-| `POST /agent/enroll` with an **admin/MDM token** (`agent_enrollment_tokens`: expiry, revocable, single-use unless `reusable`) | an installer, MDM, or a user pasting a token / scanning a QR | pending admin approval — unless the token came from an **enrollment session** created in an MFA-verified console session, in which case `DEVICE_AUTOTRUST_MODE` may auto-trust |
-| `POST /agent/enroll/oauth` with a **bearer carrying `agent.enroll`** | a signed-in user enrolling their own device from a native enrolment client | same auto-trust decision as the session path (was: always pending — the handler passed a literal `trusted=false`; and any console session token was accepted — fixed with v184) |
+| `POST /agent/enroll` with an **admin/MDM token** (`agent_enrollment_tokens`: expiry, revocable, single-use unless `reusable`) | an installer, MDM, or a user pasting a token / scanning a QR | the agent is `active` at once; its device is **untrusted** until an administrator approves it — unless the token came from an **enrollment session** created in an MFA-verified console session, in which case `DEVICE_AUTOTRUST_MODE` may auto-trust |
+| `POST /agent/enroll/oauth` with a **bearer carrying `agent.enroll`** | a signed-in user enrolling their own device from a native enrolment client | same auto-trust decision as the session path (was: never trusted — the handler passed a literal `trusted=false`; and any console session token was accepted — fixed with v184) |
 | `POST /api/v1/access/enroll` (Tier-0 dark front door) | session, or admin token | trades entitlement for a one-time Ziti JWT; audited; the only public route when the platform goes dark |
 
 ### Findings
@@ -78,7 +78,8 @@ Two consequences worth saying out loud:
 
 ### The policy
 
-- **Anyone may enroll their own device** (OAuth path) and it lands **pending**.
+- **Anyone may enroll their own device** (OAuth path). The agent is `active`
+  at once and the device lands **untrusted**.
   Self-service without the wait needs the console-issued enrollment session
   (MFA-verified) *and* `DEVICE_AUTOTRUST_MODE=enforce`, optionally
   `DEVICE_AUTOTRUST_REQUIRE_POSTURE=true` so trust always implies a compliant
