@@ -17,8 +17,8 @@ CREATE TABLE IF NOT EXISTS remote_support_policies (
 
 DROP POLICY IF EXISTS pol_remote_support_policies_org_scope ON remote_support_policies;
 CREATE POLICY pol_remote_support_policies_org_scope ON remote_support_policies
-  USING (current_setting('app.bypass_rls', true) = 'on'
-         OR org_id = NULLIF(current_setting('app.org_id', true), '')::uuid);
+  USING (org_id = NULLIF(current_setting('app.org_id', true), '')::uuid)
+  WITH CHECK (org_id = NULLIF(current_setting('app.org_id', true), '')::uuid);
 ALTER TABLE remote_support_policies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE remote_support_policies FORCE  ROW LEVEL SECURITY;
 
