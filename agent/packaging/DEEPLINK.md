@@ -42,7 +42,8 @@ Add to the app bundle's `Info.plist`:
   </dict>
 </array>
 ```
-(Built in CI on the macOS runner with `pkgbuild`.)
+(The unsigned pkg that CI builds holds the command-line agent, not an app
+bundle, so nothing registers the scheme on macOS yet.)
 
 ## Manual fallback
 Every platform keeps a manual path: `openidx-agent enroll --code <code> --server <url>`,

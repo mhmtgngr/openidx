@@ -7,13 +7,10 @@ device posture, and Privileged Access (PAM); all real work — OIDC login, Ziti,
 posture checks, PAM brokering — happens in the engine, reached over a **local
 control socket**.
 
-> ⚠️ **This code is written, not built, in this repo checkout.** There is no
-> Flutter/Dart SDK in the authoring environment, so it has not been compiled,
-> `flutter analyze`d, or `flutter test`ed here. It is written to the exact
-> engine control contract below and is **verified in CI** via the Flutter SDK
-> (see `.github/workflows/client-desktop-build.yml`, which runs
-> `flutter analyze`, `flutter test`, and `flutter build` on all three desktop
-> OSes).
+> The desktop app is on hold ([ROADMAP.md](../ROADMAP.md#on-hold)). CI analyzes
+> and tests this code in `client-mobile-build.yml` on every change;
+> `client-desktop-build.yml` builds it for the three desktop systems when run by
+> hand.
 
 ## Architecture
 

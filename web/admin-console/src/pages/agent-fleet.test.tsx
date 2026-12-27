@@ -321,4 +321,17 @@ describe('AgentFleetPage', () => {
     await user.click(await screen.findByText('Lift quarantine'))
     expect(api.post).toHaveBeenCalledWith('/api/v1/access/agents/agt-001/reinstate')
   })
+
+  it('says so when no Android agent is published, and does not offer the QR', async () => {
+    const user = userEvent.setup()
+    const fleet = routeFleet([activeAgent])
+    vi.mocked(api.get).mockImplementation(((url: string) =>
+      url.endsWith('/agent/apk-info')
+        ? Promise.reject({ response: { status: 503 } })
+        : fleet(url)) as never)
+    render(<AgentFleetPage />, { wrapper: createWrapper() })
+    await user.click(await screen.findByRole('button', { name: /generate android enrollment qr/i }))
+    expect(await screen.findByText(/no android agent is published/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled()
+  })
 })
