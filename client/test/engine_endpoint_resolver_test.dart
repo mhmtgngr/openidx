@@ -130,4 +130,14 @@ void main() {
     final status = await client.status();
     expect(status.enrolled, isTrue);
   });
+
+  test('the Unix socket is in the runtime directory, else in the home', () {
+    String path(Map<String, String> env) =>
+        EngineEndpointResolver(environment: env, isWindows: false)
+            .unixSocketPath();
+    expect(path({'XDG_RUNTIME_DIR': '/run/user/1000', 'HOME': '/h/ada'}),
+        '/run/user/1000/openidx-agent.sock');
+    expect(path({'HOME': '/h/ada'}), '/h/ada/.openidx/run/openidx-agent.sock');
+    expect(() => path({}), throwsA(isA<EngineException>()));
+  });
 }

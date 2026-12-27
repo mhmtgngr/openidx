@@ -2692,7 +2692,6 @@ type enrollmentTokenRecord struct {
 type generateTokenRequest struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
-	CreatedBy   string `json:"created_by"`
 	// Reusable mints a fleet/MDM bootstrap token: multi-use (up to MaxUses,
 	// or without a cap) and long-lived. Use for GPO/Intune silent rollout.
 	Reusable bool `json:"reusable"`
@@ -2743,6 +2742,9 @@ func normalizeTokenTags(in []string) ([]string, error) {
 // token is one row that admits many devices -- it is bounded by its own
 // max_uses and its year-at-most lifetime instead, and minting it carries the
 // fresh-MFA gate (RegisterAgentAdminRoutes).
+//
+// created_by is the signed-in caller. A created_by in the body is ignored: it
+// let whoever minted a token record somebody else as its author.
 func (h *AgentAPIHandler) HandleGenerateToken(c *gin.Context) {
 	var req generateTokenRequest
 	// Ignore parse errors — all fields are optional.
@@ -2804,7 +2806,7 @@ func (h *AgentAPIHandler) HandleGenerateToken(c *gin.Context) {
 			INSERT INTO agent_enrollment_tokens (token_hash, name, description, created_by, expires_at, reusable, max_uses, default_tags, org_id)
 			VALUES ($1, NULLIF($2,''), $3, $4, $5, $6, $7, $8, $9)
 			RETURNING id
-		`, hash, req.Name, req.Description, req.CreatedBy, expiresAt, req.Reusable, maxUsesArg, tags, org.ID).Scan(&tokenID)
+		`, hash, req.Name, req.Description, c.GetString("user_id"), expiresAt, req.Reusable, maxUsesArg, tags, org.ID).Scan(&tokenID)
 		if err != nil {
 			h.logger.Error("HandleGenerateToken: failed to insert token", zap.Error(err))
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})

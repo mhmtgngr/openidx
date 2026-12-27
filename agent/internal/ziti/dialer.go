@@ -48,12 +48,24 @@ func (d *Dialer) Close() {
 // accepted connection to the named Ziti service over the overlay. It returns
 // the local address (e.g. "127.0.0.1:54321") a plain-TCP client (RDP/SSH/VNC,
 // or a browser) connects to, and a stop function. Runs until stop is called.
+//
+// Only programs of the user the agent runs as are let through. The overlay
+// authorizes this device's identity, and every account on the machine can reach
+// a loopback port, so without the check any of them would have this user's
+// access while the bridge is open.
 func (d *Dialer) Bridge(service string) (localAddr string, stop func(), err error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return "", nil, fmt.Errorf("loopback listen: %w", err)
 	}
 
+	stop = serveBridge(ln, sameUser, func() (net.Conn, error) { return d.ctx.Dial(service) })
+	return ln.Addr().String(), stop, nil
+}
+
+// serveBridge forwards each connection on ln that admit accepts to a new one
+// from dial, until the returned function is called.
+func serveBridge(ln net.Listener, admit func(net.Conn) error, dial func() (net.Conn, error)) (stop func()) {
 	var wg sync.WaitGroup
 	go func() {
 		for {
@@ -65,7 +77,10 @@ func (d *Dialer) Bridge(service string) (localAddr string, stop func(), err erro
 			go func() {
 				defer wg.Done()
 				defer c.Close()
-				zc, derr := d.ctx.Dial(service)
+				if admit(c) != nil {
+					return
+				}
+				zc, derr := dial()
 				if derr != nil {
 					return
 				}
@@ -78,8 +93,8 @@ func (d *Dialer) Bridge(service string) (localAddr string, stop func(), err erro
 		}
 	}()
 
-	return ln.Addr().String(), func() {
+	return func() {
 		_ = ln.Close()
 		wg.Wait()
-	}, nil
+	}
 }

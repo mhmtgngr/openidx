@@ -90,7 +90,12 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 }
 
-// authWrap enforces the bearer token when one is configured (Windows loopback).
+// maxRequestBody bounds a request body. The largest a client sends is an access
+// request's reason.
+const maxRequestBody = 64 << 10
+
+// authWrap enforces the bearer token when one is configured (Windows loopback)
+// and limits the size of the request body.
 //
 // The comparison is constant-time. It used to be a plain `!=` on the header,
 // which Go implements as a byte-wise compare that returns at the first
@@ -112,6 +117,7 @@ func (s *Server) authWrap(next http.Handler) http.Handler {
 				return
 			}
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -333,6 +339,11 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "the request is too large")
+			return false
+		}
 		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 		return false
 	}

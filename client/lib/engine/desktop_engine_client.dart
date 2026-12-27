@@ -67,13 +67,22 @@ class EngineEndpointResolver {
   /// plain JSON wrote it that way, and Dart has no DPAPI binding to open it.
   static const String _sealedMagic = 'OPENIDX-SECRETFILE-DPAPI-v1\n';
 
-  /// Non-Windows socket path: `${XDG_RUNTIME_DIR:-<tmpdir>}/openidx-agent.sock`.
+  /// Non-Windows socket path: `$XDG_RUNTIME_DIR/openidx-agent.sock`, or
+  /// `~/.openidx/run/openidx-agent.sock` when that is unset. Never the shared
+  /// temp directory, where another account could answer in the engine's place.
   String unixSocketPath() {
-    final runtimeDir = Platform.environment['XDG_RUNTIME_DIR'];
-    final base = (runtimeDir != null && runtimeDir.isNotEmpty)
-        ? runtimeDir
-        : Directory.systemTemp.path;
-    return '$base${Platform.pathSeparator}$socketName';
+    final env = _environment ?? Platform.environment;
+    final sep = Platform.pathSeparator;
+    final runtimeDir = env['XDG_RUNTIME_DIR'];
+    if (runtimeDir != null && runtimeDir.isNotEmpty) {
+      return '$runtimeDir$sep$socketName';
+    }
+    final home = env['HOME'];
+    if (home == null || home.isEmpty) {
+      throw const EngineException(
+          0, 'no control socket: neither XDG_RUNTIME_DIR nor HOME is set');
+    }
+    return '$home$sep.openidx${sep}run$sep$socketName';
   }
 
   /// The Windows endpoint files, in the order [resolve] tries them:

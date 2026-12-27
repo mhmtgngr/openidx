@@ -167,6 +167,16 @@ func NewAgent(logger *zap.Logger, configDir string) (*Agent, error) {
 	return a, nil
 }
 
+// BuiltinChecks returns a registry of the agent's own checks, for a caller that
+// runs them outside the service's cycle.
+func BuiltinChecks() *checks.Registry {
+	registry := checks.NewRegistry()
+	for name, c := range builtinChecks() {
+		registry.Register(name, c)
+	}
+	return registry
+}
+
 // builtinChecks is the one list of the agent's own checks, by registry name.
 // RegisterBuiltinChecks registers it and LoadPlugins refuses a plugin that
 // declares any name in it, so a check added here is protected from being

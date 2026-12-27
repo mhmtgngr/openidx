@@ -10,14 +10,87 @@ import (
 	"syscall"
 )
 
+// socketName is the control socket's file name.
+const socketName = "openidx-agent.sock"
+
 // socketPath returns the control socket path: $XDG_RUNTIME_DIR/openidx-agent.sock
-// when set, else /tmp/openidx-agent.sock.
-func socketPath() string {
-	base := os.Getenv("XDG_RUNTIME_DIR")
-	if base == "" {
-		base = os.TempDir()
+// when that is set, else ~/.openidx/run/openidx-agent.sock.
+//
+// It used to fall back to the temp directory. /tmp is shared, so another
+// account could take the name first and answer the desktop app in the engine's
+// place. client/lib/engine/desktop_engine_client.dart holds the same rule.
+func socketPath() (string, error) {
+	if base := os.Getenv("XDG_RUNTIME_DIR"); base != "" {
+		return filepath.Join(base, socketName), nil
 	}
-	return filepath.Join(base, "openidx-agent.sock")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("no place for the control socket: XDG_RUNTIME_DIR is unset and %w", err)
+	}
+	return filepath.Join(home, ".openidx", "run", socketName), nil
+}
+
+// ensureOwnerOnlyDir makes dir a directory only this user can enter, and
+// refuses one that belongs to somebody else or is a link to elsewhere.
+func ensureOwnerOnlyDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !fi.IsDir() || !ok || int(st.Uid) != os.Geteuid() {
+		return fmt.Errorf("%s is not a directory of this user", dir)
+	}
+	if fi.Mode().Perm() != 0o700 {
+		return os.Chmod(dir, 0o700) //nolint:gosec // G302: a directory needs its execute bit
+	}
+	return nil
+}
+
+// ownUserListener hands out only connections made by the user the engine runs
+// as. The socket's mode already keeps others out; this holds when the mode does
+// not, as on a file system that ignores it.
+type ownUserListener struct{ net.Listener }
+
+func (l ownUserListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if err := checkPeer(conn, uint32(os.Geteuid())); err == nil { //nolint:gosec // G115: a uid is never negative on Unix
+			return conn, nil
+		}
+		_ = conn.Close()
+	}
+}
+
+// checkPeer reports why conn must not be served, or nil when the process at its
+// other end runs as want.
+func checkPeer(conn net.Conn, want uint32) error {
+	uc, ok := conn.(*net.UnixConn)
+	if !ok {
+		return fmt.Errorf("%T is not a Unix socket connection", conn)
+	}
+	raw, err := uc.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var uid uint32
+	var credErr error
+	if err := raw.Control(func(fd uintptr) { uid, credErr = peerUID(fd) }); err != nil {
+		return err
+	}
+	if credErr != nil {
+		return credErr
+	}
+	if uid != want {
+		return fmt.Errorf("the peer runs as user %d, not %d", uid, want)
+	}
+	return nil
 }
 
 // newListener creates a 0600 Unix domain socket, removing any stale socket
@@ -28,7 +101,7 @@ func socketPath() string {
 // `os.Chmod(0600)`, and a unix socket is created with 0777 &^ umask. A daemon's
 // usual umask is 022, so between those two calls the socket sat at 0755 —
 // world-connectable — at a path anyone can predict, because socketPath() is a
-// fixed name under $XDG_RUNTIME_DIR or, failing that, /tmp. Whoever connected in
+// fixed name under $XDG_RUNTIME_DIR or, at the time, /tmp. Whoever connected in
 // that window reached a control surface with no other authentication: /token
 // hands out the signed-in user's access token, /pam/connect launches a
 // privileged session, /ziti/dial opens the overlay. The chmod that followed
@@ -44,7 +117,15 @@ func socketPath() string {
 // socket left by an older build, and it fails loudly if the umask had no effect
 // on some filesystem that ignores permission bits for sockets.
 func newListener() (ln net.Listener, addr, token string, err error) {
-	path := socketPath()
+	path, err := socketPath()
+	if err != nil {
+		return nil, "", "", err
+	}
+	if os.Getenv("XDG_RUNTIME_DIR") == "" {
+		if err := ensureOwnerOnlyDir(filepath.Dir(path)); err != nil {
+			return nil, "", "", fmt.Errorf("control socket directory: %w", err)
+		}
+	}
 	// Remove a stale socket left by a crashed prior run.
 	if fi, statErr := os.Stat(path); statErr == nil {
 		if fi.Mode()&os.ModeSocket == 0 {
@@ -61,7 +142,7 @@ func newListener() (ln net.Listener, addr, token string, err error) {
 		_ = ln.Close()
 		return nil, "", "", fmt.Errorf("chmod %s: %w", path, err)
 	}
-	return ln, path, "", nil
+	return ownUserListener{ln}, path, "", nil
 }
 
 // bindOwnerOnly binds a Unix socket that is 0600 FROM THE MOMENT IT EXISTS.

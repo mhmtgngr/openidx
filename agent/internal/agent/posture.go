@@ -46,33 +46,57 @@ type PostureSummary struct {
 	CheckedAt         time.Time `json:"checked_at"`
 }
 
-// summarizePosture reads one cycle's results. Only a check that ran and
-// FAILED counts against the device: an error or an unsupported check is not a
-// fact about the device, so it is listed (the person may want to know) but
-// does not make the device non-compliant, which would block launches for a
-// reason that is not theirs to fix. Equally, a cycle that examined nothing is
-// not called compliant.
+// ComplianceOf is the one reading of a set of results, used by the service and
+// by the control API, so the tray and the app cannot say different things about
+// the same device.
+//
+// Only a check that ran and FAILED counts against the device: an error or an
+// unsupported check is not a fact about it, and calling it non-compliant would
+// block launches for a reason that is not the person's to fix. For the same
+// reason such a device is not called compliant either: part of it was not
+// looked at. A warning is a measurement, and does not deny compliance.
+func ComplianceOf(results []checks.EngineResult) string {
+	var measured, failed, unanswered int
+	atRisk := false
+	for _, r := range results {
+		switch {
+		case r.Result == nil || r.Result.Unsupported:
+			unanswered++
+		case r.Result.Status == checks.StatusFail:
+			failed++
+			switch r.Severity {
+			case "critical":
+				return ComplianceNonCompliant
+			case "high":
+				atRisk = true
+			}
+		case r.Result.Status == checks.StatusPass, r.Result.Status == checks.StatusWarn:
+			measured++
+		default:
+			unanswered++
+		}
+	}
+	switch {
+	case atRisk:
+		return ComplianceAtRisk
+	case measured > 0 && failed == 0 && unanswered == 0:
+		return ComplianceCompliant
+	default:
+		return ComplianceUnknown
+	}
+}
+
+// summarizePosture reads one cycle's results: the verdict, and what the person
+// may want to know about each check that did not pass.
 func summarizePosture(results []checks.EngineResult, policy string, at time.Time) PostureSummary {
-	out := PostureSummary{EnforcementPolicy: policy, CheckedAt: at}
-	var passed, criticalFail, highFail int
+	out := PostureSummary{Compliance: ComplianceOf(results), EnforcementPolicy: policy, CheckedAt: at}
 	for _, r := range results {
 		if r.Result == nil {
 			continue
 		}
 		res := r.Result
-		switch {
-		case res.Status == checks.StatusPass && !res.Unsupported:
-			passed++
+		if res.Status == checks.StatusPass || res.Unsupported {
 			continue
-		case res.Unsupported:
-			continue
-		case res.Status == checks.StatusFail:
-			switch r.Severity {
-			case "critical":
-				criticalFail++
-			case "high":
-				highFail++
-			}
 		}
 		out.Issues = append(out.Issues, PostureIssue{
 			Check:       r.CheckType,
@@ -81,16 +105,6 @@ func summarizePosture(results []checks.EngineResult, policy string, at time.Time
 			Message:     res.Message,
 			Remediation: res.Remediation,
 		})
-	}
-	switch {
-	case criticalFail > 0:
-		out.Compliance = ComplianceNonCompliant
-	case highFail > 0:
-		out.Compliance = ComplianceAtRisk
-	case passed > 0 && len(out.Issues) == 0:
-		out.Compliance = ComplianceCompliant
-	default:
-		out.Compliance = ComplianceUnknown
 	}
 	return out
 }
