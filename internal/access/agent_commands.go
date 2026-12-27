@@ -71,6 +71,14 @@ type agentCommandDelivery struct {
 	Args json.RawMessage `json:"args,omitempty"`
 }
 
+// agentCommandResultRequest is a device's answer to a command.
+type agentCommandResultRequest struct {
+	Status       string          `json:"status"`
+	Result       json.RawMessage `json:"result"`
+	ArtifactB64  string          `json:"artifact_b64"`
+	ArtifactName string          `json:"artifact_name"`
+}
+
 // agentCommandRecord is one command as the console lists it.
 type agentCommandRecord struct {
 	ID             string          `json:"id"`
@@ -393,12 +401,7 @@ func (h *AgentAPIHandler) HandleAgentCommandResult(c *gin.Context) {
 	if !h.requireDeviceSignature(c, agentID, raw) {
 		return
 	}
-	var body struct {
-		Status       string          `json:"status"`
-		Result       json.RawMessage `json:"result"`
-		ArtifactB64  string          `json:"artifact_b64"`
-		ArtifactName string          `json:"artifact_name"`
-	}
+	var body agentCommandResultRequest
 	if err := json.Unmarshal(raw, &body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "failed to parse body"})
 		return

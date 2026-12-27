@@ -263,6 +263,11 @@ func (a *Agent) enforceNetworkPolicy(p OrgNetworkPolicy, prev *appliedPolicy) *a
 	return ap
 }
 
+// reportResponse is what the agent reads of the server's answer to a report.
+type reportResponse struct {
+	OrgNetworkPolicy *OrgNetworkPolicy `json:"org_network_policy"`
+}
+
 // applyReportResponse reads org_network_policy from a report response, when
 // the server sends one there. Anything else in the response is ignored, and a
 // response that is not JSON is not an error: older servers answer {"status":..}.
@@ -270,9 +275,7 @@ func (a *Agent) applyReportResponse(body []byte) {
 	if len(body) == 0 {
 		return
 	}
-	var resp struct {
-		OrgNetworkPolicy *OrgNetworkPolicy `json:"org_network_policy"`
-	}
+	var resp reportResponse
 	if json.Unmarshal(body, &resp) == nil {
 		a.applyNetworkPolicy(resp.OrgNetworkPolicy)
 	}

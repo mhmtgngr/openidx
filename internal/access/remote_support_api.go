@@ -640,23 +640,8 @@ type consentDecisionRequest struct {
 // session so the admin can never view/control without an explicit Allow.
 func (h *RemoteSupportHandler) HandleAgentConsent(c *gin.Context) {
 	id := c.Param("id")
-	row, err := h.fetchSession(c.Request.Context(), id)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
-		return
-	}
-	agentID := c.GetHeader("X-Agent-ID")
-	authToken := c.GetHeader("X-Auth-Token")
-	if agentID != row.AgentID || authToken == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "agent credentials invalid"})
-		return
-	}
-	if agentOrg, agentStatus, ok := h.verifyAgentAuth(c.Request.Context(), agentID, authToken); !ok {
-		if agentStatus == agentStatusRevoked {
-			refuseRevokedAgent(c, h.auditAgent, agentOrg, agentID)
-			return
-		}
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "agent credentials invalid"})
+	agentID, ok := h.deviceSession(c, id)
+	if !ok {
 		return
 	}
 	var req consentDecisionRequest
@@ -857,23 +842,8 @@ func (h *RemoteSupportHandler) HandleAdminWS(c *gin.Context) {
 // X-Auth-Token header; we verify against enrolled_agents.auth_token_hash.
 func (h *RemoteSupportHandler) HandleAgentWS(c *gin.Context) {
 	id := c.Param("id")
-	row, err := h.fetchSession(c.Request.Context(), id)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
-		return
-	}
-	agentID := c.GetHeader("X-Agent-ID")
-	authToken := c.GetHeader("X-Auth-Token")
-	if agentID != row.AgentID || authToken == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "agent credentials invalid"})
-		return
-	}
-	if agentOrg, agentStatus, ok := h.verifyAgentAuth(c.Request.Context(), agentID, authToken); !ok {
-		if agentStatus == agentStatusRevoked {
-			refuseRevokedAgent(c, h.auditAgent, agentOrg, agentID)
-			return
-		}
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "auth token mismatch"})
+	agentID, ok := h.deviceSession(c, id)
+	if !ok {
 		return
 	}
 	joins, err := h.deviceMayJoin(c.Request.Context(), id, agentID)
@@ -892,6 +862,38 @@ func (h *RemoteSupportHandler) HandleAgentWS(c *gin.Context) {
 		return
 	}
 	h.runPeer(c.Request.Context(), id, conn, peerAgent)
+}
+
+// deviceSession authenticates the device calling about session id and checks
+// that the session is its own. The device carries no organization: it is the
+// one its enrolment is in, and the session is looked up there. (Looked up in
+// the request's organization, which for a device is the installation's default
+// one, a session with a device of any other organization was never found.)
+// On a refusal it has answered the request.
+func (h *RemoteSupportHandler) deviceSession(c *gin.Context, id string) (agentID string, ok bool) {
+	agentID = c.GetHeader("X-Agent-ID")
+	orgID, status, ok := h.verifyAgentAuth(c.Request.Context(), agentID, c.GetHeader("X-Auth-Token"))
+	if !ok {
+		if status == agentStatusRevoked {
+			refuseRevokedAgent(c, h.auditAgent, orgID, agentID)
+		} else {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "agent credentials invalid"})
+		}
+		return "", false
+	}
+	if orgID != "" {
+		c.Request = c.Request.WithContext(orgctx.With(c.Request.Context(), orgctx.Org{ID: orgID}))
+	}
+	row, err := h.fetchSession(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
+		return "", false
+	}
+	if row.AgentID != agentID {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "agent credentials invalid"})
+		return "", false
+	}
+	return agentID, true
 }
 
 // peerRole identifies which side of the broker a connection represents.
