@@ -179,6 +179,7 @@ type browserSession struct {
 	ID        string
 	UserID    string
 	StartedAt time.Time
+	IPAddress string // where the person signed in, "" when not recorded
 }
 
 // resolveBrowserSession turns a cookie token into a live session. usable is
@@ -209,11 +210,12 @@ func (s *Service) resolveBrowserSession(ctx context.Context, token string) (sess
 		revoked   bool
 		expiresAt time.Time
 		native    bool
+		address   string
 	)
 	qerr := s.db.Pool.QueryRow(ctx,
-		`SELECT s.user_id, s.started_at, COALESCE(s.revoked, false), s.expires_at, `+nativeClientSQL+`
+		`SELECT s.user_id, s.started_at, COALESCE(s.revoked, false), s.expires_at, COALESCE(s.ip_address, ''), `+nativeClientSQL+`
 		   FROM sessions s WHERE s.id = $1 AND s.org_id = $2`,
-		sessionID, org.ID).Scan(&userID, &startedAt, &revoked, &expiresAt, &native)
+		sessionID, org.ID).Scan(&userID, &startedAt, &revoked, &expiresAt, &address, &native)
 	if qerr != nil {
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			s.redis.Client.Del(ctx, ssoRedisPrefix+token)
@@ -228,7 +230,7 @@ func (s *Service) resolveBrowserSession(ctx context.Context, token string) (sess
 		s.redis.Client.Del(ctx, ssoRedisPrefix+token)
 		return nil, false, nil
 	}
-	return &browserSession{ID: sessionID, UserID: userID, StartedAt: startedAt}, true, nil
+	return &browserSession{ID: sessionID, UserID: userID, StartedAt: startedAt, IPAddress: address}, true, nil
 }
 
 // sessionBelongsTo reports whether sessionID is a live (unrevoked, unexpired)
@@ -370,7 +372,7 @@ func (s *Service) authorizeFromBrowserSession(c *gin.Context, oauthParams map[st
 		writeServerOrUnavailable(c, err)
 		return true
 	}
-	if !usable {
+	if !usable || !s.addressAllowed(c, oauthParams["client_id"], sess.ID, sess.UserID, sess.IPAddress) {
 		s.clearBrowserSessionCookie(c)
 		if prompt.None {
 			s.redirectAuthorizeError(c, redirectURI, state, ErrorLoginRequired, "no authenticated session")
@@ -547,7 +549,7 @@ func (s *Service) handleLoginResume(c *gin.Context) {
 		writeServerOrUnavailable(c, rerr)
 		return
 	}
-	if !usable {
+	if !usable || !s.addressAllowed(c, oauthParams["client_id"], sess.ID, sess.UserID, sess.IPAddress) {
 		s.clearBrowserSessionCookie(c)
 		loginRequired("no authenticated browser session")
 		return

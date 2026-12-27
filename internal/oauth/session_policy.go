@@ -14,10 +14,9 @@ import (
 
 // SessionPolicy defines the effective session policy for a client
 type SessionPolicy struct {
-	IdleTimeout               int    `json:"idle_timeout"`         // seconds, 0 = disabled
-	AbsoluteTimeout           int    `json:"absolute_timeout"`     // seconds, 0 = disabled
-	RememberMeDuration        int    `json:"remember_me_duration"` // seconds
-	ReauthInterval            int    `json:"reauth_interval"`      // seconds, 0 = disabled
+	IdleTimeout               int    `json:"idle_timeout"`     // seconds, 0 = disabled
+	AbsoluteTimeout           int    `json:"absolute_timeout"` // seconds, 0 = disabled
+	ReauthInterval            int    `json:"reauth_interval"`  // seconds, 0 = disabled
 	BindSessionToIP           bool   `json:"bind_session_to_ip"`
 	MaxConcurrentSessions     int    `json:"max_concurrent_sessions"`     // 0 = unlimited
 	ConcurrentSessionStrategy string `json:"concurrent_session_strategy"` // deny_new, terminate_oldest, prompt_user
@@ -70,11 +69,10 @@ func (s *Service) nativeClient(ctx context.Context, clientID string) *OAuthClien
 // DefaultSessionPolicy returns the system-wide default session policy
 func DefaultSessionPolicy() SessionPolicy {
 	return SessionPolicy{
-		IdleTimeout:        1800,    // 30 minutes
-		AbsoluteTimeout:    86400,   // 24 hours
-		RememberMeDuration: 2592000, // 30 days
-		ReauthInterval:     0,       // disabled
-		BindSessionToIP:    false,
+		IdleTimeout:     1800,  // 30 minutes
+		AbsoluteTimeout: 86400, // 24 hours
+		ReauthInterval:  0,     // disabled
+		BindSessionToIP: false,
 		// Ten live sessions per person, oldest dropped first. Unlimited was the
 		// default, so a credential used from a hundred places kept a hundred
 		// sessions and nobody was told. Ten covers one person's console, phone,
@@ -112,9 +110,6 @@ func (s *Service) getEffectiveSessionPolicy(ctx context.Context, clientID string
 		}
 		if v := sec.AbsoluteTimeout; v != nil && *v >= 0 {
 			policy.AbsoluteTimeout = *v
-		}
-		if sec.RememberMeDuration > 0 {
-			policy.RememberMeDuration = sec.RememberMeDuration
 		}
 		if sec.ReauthInterval > 0 {
 			policy.ReauthInterval = sec.ReauthInterval

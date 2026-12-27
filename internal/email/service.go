@@ -44,6 +44,10 @@ type EmailMessage struct {
 	// Custom is the organization's own text, already filled in. The mail is
 	// queued with it because the queue's reader has no organization.
 	Custom *TemplateText `json:"custom,omitempty"`
+
+	// Brand is the organization's look, for the same reason. A mail queued by
+	// an older release has none and gets the default.
+	Brand *Branding `json:"brand,omitempty"`
 }
 
 // NewService creates a new email service with the given SMTP configuration.
@@ -64,11 +68,27 @@ func NewService(host string, port int, username, password, from string, redis *d
 
 // Send renders the named template with the given data and sends an HTML email synchronously.
 func (s *Service) Send(ctx context.Context, to, subject, templateName string, data map[string]interface{}) error {
-	var body bytes.Buffer
-	if err := s.templates.ExecuteTemplate(&body, templateName+".html", data); err != nil {
-		return fmt.Errorf("failed to render template %s: %w", templateName, err)
+	return s.sendBuiltIn(to, subject, templateName, s.branding(ctx), data)
+}
+
+func (s *Service) sendBuiltIn(to, subject, templateName string, brand Branding, data map[string]interface{}) error {
+	html, err := s.renderBuiltIn(templateName, brand, data)
+	if err != nil {
+		return err
 	}
-	return s.deliver(to, TemplateText{Subject: subject, HTML: body.String()})
+	return s.deliver(to, TemplateText{Subject: subject, HTML: html})
+}
+
+func (s *Service) renderBuiltIn(templateName string, brand Branding, data map[string]interface{}) (string, error) {
+	branded := map[string]interface{}{"Brand": brand}
+	for k, v := range data {
+		branded[k] = v
+	}
+	var body bytes.Buffer
+	if err := s.templates.ExecuteTemplate(&body, templateName+".html", branded); err != nil {
+		return "", fmt.Errorf("failed to render template %s: %w", templateName, err)
+	}
+	return body.String(), nil
 }
 
 func (s *Service) deliver(to string, text TemplateText) error {
@@ -139,6 +159,10 @@ func (s *Service) SendAsync(ctx context.Context, to, subject, templateName strin
 		Data:         data,
 		Custom:       s.customText(ctx, templateName, data),
 	}
+	if msg.Custom == nil {
+		brand := s.branding(ctx)
+		msg.Brand = &brand
+	}
 
 	payload, err := json.Marshal(msg)
 	if err != nil {
@@ -189,7 +213,11 @@ func (s *Service) ProcessQueue(ctx context.Context) {
 		if msg.Custom != nil {
 			sendErr = s.deliver(msg.To, *msg.Custom)
 		} else {
-			sendErr = s.Send(ctx, msg.To, msg.Subject, msg.TemplateName, msg.Data)
+			brand := DefaultBranding
+			if msg.Brand != nil {
+				brand = *msg.Brand
+			}
+			sendErr = s.sendBuiltIn(msg.To, msg.Subject, msg.TemplateName, brand, msg.Data)
 		}
 		if err := sendErr; err != nil {
 			s.logger.Error("failed to send queued email",

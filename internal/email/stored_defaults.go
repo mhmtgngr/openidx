@@ -66,3 +66,19 @@ Welcome to {{.OrganizationName}}! Your OpenIDX account is ready.
 Go to your dashboard: {{.LoginLink}}`,
 	},
 }
+
+// StoredTemplate is what the page shows about a template beside its text.
+type StoredTemplate struct {
+	Name, Category string
+	Variables      string // a JSON list
+}
+
+// StoredTemplates describes the templates of StoredDefaults, as v129 seeds them.
+var StoredTemplates = map[string]StoredTemplate{
+	"magic-link":         {"Magic Link Sign-In", "authentication", `["Name","MagicLink","ExpiryMinutes"]`},
+	"user-invite":        {"User Invitation", "onboarding", `["InviterName","OrganizationName","InviteLink","ExpiryDate"]`},
+	"password-reset":     {"Password Reset", "authentication", `["Name","ResetLink","ExpiryMinutes"]`},
+	"email-verification": {"Email Verification", "onboarding", `["Name","VerifyLink","ExpiryHours"]`},
+	"mfa-enrollment":     {"MFA Enrollment Reminder", "security", `["Name","EnrollLink"]`},
+	"welcome":            {"Welcome", "onboarding", `["Name","OrganizationName","LoginLink"]`},
+}

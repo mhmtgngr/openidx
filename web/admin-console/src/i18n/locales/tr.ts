@@ -7038,11 +7038,9 @@ const tr: typeof en = {
         idleHint: '0 = kapalı. Varsayılan: 1800 (30 dk)',
         absoluteTimeout: 'Mutlak Zaman Aşımı (saniye)',
         absoluteHint: '0 = kapalı. Varsayılan: 86400 (24 sa)',
-        rememberMe: 'Beni Hatırla Süresi (saniye)',
-        rememberMeHint: 'Varsayılan: 2592000 (30 gün)',
         nativeHint: 'Bu süreler tarayıcı oturumları içindir. Masaüstü ve mobil uygulamalar bunun yerine kendi istemci ömrünü izler: oturum kullanılmadan 30 gün (telefonda 14 gün) sonra ya da girişten 90 gün sonra biter.',
         maxConcurrent: 'Azami Eşzamanlı Oturum',
-        maxConcurrentHint: '0 = sınırsız',
+        maxConcurrentHint: '0 = varsayılan, 10',
         strategy: 'Eşzamanlı Oturum Stratejisi',
         strategies: {
           deny_new: 'Yeni Girişi Reddet',
@@ -7050,6 +7048,7 @@ const tr: typeof en = {
           prompt_user: 'Kullanıcıya Sor',
         },
         bindToIp: 'Oturumları IP adresine bağla',
+        bindToIpHint: 'Başka bir adresten kullanılan tarayıcı oturumu yeniden giriş ister. Mobil ağ ya da VPN kullananlar sık sık giriş yapar. Masaüstü ve telefon uygulamaları ile oturumu kendi sunucusundan yenileyen uygulamalar etkilenmez.',
       },
       geo: {
         title: 'Ülke Tabanlı Erişim Denetimi',
@@ -10481,6 +10480,7 @@ const tr: typeof en = {
         general: 'Genel',
       },
       branding: {
+        hint: 'Hazır postaların görünümü. Düzenlediğiniz bir şablon kendi görünümünü korur. Üst bant ana rengi, düğmeler ve bağlantılar vurgu rengini kullanır.',
         title: 'E-posta Markası',
         logoUrl: 'Logo URL',
         headerText: 'Başlık Metni',

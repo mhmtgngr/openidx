@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +65,11 @@ func (s *Service) handleListEmailTemplates(c *gin.Context) {
 	// installation saw, and could rewrite, one shared set of templates: the
 	// subject line and body of the mail the product sends about passwords,
 	// invitations and one-time codes.
+	if err := s.addMissingEmailTemplates(c.Request.Context(), org.ID); err != nil {
+		// The page still shows what there is.
+		s.logger.Error("Failed to add the default email templates", zap.Error(err))
+	}
+
 	rows, err := s.db.Pool.Query(c.Request.Context(),
 		`SELECT id, name, slug, subject, html_body, COALESCE(text_body, ''),
 		        COALESCE(category, 'general'), COALESCE(variables, '[]'), COALESCE(enabled, false),
@@ -97,6 +103,23 @@ func (s *Service) handleListEmailTemplates(c *gin.Context) {
 		templates = []EmailTemplate{}
 	}
 	c.JSON(http.StatusOK, gin.H{"data": templates})
+}
+
+// addMissingEmailTemplates gives the organization the templates it does not
+// have. Migration v129 seeded one organization; every one created later had an
+// empty page. A row that holds the default text changes no mail.
+func (s *Service) addMissingEmailTemplates(ctx context.Context, orgID string) error {
+	for slug, about := range email.StoredTemplates {
+		text := email.StoredDefaults[slug]
+		if _, err := s.db.Pool.Exec(ctx, `
+			INSERT INTO email_templates (org_id, slug, name, category, variables, subject, html_body, text_body, enabled)
+			VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, true)
+			ON CONFLICT (org_id, slug) DO NOTHING`,
+			orgID, slug, about.Name, about.Category, about.Variables, text.Subject, text.HTML, text.Text); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) handleGetEmailTemplate(c *gin.Context) {
@@ -327,16 +350,23 @@ func (s *Service) handleGetEmailBranding(c *gin.Context) {
 	// oldest tenant's branding.
 	var b EmailBranding
 	err = s.db.Pool.QueryRow(c.Request.Context(),
-		`SELECT id, org_id, logo_url, primary_color, accent_color, header_text, footer_text, created_at, updated_at
+		`SELECT id, org_id, COALESCE(logo_url, ''), COALESCE(primary_color, ''), COALESCE(accent_color, ''),
+		        COALESCE(header_text, ''), COALESCE(footer_text, ''), created_at, updated_at
 		 FROM email_branding WHERE org_id = $1`, org.ID,
 	).Scan(&b.ID, &b.OrgID, &b.LogoURL, &b.PrimaryColor, &b.AccentColor, &b.HeaderText, &b.FooterText, &b.CreatedAt, &b.UpdatedAt)
 	if err != nil {
-		// Return defaults if no branding exists
+		if !errors.Is(err, pgx.ErrNoRows) {
+			s.logger.Error("Failed to read email branding", zap.Error(err))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read branding"})
+			return
+		}
+		// Nobody has branded the mails: the look they have.
+		d := email.DefaultBranding
 		c.JSON(http.StatusOK, EmailBranding{
-			PrimaryColor: "#1e40af",
-			AccentColor:  "#3b82f6",
-			HeaderText:   "OpenIDX",
-			FooterText:   "Powered by OpenIDX - Open Source Zero Trust Access Platform",
+			PrimaryColor: d.PrimaryColor,
+			AccentColor:  d.AccentColor,
+			HeaderText:   d.HeaderText,
+			FooterText:   d.FooterText,
 		})
 		return
 	}
@@ -357,6 +387,11 @@ func (s *Service) handleUpdateEmailBranding(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+		return
+	}
+
+	if err := (email.Branding{LogoURL: req.LogoURL, PrimaryColor: req.PrimaryColor, AccentColor: req.AccentColor}).Check(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
