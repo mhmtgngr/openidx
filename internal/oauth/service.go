@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
-	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -3932,7 +3931,7 @@ func (s *Service) handleRefreshTokenGrant(c *gin.Context) {
 
 	// Verify client
 	client, err := s.GetClient(c.Request.Context(), clientID)
-	if err != nil || subtle.ConstantTimeCompare([]byte(client.ClientSecret), []byte(clientSecret)) != 1 {
+	if err != nil || !client.secretMatches(clientSecret) {
 		c.JSON(401, gin.H{"error": "invalid_client"})
 		return
 	}
@@ -4225,7 +4224,7 @@ func (s *Service) requireTokenEndpointClientAuth() gin.HandlerFunc {
 			return
 		}
 		if client.Type != "public" {
-			if subtle.ConstantTimeCompare([]byte(client.ClientSecret), []byte(clientSecret)) != 1 {
+			if !client.secretMatches(clientSecret) {
 				c.AbortWithStatusJSON(401, gin.H{"error": "invalid_client"})
 				return
 			}
@@ -4660,7 +4659,7 @@ func (s *Service) RegenerateClientSecret(ctx context.Context, clientID string) (
 		return "", err
 	}
 	newSecret := GenerateRandomToken(32)
-	tag, err := s.db.Pool.Exec(ctx, "UPDATE oauth_clients SET client_secret = $2, updated_at = NOW() WHERE client_id = $1 AND org_id = $3", clientID, newSecret, org.ID)
+	tag, err := s.db.Pool.Exec(ctx, "UPDATE oauth_clients SET client_secret = $2, updated_at = NOW() WHERE client_id = $1 AND org_id = $3", clientID, storedClientSecret(newSecret), org.ID)
 	if err != nil {
 		return "", err
 	}
