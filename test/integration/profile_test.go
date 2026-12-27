@@ -69,7 +69,7 @@ func TestChangePassword(t *testing.T) {
 	const username = "password-test-user"
 	const email = "password-test@openidx.local"
 	const password = "Original@123-q7Zr"
-	const newPassword = "Changed@456"
+	const newPassword = "Changed@456-q7Zr"
 
 	userID := createTestUser(t, username, email, password)
 	defer deleteTestUser(t, userID)
@@ -92,7 +92,7 @@ func TestChangePassword(t *testing.T) {
 		// Get a fresh token with the new password
 		freshToken := loginAndGetToken(t, username, newPassword)
 
-		data := `{"currentPassword":"wrong-password","newPassword":"anything"}`
+		data := `{"currentPassword":"wrong-password","newPassword":"Another@789-q7Zr"}`
 		status, _ := apiRequest(t, "POST", identityURL+"/api/v1/identity/users/me/change-password", data, freshToken)
 		assert.Equal(t, 400, status)
 	})
