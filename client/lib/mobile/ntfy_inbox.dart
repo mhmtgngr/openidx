@@ -9,6 +9,7 @@ import '../api/notifications.dart';
 import '../state/api_providers.dart';
 import '../ui/screens/mobile/push_approve_screen.dart';
 import 'deep_links.dart';
+import 'push_listening.dart';
 
 // Push approvals reach this phone over the user's ntfy topic: the server
 // publishes every challenge there with a click link openidx://approve/<id>
@@ -25,6 +26,9 @@ const ntfyPollInterval = Duration(seconds: 3);
 /// How far back the first poll after start or resume looks. A push challenge
 /// expires in about a minute, so anything older could not be approved anyway.
 const ntfyCatchUp = '2m';
+
+/// How many polls in a row may fail before the person is told.
+const ntfyFailuresBeforeNotice = 3;
 
 /// The challenge id a ntfy message line asks the person to approve, or null.
 ///
@@ -105,9 +109,12 @@ class NtfyTopicPoller {
 /// topic while the app is in the foreground, and routes `openidx://approve`
 /// links, and opens the approve screen for each challenge once.
 class NtfyInbox extends ConsumerStatefulWidget {
-  const NtfyInbox({super.key, required this.child});
+  const NtfyInbox({super.key, required this.child, this.pollerFor});
 
   final Widget child;
+
+  /// Makes the poller for a push configuration; tests pass their own.
+  final NtfyTopicPoller Function(PushConfig)? pollerFor;
 
   @override
   ConsumerState<NtfyInbox> createState() => _NtfyInboxState();
@@ -117,6 +124,7 @@ class _NtfyInboxState extends ConsumerState<NtfyInbox> with WidgetsBindingObserv
   NtfyTopicPoller? _poller;
   Timer? _timer;
   bool _polling = false;
+  int _failures = 0;
   StreamSubscription<OpenidxDeepLink>? _links;
   final _opened = <String>{};
 
@@ -151,16 +159,32 @@ class _NtfyInboxState extends ConsumerState<NtfyInbox> with WidgetsBindingObserv
     }
   }
 
+  void _report(PushListening state) {
+    if (mounted) ref.read(pushListeningProvider.notifier).state = state;
+  }
+
   Future<void> _start() async {
     if (_poller == null) {
       PushConfig cfg;
       try {
         cfg = await ref.read(notificationsApiProvider).pushConfig();
       } catch (_) {
-        return; // offline or signed out; the next resume tries again
+        // Offline, or the server does not answer: ask again in a while, not
+        // only when the app is next resumed.
+        _report(PushListening.unreachable);
+        if (mounted) {
+          _timer?.cancel();
+          _timer = Timer(ntfyPollInterval * 5, () => unawaited(_start()));
+        }
+        return;
       }
-      if (!cfg.canListen || !mounted) return;
-      _poller = NtfyTopicPoller(baseUrl: cfg.baseUrl, topic: cfg.topic);
+      if (!mounted) return;
+      if (!cfg.canListen) {
+        _report(PushListening.notConfigured);
+        return;
+      }
+      _poller = widget.pollerFor?.call(cfg) ??
+          NtfyTopicPoller(baseUrl: cfg.baseUrl, topic: cfg.topic);
     }
     _timer?.cancel();
     _timer = Timer.periodic(ntfyPollInterval, (_) => _tick());
@@ -172,11 +196,15 @@ class _NtfyInboxState extends ConsumerState<NtfyInbox> with WidgetsBindingObserv
     if (poller == null || _polling) return;
     _polling = true;
     try {
-      for (final id in await poller.poll()) {
-        _open(id);
-      }
+      final ids = await poller.poll();
+      _failures = 0;
+      _report(PushListening.listening);
+      ids.forEach(_open);
     } catch (_) {
-      // A missed poll is retried on the next tick.
+      // A missed poll is retried on the next tick; one or two are the network.
+      if (++_failures >= ntfyFailuresBeforeNotice) {
+        _report(PushListening.unreachable);
+      }
     } finally {
       _polling = false;
     }
