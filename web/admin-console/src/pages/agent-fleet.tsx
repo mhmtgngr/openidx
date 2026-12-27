@@ -51,6 +51,7 @@ interface AgentRecord {
   device_id: string
   hostname?: string
   status: string
+  quarantined?: boolean
   compliance_status: string
   compliance_score: number
   last_seen_at: string | null
@@ -188,6 +189,17 @@ export function AgentFleetPage() {
     },
     onError: () =>
       toast({ title: t('pages.agentFleet.toasts.revokeFailed'), variant: 'destructive' }),
+  })
+
+  const reinstateMutation = useMutation({
+    mutationFn: (agentId: string) =>
+      api.post<{ status: string; warning?: string }>(`/api/v1/access/agents/${agentId}/reinstate`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['agent-fleet'] })
+      toast({ title: t('pages.agentFleet.toasts.quarantineLifted') })
+    },
+    onError: () =>
+      toast({ title: t('pages.agentFleet.toasts.quarantineLiftFailed'), variant: 'destructive' }),
   })
 
   const filtered = agents.filter((a) => {
@@ -367,6 +379,9 @@ export function AgentFleetPage() {
                     </TableCell>
                     <TableCell>
                       <StatusBadge status={agent.status} />
+                      {agent.quarantined && (
+                        <Badge variant="destructive" className="ml-1">{t('pages.agentFleet.quarantined')}</Badge>
+                      )}
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap items-center gap-1">
@@ -400,6 +415,11 @@ export function AgentFleetPage() {
                           {agent.status === 'pending' && (
                             <DropdownMenuItem onSelect={() => approveMutation.mutate(agent.agent_id)}>
                               {t('pages.agentFleet.approveAgent')}
+                            </DropdownMenuItem>
+                          )}
+                          {agent.quarantined && (
+                            <DropdownMenuItem onSelect={() => reinstateMutation.mutate(agent.agent_id)}>
+                              {t('pages.agentFleet.liftQuarantine')}
                             </DropdownMenuItem>
                           )}
                           <DropdownMenuItem onSelect={() => setPostureAgent(agent)}>

@@ -1973,5 +1973,12 @@ func allMigrations() []*Migration {
 			UpSQL:       dropUnsaltedBackupCodesUp,
 			DownSQL:     dropUnsaltedBackupCodesDown,
 		},
+		{
+			Version:     279,
+			Name:        "device_quarantine",
+			Description: "enrolled_agents gains quarantined_at, set when an administrator's kill switch quarantines a device. Enrolling again does not lift it; reinstating the device does.",
+			UpSQL:       deviceQuarantineUp,
+			DownSQL:     deviceQuarantineDown,
+		},
 	}
 }

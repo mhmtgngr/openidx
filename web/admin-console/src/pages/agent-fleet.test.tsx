@@ -309,4 +309,16 @@ describe('AgentFleetPage', () => {
     await user.click(screen.getByRole('button', { name: 'Save tags' }))
     expect(api.put).toHaveBeenCalledWith('/api/v1/access/agents/agt-001/tags', { tags: ['finance', 'kiosk'] })
   })
+
+  it('marks a quarantined device and lifts the quarantine', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockImplementation(
+      routeFleet([{ ...activeAgent, status: 'suspended', quarantined: true }]) as never,
+    )
+    render(<AgentFleetPage />, { wrapper: createWrapper() })
+    expect(await screen.findByText('quarantined')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '' }) ?? screen.getAllByRole('button')[0])
+    await user.click(await screen.findByText('Lift quarantine'))
+    expect(api.post).toHaveBeenCalledWith('/api/v1/access/agents/agt-001/reinstate')
+  })
 })

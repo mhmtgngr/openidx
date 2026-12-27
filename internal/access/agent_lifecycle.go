@@ -27,7 +27,8 @@ import (
 //	POST /agents/:id/reinstate  a revoke is lifted: the row is left pending
 //	                            with a credential nobody holds, so the device
 //	                            enrols again (by its fleet token or a code) and
-//	                            keeps its agent id, history and tags.
+//	                            keeps its agent id, history and tags. A
+//	                            quarantined device is active again at once.
 //	POST /agents/:id/retire     the device leaves the fleet for good: its
 //	                            overlay identity is deleted, its fingerprint is
 //	                            freed (the v252 key excludes retired rows), so
@@ -164,19 +165,39 @@ func (h *AgentAPIHandler) HandleReinstateAgent(c *gin.Context) {
 	}
 	agentID := c.Param("agent_id")
 	ctx := c.Request.Context()
+	// A quarantined device keeps its credential and its overlay identity, so
+	// lifting the quarantine makes it work again as it is.
 	tag, err := h.db.Pool.Exec(ctx, `
+		UPDATE enrolled_agents SET status = 'active', reinstated_at = NOW(), quarantined_at = NULL
+		 WHERE agent_id = $1 AND org_id = $2 AND status = 'suspended' AND quarantined_at IS NOT NULL`, agentID, orgID)
+	if err == nil && tag.RowsAffected() > 0 {
+		h.logAuditEvent("agent.reinstated", agentID, "success", "quarantine lifted")
+		h.logAuditEventToDB(ctx, "agent.reinstated", agentID, "success", "quarantine lifted")
+		answer := gin.H{"agent_id": agentID, "status": "active"}
+		if h.zm != nil {
+			if serr := h.zm.SyncDeviceIdentity(ctx, agentID); serr != nil {
+				h.logger.Warn("reinstate agent: device identity sync", logsafe.String("agent_id", agentID), zap.Error(serr))
+				answer["warning"] = "the overlay access could not be given back now; the next sync does it"
+			}
+		}
+		c.JSON(http.StatusOK, answer)
+		return
+	}
+	if err == nil {
+		tag, err = h.db.Pool.Exec(ctx, `
 		UPDATE enrolled_agents
 		   SET status = 'pending', reinstated_at = NOW(), auth_token_hash = $3,
-		       auth_fail_count = 0, auth_failed_at = NULL
+		       auth_fail_count = 0, auth_failed_at = NULL, quarantined_at = NULL
 		 WHERE agent_id = $1 AND org_id = $2 AND status = $4`,
-		agentID, orgID, unheldTokenHash(), agentStatusRevoked)
+			agentID, orgID, unheldTokenHash(), agentStatusRevoked)
+	}
 	if err != nil {
 		h.logger.Error("reinstate agent", logsafe.String("agent_id", agentID), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to reinstate agent"})
 		return
 	}
 	if tag.RowsAffected() == 0 {
-		h.answerNotInState(c, ctx, agentID, orgID, "only a revoked device can be reinstated")
+		h.answerNotInState(c, ctx, agentID, orgID, "only a revoked or quarantined device can be reinstated")
 		return
 	}
 	h.logAuditEvent("agent.reinstated", agentID, "success", "admin action")

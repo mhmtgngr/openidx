@@ -8339,6 +8339,8 @@ const tr: typeof en = {
         reasonPlaceholder: 'Bu kullanıcının erişimi neden kesiliyor?',
         disableAccount:
           'Ayrıca <1>hesabı devre dışı bırak</1> ve Ziti kimliğini sil (tam kaldırma, yeni oturum açmayı engeller)',
+        quarantineDevices:
+          'Ayrıca kullanıcının cihazlarını karantinaya al: bir yönetici Ajan Filosu sayfasında kaldırana kadar ağ erişimlerini yitirirler',
         severing: 'Kesiliyor…',
         severAll: 'Tüm Erişimi Kes',
         executed: 'Acil kesme uygulandı',
@@ -8351,6 +8353,7 @@ const tr: typeof en = {
         partJit: '{{n}} JIT yetkisi',
         partPrivSessions: '{{n}} ayrıcalıklı oturum',
         partPamGrants: '{{n}} PAM bağlantı yetkisi',
+        partDevices: '{{n}} cihaz karantinada',
         partNetwork: '{{n}} ağ oturumu',
         notReachedTitle: 'Kapandığı doğrulanamayan açık bağlantılar',
       },
@@ -9165,6 +9168,8 @@ const tr: typeof en = {
       approveAgent: 'Ajanı onayla',
       viewPosture: 'Duruşu ve katmanı gör',
       copyAgentId: 'Ajan kimliğini kopyala',
+      quarantined: 'karantinada',
+      liftQuarantine: 'Karantinayı kaldır',
       revoke: 'Geri al',
       statuses: {
         active: 'etkin',
@@ -9185,6 +9190,8 @@ const tr: typeof en = {
         approved: 'Ajan onaylandı',
         approveFailed: 'Onaylanamadı',
         revoked: 'Ajan geri alındı',
+        quarantineLifted: 'Karantina kaldırıldı',
+        quarantineLiftFailed: 'Karantina kaldırılamadı',
         revokeFailed: 'Geri alınamadı',
         copied: 'Panoya kopyalandı',
       },

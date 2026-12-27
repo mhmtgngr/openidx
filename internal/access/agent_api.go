@@ -346,7 +346,11 @@ type issuedAgentCredentials struct {
 // revokedAgentError is issueAgentCredentials' refusal to re-enrol a device
 // whose fingerprint names an agent that an administrator revoked. agentID is
 // that agent, for the audit record; it is never sent to the caller.
-type revokedAgentError struct{ agentID string }
+type revokedAgentError struct {
+	agentID string
+	// quarantined: the device is suspended by an administrator, not revoked.
+	quarantined bool
+}
 
 func (e revokedAgentError) Error() string {
 	return "agent " + e.agentID + " has been revoked; enrolment does not reinstate it"
@@ -439,6 +443,7 @@ func (h *AgentAPIHandler) issueAgentCredentials(
 		// enrolment with the same token would.
 		if fp := strings.TrimSpace(req.DeviceFingerprint); fp != "" {
 			var existingAgentID, existingDeviceID, existingStatus, existingOwner, existingKey string
+			var quarantined bool
 			// The row is found by the stable fingerprint or by the one an older
 			// agent sent for this machine (v252), the stable one first. A retired
 			// row is out of the fleet: its machine enrolling again is a new row.
@@ -448,14 +453,17 @@ func (h *AgentAPIHandler) issueAgentCredentials(
 			}
 			err := h.db.Pool.QueryRow(ctx, `
                 SELECT agent_id, device_id, status, COALESCE(enrolled_by_user_id::text, ''),
-                       COALESCE(device_public_key, '')
+                       COALESCE(device_public_key, ''), quarantined_at IS NOT NULL
                   FROM enrolled_agents
                 WHERE device_fingerprint IN ($1, $3) AND org_id = $2 AND status <> 'retired'
                 ORDER BY (device_fingerprint = $1) DESC, last_seen_at DESC NULLS LAST
                 LIMIT 1
-            `, fp, orgID, prev).Scan(&existingAgentID, &existingDeviceID, &existingStatus, &existingOwner, &existingKey)
+            `, fp, orgID, prev).Scan(&existingAgentID, &existingDeviceID, &existingStatus, &existingOwner, &existingKey, &quarantined)
 			if err == nil && existingStatus == agentStatusRevoked {
 				return issuedAgentCredentials{}, revokedAgentError{agentID: existingAgentID}
+			}
+			if err == nil && quarantined {
+				return issuedAgentCredentials{}, revokedAgentError{agentID: existingAgentID, quarantined: true}
 			}
 			if err == nil && enrolledByUserID != "" && existingOwner != "" &&
 				!strings.EqualFold(existingOwner, enrolledByUserID) {
@@ -491,7 +499,7 @@ func (h *AgentAPIHandler) issueAgentCredentials(
                            enrolled_by_user_id = COALESCE(enrolled_by_user_id, $11::uuid),
                            device_fingerprint = $12,
                            hostname = COALESCE(NULLIF($13,''), hostname)
-                     WHERE agent_id = $1 AND org_id = $9 AND status NOT IN ($10, 'retired')
+                     WHERE agent_id = $1 AND org_id = $9 AND status NOT IN ($10, 'retired') AND quarantined_at IS NULL
                        AND ($11::uuid IS NULL OR enrolled_by_user_id IS NULL OR enrolled_by_user_id = $11::uuid)
                 `, existingAgentID, authTokenHash, metadata,
 					platform, formFactor, method, managementMode, isDeviceOwner, orgID, agentStatusRevoked, claimArg,
@@ -629,10 +637,23 @@ func (h *AgentAPIHandler) agentOwnedByAnother(ctx context.Context, agentID, orgI
 //
 // detail names the enrolment path and who or what admitted it, so the audit
 // trail shows who tried to bring the device back.
-func (h *AgentAPIHandler) refuseRevokedReenrolment(c *gin.Context, orgID, agentID, detail string) {
+func (h *AgentAPIHandler) refuseRevokedReenrolment(c *gin.Context, orgID string, refused revokedAgentError, detail string) {
+	agentID := refused.agentID
 	ctx := c.Request.Context()
 	if orgID != "" {
 		ctx = orgctx.With(ctx, orgctx.Org{ID: orgID})
+	}
+	if refused.quarantined {
+		detail = "agent quarantined; re-enrolment refused " + detail
+		h.logAuditEvent("agent.enroll_denied", agentID, "denied", detail)
+		h.logAuditEventToDB(ctx, "agent.enroll_denied", agentID, "denied", detail)
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": "device quarantined",
+			"code":  "agent_quarantined",
+			"error_description": "an administrator quarantined this device; enrolling it again does not lift that, " +
+				"an administrator must reinstate it",
+		})
+		return
 	}
 	detail = "agent revoked; re-enrolment refused " + detail
 	h.logAuditEvent("agent.enroll_denied", agentID, "denied", detail)
@@ -853,7 +874,7 @@ func (h *AgentAPIHandler) HandleEnroll(c *gin.Context) {
 			if enrolledBy != "" {
 				detail = fmt.Sprintf("(method=%s token_id=%s user=%s)", method, tokenID, enrolledBy)
 			}
-			h.refuseRevokedReenrolment(c, tok.OrgID, revoked.agentID, detail)
+			h.refuseRevokedReenrolment(c, tok.OrgID, revoked, detail)
 			return
 		}
 		var owned ownedAgentError
@@ -1048,7 +1069,7 @@ func (h *AgentAPIHandler) HandleEnrollOAuth(c *gin.Context) {
 	if errors.As(err, &revoked) {
 		// Refused before the known-device link and the token binding below:
 		// neither may attach a revoked machine to this user.
-		h.refuseRevokedReenrolment(c, org.ID, revoked.agentID,
+		h.refuseRevokedReenrolment(c, org.ID, revoked,
 			"(method=oauth user="+logsafe.Clean(userID)+")")
 		return
 	}
@@ -2283,6 +2304,7 @@ type agentRecord struct {
 	Hostname         string     `json:"hostname"`
 	Platform         string     `json:"platform"`
 	Status           string     `json:"status"`
+	Quarantined      bool       `json:"quarantined"` // suspended by an administrator
 	ComplianceStatus string     `json:"compliance_status"`
 	ComplianceScore  float64    `json:"compliance_score"`
 	LastSeenAt       *time.Time `json:"last_seen_at"`
@@ -2350,7 +2372,8 @@ func (h *AgentAPIHandler) HandleListAgents(c *gin.Context) {
 		       ea.last_report_at,
 		       COALESCE(u.id::text, ''), COALESCE(u.username, ''),
 		       ea.auth_fail_count, ea.auth_failed_at,
-		       COALESCE(ea.agent_version, ''), ea.update_state, COALESCE(ea.tags, '{}')
+		       COALESCE(ea.agent_version, ''), ea.update_state, COALESCE(ea.tags, '{}'),
+		       ea.quarantined_at IS NOT NULL
 		FROM enrolled_agents ea
 		LEFT JOIN users u ON u.id = ea.enrolled_by_user_id AND u.org_id = ea.org_id
 		WHERE ea.org_id = $1 AND ($2 OR ea.status <> 'retired')
@@ -2409,6 +2432,7 @@ func (h *AgentAPIHandler) HandleListAgents(c *gin.Context) {
 			&rec.AgentVersion,
 			&updateRaw,
 			&rec.Tags,
+			&rec.Quarantined,
 		); scanErr != nil {
 			h.logger.Warn("HandleListAgents: failed to scan row", zap.Error(scanErr))
 			continue

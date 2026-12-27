@@ -8400,6 +8400,8 @@ const en = {
         reasonPlaceholder: "Why is this user's access being severed?",
         disableAccount:
           'Also <1>disable the account</1> and delete the Ziti identity (full deprovision, blocks new logins)',
+        quarantineDevices:
+          "Also quarantine the user's devices: they lose their network access until an administrator lifts it on the Agent Fleet page",
         severing: 'Severing…',
         severAll: 'Sever All Access',
         executed: 'Kill switch executed',
@@ -8412,6 +8414,7 @@ const en = {
         partJit: '{{n}} JIT grants',
         partPrivSessions: '{{n}} privileged sessions',
         partPamGrants: '{{n}} PAM connection grants',
+        partDevices: '{{n}} devices quarantined',
         partNetwork: '{{n}} network sessions',
         notReachedTitle: 'Open connections not confirmed closed',
       },
@@ -9257,6 +9260,8 @@ const en = {
       approveAgent: 'Approve agent',
       viewPosture: 'View posture & tier',
       copyAgentId: 'Copy agent ID',
+      quarantined: 'quarantined',
+      liftQuarantine: 'Lift quarantine',
       revoke: 'Revoke',
       // Agent lifecycle and compliance vocabularies, resolved by key with the
       // prettified raw value as the fallback.
@@ -9279,6 +9284,8 @@ const en = {
         approved: 'Agent approved',
         approveFailed: 'Failed to approve',
         revoked: 'Agent revoked',
+        quarantineLifted: 'Quarantine lifted',
+        quarantineLiftFailed: 'Failed to lift the quarantine',
         revokeFailed: 'Failed to revoke',
         copied: 'Copied to clipboard',
       },
