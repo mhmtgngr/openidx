@@ -54,7 +54,7 @@ kind load docker-image --name "$CLUSTER" "${images[@]}"
 fi
 
 say "ingress controller"
-kubectl apply -f "https://raw.githubusercontent.com/kubernetes/ingress-nginx/$INGRESS_NGINX/deploy/static/provider/kind/deploy.yaml" >/dev/null
+bash scripts/ci-retry.sh 3 5 -- kubectl apply -f "https://raw.githubusercontent.com/kubernetes/ingress-nginx/$INGRESS_NGINX/deploy/static/provider/kind/deploy.yaml" >/dev/null
 kubectl label node --all ingress-ready=true --overwrite >/dev/null
 kubectl -n ingress-nginx rollout status deploy/ingress-nginx-controller --timeout=240s
 
