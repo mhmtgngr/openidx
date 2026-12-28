@@ -204,6 +204,9 @@ export function AuditArchivalPage() {
       {/* Retention Policies Tab */}
       {activeTab === 'retention' && (
         <>
+          <p className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            {t('pages.auditArchival.retention.notApplied')}
+          </p>
           <div className="flex justify-end">
             <Button onClick={() => setShowCreateRetention(!showCreateRetention)}>
               <Plus className="h-4 w-4 mr-2" />

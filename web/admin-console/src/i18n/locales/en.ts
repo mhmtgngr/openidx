@@ -10302,6 +10302,7 @@ const en = {
         data_access: 'data access',
       },
       retention: {
+        notApplied: 'These rules are only recorded. OpenIDX does not delete or archive audit events by them yet: events are kept until you remove them, and archives are made by hand on the other tab.',
         newPolicy: 'New Policy',
         formTitle: 'New Retention Policy',
         name: 'Name',

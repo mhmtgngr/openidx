@@ -16,6 +16,7 @@
   Access Requests page; one that waits for approval says so; an approved one connects. Connect also
   opens web-site entries and shows OpenIDX's own page when a session cannot start.
 - **Registering an application shows its client secret, once.** It used to need a regeneration.
+- The audit retention page says that its rules are recorded and not applied yet.
 
 ### Security
 

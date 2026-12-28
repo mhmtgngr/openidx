@@ -10131,6 +10131,7 @@ const tr: typeof en = {
         data_access: 'veri erişimi',
       },
       retention: {
+        notApplied: 'Bu kurallar yalnızca kaydedilir. OpenIDX denetim olaylarını henüz bunlara göre silmez veya arşivlemez: olaylar siz kaldırana kadar saklanır, arşivler diğer sekmeden elle oluşturulur.',
         newPolicy: 'Yeni Politika',
         formTitle: 'Yeni Saklama Politikası',
         name: 'Ad',
