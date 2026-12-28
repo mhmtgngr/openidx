@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -109,6 +109,26 @@ describe('SessionsAdminPage', () => {
     expect(screen.getByText('Unknown Linux')).toBeInTheDocument()
     expect(screen.getByText('203.0.113.10')).toBeInTheDocument()
     expect(screen.getByText('198.51.100.5')).toBeInTheDocument()
+  })
+
+  it('signs everyone out after a reason is given', async () => {
+    render(<SessionsAdminPage />, { wrapper: createWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign everyone out' }))
+    const confirm = screen.getAllByRole('button', { name: 'Sign everyone out' }).slice(-1)[0]
+    expect(confirm).toBeDisabled()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'stolen laptop' } })
+    expect(api.delete).not.toHaveBeenCalled()
+    fireEvent.click(confirm)
+    await waitFor(() =>
+      expect(api.delete).toHaveBeenCalledWith('/api/v1/sessions', { data: { reason: 'stolen laptop', confirm: true } }),
+    )
+  })
+
+  it('does not offer it to an operator', async () => {
+    hasRoleMock.mockImplementation((role: string) => role === 'operator')
+    render(<SessionsAdminPage />, { wrapper: createWrapper() })
+    await screen.findByText('alice')
+    expect(screen.queryByRole('button', { name: 'Sign everyone out' })).not.toBeInTheDocument()
   })
 
   it('exposes the user-ID filter input + "Active only" checkbox', async () => {

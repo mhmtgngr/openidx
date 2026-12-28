@@ -44,6 +44,8 @@ export function SessionsAdminPage() {
   // Admins/operators manage every session in the org; a regular user manages
   // only their own. This drives which endpoint we read and what actions show.
   const isAdmin = hasRole('admin') || hasRole('super_admin') || hasRole('operator')
+  // The server lets no operator sign the whole organization out.
+  const canEndAll = hasRole('admin') || hasRole('super_admin')
   const [userIdFilter, setUserIdFilter] = useState('')
   const [activeOnly, setActiveOnly] = useState(true)
 
@@ -126,7 +128,7 @@ export function SessionsAdminPage() {
             ? t('pages.sessions.adminSubtitle')
             : t('pages.sessions.mySubtitle')}
         </p>
-        {isAdmin && (
+        {canEndAll && (
           <div className="mt-3">
             <ConfirmAction
               title={t('pages.sessions.revoke.everyoneTitle')}
