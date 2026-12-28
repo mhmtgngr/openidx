@@ -150,7 +150,7 @@ func RequestLoggerWithConfig(config LoggingConfig) gin.HandlerFunc {
 		fields := []zapcore.Field{
 			logsafe.String("request_id", requestID),
 			logsafe.String("method", c.Request.Method),
-			logsafe.String("path", c.Request.URL.Path),
+			logsafe.String("path", logsafe.Path(c.Request.URL.Path)),
 			logsafe.String("client_ip", getClientIP(c)),
 			logsafe.String("user_agent", c.Request.UserAgent()),
 		}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"go.uber.org/zap"
@@ -221,4 +222,15 @@ func redactValues(v interface{}, extra map[string]bool) interface{} {
 	default:
 		return v
 	}
+}
+
+// inviteTokenPath finds an invitation's token where it travels in the path:
+// /invitations/<token>/accept and /invitations/<token>/mfa. Whoever holds the
+// token can take the account the invitation is for.
+var inviteTokenPath = regexp.MustCompile(`(/invitations/)[^/]+(/(?:accept|mfa)/?)$`)
+
+// Path returns a request path with the one-time token some routes carry in it
+// removed. Log a path through it: logsafe.String("path", logsafe.Path(p)).
+func Path(p string) string {
+	return inviteTokenPath.ReplaceAllString(p, "${1}"+RedactedMarker+"${2}")
 }

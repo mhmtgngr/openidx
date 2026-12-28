@@ -57,7 +57,9 @@ the ziti guacd pod), a **ReadWriteMany** `pam-recordings` PVC (mounted into both
 `guacd`s and the access-service), and injects the `GUACAMOLE_*` / `GUACAMOLE_ZITI_*`
 env into the access-service. The brokers expect a Postgres reachable at
 `pamBroker.db.hostname` with the Guacamole schema in `guac_direct` + `guac_ziti`
-(load `init-guacamole.sql` into each). When `pamBroker.enabled=false` (default)
+(load `init-guacamole.sql` into each, then run `guacamole-admin-password.sh`
+against each database: the schema creates `guacadmin` with the password
+`guacadmin`, and nothing in the chart changes it). When `pamBroker.enabled=false` (default)
 nothing changes for existing deployments.
 
 ## Enabling Ziti reach on a connection

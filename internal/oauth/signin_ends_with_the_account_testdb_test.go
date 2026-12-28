@@ -133,8 +133,14 @@ func TestACodeNeedsTheClientsSecretOrPKCE(t *testing.T) {
 func TestAnApprovedQRSignInIsSpentOnce(t *testing.T) {
 	f := newSessionEndFixture(t)
 	user := f.seedUser(t, "qr")
-	poll := func(token string) int {
+	// drawnFor is the sign-in the code was drawn for; "" draws it for the one
+	// that polls.
+	poll := func(token, drawnFor string) int {
 		login := GenerateRandomToken(32)
+		if drawnFor == "" {
+			drawnFor = login
+		}
+		f.rc.Client.Set(f.orgCtx, "qr_oauth:"+token, drawnFor, time.Minute)
 		params, _ := json.Marshal(map[string]string{"client_id": f.clientID, "redirect_uri": "https://app.test/cb", "scope": "openid", "consent_granted": "true"})
 		f.rc.Client.Set(f.orgCtx, "login_session:"+login, params, time.Minute)
 		w := httptest.NewRecorder()
@@ -159,13 +165,17 @@ func TestAnApprovedQRSignInIsSpentOnce(t *testing.T) {
 		return token
 	}
 	token := approved("5 minutes")
-	if got := poll(token); got != 200 {
+	// Somebody who photographed the code polls with a sign-in of their own.
+	if got := poll(token, GenerateRandomToken(32)); got != http.StatusNotFound {
+		t.Errorf("another sign-in polling the code: %d, want 404", got)
+	}
+	if got := poll(token, ""); got != 200 {
 		t.Fatalf("the approved sign-in: %d", got)
 	}
-	if got := poll(token); got == 200 {
+	if got := poll(token, ""); got == 200 {
 		t.Error("the same approval signed in a second browser")
 	}
-	if got := poll(approved("-1 minute")); got == 200 {
+	if got := poll(approved("-1 minute"), ""); got == 200 {
 		t.Error("an approval was used after its time was over")
 	}
 }

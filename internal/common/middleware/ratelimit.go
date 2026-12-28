@@ -300,7 +300,7 @@ func rateLimitFailClosed(c *gin.Context, logger *zap.Logger, key string) {
 	rlFailClosedTotal.Inc()
 	logger.Warn("Rate limit backend unavailable on auth path, failing closed",
 		logsafe.String("key", key),
-		logsafe.String("path", c.Request.URL.Path))
+		logsafe.String("path", logsafe.Path(c.Request.URL.Path)))
 	c.Header("Retry-After", "5")
 	c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
 		"error": "authentication temporarily unavailable, please retry",
