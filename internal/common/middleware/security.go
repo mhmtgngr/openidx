@@ -126,7 +126,7 @@ func SecurityHeaders(cfg SecurityConfig) gin.HandlerFunc {
 		// An API answer is one person's data: no browser or proxy may keep it.
 		// A handler whose answer is public says so itself. Only a route of
 		// this service: a request it forwards keeps the application's header.
-		if c.FullPath() != "" && strings.HasPrefix(c.Request.URL.Path, "/api/") {
+		if c.FullPath() != "" && (strings.HasPrefix(c.Request.URL.Path, "/api/") || strings.HasPrefix(c.Request.URL.Path, "/scim/")) {
 			c.Header("Cache-Control", "no-store")
 		}
 
@@ -144,7 +144,7 @@ func SecurityHeaders(cfg SecurityConfig) gin.HandlerFunc {
 			csp := cfg.CSPCustom
 			if csp == "" {
 				// Default CSP if no custom policy provided
-				csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'self';"
+				csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self';"
 			}
 			// Some embedded consoles need a different policy from the rest
 			// of the app; see GuacamoleCSP. Per-path on purpose: widening the

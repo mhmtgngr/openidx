@@ -3,6 +3,7 @@ package admin
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -3005,7 +3006,7 @@ func (s *Service) handleCreateInvitation(c *gin.Context) {
 	}
 
 	id := uuid.New().String()
-	token := uuid.New().String()
+	token := rand.Text()
 	userID, _ := c.Get("user_id")
 	invitedBy, _ := userID.(string)
 	if invitedBy == "" {

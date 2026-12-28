@@ -35,6 +35,8 @@ server {
     ssl_certificate     @APPS_CERT_DIR@/fullchain.pem;
     ssl_certificate_key @APPS_CERT_DIR@/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers 'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384';
+    ssl_prefer_server_ciphers off;
 
     # The header limit of an application name (the console's is 4 KiB): 32 KiB
     # of request headers pass. Set here as well, so a refused name is read the
@@ -52,6 +54,8 @@ server {
     ssl_certificate     @APPS_CERT_DIR@/fullchain.pem;
     ssl_certificate_key @APPS_CERT_DIR@/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers 'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384';
+    ssl_prefer_server_ciphers off;
     server_tokens off;
 
     # A request whose Host header is not the name nginx matched (an absolute

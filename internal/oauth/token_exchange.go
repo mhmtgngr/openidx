@@ -80,7 +80,7 @@ func (s *Service) handleTokenExchangeGrant(c *gin.Context) {
 	// has not proven which client it is.
 	client, err := s.authenticateConfidentialClient(c)
 	if err != nil {
-		writeClientAuthError(c, err)
+		s.writeClientAuthError(c, err)
 		return
 	}
 	if !contains(client.GrantTypes, grantTypeTokenExchange) {

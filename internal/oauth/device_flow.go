@@ -191,12 +191,14 @@ func (s *Service) handleDeviceAuthorization(c *gin.Context) {
 
 	client, err := s.GetClient(ctx, clientID)
 	if err != nil {
+		s.auditClientAuthFailure(c)
 		c.JSON(401, gin.H{"error": "invalid_client"})
 		return
 	}
 	// Confidential clients still authenticate. The grant is aimed at public
 	// clients, but a client that has a secret must not be usable without it.
 	if !client.secretAccepted(clientSecret) {
+		s.auditClientAuthFailure(c)
 		c.JSON(401, gin.H{"error": "invalid_client"})
 		return
 	}
@@ -343,10 +345,12 @@ func (s *Service) handleDeviceCodeGrant(c *gin.Context) {
 
 	client, err := s.GetClient(ctx, clientID)
 	if err != nil {
+		s.auditClientAuthFailure(c)
 		c.JSON(401, gin.H{"error": "invalid_client"})
 		return
 	}
 	if !client.secretAccepted(clientSecret) {
+		s.auditClientAuthFailure(c)
 		c.JSON(401, gin.H{"error": "invalid_client"})
 		return
 	}

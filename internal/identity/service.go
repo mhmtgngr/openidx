@@ -4653,7 +4653,7 @@ func (s *Service) handleCreateUser(c *gin.Context) {
 
 	// Send verification email (best-effort)
 	if s.emailService != nil {
-		token := uuid.New().String()
+		token := rand.Text()
 		org, oerr := orgctx.From(ctx)
 		var err error
 		if oerr != nil {
@@ -5721,7 +5721,7 @@ func (s *Service) sendAddressVerification(ctx context.Context, user *User) {
 	if err != nil {
 		return
 	}
-	token := uuid.New().String()
+	token := rand.Text()
 	if _, err := s.db.Pool.Exec(ctx,
 		"INSERT INTO email_verification_tokens (user_id, token, expires_at, org_id) VALUES ($1, $2, NOW() + INTERVAL '24 hours', $3)",
 		user.ID, token, org.ID); err != nil {
@@ -6759,7 +6759,7 @@ func (s *Service) handleResendVerification(c *gin.Context) {
 		return
 	}
 
-	token := uuid.New().String()
+	token := rand.Text()
 	_, err = s.db.Pool.Exec(ctx,
 		"INSERT INTO email_verification_tokens (user_id, token, expires_at, org_id) VALUES ($1, $2, NOW() + INTERVAL '24 hours', $3)",
 		userID, token, org.ID)
@@ -6843,7 +6843,7 @@ func (s *Service) handleCreateInvitation(c *gin.Context) {
 	}
 
 	invitedBy, _ := c.Get("user_id")
-	token := uuid.New().String()
+	token := rand.Text()
 
 	org, err := orgctx.From(c.Request.Context())
 	if err != nil {

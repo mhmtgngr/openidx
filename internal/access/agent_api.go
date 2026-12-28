@@ -4,6 +4,7 @@ package access
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -401,7 +402,7 @@ func (h *AgentAPIHandler) issueAgentCredentials(
 ) (issuedAgentCredentials, error) {
 	agentID := "agent-" + uuid.New().String()[:8]
 	deviceID := "device-" + uuid.New().String()[:8]
-	authToken := uuid.New().String()
+	authToken := rand.Text()
 	authTokenHash := sha256Hex(authToken)
 	status := "active"
 

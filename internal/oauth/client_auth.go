@@ -165,13 +165,25 @@ func (s *Service) authenticateConfidentialClient(c *gin.Context) (*OAuthClient, 
 }
 
 // writeClientAuthError answers a caller authenticateConfidentialClient refused.
-func writeClientAuthError(c *gin.Context, err error) {
+func (s *Service) writeClientAuthError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, errTwoClientAuthMethods):
 		c.JSON(http.StatusBadRequest, gin.H{"error": ErrorInvalidRequest, "error_description": err.Error()})
 	case errors.Is(err, errClientNotAuthenticated):
+		s.auditClientAuthFailure(c)
 		c.JSON(http.StatusUnauthorized, gin.H{"error": ErrorInvalidClient, "error_description": err.Error()})
 	default:
 		writeServerOrUnavailable(c, err)
 	}
+}
+
+// auditClientAuthFailure records a client that could not prove who it is: a
+// wrong secret here is a guess at one, as a wrong password is for a user.
+func (s *Service) auditClientAuthFailure(c *gin.Context) {
+	clientID, _, _ := clientCredentials(c)
+	if len(clientID) > 255 {
+		clientID = clientID[:255]
+	}
+	s.logAuditEvent(c.Request.Context(), "authentication", "security", "client_authentication", "failure",
+		"", c.ClientIP(), clientID, "oauth_client", map[string]interface{}{"endpoint": c.FullPath()})
 }
