@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"strings"
 	"testing"
@@ -27,7 +28,8 @@ import (
 func TestOperatorPagesNeedTheOperatorTier(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	f := newAdminGateFixture(t)
-	e := f.serveWith(t, f.db, &config.Config{Environment: "production", RecordingsStoragePath: t.TempDir()})
+	e := f.serveWith(t, f.db, &config.Config{Environment: "production", RecordingsStoragePath: t.TempDir(),
+		RecordingsEncryptionKey: base64.StdEncoding.EncodeToString(make([]byte, 32))})
 
 	pending := f.seedAgent(t, f.orgA, "pending", "pending")
 	active := f.seedAgent(t, f.orgA, "active", "active")
@@ -289,7 +291,8 @@ func TestRemoteSupportStaysInsideTheOrganization(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	f := newAdminGateFixture(t)
 	run := func(t *testing.T, db *database.PostgresDB, tag string) {
-		e := f.serveWith(t, db, &config.Config{Environment: "production", RecordingsStoragePath: t.TempDir()})
+		e := f.serveWith(t, db, &config.Config{Environment: "production", RecordingsStoragePath: t.TempDir(),
+			RecordingsEncryptionKey: base64.StdEncoding.EncodeToString(make([]byte, 32))})
 		agentA := f.seedAgent(t, f.orgA, "own-"+tag, "active")
 		agentB := f.seedAgent(t, f.orgB, "other-"+tag, "active")
 		sessionA := f.seedRemoteSession(t, f.orgA, agentA)

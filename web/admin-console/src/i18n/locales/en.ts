@@ -5632,6 +5632,17 @@ const en = {
         description:
           'The user sees a non-suppressible banner on the device while you are connected.',
       },
+      policy: {
+        title: 'Session rules',
+        consent: 'Ask the person at the device',
+        consentHint: 'A session starts only after they allow it. Without asking, only an administrator can start one, with a reason and a second factor.',
+        recording: 'Refuse a session that cannot be recorded',
+        recordingHint: 'Sessions are recorded on the server whenever recording storage is set up. Turn this on to refuse them when it is not.',
+        notConfigured: 'Recording storage is not set up on this server, so sessions are not recorded.',
+        keyMissing: 'Recording storage has no encryption key, so sessions are refused. Set RECORDINGS_ENCRYPTION_KEY.',
+        saved: 'Session rules saved',
+        saveFailed: 'Could not save the session rules',
+      },
       retention: {
         title: 'Recording retention',
         sourcePolicy: 'org policy',
@@ -5677,9 +5688,10 @@ const en = {
         notes: 'Notes',
         notesPlaceholder: 'case ID, user-reported issue, etc.',
         consent:
-          "Require device consent (attended) — the user must click Allow before you can view/control. Recommended for a person's own machine.",
-        record:
-          'Record session (browser captures the device screen; chunks upload to OpenIDX. The device banner still says "session active" but the recording itself is server-side audit.)',
+          'Ask the person at the device — they must click Allow before you can view or control it.',
+        unattendedHint: 'Without asking: administrators only. Write the reason in the notes; you may be asked for your second factor.',
+        recorded: 'This session is recorded on the server. On a phone, your browser records it.',
+        recordedNeedsChrome: 'Sessions are recorded on the server, which needs Chrome or Edge to view a computer. Phones work in this browser.',
         starting: 'Starting…',
         start: 'Start',
       },

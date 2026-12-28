@@ -149,4 +149,57 @@ describe('RemoteSupportPage', () => {
       await screen.findByText(/no sessions yet/i),
     ).toBeInTheDocument()
   })
+
+  describe('the session rules', () => {
+    const agent = { agent_id: 'agent-1', hostname: 'pc-1', status: 'active', last_seen_at: new Date().toISOString() }
+    const withPolicy = (policy: object) =>
+      vi.mocked(api.get).mockImplementation((url: string) => {
+        if (url.includes('/remote-support/policy')) return Promise.resolve(policy) as ReturnType<typeof api.get>
+        if (url.endsWith('/access/agents')) return Promise.resolve([agent]) as ReturnType<typeof api.get>
+        return routeGet(url) as ReturnType<typeof api.get>
+      })
+    const openDialog = async () => {
+      // The answer never comes: these are about the request.
+      vi.mocked(api.post).mockReturnValueOnce(new Promise(() => {}))
+      render(<RemoteSupportPage />, { wrapper: createWrapper() })
+      await screen.findByLabelText(/refuse a session that cannot be recorded/i)
+      fireEvent.click(screen.getByRole('button', { name: /start session/i }))
+      fireEvent.change(await screen.findByLabelText(/target device/i), { target: { value: '' } })
+      fireEvent.change(screen.getByPlaceholderText(/type an agent id/i), { target: { value: 'agent-1' } })
+      return screen.getByRole('button', { name: /^start$/i })
+    }
+
+    it('asks the person at the device unless told otherwise, and then wants a reason', async () => {
+      withPolicy({ consent_required: true, recording_required: false, recording_problem: 'recording_unavailable' })
+      const start = await openDialog()
+      const ask = screen.getByLabelText(/ask the person at the device — /i) as HTMLInputElement
+      expect(ask.checked).toBe(true)
+      expect(start).toBeEnabled()
+
+      fireEvent.click(ask)
+      expect(screen.getByText(/administrators only/i)).toBeInTheDocument()
+      expect(start).toBeDisabled()
+      fireEvent.change(screen.getByPlaceholderText(/case ID/i), { target: { value: 'server restart' } })
+      fireEvent.click(start)
+      await vi.waitFor(() => expect(api.post).toHaveBeenCalled())
+      expect(vi.mocked(api.post).mock.calls[0][1]).toMatchObject({ consent_required: false, notes: 'server restart' })
+    })
+
+    it('leaves the connection to the server when it records', async () => {
+      withPolicy({ consent_required: true, recording_required: true, recording_problem: '' })
+      const start = await openDialog()
+      expect(screen.queryByLabelText(/^connection$/i)).not.toBeInTheDocument()
+      fireEvent.click(start)
+      await vi.waitFor(() => expect(api.post).toHaveBeenCalled())
+      expect(vi.mocked(api.post).mock.calls[0][1]).not.toHaveProperty('transport')
+    })
+
+    it('saves both rules together', async () => {
+      withPolicy({ consent_required: true, recording_required: false, recording_problem: '' })
+      render(<RemoteSupportPage />, { wrapper: createWrapper() })
+      fireEvent.click(await screen.findByLabelText(/refuse a session that cannot be recorded/i))
+      await vi.waitFor(() =>
+        expect(api.put).toHaveBeenCalledWith('/api/v1/access/remote-support/policy', { consent_required: true, recording_required: true }))
+    })
+  })
 })

@@ -8253,6 +8253,61 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
 
+  /api/v1/access/remote-support/policy:
+    get:
+      tags: [Remote Support]
+      summary: Read the organization's rules for remote support
+      operationId: handleGetSupportPolicy
+      x-openidx-handler: internal/access.(*RemoteSupportHandler).HandleGetSupportPolicy
+      responses:
+        '200':
+          description: The rules. recording_problem is empty when the server can record sessions.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  consent_required: { type: boolean }
+                  recording_required: { type: boolean }
+                  recording_problem: { type: string, enum: ['', recording_unavailable, recording_key_missing] }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    put:
+      tags: [Remote Support]
+      summary: Set the organization's rules for remote support
+      operationId: handleSetSupportPolicy
+      x-openidx-handler: internal/access.(*RemoteSupportHandler).HandleSetSupportPolicy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [consent_required, recording_required]
+              properties:
+                consent_required: { type: boolean }
+                recording_required: { type: boolean }
+      responses:
+        '200':
+          description: The rules as saved
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
   /api/v1/access/remote-support/sessions:
     get:
       tags: [Remote Support]
@@ -8277,16 +8332,25 @@ paths:
       tags: [Remote Support]
       summary: Handle start session
       operationId: handleStartSession
+      description: Recorded on the server whenever recording storage is configured. 503 with code recording_unavailable or recording_key_missing when a session that has to be recorded cannot be.
       x-openidx-handler: internal/access.(*RemoteSupportHandler).HandleStartSession
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
               type: object
-              additionalProperties: true
+              required: [agent_id]
+              properties:
+                agent_id: { type: string }
+                mode: { type: string, enum: [interactive, view], default: interactive }
+                notes: { type: string, description: The reason. Needed when consent_required is false against the policy. }
+                consent_required: { type: boolean, description: 'Left out, the organization policy decides. False against it needs an administrator, notes and a second factor proved just now.' }
+                transport: { type: string, enum: [relay, webrtc], description: A session the server records uses relay. }
+                record: { type: boolean, description: Capture in the viewer's browser. Ignored when the server records. }
+                recording_retention_days: { type: integer }
       responses:
-        '200':
+        '201':
           description: Success
           content:
             application/json:

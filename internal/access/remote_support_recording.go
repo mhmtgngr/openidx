@@ -522,14 +522,19 @@ func (h *RemoteSupportHandler) HandleFinalizeRecording(c *gin.Context) {
 		return
 	}
 	publicURL := fmt.Sprintf("/api/v1/access/remote-support/sessions/%s/recording", sessionID)
-	_, err := h.db.Pool.Exec(c.Request.Context(), `
+	// A session the broker records is finalized by the broker, when it ends.
+	tag, err := h.db.Pool.Exec(c.Request.Context(), `
         UPDATE remote_support_sessions
            SET recording_finalized_at = NOW(),
                recording_url = $2
-         WHERE id = $1 AND org_id = $3
+         WHERE id = $1 AND org_id = $3 AND NOT server_recording
     `, sessionID, publicURL, org)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "finalize failed"})
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "no session with a browser recording"})
 		return
 	}
 	h.audit(c.Request.Context(), "remote_support.recording_finalized", sessionID, "success", "")
@@ -551,8 +556,8 @@ func (h *RemoteSupportHandler) HandleFinalizeRecording(c *gin.Context) {
 // organization: reviewing another operator's session is what the recording
 // list on the Remote Support page is for.
 //
-// A vendor session is recorded by the broker as IVF (VP8 frames, as the relay
-// carried them); a staff session by the viewer's browser as WebM. The IVF is
+// A session over the relay is recorded by the broker as IVF (VP8 frames, as the
+// relay carried them); an Android one by the viewer's browser as WebM. The IVF is
 // served remuxed to WebM (remote_support_webm.go) so the console can play it;
 // ?format=ivf serves the stored original byte for byte, and so does a
 // recording the remux cannot index, rather than serving nothing.

@@ -49,9 +49,13 @@ Verify:
 2. **Start session** →
    - **Target agent ID:** the device's `agent-xxxxxxxx`.
    - **Mode:** `interactive` (view + control) or `view` (watch only).
-   - **Require device consent:** check it for a person's machine (attended). Leave
-     unchecked for an unattended server.
-   - Optionally **Record session**.
+   - **Ask the person at the device:** on by default. Turning it off (an
+     unattended server) takes an administrator, a reason in the notes and a
+     second factor, unless the organization's session rules say otherwise.
+   - Sessions are recorded on the server whenever recording storage is set up
+     (`RECORDINGS_STORAGE_PATH` or `RECORDINGS_S3_*`). They then use the relay
+     connection, which needs Chrome or Edge. A phone's session is recorded by
+     your browser.
 3. **Start.**
 
 ## 3. What the user sees on the device
@@ -59,12 +63,13 @@ Verify:
 - **Tray banner (always, while the session is live):**
   *"🔴 An OpenIDX admin can see this device"* — and *"…can see and CONTROL this
   device"* the moment the admin takes control. It clears when the session ends.
-- **If consent was required:** the session is **blocked** until the device grants
-  it. The managed agent auto-grants by default (policy); to require a human click,
-  install a `ConsentDecider` that shows a native Allow/Deny prompt (see
-  `agent/internal/agent/agent.go` — `ConsentDecider`, and the mobile-guide hook
-  note). Server-side, the admin WebSocket returns **403 "awaiting device consent"**
-  until `consent_status=granted`.
+- **If consent was required:** the device cannot join the session until the
+  person clicks Allow. An agent with no way to ask (a service with no one signed
+  in) refuses the session: start those without asking. A phone's own system asks
+  before it shares the screen.
+
+The organization's session rules are on the same page: whether to ask, and
+whether to refuse a session that cannot be recorded. Administrators change them.
 
 ## 4. What the admin sees (console)
 
@@ -81,7 +86,7 @@ Verify:
 - **End session** (admin) or close the viewer. The banner clears on the device.
 - Audit: `remote_support.session_started` / `consent_granted|denied` /
   `session_ended` land in `unified_audit_events` (Console → **Audit Logs**).
-- If **Record** was on: the recording finalizes server-side; download it from the
+- If the session was recorded: the recording finalizes server-side; download it from the
   session row (subject to any legal hold).
 
 ## 6. Fast verification without a Windows box
@@ -103,7 +108,8 @@ go run ./agent/cmd/e2e-screenshare -host 127.0.0.1:8007 \
 | Symptom | Cause / fix |
 |---|---|
 | Viewer connects but **no video** | The deployed agent is the pure-Go build (no capture). Deploy the `screenshare` MSI. |
-| Admin WS returns **403 "awaiting device consent"** | Consent required and not yet granted — the device must Allow (or the auto-grant policy hasn't run its next config poll, ~interval). |
+| Viewer waits and shows nothing | The person has not clicked Allow yet. |
+| Start answers `recording_unavailable` or `recording_key_missing` | The rules need a recording: set up recording storage, and `RECORDINGS_ENCRYPTION_KEY` in production. |
 | Session starts but device **never joins** (no `HandleAgentWS` in logs) | Old agent without the WebRTC peer (pre-`feat(agent): device-side WebRTC screen-share`). Update the agent. |
 | Control does nothing | `view` mode, or control not taken (click **Take control**), or a non-Windows agent (input injector is Windows-only). |
 | `unified_audit_events` FK error | Fixed in `fix(access): agent-lifecycle audit events dropped by users FK`; ensure the access-service is current. |

@@ -1278,6 +1278,7 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		// end their live sessions (Phase 3e). Watching takes a ticket minted
 		// behind its own step-up, as a PAM sponsor's watch does.
 		remoteSupport.RegisterRemoteSupportSponsorRoutes(api, svc.requireFreshMFA("remote_support.sponsor_watch"), svc.requireFreshMFA("remote_support.sponsor_end_session"))
+		remoteSupport.SetUnattendedGate(svc.unattendedSupportAllowed)
 		remoteSupport.StartJanitor(context.Background(), 5*time.Minute, time.Minute)
 		if svc.guacamoleClient != nil {
 			remoteSupport.SetGuacamoleClient(svc.guacamoleClient)
@@ -1335,6 +1336,9 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 							zap.Error(fsErr))
 					} else {
 						store = fsStore
+						if svc.config.IsProduction() && !ring.Enabled() {
+							remoteSupport.refuseUnencryptedRecording()
+						}
 						svc.logger.Info("Remote-support recording enabled (filesystem)",
 							zap.String("path", svc.config.RecordingsStoragePath),
 							zap.Bool("encrypted_at_rest", ring.Enabled()))

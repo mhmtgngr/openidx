@@ -115,7 +115,7 @@ func (h *RemoteSupportHandler) HandleVendorStartSession(c *gin.Context) {
 		refuse(http.StatusForbidden, externalid.ErrNoEngagement)
 		return
 	}
-	if h.recordingStore == nil {
+	if h.recordingProblem() != "" {
 		refuse(http.StatusServiceUnavailable, externalid.ErrRecordingUnavailable)
 		return
 	}
