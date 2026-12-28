@@ -19,6 +19,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -3144,6 +3145,17 @@ func (s *Service) evaluateMFAPolicy(ctx context.Context, userID, clientIP string
 		}
 	}
 
+	// Roles held now, by name.
+	if roles, exists := conditions["roles"]; exists {
+		held, err := s.LiveRoleNames(ctx, userID)
+		if err != nil {
+			return false, fmt.Errorf("%w: %v", ErrMFAPolicyUndecidable, err)
+		}
+		if !slices.ContainsFunc(held, func(r string) bool { return conditionListHas(roles, r) }) {
+			return false, nil
+		}
+	}
+
 	// Sign-in context: a sign-in without an IdP or client never matches.
 	if ids, exists := conditions["idp_ids"]; exists {
 		if !conditionListHas(ids, signIn.IdPID) {
@@ -3203,6 +3215,36 @@ func (s *Service) evaluateMFAPolicy(ctx context.Context, userID, clientIP string
 
 	// If we reach here, all conditions are met
 	return true, nil
+}
+
+// AdministratorRoles are the roles that open the administrative API.
+var AdministratorRoles = []string{"admin", "super_admin"}
+
+// LiveRoleNames returns the names of the roles the user holds now; an
+// assignment whose window has ended is not one.
+func (s *Service) LiveRoleNames(ctx context.Context, userID string) ([]string, error) {
+	org, err := orgctx.From(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT r.name FROM roles r
+		  JOIN user_roles ur ON ur.role_id = r.id
+		 WHERE ur.user_id = $1 AND ur.org_id = $2
+		   AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`, userID, org.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read the user's roles: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// IsAdministrator reports whether the user holds an administrator role now.
+func (s *Service) IsAdministrator(ctx context.Context, userID string) (bool, error) {
+	held, err := s.LiveRoleNames(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(held, func(r string) bool { return slices.Contains(AdministratorRoles, r) }), nil
 }
 
 // conditionListHas reports whether a JSONB list condition contains value. An

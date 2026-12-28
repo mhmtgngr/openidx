@@ -68,8 +68,7 @@ Notes:
 | Install | What is made | Algorithm and lifetime | Renewal | Source |
 |---|---|---|---|---|
 | Production compose: internal CA | CA key in a volume that only the certificate job mounts | ECDSA P-256, 3650 days | Re-made on `up` when under 30 days remain | `deployments/docker/internal-certgen.sh` |
-| Production compose: service, Redis, edge certificates | Signed by that CA. The edge certificate is for first start | ECDSA P-256, 825 days | Re-issued on `up` when under 30 days remain or names change; recreate containers | same |
-| Production compose: PostgreSQL | Self-signed server certificate | OpenSSL default key, 3650 days | Kept while the key file exists; remove it to re-make | `deployments/docker/pg-certgen.sh` |
+| Production compose: service, PostgreSQL, Redis, edge certificates | Signed by that CA. The edge certificate is for first start | ECDSA P-256, 825 days | Re-issued on `up` when under 30 days remain or names change; recreate containers | same |
 | Helm chart, when no certificate is supplied | CA and service and datastore certificates | Helm `genCA` / `genSignedCert`, 3650 days | Delete the Secrets, `helm upgrade`, restart pods | `deployments/kubernetes/helm/openidx/templates/internal-tls.yaml` |
 | Published-domain certificate, self-signed | Made by the access service | ECDSA P-256, 1 year | A new one is made when the domain is changed; an operator can upload their own | `internal/access/browzer_config.go`, `internal/access/platform_certs.go` |
 

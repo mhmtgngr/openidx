@@ -4154,6 +4154,7 @@ const tr: typeof en = {
           'Hiçbiri seçili değilse politika herkese uygulanır. Seçim yapılırsa yalnızca seçili bir grubun üyeleri kapsama girer; birimler bu şekilde teker teker alınır.',
         audience: {
           user_types: 'Uygulanır: kullanıcı tipi',
+          roles: 'Uygulanır: roller',
           vendor_org_ids: 'Uygulanır: paydaş kurumu',
           idp_ids: 'Uygulanır: kimlik sağlayıcı (IdP)',
           client_ids: 'Uygulanır: uygulama',

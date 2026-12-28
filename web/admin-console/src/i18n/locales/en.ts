@@ -4163,6 +4163,7 @@ const en = {
           'None selected: the policy applies to everyone. Otherwise only members of a selected group are under it, which is how units are brought in one at a time.',
         audience: {
           user_types: 'Applies to: user type',
+          roles: 'Applies to: roles',
           vendor_org_ids: 'Applies to: partner organization',
           idp_ids: 'Applies to: identity provider (IdP)',
           client_ids: 'Applies to: application',

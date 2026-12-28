@@ -104,6 +104,14 @@ CREATE SCHEMA openidx_lite_pw;
 CREATE EXTENSION pgcrypto WITH SCHEMA openidx_lite_pw;
 \set crypto_schema openidx_lite_pw
 \endif
+INSERT INTO mfa_policies (name, description, enabled, priority, conditions, required_methods, grace_period_hours, org_id)
+SELECT 'Administrators: second factor',
+       'Set at installation: an administrator signs in with an authenticator app, a passkey or a push device.',
+       true, 10, '{"roles": ["admin", "super_admin"]}', '["totp", "webauthn", "push"]', 72, u.org_id
+  FROM users u
+ WHERE u.id = '$ADMIN_ID' AND u.password_changed_at IS NULL
+   AND NOT EXISTS (SELECT 1 FROM mfa_policies p WHERE p.org_id = u.org_id);
+DELETE FROM mfa_policy_grace WHERE user_id = '$ADMIN_ID' AND $force;
 UPDATE users
    SET password_hash = :"crypto_schema".crypt(\$1, :"crypto_schema".gen_salt('bf', 12)),
        password_changed_at = now(),

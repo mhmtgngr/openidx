@@ -29,7 +29,7 @@ var errMFAPolicyInvalid = errors.New("MFA policy setting invalid")
 //     and signs in as before meanwhile. After it, sign-in is refused unless
 //     they have a bypass code.
 //
-// Of the conditions, groups, user_types, vendor_org_ids, idp_ids and
+// Of the conditions, groups, roles, user_types, vendor_org_ids, idp_ids and
 // client_ids are accepted (see mfaPolicyAudienceConditions). They let an
 // organization bring units and populations under a policy one at a time. The
 // rest are still refused (#990): factor_enrolled and min_risk_score, which
@@ -156,12 +156,13 @@ func sameMethodSet(a, b []string) bool {
 // mfaPolicyAudienceConditions are the conditions that scope a policy to a
 // population, each a non-empty list of distinct values. The evaluator
 // (evaluateMFAPolicy in internal/identity) requires every condition present
-// to match: the user's groups by name, the user's type and partner
+// to match: the user's groups and live roles by name, the user's type and partner
 // organization, the identity provider the sign-in came through and the
 // application (OAuth client) it is for. A sign-in that carries no IdP or no
 // client never satisfies an idp_ids or client_ids condition.
 var mfaPolicyAudienceConditions = map[string]func(string) error{
 	"groups": func(string) error { return nil },
+	"roles":  func(string) error { return nil },
 	"user_types": func(v string) error {
 		switch v {
 		case "internal", "external", "service":
@@ -204,7 +205,7 @@ func checkMFAConditions(raw json.RawMessage) error {
 	}
 	if len(keys) > 0 {
 		sort.Strings(keys)
-		return fmt.Errorf("%w: conditions other than groups, user_types, vendor_org_ids, idp_ids and client_ids are not enforced (%s), so a policy cannot have them; "+
+		return fmt.Errorf("%w: conditions other than groups, roles, user_types, vendor_org_ids, idp_ids and client_ids are not enforced (%s), so a policy cannot have them; "+
 			"without conditions it applies to every user who signs in with a password", errMFAPolicyNotEnforced, strings.Join(keys, ", "))
 	}
 	names := make([]string, 0, len(conds))

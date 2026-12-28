@@ -1,7 +1,7 @@
 #!/bin/sh
 # Issues the certificates of the production install's internal network: one CA,
-# and one certificate each for the OpenIDX services, the Redis instances and
-# the edge's first start. Runs before everything else on every `up`.
+# and one certificate each for the OpenIDX services, PostgreSQL, the Redis
+# instances and the edge's first start. Runs before everything else on every `up`.
 #
 # Safe to run again: a certificate that is in place, covers the names below and
 # has more than 30 days left is kept. A renewed one is read when the containers
@@ -80,4 +80,6 @@ issue() {
 issue services ":${SERVICES_GID:-10001}" localhost identity-service governance-service provisioning-service \
   audit-service admin-api oauth-service access-service
 issue redis "${REDIS_UID:-999}" localhost redis redis-ratelimit redis-revocation
+# 70 is `postgres` in postgres:16-alpine.
+issue postgres "${POSTGRES_UID:-70}" localhost postgres openidx-postgres
 issue edge "${EDGE_UID:-0}" "$DOMAIN"
