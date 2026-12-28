@@ -3636,6 +3636,11 @@ paths:
                     items: {type: string, enum: [direct, ziti]}
                   direct_broker: {type: boolean}
                   ziti_broker: {type: boolean}
+                  records_every_session:
+                    type: boolean
+                    description: >-
+                      The organization records every session, so an SSH entry set
+                      to the browser terminal opens through the broker.
                   require_ztna:
                     type: string
                     enum: [off, observe, enforce]
