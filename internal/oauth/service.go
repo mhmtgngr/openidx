@@ -4030,6 +4030,19 @@ func (s *Service) handleRefreshTokenGrant(c *gin.Context) {
 			c.JSON(400, gin.H{"error": "invalid_grant", "error_description": "session_revoked"})
 			return
 		}
+		allowed, err := s.refreshAddressAllowed(c, client, token.SessionID, token.UserID)
+		if err != nil {
+			s.logger.Error("refresh grant: failed to check the session's address",
+				zap.String("session_id", logsafe.Clean(token.SessionID)), zap.Error(err))
+			writeServerOrUnavailable(c, err)
+			return
+		}
+		if !allowed {
+			// The token is left alone: refusing it here must not let whoever
+			// copied it sign the person out.
+			c.JSON(400, gin.H{"error": "invalid_grant", "error_description": "session_address_changed"})
+			return
+		}
 		// Debounced activity update (only if >30s since last update). The
 		// goroutine outlives the request, so it gets a context that keeps the
 		// request's organization and drops its cancellation. It used to get

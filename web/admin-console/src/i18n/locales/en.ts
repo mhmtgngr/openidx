@@ -7073,11 +7073,9 @@ const en = {
         idleHint: '0 = disabled. Default: 1800 (30 min)',
         absoluteTimeout: 'Absolute Timeout (seconds)',
         absoluteHint: '0 = disabled. Default: 86400 (24h)',
-        rememberMe: 'Remember Me Duration (seconds)',
-        rememberMeHint: 'Default: 2592000 (30 days)',
         nativeHint: 'These timeouts are for browser sessions. The desktop and mobile apps follow their own client lifetime instead: a session ends after 30 days (14 on the phone) without use, or 90 days after sign-in.',
         maxConcurrent: 'Max Concurrent Sessions',
-        maxConcurrentHint: '0 = unlimited',
+        maxConcurrentHint: '0 = the default of 10',
         strategy: 'Concurrent Session Strategy',
         strategies: {
           deny_new: 'Deny New Login',
@@ -7085,6 +7083,7 @@ const en = {
           prompt_user: 'Ask User to Choose',
         },
         bindToIp: 'Bind sessions to IP address',
+        bindToIpHint: 'A browser session used from another address must sign in again. People on mobile networks or a VPN will sign in often. The desktop and mobile apps, and applications that refresh sessions from their own server, are not affected.',
       },
       geo: {
         title: 'Country-Based Access Control',
@@ -10723,6 +10722,7 @@ const en = {
         general: 'General',
       },
       branding: {
+        hint: 'The look of the built-in mails. A template you have edited keeps its own. The top band uses the primary color; buttons and links use the accent color.',
         title: 'Email Branding',
         logoUrl: 'Logo URL',
         headerText: 'Header Text',
