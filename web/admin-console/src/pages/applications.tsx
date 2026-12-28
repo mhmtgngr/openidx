@@ -154,6 +154,11 @@ export function ApplicationsPage() {
         variant: 'success',
       })
       setRegisterAppModal(false)
+      // Shown once: the list never carries it. A public client has none to keep.
+      if (data.client_secret && data.type !== 'public') {
+        setNewSecret(data.client_secret)
+        setRegenerateModal(true)
+      }
       setFormData({
         name: '',
         description: '',

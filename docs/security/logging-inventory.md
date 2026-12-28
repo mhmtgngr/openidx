@@ -54,7 +54,7 @@ The Helm chart ships no log collector. Container logs follow the cluster's own h
 - `GET /api/v1/audit/chain/verify` checks the chain and reports sealed and unsealed counts.
 - Without the secret the chain does not run. Production configuration validation requires it (`internal/common/config/config.go`).
 - Keep the secret away from anyone who can write the audit table (`.env.example`).
-- When a recording key is configured (`RECORDINGS_ENCRYPTION_KEY`, or the configuration key `recordings_encryption_keys`), ended guacd recordings are encrypted with AES-256-GCM and their SHA-256 is stored; local remote-support recordings are encrypted as they are written. Without a key they are plaintext (`internal/access/service.go`, `guac_recording_sealer.go`). For S3, the code expects server-side encryption to be set on the storage (`internal/common/config/config.go`).
+- When a recording key is configured (`RECORDINGS_ENCRYPTION_KEY` or `RECORDINGS_ENCRYPTION_KEYS`), ended guacd recordings are encrypted with AES-256-GCM and their SHA-256 is stored; local remote-support recordings are encrypted as they are written. Without a key they are plaintext (`internal/access/service.go`, `guac_recording_sealer.go`). For S3, the code expects server-side encryption to be set on the storage (`internal/common/config/config.go`).
 
 ## Redaction
 

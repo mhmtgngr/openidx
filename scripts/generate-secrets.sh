@@ -59,6 +59,7 @@ rand_key_32() {
 POSTGRES_PASSWORD="$(rand_password)"
 REDIS_PASSWORD="$(rand_password)"
 ENCRYPTION_KEY="$(rand_key_32)"
+RECORDINGS_ENCRYPTION_KEY="$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
 AUDIT_CHAIN_SECRET="$(rand_key_32)"
 GRAFANA_ADMIN_PASSWORD="$(rand_password)"
 ZITI_PWD="$(rand_password)"
@@ -125,6 +126,8 @@ OPA_URL=http://localhost:8281
 # the rotatable key in oauth_signing_keys, and nothing here is an HMAC key for
 # them.
 ENCRYPTION_KEY=${ENCRYPTION_KEY}
+# Seals the recordings of privileged sessions. Losing it loses them.
+RECORDINGS_ENCRYPTION_KEY=${RECORDINGS_ENCRYPTION_KEY}
 # The HMAC key the audit hash chain seals events with. Separate from every
 # other secret on purpose: whoever can read or write the audit database must
 # not also hold the key that would let them re-seal a doctored trail. Without

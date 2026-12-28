@@ -59,7 +59,7 @@ func TestPamEntryTypescriptSealedServedAndPurged(t *testing.T) {
 	f.svc.config.GuacamoleRecordingPath = root
 	ring := makeTestRing(t)
 	f.svc.guacRecordingRing = ring
-	h := &RemoteSupportHandler{logger: zap.NewNop(), db: f.db, guacRecordingRing: ring, guacRecordingsRoot: root}
+	h := &RemoteSupportHandler{logger: zap.NewNop(), db: f.db, guacRecordingRing: ring, guacRecordingsRoot: root, defaultRetentionDays: 90}
 
 	rec := filepath.Join(root, "pam-ssh")
 	if err := os.WriteFile(rec, []byte("4.size,1.0,3.640,3.480;4.sync,4.1000;"), 0o600); err != nil {

@@ -3318,6 +3318,12 @@ jobs:
           [ "$(token_status guacadmin)" != "200" ] || { echo "::error::guacadmin/guacadmin still signs in"; exit 1; }
           pw="$(sed -n 's/^GUACAMOLE_ADMIN_PASSWORD=//p' .env)"
           [ "$(token_status "$pw")" = "200" ] || { echo "::error::guacadmin does not sign in with GUACAMOLE_ADMIN_PASSWORD"; exit 1; }
+          # What guacd records, access-service can read and nobody else can.
+          guacd="$(docker ps -q --filter label=com.docker.compose.service=guacd)"
+          access="$(docker ps -q --filter label=com.docker.compose.service=access-service)"
+          docker exec "$guacd" sh -c 'umask 027; echo recorded > /recordings/ci-check'
+          [ "$(docker exec "$access" cat /recordings/ci-check)" = "recorded" ] || { echo "::error::access-service cannot read what guacd records"; exit 1; }
+          docker exec "$access" rm /recordings/ci-check
 
       - name: ziti -- access-service reaches the controller
         env:

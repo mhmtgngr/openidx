@@ -55,6 +55,9 @@ func TestResolveEffectiveRetention_Layers(t *testing.T) {
 	t.Run("hard fallback when default is unset", func(t *testing.T) {
 		h.defaultRetentionDays = 0
 		got := h.resolveEffectiveRetention(context.Background(), nil, "")
+		assert.Equal(t, 0, got, "without a store nothing purged before: keep")
+		h.recordingStore = &filesystemRecordingStore{}
+		got = h.resolveEffectiveRetention(context.Background(), nil, "")
 		assert.Equal(t, retentionHardFallbackDays, got)
 	})
 }

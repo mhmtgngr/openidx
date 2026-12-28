@@ -1347,29 +1347,31 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 			}
 			if store != nil {
 				remoteSupport.SetRecordingStore(store)
-				remoteSupport.SetDefaultRetentionDays(svc.config.RecordingsDefaultRetentionDays)
-				remoteSupport.SetGuacRecordingsRoot(svc.config.GuacamoleRecordingPath)
-				// PAM A1: seal guacd's plaintext on-disk recordings at rest via
-				// the same keyring. Built independently of the WebRTC store's
-				// ring above (which is out of scope here and absent under the S3
-				// backend) because guac recordings are always local files. Nil /
-				// disabled ring → sealer inert (recordings stay plaintext).
-				if guacRing, gErr := newRecordingKeyring(
-					svc.config.RecordingsEncryptionKeys,
-					svc.config.RecordingsEncryptionActiveKeyID,
-					svc.config.RecordingsEncryptionKey,
-				); gErr != nil {
-					svc.logger.Warn("guac recording keyring invalid; guac recordings NOT sealed — fix the key config",
-						zap.Error(gErr))
-				} else if guacRing.Enabled() {
-					remoteSupport.SetGuacRecordingRing(guacRing)
-					svc.guacRecordingRing = guacRing
-					svc.logger.Info("Guacamole recording encryption-at-rest enabled (PAM A1)")
-				}
-				// Sweep every hour. Cheap query — predicate index on
-				// recording_finalized_at WHERE recording_purged_at IS NULL.
-				remoteSupport.StartRecordingRetentionEnforcer(context.Background(), time.Hour)
 			}
+			remoteSupport.SetDefaultRetentionDays(svc.config.RecordingsDefaultRetentionDays)
+			// The broker's recordings are files guacd writes, so sealing and
+			// retention apply to them whether or not remote support has a store.
+			// Sealing uses the same keyring; without a key they stay plaintext.
+			remoteSupport.SetGuacRecordingsRoot(svc.config.GuacamoleRecordingPath)
+			guacRing, gErr := newRecordingKeyring(
+				svc.config.RecordingsEncryptionKeys,
+				svc.config.RecordingsEncryptionActiveKeyID,
+				svc.config.RecordingsEncryptionKey,
+			)
+			switch {
+			case gErr != nil:
+				svc.logger.Warn("guac recording keyring invalid; guac recordings NOT sealed — fix the key config",
+					zap.Error(gErr))
+			case guacRing.Enabled():
+				remoteSupport.SetGuacRecordingRing(guacRing)
+				svc.guacRecordingRing = guacRing
+				svc.logger.Info("Guacamole recording encryption-at-rest enabled (PAM A1)")
+			case svc.guacamoleClient != nil:
+				svc.logger.Warn("Guacamole recordings are kept unencrypted: set RECORDINGS_ENCRYPTION_KEY")
+			}
+			// Sweep every hour. Cheap query — predicate index on
+			// recording_finalized_at WHERE recording_purged_at IS NULL.
+			remoteSupport.StartRecordingRetentionEnforcer(context.Background(), time.Hour)
 		}
 
 		// Per-session TURN credential minter. Soft-disabled when the

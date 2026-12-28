@@ -42,6 +42,8 @@ vi.mock('../lib/api', () => ({
   },
 }))
 const toastSpy = vi.fn()
+const roles = vi.hoisted(() => ({ held: ['admin'] }))
+vi.mock('../lib/auth', () => ({ useAuth: () => ({ hasRole: (r: string) => roles.held.includes(r) }) }))
 vi.mock('../hooks/use-toast', () => ({ useToast: () => ({ toast: toastSpy }) }))
 
 import { PamConnectionsPage } from './pam-connections'
@@ -177,6 +179,17 @@ describe('PamConnectionsPage', () => {
     expect(within(connectable).getByRole('button', { name: /connect/i })).toBeInTheDocument()
     // The view-only entry is still listed, without a Connect the API would refuse.
     expect(within(viewOnly).queryByRole('button', { name: /connect/i })).not.toBeInTheDocument()
+  })
+
+  it('lets only an administrator manage who has access', async () => {
+    renderPage()
+    expect((await screen.findAllByTitle('Manage access')).length).toBeGreaterThan(0)
+    document.body.innerHTML = ''
+    roles.held = ['operator']
+    renderPage()
+    expect((await screen.findAllByTitle('Edit')).length).toBeGreaterThan(0)
+    expect(screen.queryByTitle('Manage access')).not.toBeInTheDocument()
+    roles.held = ['admin']
   })
 
   it('renders the RDM import action', async () => {

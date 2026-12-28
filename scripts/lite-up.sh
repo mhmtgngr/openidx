@@ -192,6 +192,12 @@ if [ -z "$(env_get INTERNAL_SERVICE_TOKEN)" ]; then
   env_set INTERNAL_SERVICE_TOKEN "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 fi
 
+# The same for the key that seals the recordings of privileged sessions.
+if [ -z "$(env_get RECORDINGS_ENCRYPTION_KEY)" ]; then
+  note "Adding RECORDINGS_ENCRYPTION_KEY to .env (it seals session recordings)"
+  env_set RECORDINGS_ENCRYPTION_KEY "$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
+fi
+
 # --- settings ----------------------------------------------------------------
 console_port="${OPENIDX_CONSOLE_PORT:-$(env_get OPENIDX_CONSOLE_PORT)}"
 console_port="${console_port:-3000}"

@@ -101,6 +101,7 @@ curl http://localhost:8006/.well-known/openid-configuration
 
 ## Next Steps
 
+- Task guides for a first administrator, on the lite install: [first web application](first-web-application.md), [first single sign-on](first-sso.md), [first server](first-server.md)
 - [Concepts](concepts.md) — one product, four pillars: the mental model
 - [Architecture Overview](architecture.md) — understand how the services fit together
 - [Privileged Access](privileged-access.md) and [Zero Trust Network](network-access.md) — the PAM and ZTNA pillars

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AppWindow,
   ArrowRight,
@@ -19,7 +19,8 @@ import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Input } from '../components/ui/input'
-import { api } from '../lib/api'
+import { api, type PamConnectResult } from '../lib/api'
+import { openPamSessionWindow } from '../lib/pam-session-handoff'
 import { useToast } from '../hooks/use-toast'
 import { QueryError } from '../components/query-error'
 import { MyAppsSection } from '../components/my-apps-section'
@@ -32,7 +33,7 @@ import { ConnectAssistant } from '../components/connect-assistant'
 // port) and one action; nothing about how the connection is carried underneath.
 interface ResourceAction {
   label: string
-  kind: 'open_url' | 'broker_connect' | 'request'
+  kind: 'open_url' | 'broker_connect' | 'request' | 'request_page' | 'none'
   url?: string
   target?: string
 }
@@ -94,6 +95,7 @@ export function MyNetworkPage() {
   const [search, setSearch] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
   const [searchParams] = useSearchParams()
+  const navigate = useNavigate()
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['my-network-resources'],
@@ -109,12 +111,19 @@ export function MyNetworkPage() {
   // Opens the session in a new tab. Used for anything the session broker renders.
   const connectMutation = useMutation({
     mutationFn: (entryId: string) =>
-      api.post<{ connect_url: string }>(`/api/v1/access/pam/entries/${entryId}/connect`),
-    onSuccess: (res) => {
+      api.post<PamConnectResult>(`/api/v1/access/pam/entries/${entryId}/connect`),
+    onSuccess: (res, entryId) => {
       setBusyId(null)
-      if (res?.connect_url) {
-        window.open(res.connect_url, '_blank')
+      const name = data?.resources.find((r) => (r.action.target || r.id) === entryId)?.name ?? ''
+      if (!openPamSessionWindow(res, name)) {
+        toast({
+          title: t('pages.myNetwork.toasts.connectFailed'),
+          description: t('pages.myNetwork.toasts.connectFailedHint'),
+          variant: 'destructive',
+        })
       }
+      // The launch may have spent an approval.
+      refetch()
     },
     onError: (error: Error) => {
       setBusyId(null)
@@ -155,6 +164,12 @@ export function MyNetworkPage() {
       case 'open_url':
         setBusyId(null)
         if (r.action.url) window.open(r.action.url, '_blank')
+        break
+      case 'request_page':
+        navigate('/access-requests')
+        break
+      case 'none':
+        setBusyId(null)
         break
       case 'broker_connect':
         connectMutation.mutate(r.action.target || r.id)
@@ -285,7 +300,7 @@ export function MyNetworkPage() {
                   {/* Exactly one primary action per resource. */}
                   <Button
                     className="mt-auto w-full"
-                    disabled={busy}
+                    disabled={busy || r.action.kind === 'none'}
                     onClick={() => runAction(r)}
                   >
                     {busy ? (
@@ -295,7 +310,7 @@ export function MyNetworkPage() {
                       </>
                     ) : (
                       <>
-                        {r.action.kind === 'request' ? (
+                        {r.action.kind === 'request' || r.action.kind === 'request_page' ? (
                           <Send className="mr-2 h-4 w-4" />
                         ) : (
                           <ArrowRight className="mr-2 h-4 w-4" />

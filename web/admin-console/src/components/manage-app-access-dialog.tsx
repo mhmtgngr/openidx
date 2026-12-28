@@ -238,7 +238,7 @@ export function ManageAppAccessDialog({
               disabled={!principalId || assignMutation.isPending}
             >
               <UserPlus className="mr-2 h-4 w-4" />
-              Assign
+              {t('components.manageAppAccess.assign')}
             </Button>
           </div>
 

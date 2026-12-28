@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Folder, FolderPlus, Plus, Search, Star, Play, Eye, Trash2, Pencil, Upload,
   Server, Terminal, Monitor, Globe, KeyRound, StickyNote, CreditCard, ShieldCheck, Shield,
-  Send, Copy, Lock, Route, AlertTriangle, AppWindow, RefreshCw,
+  Send, Copy, Lock, Route, AlertTriangle, AppWindow, RefreshCw, Users,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Button } from '../components/ui/button'
@@ -37,6 +37,8 @@ import { useSessionNotice } from '../hooks/use-session-notice'
 import { statusLines, refusalMessage, PAM_GUIDE_URL } from '../lib/pam-clarity'
 import { apiErrorBody } from '../lib/api-error'
 import { parseFingerprints } from '../lib/pam-cert'
+import { PamEntryAccessDialog } from '../components/pam-entry-access-dialog'
+import { useAuth } from '../lib/auth'
 import { RotationPolicyDialog } from '../components/rotation-policy-dialog'
 import { rotationPrefillFromEntry, type PolicyFormState } from '../lib/rotation-policy-form'
 import type { VaultRotationPolicy } from '../lib/api'
@@ -104,6 +106,7 @@ export function PamConnectionsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { toast } = useToast()
+  const { hasRole } = useAuth()
 
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null)
   const [search, setSearch] = useState('')
@@ -153,6 +156,9 @@ export function PamConnectionsPage() {
 
   // "How does this connect" explainer dialog for a session entry.
   const [pathEntry, setPathEntry] = useState<PamEntry | null>(null)
+  // Only an administrator may change who has access; see the grants routes.
+  const canGrant = hasRole('admin') || hasRole('super_admin')
+  const [accessFor, setAccessFor] = useState<PamEntry | null>(null)
 
   const { data: typesData } = useQuery({
     queryKey: ['pam-entry-types'],
@@ -687,6 +693,11 @@ export function PamConnectionsPage() {
                             <RefreshCw className="h-4 w-4" />
                           </Button>
                         )}
+                        {canGrant && (
+                          <Button size="sm" variant="ghost" onClick={() => setAccessFor(entry)} title={t('pages.pamConnections.actions.manageAccess')}>
+                            <Users className="h-4 w-4" />
+                          </Button>
+                        )}
                         <Button size="sm" variant="ghost" onClick={() => openEdit(entry)} title={t('pages.pamConnections.actions.edit')}>
                           <Pencil className="h-4 w-4" />
                         </Button>
@@ -1096,6 +1107,10 @@ export function PamConnectionsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {accessFor && (
+        <PamEntryAccessDialog entry={accessFor} onOpenChange={(open) => { if (!open) setAccessFor(null) }} />
+      )}
 
       {/* Connection path explainer: the launch chain with this entry's real config */}
       <Dialog open={!!pathEntry} onOpenChange={(o) => { if (!o) setPathEntry(null) }}>

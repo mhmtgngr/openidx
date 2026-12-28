@@ -24,6 +24,7 @@ import (
 
 	"github.com/openidx/openidx/internal/appaccess"
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/externalid"
 )
 
 // Resource kinds, chosen to be meaningful to a non-technical user.
@@ -85,7 +86,8 @@ type MyResource struct {
 type MyResourceAction struct {
 	// Label is the button text ("Open", "Connect", "Request access").
 	Label string `json:"label"`
-	// Kind tells the UI how to perform it: open_url | broker_connect | request.
+	// Kind tells the UI how to perform it: open_url | broker_connect | request |
+	// request_page (the access requests page), or none while the caller can only wait.
 	Kind string `json:"kind"`
 	// URL is set for open_url. Target is the id the UI posts to for the others.
 	URL    string `json:"url,omitempty"`
@@ -375,27 +377,42 @@ var (
 // installs nothing. Entries requiring approval are surfaced with a request
 // action instead of being hidden, so the user can act on them.
 func (s *Service) brokeredResources(ctx context.Context, orgID, userID string, c *gin.Context) []MyResource {
+	external, err := externalid.IsExternal(ctx, s.db.Pool, orgID, userID)
+	if err != nil {
+		s.logger.Error("my-resources: could not read whether the caller is external", zap.Error(err))
+		return nil
+	}
+	// The administrator bypass, as the launch applies it.
+	isAdmin := !external && s.pamCallerIsAdmin(c)
+	alwaysApprove := external || s.pamPolicyFor(ctx, orgID).RequireApprovalInternal
+
 	// Reuse the same grant predicate the PAM list uses, so this page can never
 	// show more than the entry list itself would.
-	roles := pamCallerRoles(c)
-	if roles == nil {
-		roles = []string{}
-	}
-	query := `
-		SELECT e.id, e.name, e.entry_type, COALESCE(e.hostname,''), COALESCE(e.port,0),
-		       e.require_approval
-		  FROM pam_entries e
-		 WHERE e.org_id = $1`
-	args := []interface{}{orgID, userID, roles}
-	if !s.pamCallerIsAdmin(c) {
+	args := []interface{}{orgID, userID}
+	mayConnect, visible := "true", ""
+	if !isAdmin {
+		roles := pamCallerRoles(c)
+		if roles == nil {
+			roles = []string{}
+		}
 		groups, gerr := s.userGroupIDs(ctx, orgID, userID)
 		if gerr != nil {
 			s.logger.Error("my-resources: group resolve failed", zap.Error(gerr))
 			return nil
 		}
-		args = append(args, groups) // $4
-		query += pamGrantVisibleSQL(2, 3, 4)
+		args = append(args, roles, groups) // $3, $4
+		mayConnect, visible = pamGrantHeldSQL("connect", 2, 3, 4), pamGrantVisibleSQL(2, 3, 4)
 	}
+	query := `
+		SELECT e.id, e.name, e.entry_type, COALESCE(e.hostname,''), COALESCE(e.port,0),
+		       e.require_approval, ` + mayConnect + `,
+		       COALESCE((SELECT r.status FROM pam_entry_access_requests r
+		                  WHERE r.entry_id = e.id AND r.requester_id::text = $2
+		                    AND r.status IN ('approved', 'pending')
+		                    AND (r.expires_at IS NULL OR r.expires_at > NOW())
+		                  ORDER BY r.status = 'approved' DESC LIMIT 1), '')
+		  FROM pam_entries e
+		 WHERE e.org_id = $1` + visible
 	query += ` ORDER BY e.name`
 
 	rows, err := s.db.Pool.Query(ctx, query, args...)
@@ -409,8 +426,9 @@ func (s *Service) brokeredResources(ctx context.Context, orgID, userID string, c
 	for rows.Next() {
 		var id, name, entryType, hostname string
 		var port int
-		var requireApproval bool
-		if err := rows.Scan(&id, &name, &entryType, &hostname, &port, &requireApproval); err != nil {
+		var requireApproval, connectable bool
+		var approval string
+		if err := rows.Scan(&id, &name, &entryType, &hostname, &port, &requireApproval, &connectable, &approval); err != nil {
 			s.logger.Warn("my-resources: brokered scan failed", zap.Error(err))
 			continue
 		}
@@ -425,13 +443,23 @@ func (s *Service) brokeredResources(ctx context.Context, orgID, userID string, c
 			How:  reachBroker,
 			Note: "Opens in this browser through the secure session broker.",
 		}
-		if requireApproval {
+		switch {
+		case !connectable:
+			// Seen but not granted: the way in is an access request.
+			r.Status = statusRequestAccess
+			r.Action = MyResourceAction{Label: "Request access", Kind: "request_page"}
+			r.Note = "You can see this system but not connect to it yet. Ask for access first."
+		case isAdmin || approval == "approved" || (!requireApproval && !alwaysApprove):
+			r.Status = statusReady
+			r.Action = MyResourceAction{Label: "Connect", Kind: "broker_connect", Target: id}
+		case approval == "pending":
+			r.Status = statusRequestAccess
+			r.Action = MyResourceAction{Label: "Waiting for approval", Kind: "none"}
+			r.Note = "Your request was sent. You can connect once it is approved."
+		default:
 			r.Status = statusRequestAccess
 			r.Action = MyResourceAction{Label: "Request access", Kind: "request", Target: id}
 			r.Note = "Needs approval before the session can start."
-		} else {
-			r.Status = statusReady
-			r.Action = MyResourceAction{Label: "Connect", Kind: "broker_connect", Target: id}
 		}
 		out = append(out, r)
 	}

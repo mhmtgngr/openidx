@@ -8,10 +8,12 @@ VAULT_KEK seals the credentials in the vault, so losing it loses them. An
 install gets a random one. A release that never had one has sealed with
 ENCRYPTION_KEY, so its upgrade writes that same key here: a new one would make
 what is sealed unreadable.
-With externalSecrets.enabled all three come from the store instead.
+RECORDINGS_ENCRYPTION_KEY seals the recordings of privileged sessions: losing it
+loses those.
+With externalSecrets.enabled all of them come from the store instead.
 Under a renderer that sees no cluster (Argo CD, Flux) every render would make
-new keys: set secrets.vaultKek, secrets.accessSessionSecret and
-secrets.auditChainSecret there.
+new keys: set secrets.vaultKek, secrets.accessSessionSecret,
+secrets.auditChainSecret and secrets.recordingsEncryptionKey there.
 */}}
 {{- if not .Values.externalSecrets.enabled }}
 {{- $name := printf "%s-generated-keys" (include "openidx.fullname" .) }}
@@ -29,6 +31,7 @@ type: Opaque
 data:
   ACCESS_SESSION_SECRET: {{ include "openidx.keptValue" (dict "ctx" . "secret" $name "key" "ACCESS_SESSION_SECRET" "value" .Values.secrets.accessSessionSecret "new" (randAlphaNum 48)) | b64enc | quote }}
   AUDIT_CHAIN_SECRET: {{ include "openidx.keptValue" (dict "ctx" . "secret" $name "key" "AUDIT_CHAIN_SECRET" "value" .Values.secrets.auditChainSecret "new" (randAlphaNum 48)) | b64enc | quote }}
+  RECORDINGS_ENCRYPTION_KEY: {{ include "openidx.keptValue" (dict "ctx" . "secret" $name "key" "RECORDINGS_ENCRYPTION_KEY" "value" .Values.secrets.recordingsEncryptionKey "new" (randBytes 32)) | b64enc | quote }}
   {{- if $kek }}
   VAULT_KEK: {{ $kek | b64enc | quote }}
   {{- end }}

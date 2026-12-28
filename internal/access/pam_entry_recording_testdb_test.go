@@ -31,7 +31,7 @@ func TestPamEntryRecordingIsSealedServedAndPurged(t *testing.T) {
 	f.svc.config.GuacamoleRecordingPath = root
 	ring := makeTestRing(t)
 	f.svc.guacRecordingRing = ring
-	h := &RemoteSupportHandler{logger: zap.NewNop(), db: f.db, guacRecordingRing: ring, guacRecordingsRoot: root}
+	h := &RemoteSupportHandler{logger: zap.NewNop(), db: f.db, guacRecordingRing: ring, guacRecordingsRoot: root, defaultRetentionDays: 90}
 
 	entry := f.entry("rec", "ssh", "direct", 22, `{}`)
 	recording := func(name string) (string, []byte) {

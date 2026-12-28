@@ -217,6 +217,50 @@ func TestMyResourcesContract(t *testing.T) {
 	} else if got := db01["status"]; got != statusReady {
 		t.Errorf("granted open entry status = %v, want %q", got, statusReady)
 	}
+
+	// --- the button says what a launch would do, as the request moves on ---
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(orgctx.WithBypassRLS(ctx), q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	action := func(roles []string, name string) string {
+		t.Helper()
+		body, _ := fetchMyResources(t, s, orgA, userA, roles)
+		rows, _ := body["resources"].([]interface{})
+		for _, r := range rows {
+			if m, _ := r.(map[string]interface{}); m["name"] == name {
+				return m["action"].(map[string]interface{})["kind"].(string)
+			}
+		}
+		return "absent"
+	}
+	user := []string{"user"}
+	const win01 = "11111111-0000-0000-0000-0000000000a2"
+	exec(`INSERT INTO pam_entry_access_requests (org_id, entry_id, requester_id, status, expires_at)
+	      VALUES ($1, $2, $3::uuid, 'pending', NOW() + interval '1 hour')`, orgA, win01, userA)
+	if got := action(user, "win-01"); got != "none" {
+		t.Errorf("a request is waiting: %q", got)
+	}
+	exec(`UPDATE pam_entry_access_requests SET status = 'approved' WHERE entry_id = $1`, win01)
+	if got := action(user, "win-01"); got != "broker_connect" {
+		t.Errorf("the request was approved: %q", got)
+	}
+	exec(`UPDATE pam_entry_access_requests SET expires_at = NOW() - interval '1 minute' WHERE entry_id = $1`, win01)
+	if got := action(user, "win-01"); got != "request" {
+		t.Errorf("the approval has run out: %q", got)
+	}
+	exec(`UPDATE pam_entry_grants SET actions = ARRAY['view'] WHERE entry_id = '11111111-0000-0000-0000-0000000000a1'`)
+	if got := action(user, "db-01"); got != "request_page" {
+		t.Errorf("seen but not granted: %q", got)
+	}
+	if got := action(user, "secret-01"); got != "absent" {
+		t.Errorf("an entry without a grant: %q", got)
+	}
+	if got := action([]string{"admin"}, "win-01"); got != "broker_connect" {
+		t.Errorf("an administrator needs no approval: %q", got)
+	}
 }
 
 // TestMyResourcesNoFalseGreen guards the honesty rule discovered on production:

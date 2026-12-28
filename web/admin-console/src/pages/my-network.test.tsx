@@ -117,6 +117,15 @@ describe('MyNetworkPage', () => {
     expect(await screen.findByRole('button', { name: /request access/i })).toBeEnabled()
   })
 
+  it('offers nothing to press while a request waits for its approver', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      resources: [{ ...resources[2], action: { label: 'Waiting for approval', kind: 'none' } }],
+      summary: { total: 1, ready: 0 },
+    })
+    render(<MyNetworkPage />, { wrapper: createWrapper() })
+    expect(await screen.findByRole('button', { name: 'Waiting for approval' })).toBeDisabled()
+  })
+
   it('uses plain language only - no overlay vocabulary anywhere on the page', async () => {
     render(<MyNetworkPage />, { wrapper: createWrapper() })
     await screen.findByText('wiki.example.org:443')
