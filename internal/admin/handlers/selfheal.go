@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/selfheal"
 	"go.uber.org/zap"
 )
@@ -47,7 +48,7 @@ func NewSelfHealHandler(logger *zap.Logger, stateDir, scriptsDir string, auditFn
 // fail logs why something could not be done and answers only that it was not:
 // the error names paths and commands of the host.
 func (h *SelfHealHandler) fail(c *gin.Context, what string, err error) {
-	h.logger.Error("self-heal request failed", zap.String("step", what), zap.Error(err))
+	h.logger.Error("self-heal request failed", zap.String("step", what), logsafe.String("error", err.Error()))
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "could not " + what + "; see the admin-api log"})
 }
 
