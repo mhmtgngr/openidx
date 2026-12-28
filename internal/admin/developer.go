@@ -669,7 +669,7 @@ func main() {
 	req.Header.Set("Authorization", "Bearer YOUR_ACCESS_TOKEN")
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		panic(err)
@@ -706,7 +706,7 @@ func main() {
 	req.Header.Set("Authorization", "Bearer YOUR_ACCESS_TOKEN")
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		panic(err)
