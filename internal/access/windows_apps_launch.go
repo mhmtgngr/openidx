@@ -141,6 +141,8 @@ func (s *Service) handleWindowsAppLaunch(c *gin.Context) {
 		entry.RecordSession = true
 	}
 	pinExternalPamPolicy(&entry, caller)
+	pol := s.pamPolicyFor(ctx, org.ID)
+	pinOrgPamPolicy(&entry, caller, pol)
 
 	if isAdmin {
 		entry.AdminBypass = s.pamAdminBypass(ctx, org.ID, &entry, userID, pamCallerRoles(c))
@@ -160,6 +162,9 @@ func (s *Service) handleWindowsAppLaunch(c *gin.Context) {
 		return
 	}
 	if s.refuseClosedTarget(c, org.ID, caller, chosen.HostEntryID) {
+		return
+	}
+	if s.refuseNoLiveDevice(c, org.ID, caller, chosen.HostEntryID) {
 		return
 	}
 	// The overlay gate, which this path did not ask before: under
@@ -226,7 +231,6 @@ func (s *Service) handleWindowsAppLaunch(c *gin.Context) {
 		"session_id":    res.SessionID,
 		"recorded":      entry.RecordSession,
 	}
-	pol := s.pamPolicyFor(c.Request.Context(), org.ID)
 	if entry.External {
 		body["session_policy"] = externalSessionPolicy(pol)
 	}

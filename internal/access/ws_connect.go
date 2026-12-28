@@ -143,6 +143,8 @@ func (s *Service) handlePamWSConnect(c *gin.Context) {
 		return
 	}
 
+	pinOrgPamPolicy(&entry, caller, s.pamPolicyFor(ctx, org.ID))
+
 	// Permission gate — identical to handlePamConnect. MUST run before upgrade.
 	if isAdmin {
 		entry.AdminBypass = s.pamAdminBypass(ctx, org.ID, &entry, userID, pamCallerRoles(c))
@@ -168,11 +170,15 @@ func (s *Service) handlePamWSConnect(c *gin.Context) {
 			externalid.ErrRecordingUnavailable, map[string]interface{}{"entry_id": entryID, "path": "browser_terminal"})
 		return
 	}
+	if s.refuseNoLiveDevice(c, org.ID, caller, entryID) {
+		return
+	}
 	// Nor is there a session here a moderator could watch.
 	if refuseModeratedEntry(c, &entry, "the browser terminal") {
 		return
 	}
-	// Nor anything that records it.
+	// Nor anything that records it, for the entry's own setting or for the
+	// organization's.
 	if refuseRecordedEntry(c, entry.RecordSession, "the browser terminal") {
 		return
 	}

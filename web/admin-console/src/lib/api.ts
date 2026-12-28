@@ -718,6 +718,8 @@ export interface PamBrokerStatus {
   // enforce), not the raw setting. Absent from an older service, in which case
   // the console refuses nothing.
   require_ztna?: string
+  // The organization records every session, which the browser terminal cannot.
+  records_every_session?: boolean
   direct_broker?: boolean
   ziti_broker?: boolean
 }
