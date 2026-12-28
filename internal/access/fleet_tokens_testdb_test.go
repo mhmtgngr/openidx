@@ -161,3 +161,25 @@ func TestFleetTokenMintIsQuotaExempt(t *testing.T) {
 	assert.Equal(t, 50, maxUses)
 	assert.Equal(t, []string{"pilot", "intune"}, tags)
 }
+
+// TestATokensAuthorIsTheCaller: the body cannot name somebody else.
+func TestATokensAuthorIsTheCaller(t *testing.T) {
+	f := newEnrollTokenFixture(t)
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/agent/tokens", strings.NewReader(`{"created_by":"somebody-else"}`)).
+		WithContext(orgctx.With(context.Background(), orgctx.Org{ID: redeemOrg}))
+	caller := uuid.New().String()
+	c.Set("user_id", caller)
+	(&AgentAPIHandler{logger: zap.NewNop(), db: f.db, conf: &config.Config{Environment: "production"}}).HandleGenerateToken(c)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resp struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	var author string
+	require.NoError(t, f.db.Pool.QueryRow(f.ctx,
+		`SELECT created_by FROM agent_enrollment_tokens WHERE id = $1`, resp.ID).Scan(&author))
+	assert.Equal(t, caller, author)
+}

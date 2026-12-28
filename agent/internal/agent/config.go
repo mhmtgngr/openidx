@@ -255,7 +255,7 @@ func (c *AgentConfig) Save(dir string) error {
 
 // ConfigTrusted reports why agent.json in dir must not be obeyed for the
 // settings that choose what the agent runs (plugin_dir, update_manifest_url,
-// update_trusted_cert), or nil when it is safe to. The file is read by the
+// update_trusted_cert) or turn TLS verification off, or nil when it is safe to. The file is read by the
 // SYSTEM service, so an account that can write it chooses what SYSTEM runs
 // next. The check is the one a plugin passes before it is executed: on
 // Windows the owner and every ACE, on Unix the mode bits.
@@ -266,6 +266,14 @@ func (c *AgentConfig) Save(dir string) error {
 // Refusing to start at all would turn a tampered ACL into a silent outage.
 func ConfigTrusted(dir string) error {
 	return plugin.CheckTrustedPath(ConfigPath(dir))
+}
+
+// SkipsTLSVerify reports whether insecure_skip_verify is on and may be obeyed.
+// Like the other settings ConfigTrusted guards, it counts only in a file nobody
+// else could have written: with it, whoever is on the network path can answer as
+// the server.
+func (c *AgentConfig) SkipsTLSVerify(dir string) bool {
+	return c.InsecureSkipVerify && ConfigTrusted(dir) == nil
 }
 
 // LoadConfig reads agent.json from dir and returns the parsed AgentConfig.

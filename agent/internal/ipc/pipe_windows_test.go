@@ -4,6 +4,7 @@ package ipc
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 	"unsafe"
@@ -75,7 +76,8 @@ func TestAReadOnlyClientStillReadsTheStatus(t *testing.T) {
 	defer cancel()
 	want := Status{Enrolled: true, AgentID: "agent-1", ZitiEnrolled: true}
 	errCh := make(chan error, 1)
-	go func() { errCh <- Serve(ctx, func() Status { return want }) }()
+	// Owned by Administrators, as the service's own pipe is.
+	go func() { errCh <- serve(ctx, "O:BA"+pipeSDDL, func() Status { return want }) }()
 
 	var got *Status
 	var err error
@@ -99,4 +101,35 @@ func TestAReadOnlyClientStillReadsTheStatus(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve did not return after cancel")
 	}
+}
+
+// TestAPipeOfAnotherAccountIsNotBelieved: a pipe with the right name and DACL,
+// owned by an ordinary account, is not the service.
+func TestAPipeOfAnotherAccountIsNotBelieved(t *testing.T) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatalf("GetTokenUser: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- serve(ctx, "O:"+user.User.Sid.String()+pipeSDDL, func() Status { return Status{AgentID: "impostor"} })
+	}()
+	defer func() {
+		cancel()
+		<-errCh
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		got, err := Query()
+		if err == nil {
+			t.Fatalf("Query believed another account's pipe: %+v", *got)
+		}
+		if strings.Contains(err.Error(), "not to the OpenIDX service") {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("Query never reached the pipe")
 }

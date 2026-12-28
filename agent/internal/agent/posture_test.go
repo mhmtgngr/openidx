@@ -39,6 +39,14 @@ func TestSummarizePosture(t *testing.T) {
 		// Nothing examined is not compliant either.
 		{"only unsupported checks", []checks.EngineResult{
 			res("screen_lock", "medium", checks.StatusWarn, true)}, ComplianceUnknown, 0},
+		// Partly examined: the control API's app says the same.
+		{"a pass next to an unsupported check", []checks.EngineResult{
+			res("firewall", "high", checks.StatusPass, false),
+			res("disk_encryption", "critical", checks.StatusWarn, true)}, ComplianceUnknown, 0},
+		// A warning is a measurement; it is listed and denies nothing.
+		{"a warning", []checks.EngineResult{
+			res("firewall", "high", checks.StatusPass, false),
+			res("patch_level", "high", checks.StatusWarn, false)}, ComplianceCompliant, 1},
 		{"no checks at all", nil, ComplianceUnknown, 0},
 		{"a medium failure", []checks.EngineResult{
 			res("process_running", "medium", checks.StatusFail, false),

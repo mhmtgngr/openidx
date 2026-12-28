@@ -278,7 +278,7 @@ func (a *Agent) dialSignaling(ctx context.Context, rs *RemoteSupportBlock, wsURL
 
 	dialer := *websocket.DefaultDialer
 	if strings.HasPrefix(wsURL, "wss://") {
-		dialer.TLSClientConfig = &tls.Config{InsecureSkipVerify: a.config.InsecureSkipVerify}
+		dialer.TLSClientConfig = &tls.Config{InsecureSkipVerify: a.config.SkipsTLSVerify(a.configDir)} //nolint:gosec // G402: opt-in for a lab, only from a trusted agent.json
 	}
 	conn, _, err := dialer.DialContext(ctx, wsURL, hdr)
 	if err != nil {

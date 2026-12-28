@@ -31,6 +31,7 @@ import (
 	"github.com/openidx/openidx/agent/internal/desktoppam"
 	"github.com/openidx/openidx/agent/internal/secretfile"
 	"github.com/openidx/openidx/agent/internal/sso"
+	"github.com/openidx/openidx/agent/internal/transport"
 	"github.com/openidx/openidx/agent/internal/ziti"
 )
 
@@ -462,7 +463,7 @@ func (e *Engine) RegisterPushDevice(deviceToken, platform string) (string, error
 	}
 	deviceName := strings.TrimSpace(platform + " device")
 	if err := e.be.CompletePushEnroll(server, cfg.PushEnrollPath, cfg.PushEnrollToken,
-		deviceToken, platform, deviceName, cfg.InsecureSkipVerify); err != nil {
+		deviceToken, platform, deviceName, cfg.SkipsTLSVerify(e.configDir)); err != nil {
 		return "", fmt.Errorf("push registration failed: %w", err)
 	}
 	// Single-use: clear the consumed ticket so a later call is a clean no-op.
@@ -488,10 +489,15 @@ type postureCheck struct {
 
 type posturePayload struct {
 	Compliant bool `json:"compliant"`
-	Passed    int  `json:"passed"`
-	Failed    int  `json:"failed"`
-	Warned    int  `json:"warned"`
-	Errored   int  `json:"errored"`
+	// Compliance is the verdict in the service's words (agent.ComplianceOf);
+	// Compliant is whether it is "compliant".
+	Compliance string `json:"compliance"`
+	// Source says whose list of checks ran: "server" or "default".
+	Source  string `json:"source"`
+	Passed  int    `json:"passed"`
+	Failed  int    `json:"failed"`
+	Warned  int    `json:"warned"`
+	Errored int    `json:"errored"`
 	// Unsupported counts the checks that could not run on this operating
 	// system. It is separate from Warned because it is not a fact about the
 	// device at all.
@@ -500,33 +506,58 @@ type posturePayload struct {
 	Checks      []postureCheck `json:"checks"`
 }
 
-// Posture runs the device's configured compliance checks locally and returns a
-// summary JSON. It runs the built-in checks through a fresh engine so it does
-// not depend on a reachable report endpoint (RunOnce reports to the server,
-// which a GUI-only / offline device may not reach); the summary is what a GUI
-// shows the user.
+// Posture runs the checks this device is configured with and returns a summary
+// JSON, which is what a GUI shows the person. The checks are the ones the
+// server asks this device for, as in the service's own cycle; a device that is
+// not enrolled, or cannot reach the server, runs the built-in list. Nothing is
+// reported to the server from here.
 func (e *Engine) Posture() (string, error) {
-	registry := checks.NewRegistry()
-	registry.Register("os_version", &checks.OSVersionCheck{})
-	registry.Register("disk_encryption", &checks.DiskEncryptionCheck{})
-	registry.Register("process_running", &checks.ProcessCheck{})
-	registry.Register("firewall", &checks.FirewallCheck{})
-	registry.Register("screen_lock", &checks.ScreenLockCheck{})
-	registry.Register("antivirus", &checks.AntivirusCheck{})
-	registry.Register("domain_joined", &checks.DomainCheck{})
-	registry.Register("patch_level", &checks.PatchLevelCheck{})
-	registry.Register("integrity", &checks.IntegrityCheck{})
-	registry.Register("agent_version", &checks.AgentVersionCheck{})
-	registry.Register("edr", &checks.EDRCheck{})
-
-	eng := checks.NewEngine(registry)
-	cfg := agent.DefaultServerConfig()
+	registry := agent.BuiltinChecks()
+	cfgs, source := e.postureChecks()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	results := eng.RunChecks(ctx, cfg.Checks)
+	results := checks.NewEngine(registry).RunChecks(ctx, cfgs)
+	for _, r := range results {
+		// A plugin's check runs in the service only. Not having it here says
+		// nothing about the device.
+		if _, ok := registry.Get(r.CheckType); !ok && r.Result != nil {
+			r.Result.Unsupported = true
+			r.Result.Message = "this check runs in the OpenIDX service, not in the app"
+		}
+	}
 
-	return toJSON(summarisePosture(results, time.Now().UTC().Format(time.RFC3339)))
+	out := summarisePosture(results, time.Now().UTC().Format(time.RFC3339))
+	out.Source = source
+	return toJSON(out)
+}
+
+// postureChecks returns the checks the server configured for this device and
+// "server", or the built-in list and "default" when it cannot be asked.
+func (e *Engine) postureChecks() ([]checks.CheckConfig, string) {
+	fallback := agent.DefaultServerConfig().Checks
+	cfg, err := agent.LoadConfig(e.configDir)
+	if err != nil || cfg.AgentID == "" || cfg.AuthToken == "" {
+		return fallback, "default"
+	}
+	serverURL := strings.TrimRight(cfg.ServerURL, "/")
+	if serverURL == "" {
+		serverURL = e.serverURL
+	}
+	if serverURL == "" {
+		return fallback, "default"
+	}
+	body, err := transport.NewClient(serverURL, cfg.AuthToken, cfg.AgentID).GetConfig()
+	if err != nil {
+		e.logger.Warn("posture: could not ask the server which checks to run", zap.Error(err))
+		return fallback, "default"
+	}
+	var server agent.ServerConfig
+	if err := json.Unmarshal(body, &server); err != nil {
+		e.logger.Warn("posture: could not read the server's checks", zap.Error(err))
+		return fallback, "default"
+	}
+	return server.Checks, "server"
 }
 
 // summarisePosture turns check results into the payload a GUI reads. It is a
@@ -560,23 +591,12 @@ func summarisePosture(results []checks.EngineResult, ranAt string) posturePayloa
 		out.Checks = append(out.Checks, pc)
 	}
 
-	// Compliance is a claim about the device, so it may only be made when the
-	// device was actually examined.
-	//
-	// This was `Failed == 0 && Errored == 0`. Every check that has no
-	// implementation for the running OS answers StatusWarn, and warns did not
-	// count -- so on Android and iOS, where seven of the ten checks have no
-	// implementation, the engine reported COMPLIANT and the companion app drew
-	// a green badge on a phone whose disk encryption (severity: critical) and
-	// screen lock had never been looked at. A user reading that badge would
-	// reasonably conclude their device had been checked and had passed.
-	//
-	// Two conditions now, both necessary: nothing failed or errored, AND
-	// nothing was skipped for want of an implementation. A platform with no
-	// checks at all therefore cannot be called compliant either, which is the
-	// right answer to "is this device healthy?" from a build that cannot tell.
-	out.Compliant = out.Failed == 0 && out.Errored == 0 && out.Unsupported == 0 &&
-		(out.Passed+out.Warned) > 0
+	// The verdict is agent.ComplianceOf's, the service's own. A device part of
+	// which was not examined is not called compliant: Android and iOS have no
+	// implementation of most checks, and the app once drew a green badge on a
+	// phone whose disk encryption had never been looked at.
+	out.Compliance = agent.ComplianceOf(results)
+	out.Compliant = out.Compliance == agent.ComplianceCompliant
 	return out
 }
 

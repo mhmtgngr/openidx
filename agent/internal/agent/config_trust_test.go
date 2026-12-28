@@ -5,6 +5,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -62,4 +63,23 @@ func TestPluginsAreNotLoadedFromAnUntrustedConfig(t *testing.T) {
 	b.LoadPlugins()
 	_, ok = b.registry.Get("hello_check")
 	require.False(t, ok, "a plugin directory named by a world-writable config is ignored")
+}
+
+// TestTLSVerificationIsSkippedOnlyFromATrustedFile: another account that can
+// write agent.json must not be able to turn certificate checks off.
+func TestTLSVerificationIsSkippedOnlyFromATrustedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits are not the control on Windows")
+	}
+	dir := t.TempDir()
+	cfg := &AgentConfig{ServerURL: "https://idx.example.test", InsecureSkipVerify: true}
+	require.NoError(t, cfg.Save(dir))
+	require.True(t, cfg.SkipsTLSVerify(dir))
+
+	require.NoError(t, os.Chmod(ConfigPath(dir), 0o666))
+	require.False(t, cfg.SkipsTLSVerify(dir))
+
+	require.NoError(t, os.Chmod(ConfigPath(dir), 0o600))
+	cfg.InsecureSkipVerify = false
+	require.False(t, cfg.SkipsTLSVerify(dir))
 }

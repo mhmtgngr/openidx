@@ -65,6 +65,23 @@ jobs:
       - name: Enable desktop
         run: flutter config --enable-${{ matrix.platform }}-desktop
 
+      # The agent asks macOS who opened a loopback connection and who is at the
+      # other end of its control socket. Only a Mac can answer, and this is the
+      # one job that has one.
+      - name: Set up Go
+        if: runner.os == 'macOS'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+
+      - name: Test the agent's local boundary on macOS
+        if: runner.os == 'macOS'
+        working-directory: agent
+        run: |
+          go test ./internal/ziti -count=1
+          go test ./internal/control -run Socket -count=1
+
       # Materialize the SDK-generated runner directory for this OS (not committed).
       - name: Materialize platform runner
         run: flutter create --platforms=${{ matrix.platform }} .

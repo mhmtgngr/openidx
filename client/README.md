@@ -38,7 +38,7 @@ The transport is platform-dependent (implemented in
 `lib/engine/desktop_engine_client.dart`):
 
 - **Non-Windows (Linux/macOS):** a **Unix-domain socket** at
-  `${XDG_RUNTIME_DIR:-<tmpdir>}/openidx-agent.sock`. We use `dart:io`
+  `${XDG_RUNTIME_DIR:-~/.openidx/run}/openidx-agent.sock`. We use `dart:io`
   `HttpClient` with a custom `connectionFactory` that dials the UDS via
   `Socket.startConnect(InternetAddress(<path>, type: unix), 0)`, so we get full
   HTTP/1.1 semantics over the socket. The socket's filesystem permissions are
