@@ -124,6 +124,12 @@ func severingFunctions(t *testing.T, root string) []severingFunc {
 					if refreshTokenRevokers[x.Sel.Name] {
 						revokes = true
 					}
+				case *ast.CallExpr:
+					// Inside this package the same calls carry no package name.
+					if id, ok := x.Fun.(*ast.Ident); ok && f.Name.Name == "sessionend" {
+						captures = captures || strings.HasPrefix(id.Name, "For")
+						revokes = revokes || refreshTokenRevokers[id.Name]
+					}
 				}
 				return true
 			})

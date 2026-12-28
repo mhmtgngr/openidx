@@ -116,6 +116,7 @@ var publicQueryParams = map[string]string{
 	"prompt":                   "OIDC Core §3.1.2.1: none / login / consent / select_account — a UI preference, not a subject",
 	"max_age":                  "OIDC Core §3.1.2.1: a number of seconds the client will accept an authentication to be old",
 	"post_logout_redirect_uri": "public; registered per client",
+	"iss":                      "RFC 9207: the identity provider's public issuer address, on its answer to a sign-in",
 	"idp":                      "public: which identity provider to use",
 	"acr_values":               "public: an authentication context class name the client asks for (OIDC Core 3.1.2.1), a fixed vocabulary",
 	"idp_hint":                 "public: the same, as a hint",
