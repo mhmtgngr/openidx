@@ -128,6 +128,7 @@ OpenIDX is running.
 
   First, enrol a second factor under My Security, then sign out and in again:
   administrative changes need one that was verified in the last 15 minutes.
+  On a new installation an administrator without one can sign in for 72 hours.
 EOT
 if [ ! -s "data/tls/fullchain.pem" ] && [ -z "$(env_get CERTBOT_EMAIL)" ]; then
   cat <<'EOT'

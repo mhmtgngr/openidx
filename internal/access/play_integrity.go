@@ -27,6 +27,8 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // IntegrityVerdict is the subset of the Play Integrity response we
@@ -137,7 +139,7 @@ func NewPlayIntegrityVerifier(
 	return &PlayIntegrityVerifier{
 		logger:           logger,
 		tokenSource:      creds.TokenSource,
-		httpClient:       &http.Client{Timeout: 10 * time.Second},
+		httpClient:       &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 10 * time.Second},
 		packageName:      packageName,
 		maxTokenAge:      10 * time.Minute,
 		allowedClockSkew: 30 * time.Second,

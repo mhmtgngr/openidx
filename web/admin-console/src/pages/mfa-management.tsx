@@ -79,7 +79,7 @@ const maxGraceHours = 720
 // The conditions that scope a policy to a population (B3.1). Every one present
 // has to match. A sign-in without an identity provider or an application never
 // matches an IdP or application condition.
-const audienceKeys = ['groups', 'user_types', 'vendor_org_ids', 'idp_ids', 'client_ids'] as const
+const audienceKeys = ['groups', 'roles', 'user_types', 'vendor_org_ids', 'idp_ids', 'client_ids'] as const
 type AudienceKey = (typeof audienceKeys)[number]
 const userTypes = ['internal', 'external', 'service']
 
@@ -239,6 +239,12 @@ export default function MFAManagement() {
     enabled: policyDialogOpen,
     staleTime: 60_000,
   })
+  const { data: roleData } = useQuery({
+    queryKey: ['mfa-policy-roles'],
+    queryFn: () => api.get<unknown>('/api/v1/identity/roles?limit=100'),
+    enabled: policyDialogOpen,
+    staleTime: 60_000,
+  })
   const { data: appData } = useQuery({
     queryKey: ['mfa-policy-applications'],
     queryFn: () => api.get<unknown>('/api/v1/applications'),
@@ -246,6 +252,7 @@ export default function MFAManagement() {
     staleTime: 60_000,
   })
   const audienceOptions: Record<Exclude<AudienceKey, 'groups'>, Option[]> = {
+    roles: asOptions(roleData, 'roles', 'name', ['name']),
     user_types: userTypes.map((u) => ({ value: u, label: t(`pages.mfaManagement.dialog.userType.${u}`) })),
     vendor_org_ids: asOptions(vendorData, 'vendor_organizations', 'id', ['name', 'display_name']),
     idp_ids: asOptions(idpData, 'providers', 'id', ['name', 'display_name']),
@@ -566,7 +573,7 @@ export default function MFAManagement() {
                                   {t('pages.mfaManagement.policies.groupsBadge', { names: policyGroups(policy).join(', ') })}
                                 </Badge>
                               )}
-                              {(['user_types', 'vendor_org_ids', 'idp_ids', 'client_ids'] as const)
+                              {(['roles', 'user_types', 'vendor_org_ids', 'idp_ids', 'client_ids'] as const)
                                 .filter((k) => (policyAudience(policy)[k]?.length ?? 0) > 0)
                                 .map((k) => (
                                   <Badge key={k} variant="secondary" className="ml-2 text-xs">
@@ -884,7 +891,7 @@ export default function MFAManagement() {
               </div>
               <p className="text-xs text-muted-foreground">{t('pages.mfaManagement.dialog.groupsHelp')}</p>
             </fieldset>
-            {(['user_types', 'vendor_org_ids', 'idp_ids', 'client_ids'] as const).map((key) => (
+            {(['roles', 'user_types', 'vendor_org_ids', 'idp_ids', 'client_ids'] as const).map((key) => (
               <fieldset key={key} className="space-y-2">
                 <legend className="text-sm font-medium">{t(`pages.mfaManagement.dialog.audience.${key}`)}</legend>
                 <div className="max-h-32 space-y-1 overflow-y-auto rounded-md border p-2">

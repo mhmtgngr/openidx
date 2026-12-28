@@ -122,4 +122,23 @@ func TestSSOLinksOnlyToAnAccountThatProvedItsEmail(t *testing.T) {
 	if u, reason := resolve(addr("owner"), identity.JITPolicy{}, "s4"); u == nil || u.ID != owner {
 		t.Errorf("verified on both sides: user=%v reason=%q, want the account", u, reason)
 	}
+
+	// An administrator's account is never joined by address.
+	admin := f.seedUser(t, "boss")
+	if _, err := f.db.Pool.Exec(f.orgCtx, `UPDATE users SET email_verified = true WHERE id = $1`, admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Pool.Exec(f.orgCtx, `INSERT INTO user_roles (user_id, role_id, org_id)
+		SELECT u.id, r.id, u.org_id FROM users u, roles r WHERE u.id = $1 AND r.name = 'admin' AND r.org_id = u.org_id`, admin); err != nil {
+		t.Fatal(err)
+	}
+	if u, reason := resolve(addr("boss"), identity.JITPolicy{LinkByEmail: true}, "s5"); u != nil || reason != ssoErrUserNotFound {
+		t.Errorf("an administrator was linked by email (user=%v reason=%q)", u, reason)
+	}
+	if _, err := f.db.Pool.Exec(f.orgCtx, `UPDATE user_roles SET expires_at = NOW() - interval '1 minute' WHERE user_id = $1`, admin); err != nil {
+		t.Fatal(err)
+	}
+	if u, reason := resolve(addr("boss"), identity.JITPolicy{LinkByEmail: true}, "s5"); u == nil || u.ID != admin {
+		t.Errorf("after the role ended: user=%v reason=%q, want the account", u, reason)
+	}
 }

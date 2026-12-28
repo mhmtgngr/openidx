@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // --- NetGSM Provider ---
@@ -43,7 +45,8 @@ func NewNetGSMProvider(userCode, password, msgHeader string, logger *zap.Logger)
 		password:  password,
 		msgHeader: msgHeader,
 		client: &http.Client{
-			Timeout: 30 * time.Second,
+			CheckRedirect: netutil.NoRedirect,
+			Timeout:       30 * time.Second,
 		},
 		logger: logger,
 	}, nil
@@ -204,7 +207,8 @@ func NewIletiMerkeziProvider(apiKey, secret, sender string, logger *zap.Logger) 
 		secret: secret,
 		sender: sender,
 		client: &http.Client{
-			Timeout: 30 * time.Second,
+			CheckRedirect: netutil.NoRedirect,
+			Timeout:       30 * time.Second,
 		},
 		logger: logger,
 	}, nil
@@ -315,7 +319,8 @@ func NewVerimorProvider(username, password, sourceAddr string, logger *zap.Logge
 		password:   password,
 		sourceAddr: sourceAddr,
 		client: &http.Client{
-			Timeout: 30 * time.Second,
+			CheckRedirect: netutil.NoRedirect,
+			Timeout:       30 * time.Second,
 		},
 		logger: logger,
 	}, nil
@@ -407,7 +412,8 @@ func NewTurkcellProvider(username, password, sender string, logger *zap.Logger) 
 		sender:   sender,
 		baseURL:  "https://mesajussu.turkcell.com.tr/api",
 		client: &http.Client{
-			Timeout: 30 * time.Second,
+			CheckRedirect: netutil.NoRedirect,
+			Timeout:       30 * time.Second,
 		},
 		logger: logger,
 	}, nil
@@ -556,7 +562,8 @@ func NewVodafoneProvider(apiKey, apiSecret, senderAddress string, logger *zap.Lo
 		senderAddress: senderAddress,
 		baseURL:       "https://api.developer.vodafone.com",
 		client: &http.Client{
-			Timeout: 30 * time.Second,
+			CheckRedirect: netutil.NoRedirect,
+			Timeout:       30 * time.Second,
 		},
 		logger: logger,
 	}, nil
@@ -703,7 +710,8 @@ func NewTurkTelekomProvider(apiKey, apiSecret, sender string, logger *zap.Logger
 		sender:    sender,
 		baseURL:   "https://api.developer.telekom.com",
 		client: &http.Client{
-			Timeout: 30 * time.Second,
+			CheckRedirect: netutil.NoRedirect,
+			Timeout:       30 * time.Second,
 		},
 		logger: logger,
 	}, nil
@@ -846,7 +854,8 @@ func NewMutlucellProvider(username, password, apiKey, sender string, logger *zap
 		apiKey:   apiKey,
 		sender:   sender,
 		client: &http.Client{
-			Timeout: 30 * time.Second,
+			CheckRedirect: netutil.NoRedirect,
+			Timeout:       30 * time.Second,
 		},
 		logger: logger,
 	}, nil

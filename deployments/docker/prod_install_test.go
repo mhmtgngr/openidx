@@ -281,10 +281,10 @@ func TestInternalCertificates(t *testing.T) {
 	id := func(flag string) string { return strings.TrimSpace(mustRun(t, nil, "id", flag)) }
 	issue := func(domain string) string {
 		return mustRun(t, []string{"CA_DIR=" + ca, "TLS_DIR=" + tls, "DOMAIN=" + domain,
-			"SERVICES_GID=" + id("-g"), "REDIS_UID=" + id("-u"), "EDGE_UID=" + id("-u")}, "sh", "internal-certgen.sh")
+			"SERVICES_GID=" + id("-g"), "REDIS_UID=" + id("-u"), "POSTGRES_UID=" + id("-u"), "EDGE_UID=" + id("-u")}, "sh", "internal-certgen.sh")
 	}
 	issue("a.example.com")
-	for name, host := range map[string]string{"services": "oauth-service", "redis": "redis-revocation", "edge": "a.example.com"} {
+	for name, host := range map[string]string{"services": "oauth-service", "redis": "redis-revocation", "postgres": "postgres", "edge": "a.example.com"} {
 		crt := filepath.Join(tls, name, "tls.crt")
 		if out, err := run(t, nil, "openssl", "verify", "-CAfile", filepath.Join(tls, "trust", "ca.crt"),
 			"-verify_hostname", host, crt); err != nil {

@@ -95,6 +95,8 @@ export function UserProfilePage() {
     if (focusMFA) setTab('security')
   }
   const mfaCardRef = useRef<HTMLDivElement>(null)
+  // Set once a second factor was added or removed on this visit.
+  const [factorsChanged, setFactorsChanged] = useState(false)
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
   const [email, setEmail] = useState('')
@@ -191,6 +193,7 @@ export function UserProfilePage() {
       queryClient.invalidateQueries({ queryKey: ['user-profile'] })
       setMfaSetup(prev => prev ? { ...prev, backupCodes: response.backupCodes || [] } : null)
       setShowBackupCodes(true)
+      setFactorsChanged(true)
       toast({ title: t('common.success'), description: t('pages.profile.toasts.mfaEnabled') })
     },
     onError: (e: unknown) => {
@@ -213,6 +216,7 @@ export function UserProfilePage() {
     mutationFn: () => withProof((proof) => api.post<void>('/api/v1/identity/users/me/mfa/disable', proof)),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['user-profile'] })
+      setFactorsChanged(true)
       toast({ title: t('common.success'), description: t('pages.profile.toasts.mfaDisabled') })
     },
     onError: (e: unknown) => {
@@ -290,6 +294,7 @@ export function UserProfilePage() {
       setSmsEnrollStep('idle')
       setPhoneNumber('')
       setSmsVerifyCode('')
+      setFactorsChanged(true)
       toast({ title: t('pages.profile.toasts.smsEnabled'), description: t('pages.profile.toasts.smsEnabledDesc') })
     },
     onError: (e: unknown) => {
@@ -302,6 +307,7 @@ export function UserProfilePage() {
     mutationFn: () => withProof((proof) => api.delete('/api/v1/identity/mfa/sms', { data: proof })),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['mfa-methods'] })
+      setFactorsChanged(true)
       toast({ title: t('pages.profile.toasts.smsDisabled'), description: t('pages.profile.toasts.smsDisabledDesc') })
     },
     onError: (e: unknown) => {
@@ -330,6 +336,7 @@ export function UserProfilePage() {
       queryClient.invalidateQueries({ queryKey: ['mfa-methods'] })
       setEmailOtpEnrollStep('idle')
       setEmailOtpCode('')
+      setFactorsChanged(true)
       toast({ title: t('pages.profile.toasts.emailEnabled'), description: t('pages.profile.toasts.emailEnabledDesc') })
     },
     onError: () => {
@@ -341,6 +348,7 @@ export function UserProfilePage() {
     mutationFn: () => withProof((proof) => api.delete('/api/v1/identity/mfa/email', { data: proof })),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['mfa-methods'] })
+      setFactorsChanged(true)
       toast({ title: t('pages.profile.toasts.emailDisabled'), description: t('pages.profile.toasts.emailDisabledDesc') })
     },
     onError: (e: unknown) => {
@@ -617,6 +625,19 @@ export function UserProfilePage() {
               <CardDescription>{t('pages.profile.mfa.hint')}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              {factorsChanged && (
+                <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
+                  <p className="text-sm">{t('pages.profile.mfa.endSessionsPrompt')}</p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={logoutAllMutation.isPending}
+                    onClick={() => logoutAllMutation.mutate()}
+                  >
+                    {t('pages.profile.sessions.signOutEverywhere')}
+                  </Button>
+                </div>
+              )}
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   <Smartphone className="h-5 w-5" />
@@ -811,6 +832,7 @@ export function UserProfilePage() {
                     <CardHeader>
                       <CardTitle className="text-orange-900">{t('pages.profile.sms.enrollTitle')}</CardTitle>
                       <CardDescription>{t('pages.profile.sms.enrollHint')}</CardDescription>
+                      <p className="text-sm text-muted-foreground">{t('pages.profile.sms.risk')}</p>
                     </CardHeader>
                     <CardContent className="space-y-4">
                       <div className="flex gap-2">

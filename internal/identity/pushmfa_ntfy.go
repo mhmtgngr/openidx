@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // ntfyChallengeTopic derives the user's stable ntfy topic. Must match
@@ -82,7 +84,7 @@ func (s *Service) publishChallengeToNtfy(ctx context.Context, challenge *PushMFA
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 5 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		s.logger.Warn("ntfy challenge publish failed", zap.String("challenge_id", challenge.ID), zap.Error(err))

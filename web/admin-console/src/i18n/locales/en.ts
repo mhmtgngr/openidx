@@ -1166,6 +1166,7 @@ const en = {
       scopesLabel: 'Requested permissions',
       approve: 'Allow',
       deny: 'Deny',
+      duration: 'This access stays in force until you remove it in your profile, under Authorized Apps.',
     },
     enroll: {
       title: 'Add a sign-in method',
@@ -1686,12 +1687,16 @@ const en = {
           'This will revoke all active sessions for this user. They will be signed out of every device immediately.',
         allConfirm: 'Revoke All Sessions',
         allButton: 'Revoke All',
+        everyoneTitle: 'Sign everyone out?',
+        everyoneDescription: 'Ends every session of everyone in this organization, yours included, on every device. Everyone has to sign in again.',
+        everyoneButton: 'Sign everyone out',
       },
       toasts: {
         revoked: 'Session revoked',
         signedOut: 'Signed out of that session',
         revokeFailed: 'Failed to revoke session',
         allRevoked: 'All user sessions revoked',
+        everyoneStarted: 'Everyone is being signed out',
         bulkFailed: 'Failed to revoke sessions',
       },
     },
@@ -2061,6 +2066,7 @@ const en = {
         update: 'Update Profile',
       },
       mfa: {
+        endSessionsPrompt: 'Your sign-in methods changed. Sign out everywhere if someone else may have been using your account.',
         title: 'Multi-Factor Authentication',
         hint: 'Add an extra layer of security to your account',
         setupPrompt: 'Your organization requires a second sign-in method. Add one below.',
@@ -2090,6 +2096,7 @@ const en = {
         invalidVerifyDesc: 'That code was not accepted. Make sure your device clock is correct and enter the current 6-digit code (it changes every 30s).',
       },
       sms: {
+        risk: 'A text message can be read by someone who takes over your phone number. An authenticator app or a passkey is safer.',
         title: 'SMS Authentication',
         desc: 'Receive verification codes via text message',
         setup: 'Setup SMS',
@@ -4163,6 +4170,7 @@ const en = {
           'None selected: the policy applies to everyone. Otherwise only members of a selected group are under it, which is how units are brought in one at a time.',
         audience: {
           user_types: 'Applies to: user type',
+          roles: 'Applies to: roles',
           vendor_org_ids: 'Applies to: partner organization',
           idp_ids: 'Applies to: identity provider (IdP)',
           client_ids: 'Applies to: application',

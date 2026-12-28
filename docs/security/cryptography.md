@@ -68,8 +68,7 @@ Notes:
 | Install | What is made | Algorithm and lifetime | Renewal | Source |
 |---|---|---|---|---|
 | Production compose: internal CA | CA key in a volume that only the certificate job mounts | ECDSA P-256, 3650 days | Re-made on `up` when under 30 days remain | `deployments/docker/internal-certgen.sh` |
-| Production compose: service, Redis, edge certificates | Signed by that CA. The edge certificate is for first start | ECDSA P-256, 825 days | Re-issued on `up` when under 30 days remain or names change; recreate containers | same |
-| Production compose: PostgreSQL | Self-signed server certificate | OpenSSL default key, 3650 days | Kept while the key file exists; remove it to re-make | `deployments/docker/pg-certgen.sh` |
+| Production compose: service, PostgreSQL, Redis, edge certificates | Signed by that CA. The edge certificate is for first start | ECDSA P-256, 825 days | Re-issued on `up` when under 30 days remain or names change; recreate containers | same |
 | Helm chart, when no certificate is supplied | CA and service and datastore certificates | Helm `genCA` / `genSignedCert`, 3650 days | Delete the Secrets, `helm upgrade`, restart pods | `deployments/kubernetes/helm/openidx/templates/internal-tls.yaml` |
 | Published-domain certificate, self-signed | Made by the access service | ECDSA P-256, 1 year | A new one is made when the domain is changed; an operator can upload their own | `internal/access/browzer_config.go`, `internal/access/platform_certs.go` |
 
@@ -98,7 +97,7 @@ Notes:
 | Sealed database columns, including OAuth and EAM private keys, identity provider client secrets, TOTP secrets and hardware token secrets | AES-256-GCM, random 96-bit nonce | `ENCRYPTION_KEY` / `ENCRYPTION_KEYS` | `internal/common/secretcrypt/secretcrypt.go`, `internal/signingkeys/store.go`, `internal/identity/hardware_token.go` |
 | Credential vault | HKDF-SHA256 per secret version, then AES-256-GCM | Vault KEK | `internal/vault/crypto.go` |
 | Session recordings (optional) | HKDF-SHA256 per session, then AES-256-GCM per frame | Recording key | `internal/access/recording_crypto.go`, `internal/access/guac_recording_sealer.go` |
-| Database backup from `cmd/backup` (optional) | scrypt (N=32768, r=8, p=1), then AES-256-GCM. Older backups with a SHA-256 derived key still decrypt | `BACKUP_ENCRYPTION_KEY` | `internal/backup/backup.go` |
+| Database backup from `cmd/backup` (optional) | scrypt (N=131072, r=8, p=1), then AES-256-GCM. Older backups (N=32768, or a SHA-256 derived key) still decrypt | `BACKUP_ENCRYPTION_KEY` | `internal/backup/backup.go` |
 | Off-box copy of a backup | `age` public-key encryption | Recipients file; identity kept by the operator | `deployments/scripts/pg-backup.sh`, `deployments/scripts/README.md` |
 | SAML assertion encryption (per service provider) | AES-256-GCM content key, wrapped with RSA-OAEP (SHA-1) | Service provider certificate | `internal/oauth/saml_encrypt.go` |
 | WebSocket ticket held in Redis | AES-GCM, key derived from the ticket | Per ticket, 30 seconds | `internal/wsticket/wsticket.go` |

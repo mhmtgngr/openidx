@@ -40,5 +40,6 @@ func tokenIssuedAt(claims jwt.MapClaims) revocation.IssuedAt {
 	if us, ok := claims[revocation.GrantedAtClaim].(float64); ok && us > 0 {
 		t.GrantedMicros = int64(us)
 	}
+	t.SessionID, _ = claims["sid"].(string)
 	return t
 }

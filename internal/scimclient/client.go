@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // SCIM 2.0 schema URNs (RFC 7643).
@@ -144,7 +146,7 @@ func New(cfg Config) (*Client, error) {
 	}
 	hc := cfg.HTTPClient
 	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
+		hc = &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 30 * time.Second}
 	}
 	ua := cfg.UserAgent
 	if ua == "" {

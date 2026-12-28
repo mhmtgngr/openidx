@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/selfheal"
 	"go.uber.org/zap"
 )
@@ -43,21 +45,28 @@ func NewSelfHealHandler(logger *zap.Logger, stateDir, scriptsDir string, auditFn
 	}
 }
 
+// fail logs why something could not be done and answers only that it was not:
+// the error names paths and commands of the host.
+func (h *SelfHealHandler) fail(c *gin.Context, what string, err error) {
+	h.logger.Error("self-heal request failed", zap.String("step", what), logsafe.String("error", err.Error()))
+	c.JSON(http.StatusInternalServerError, gin.H{"error": "could not " + what + "; see the admin-api log"})
+}
+
 // GetStatus returns current mode + kill-switch + the latest snapshot summary.
 func (h *SelfHealHandler) GetStatus(c *gin.Context) {
 	mode, err := h.store.Mode()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "read mode: " + err.Error()})
+		h.fail(c, "read the mode", err)
 		return
 	}
 	kill, err := h.store.KillSwitch()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "read kill-switch: " + err.Error()})
+		h.fail(c, "read the kill switch", err)
 		return
 	}
 	snap, stale, err := h.store.Status()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "read snapshot: " + err.Error()})
+		h.fail(c, "read the snapshot", err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -77,7 +86,7 @@ func (h *SelfHealHandler) GetFindings(c *gin.Context) {
 		Status:   c.Query("status"),
 	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		h.fail(c, "read the findings", err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"findings": f})
@@ -93,7 +102,7 @@ func (h *SelfHealHandler) GetHistory(c *gin.Context) {
 	}
 	hist, err := h.store.History(limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		h.fail(c, "read the history", err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"actions": hist})
@@ -123,7 +132,7 @@ func (h *SelfHealHandler) PutMode(c *gin.Context) {
 	}
 	before, _ := h.store.Mode()
 	if err := h.store.SetMode(req.Mode); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		h.fail(c, "set the mode", err)
 		return
 	}
 	h.audit(c, "selfheal.mode.set", gin.H{"mode": before}, gin.H{"mode": req.Mode})
@@ -143,7 +152,7 @@ func (h *SelfHealHandler) PostKillSwitch(c *gin.Context) {
 	}
 	before, _ := h.store.KillSwitch()
 	if err := h.store.SetKillSwitch(req.Enabled); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		h.fail(c, "set the kill switch", err)
 		return
 	}
 	h.audit(c, "selfheal.kill_switch.set", gin.H{"enabled": before}, gin.H{"enabled": req.Enabled})
@@ -162,7 +171,7 @@ func (h *SelfHealHandler) PostSweep(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "output": string(out)})
+		h.fail(c, "run the sweep", fmt.Errorf("%w: %s", err, out))
 		return
 	}
 	h.audit(c, "selfheal.sweep", nil, gin.H{"ran": true})

@@ -600,6 +600,20 @@ func (s *Service) resolveFederatedUser(ctx context.Context, c *gin.Context, idp 
 					map[string]interface{}{"idp_id": idp.ID.String(), "reason": "local_email_unverified"})
 				return nil, ssoErrUserNotFound
 			}
+			// An administrator's account is never joined by address, whatever
+			// link_by_email says: whoever runs the provider, or gets one
+			// account there with this address, would become an administrator.
+			// Sign in with the provider first and grant the role after.
+			if administrator, aerr := s.identityService.IsAdministrator(ctx, u.ID); aerr != nil {
+				s.logger.Error("SSO: could not read the account's roles", zap.String("user_id", u.ID), zap.Error(aerr))
+				return nil, externalErrUnavailable
+			} else if administrator {
+				s.logger.Warn("SSO: an administrator's account is not linked by email. "+
+					"Link it before the role is granted", zap.String("user_id", u.ID), zap.String("idp_id", idp.ID.String()))
+				s.logAuditEvent(ctx, "authentication", "sso", "sso_link_refused", "failure", u.ID, clientIP, u.ID, "user",
+					map[string]interface{}{"idp_id": idp.ID.String(), "reason": "administrator_account"})
+				return nil, ssoErrUserNotFound
+			}
 			tag, uerr := s.db.Pool.Exec(ctx,
 				`UPDATE users SET idp_id = $1, external_user_id = $2 WHERE id = $3 AND org_id = $4 AND external_user_id IS NULL`,
 				idp.ID, externalID, u.ID, org.ID)

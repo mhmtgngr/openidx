@@ -180,7 +180,8 @@ config:
   # the cluster to them.
   outboundAllowlist: ""
   # The operator's own location service (GEOIP_SERVICE_URL), asked at <url>/<ip>.
-  # Empty, sign-in risk and the country restriction ask ip-api.com over HTTP.
+  # Empty, no address is looked up: the country restriction does not apply and
+  # sign-in risk leaves the location out.
   geoipServiceUrl: ""
 
   # Refuse a new password found in a known data breach (PASSWORD_BREACH_CHECK).

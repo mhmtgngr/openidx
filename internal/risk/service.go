@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/database"
+	"github.com/openidx/openidx/internal/common/netutil"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
@@ -76,7 +78,7 @@ func NewService(db *database.PostgresDB, redis *database.RedisClient, logger *za
 }
 
 // SetGeoIPService names the operator's own location service (GEOIP_SERVICE_URL),
-// asked at <url>/<ip> in place of ip-api.com.
+// asked at <url>/<ip>. Without one no address is looked up.
 func (s *Service) SetGeoIPService(url string) {
 	s.geoIPServiceURL = strings.TrimRight(strings.TrimSpace(url), "/")
 }
@@ -489,12 +491,21 @@ func (s *Service) detectImpossibleTravel(ctx context.Context, userID string, lat
 	return false
 }
 
+// ErrNoGeoIPService means that no location service is configured, so where an
+// address is stays unknown.
+var ErrNoGeoIPService = errors.New("no location service is configured (GEOIP_SERVICE_URL)")
+
 // GeoIPLookup performs a geo-IP lookup with Redis caching
 func (s *Service) GeoIPLookup(ctx context.Context, ip string) (*GeoResult, error) {
 	// Skip private/local IPs
 	parsedIP := net.ParseIP(ip)
 	if parsedIP == nil || parsedIP.IsLoopback() || parsedIP.IsPrivate() {
 		return &GeoResult{Country: "Local", CountryCode: "LO", City: "Local", Query: ip}, nil
+	}
+
+	// Where people sign in from is told to nobody the operator did not name.
+	if s.geoIPServiceURL == "" {
+		return nil, ErrNoGeoIPService
 	}
 
 	// Check Redis cache
@@ -507,14 +518,8 @@ func (s *Service) GeoIPLookup(ctx context.Context, ip string) (*GeoResult, error
 		}
 	}
 
-	// The operator's own service where one is configured, else ip-api.com, whose
-	// free tier is plain HTTP.
-	client := &http.Client{Timeout: 5 * time.Second}
-	lookupURL := "http://ip-api.com/json/" + ip + "?fields=status,message,country,countryCode,city,lat,lon,isp,query"
-	if s.geoIPServiceURL != "" {
-		lookupURL = s.geoIPServiceURL + "/" + ip
-	}
-	resp, err := client.Get(lookupURL)
+	client := &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 5 * time.Second}
+	resp, err := client.Get(s.geoIPServiceURL + "/" + ip)
 	if err != nil {
 		return nil, fmt.Errorf("geo-IP lookup failed: %w", err)
 	}

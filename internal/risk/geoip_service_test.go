@@ -2,6 +2,7 @@ package risk
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +13,17 @@ import (
 
 	"github.com/openidx/openidx/internal/common/database"
 )
+
+// Without a service, no address leaves the installation.
+func TestNoLocationServiceMeansNoLookup(t *testing.T) {
+	s := NewService(nil, nil, zap.NewNop())
+	if got, err := s.GeoIPLookup(context.Background(), "203.0.113.7"); got != nil || !errors.Is(err, ErrNoGeoIPService) {
+		t.Errorf("got %+v, %v; want no answer", got, err)
+	}
+	if got, err := s.GeoIPLookup(context.Background(), "127.0.0.1"); err != nil || got.CountryCode != "LO" {
+		t.Errorf("a local address: %+v, %v", got, err)
+	}
+}
 
 // The operator's own service is asked when there is one, and an answer without
 // a country is a failure that is asked again, not a place kept for a day.

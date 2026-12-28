@@ -6576,6 +6576,45 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/ServerError'
+    delete:
+      tags: [Sessions]
+      summary: Sign everyone in the organization out
+      description: Ends every session, refresh token and access token of the organization, the caller's included. The work goes on after the answer.
+      operationId: adminRevokeAllSessions
+      x-openidx-handler: internal/admin.(*Service).handleAdminRevokeAllSessions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm:
+                  type: boolean
+                  description: Must be true.
+                reason:
+                  type: string
+      responses:
+        '202':
+          description: Accepted; the answer names how many people are concerned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  users:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
 
   /api/v1/sessions/{id}:
     parameters:

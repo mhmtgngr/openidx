@@ -11,6 +11,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/common/syssettings"
 )
 
@@ -72,11 +73,23 @@ func (s *Service) CheckNewPassword(ctx context.Context, password string, words .
 	if n := s.passwordMinLength(ctx); utf8.RuneCountInString(password) < n {
 		refused = append(refused, fmt.Sprintf("password must be at least %d characters long", n))
 	}
+	return s.checkGuessable(ctx, password, refused, words)
+}
+
+// CheckNewDirectoryPassword is CheckNewPassword for an account whose password
+// is kept in LDAP or Active Directory. The length is the directory's to rule.
+func (s *Service) CheckNewDirectoryPassword(ctx context.Context, password string, words ...string) error {
+	return s.checkGuessable(ctx, password, nil, words)
+}
+
+// checkGuessable adds to refused why password is one that would be tried.
+func (s *Service) checkGuessable(ctx context.Context, password string, refused, words []string) error {
+	words = append(slices.Clone(words), s.organizationWords(ctx)...)
 	if isCommonPassword(password) {
 		refused = append(refused, "password is one of the most common passwords")
 	}
 	if restsOnWords(password, words) {
-		refused = append(refused, "password must not be based on your name, your address or the product's name")
+		refused = append(refused, "password must not be based on your name, your address, your organization's or the product's name")
 	}
 	if len(refused) == 0 && s.isBreached(ctx, password) {
 		refused = append(refused, "password has appeared in a data breach; choose another")
@@ -85,6 +98,26 @@ func (s *Service) CheckNewPassword(ctx context.Context, password string, words .
 		return &PasswordPolicyError{Violations: refused}
 	}
 	return nil
+}
+
+// organizationWords are the names of the caller's organization. Without them
+// the check is weaker, not wrong, so a failed read adds none.
+func (s *Service) organizationWords(ctx context.Context) []string {
+	org, err := orgctx.From(ctx)
+	if err != nil || s.db == nil || s.db.Pool == nil {
+		return nil
+	}
+	var name, slug, domain string
+	if err := s.db.Pool.QueryRow(ctx,
+		`SELECT COALESCE(name, ''), COALESCE(slug, ''), COALESCE(domain, '') FROM organizations WHERE id = $1`,
+		org.ID).Scan(&name, &slug, &domain); err != nil {
+		if s.logger != nil {
+			s.logger.Warn("a new password was not checked against the organization's name", zap.Error(err))
+		}
+		return nil
+	}
+	label, _, _ := strings.Cut(domain, ".")
+	return []string{name, slug, domain, label}
 }
 
 func isCommonPassword(password string) bool {
@@ -100,8 +133,9 @@ func restsOnWords(password string, words []string) bool {
 	contained := false
 	for _, w := range append([]string{"openidx"}, words...) {
 		w = strings.ToLower(strings.TrimSpace(w))
-		local, _, _ := strings.Cut(w, "@")
-		for _, part := range []string{w, local} {
+		local, domain, _ := strings.Cut(w, "@")
+		company, _, _ := strings.Cut(domain, ".")
+		for _, part := range []string{w, local, company} {
 			if utf8.RuneCountInString(part) >= 4 && strings.Contains(left, part) {
 				left = strings.ReplaceAll(left, part, "")
 				contained = true

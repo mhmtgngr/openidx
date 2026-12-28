@@ -27,6 +27,7 @@ func TestCheckNewPassword(t *testing.T) {
 		"ADMINISTRATOR":                "most common",
 		"Ada.Lovelace1815":             "based on your name",
 		"openidx-openidx-1":            "based on your name",
+		"example-example-9":            "based on your name", // the address is at example.com
 		"ada.lovelace writes programs": "",
 		"":                             "at least 12",
 	} {

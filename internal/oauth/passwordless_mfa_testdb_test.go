@@ -7,15 +7,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/pquerna/otp/totp"
+	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/gatecookie"
 	"github.com/openidx/openidx/internal/common/middleware"
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/risk"
 )
 
 const pwlessChallenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
@@ -180,5 +183,45 @@ func TestSingleSignOnStopsForConsent(t *testing.T) {
 	w = x.ssoWithScope("openid", sub, email)
 	if loc, _ := url.Parse(w.Header().Get("Location")); loc.Query().Get("code") == "" {
 		t.Errorf("the second sign-in: %d %q, want a code", w.Code, w.Header().Get("Location"))
+	}
+}
+
+// The device gate of clientless access holds for every way in, not only for a
+// password.
+func TestAPasswordlessSignInAnswersToTheDeviceGate(t *testing.T) {
+	x := newExternalHarness(t)
+	user, _, _ := x.linkedUser("gate")
+	x.issuer.riskService = risk.NewService(x.issuer.db, x.issuer.redis, zap.NewNop())
+	x.issuer.config.BrowZerClientID = "clientless"
+	needsMore := func(client string) (bool, int, string) {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/oauth/passkey-finish", nil).
+			WithContext(orgctx.With(context.Background(), orgctx.Org{ID: middleware.DefaultOrgID}))
+		return x.issuer.passwordlessNeedsMore(c, user, map[string]string{"client_id": client}, "hwk", true), w.Code, w.Body.String()
+	}
+	if more, _, body := needsMore("clientless"); more {
+		t.Errorf("the gate is off, and it refused: %s", body)
+	}
+	x.issuer.config.RequireDeviceTrustForClientless = true
+	if more, status, body := needsMore("clientless"); !more || status != http.StatusForbidden || !strings.Contains(body, "device_not_trusted") {
+		t.Errorf("an untrusted device: more=%v %d %s", more, status, body)
+	}
+	if more, _, body := needsMore("admin-console"); more {
+		t.Errorf("another application was gated: %s", body)
+	}
+	x.exec(`UPDATE known_devices SET trusted = true WHERE user_id = $1::uuid`, user)
+	if more, _, body := needsMore("clientless"); more {
+		t.Errorf("a trusted device was refused: %s", body)
+	}
+}
+
+func TestARepeatedLogoutParameterIsRefused(t *testing.T) {
+	x := newExternalHarness(t)
+	if w := x.get("/oauth/logout?client_id=admin-console&client_id=other"); w.Code != http.StatusBadRequest {
+		t.Errorf("client_id twice: %d", w.Code)
+	}
+	if w := x.get("/oauth/logout?client_id=admin-console"); w.Code == http.StatusBadRequest {
+		t.Errorf("client_id once: %d %s", w.Code, w.Body)
 	}
 }

@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // httpDoer is the subset of *http.Client used, so tests can inject a fake.
@@ -49,7 +51,7 @@ func (s ServiceNowValidator) Validate(ctx context.Context, ref, requesterHint st
 	}
 	client := s.Client
 	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
+		client = &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 15 * time.Second}
 	}
 
 	q := url.Values{}
@@ -128,7 +130,7 @@ func (j JiraValidator) Provider() string { return "jira" }
 func (j JiraValidator) Validate(ctx context.Context, ref, requesterHint string) (*Result, error) {
 	client := j.Client
 	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
+		client = &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 15 * time.Second}
 	}
 	endpoint := strings.TrimRight(j.BaseURL, "/") + "/rest/api/2/issue/" + url.PathEscape(ref) +
 		"?fields=status,summary,assignee"

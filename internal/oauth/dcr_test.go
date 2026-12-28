@@ -168,3 +168,15 @@ func TestRegistrationTokenHashStable(t *testing.T) {
 		t.Error("different token must not hash to the same value")
 	}
 }
+
+// A client that registers itself gets the published scopes and no others.
+func TestARegisteredClientGetsOnlyPublishedScopes(t *testing.T) {
+	client, err := (&Service{}).buildClientFromMetadata(&clientMetadata{
+		RedirectURIs: []string{"https://app.example.com/cb"}, Scope: "openid admin:users email"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(client.Scopes, " "); got != "openid email" {
+		t.Errorf("registered %q", got)
+	}
+}

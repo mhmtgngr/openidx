@@ -3372,7 +3372,7 @@ func (s *Service) handleQuickCreate(c *gin.Context) {
 		if err := s.featureManager.EnableFeature(c.Request.Context(), routeID, FeatureZiti, zitiConfig, userID); err != nil {
 			s.logger.Error("Quick-create: failed to enable Ziti", zap.Error(err))
 			s.discardQuickCreate(c, routeID, org.ID, serviceName, ownService, false)
-			c.JSON(http.StatusBadGateway, gin.H{"error": "failed to enable Ziti, route not created: " + err.Error()})
+			c.JSON(http.StatusBadGateway, gin.H{"error": "failed to enable Ziti, route not created; see the access-service log"})
 			return
 		}
 		result["ziti_enabled"] = true

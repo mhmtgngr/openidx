@@ -137,7 +137,7 @@ alias oidx='docker compose -f docker-compose.yml -f docker-compose.prod.yml'
 | `oidx up -d --build` | Builds and starts a new version after `git pull` |
 | `oidx down` | Stops everything and keeps the data |
 
-`internal-certgen`, `pg-certgen`, `migrate` and `seed` run on every start and
+`internal-certgen`, `migrate` and `seed` run on every start and
 exit. They leave what is in place alone.
 
 Some parts start only when asked for, with `COMPOSE_PROFILES` in `.env`:

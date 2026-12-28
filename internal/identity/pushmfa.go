@@ -21,11 +21,12 @@ import (
 	"github.com/openidx/openidx/internal/common/orgctx"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // pushClient calls Google's and Apple's push services. The person is waiting at
 // the sign-in page while it does.
-var pushClient = &http.Client{Timeout: 10 * time.Second}
+var pushClient = &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 10 * time.Second}
 
 // ErrPushMFADisabled is returned when the push factor is exercised on an
 // installation that has turned it off. Mirrors ErrSMSMFANotConfigured: refuse

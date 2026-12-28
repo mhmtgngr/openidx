@@ -118,6 +118,9 @@ var publicQueryParams = map[string]string{
 	"post_logout_redirect_uri": "public; registered per client",
 	"iss":                      "RFC 9207: the identity provider's public issuer address, on its answer to a sign-in",
 	"idp":                      "public: which identity provider to use",
+	"claims":                   "public: the authentication claims Entra ID asks for, a fixed vocabulary",
+	"client-request-id":        "public: Entra ID's correlation id for one sign-in, made to be logged",
+	"response_mode":            "public: how the answer is returned (form_post)",
 	"acr_values":               "public: an authentication context class name the client asks for (OIDC Core 3.1.2.1), a fixed vocabulary",
 	"idp_hint":                 "public: the same, as a hint",
 	"sp_entity_id":             "public SAML entity identifier",
@@ -224,11 +227,20 @@ func queryParamCensus(t *testing.T, root string) (map[string]string, int) {
 			if !ok || len(call.Args) == 0 {
 				return true
 			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || (sel.Sel.Name != "Query" && sel.Sel.Name != "DefaultQuery") {
+			arg := 0
+			switch fun := call.Fun.(type) {
+			case *ast.SelectorExpr:
+				if fun.Sel.Name != "Query" && fun.Sel.Name != "DefaultQuery" {
+					return true
+				}
+			case *ast.Ident: // oauth's readers of the query or the form
+				if arg = 1; (fun.Name != "queryOrForm" && fun.Name != "eamParam") || len(call.Args) < 2 {
+					return true
+				}
+			default:
 				return true
 			}
-			lit, ok := call.Args[0].(*ast.BasicLit)
+			lit, ok := call.Args[arg].(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING {
 				return true
 			}

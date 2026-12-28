@@ -45,6 +45,7 @@ func TokenRevoked(c *gin.Context, token string, claims map[string]interface{}) (
 	if us, ok := claims[revocation.GrantedAtClaim].(float64); ok && us > 0 {
 		at.GrantedMicros = int64(us)
 	}
+	at.SessionID, _ = claims["sid"].(string)
 	sub, _ := claims["sub"].(string)
 	revoked, err := revocation.IsAccessTokenRevoked(c.Request.Context(), record.client, token, sub, at)
 	if err != nil {
