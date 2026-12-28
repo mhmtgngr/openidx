@@ -1,0 +1,13 @@
+{
+  "token": "enrolment-token",
+  "hostname": "PC-1",
+  "os": "windows",
+  "arch": "amd64",
+  "platform": "windows/amd64",
+  "device_fingerprint": "v2:0011",
+  "device_fingerprint_prev": "win:0011",
+  "device_key": {
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEMNmCHCxKjhiw0bYac8Mcps2u2D3BxqICQYym+GJ7eEpR0pSnBunMiZidUu2maqr/J3jBgTvdPqFbJ0YK8S4eMA==",
+    "kind": "tpm"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "status": "accepted",
+  "compliance_score": 0.6,
+  "enforcement_actions": [],
+  "org_network_policy": {
+    "always_on": true,
+    "split_tunnel": true,
+    "block_direct_corporate_cidrs": true,
+    "corporate_cidrs": [
+      "10.0.0.0/8"
+    ],
+    "version": "0123456789abcdef",
+    "name_resolution": "agent",
+    "name_pins": [
+      {
+        "name": "files.example.test",
+        "ip": "100.64.0.10",
+        "service": "files"
+      }
+    ],
+    "name_pins_version": "fedcba9876543210"
+  }
+}

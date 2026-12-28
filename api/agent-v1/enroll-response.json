@@ -1,0 +1,14 @@
+{
+  "agent_id": "agent-1",
+  "device_id": "device-1",
+  "auth_token": "agent-credential",
+  "status": "active",
+  "enrollment_method": "token",
+  "enrolled_at": "2026-12-01T10:00:00Z",
+  "ziti_jwt": "overlay-ticket",
+  "ziti_service": "openidx-access",
+  "push_enroll_token": "push-ticket",
+  "push_enroll_path": "/api/v1/identity/mfa/push/enroll/complete",
+  "push_enroll_expires_in": 300,
+  "device_key_bound": true
+}

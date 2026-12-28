@@ -1,0 +1,76 @@
+{
+  "checks": [
+    {
+      "name": "OS version",
+      "enabled": true,
+      "check_type": "os_version",
+      "severity": "high",
+      "params": {
+        "min_version": "10.0"
+      }
+    },
+    {
+      "name": "Disk encryption",
+      "enabled": false,
+      "check_type": "disk_encryption",
+      "severity": "critical"
+    }
+  ],
+  "report_interval": "1h",
+  "enforcement_policy": "enforce",
+  "enrollment_status": "active",
+  "device_trusted": true,
+  "remote_support": {
+    "session_id": "session-1",
+    "mode": "control",
+    "ws_path": "/api/v1/access/agent/remote-support/sessions/session-1/ws",
+    "ice_servers": [
+      {
+        "urls": [
+          "stun:stun.example.test:3478"
+        ]
+      }
+    ],
+    "recording": true,
+    "consent_required": true,
+    "consent_status": "pending",
+    "consent_path": "/api/v1/access/agent/remote-support/sessions/session-1/consent",
+    "ziti_service": "openidx-access",
+    "transport": "relay"
+  },
+  "org_network_policy": {
+    "always_on": true,
+    "split_tunnel": true,
+    "block_direct_corporate_cidrs": true,
+    "corporate_cidrs": [
+      "10.0.0.0/8"
+    ],
+    "version": "0123456789abcdef",
+    "name_resolution": "agent",
+    "name_pins": [
+      {
+        "name": "files.example.test",
+        "ip": "100.64.0.10",
+        "service": "files"
+      }
+    ],
+    "name_pins_version": "fedcba9876543210"
+  },
+  "update": {
+    "manifest_url": "https://openidx.example.test/downloads/agent/stable/latest.json",
+    "target_version": "0.7.0",
+    "channel": "stable",
+    "paused": true,
+    "allow_downgrade": true
+  },
+  "commands": [
+    {
+      "id": "command-1",
+      "kind": "set_options",
+      "args": {
+        "log_level": "debug"
+      }
+    }
+  ],
+  "unclaimed": true
+}

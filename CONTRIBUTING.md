@@ -124,6 +124,7 @@ this table and `ci.yml` disagree, `ci.yml` is right.
 | Field fixes still hold | `field-fix-scoreboard` | changes to the operations scripts | The field-fix scoreboard (`scripts/field-fix-score.sh`) is at target |
 | Build (Go 1.27) | `build-matrix` | Go changes | The services build, and the integration tests compile |
 | Lint | `lint` | Go changes | `gofmt` and `golangci-lint` |
+| The agent and the server agree | `agent-contract` | code changes | Both sides' message types match `api/agent-v1.yaml`, and a device enrols, reports and is revoked against the real handlers |
 | Unit Tests (…) | `test-unit` | Go changes | `go test -race` for each package group, against PostgreSQL and Redis, with coverage |
 | Integration Tests | `test-integration` | Go changes | `go test -tags=integration` on `./test/integration/...` and `./cmd/rekey/...`, against PostgreSQL, Redis and the running services |
 | Vulnerability Check | `vulnerability-check` | Go changes | `govulncheck` on the root module and the agent module |
@@ -224,6 +225,35 @@ When adding a new feature, include tests that cover:
 3. Add business logic in the service layer
 4. Add tests
 5. Update the OpenAPI spec in `api/openapi/`
+
+## Changing the agent contract
+
+`api/agent-v1.yaml` describes what the agents on devices and the access service
+send each other, and `api/agent-v1/` holds one example of each message. The
+tests of both modules check their types against them, so a field changed on one
+side only fails the `agent-contract` job.
+
+Devices update on their own schedule, so both sides have to cope with a version
+they were not built with:
+
+- An agent works with a server up to two minor versions newer than itself.
+- The server accepts the previous shape of a message for at least one release
+  after the agent stops sending it. Mark that shape `deprecated: true`.
+- Add fields as optional. Neither side may refuse a message for a field it does
+  not know. Do not reuse a name with another meaning.
+- A client that updates before its server must not lose what it could do:
+  treat a missing field as "an older server", not as "off".
+
+To change a message:
+
+1. Edit the schema and the example.
+2. Change the server's type and the agent's. If only one side is to use the
+   field, mark it `x-server-ignores` or `x-go-agent-ignores`.
+3. Run `go test ./internal/access -run TestAgentContract` and, in `agent/`,
+   `go test ./internal/agent ./internal/control -run TestContract`.
+
+The Android agent and the app are not checked against the schema by a test.
+Change their code in the same pull request.
 
 ## Reporting Issues
 

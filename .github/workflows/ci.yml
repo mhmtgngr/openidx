@@ -1432,6 +1432,55 @@ jobs:
           DRILL_FROM: v1.34.0
         run: scripts/db-lifecycle-drill.sh upgrade
 
+  # The agent and the server are separate modules and cannot share types. Both
+  # are checked against api/agent-v1.yaml, and one device's life runs against
+  # the real handlers with the messages the agent's tests use (#1178, #1179).
+  agent-contract:
+    name: The agent and the server agree
+    needs: detect-changes
+    if: needs.detect-changes.outputs.code_changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: openidx_contract
+          POSTGRES_USER: openidx
+          POSTGRES_PASSWORD: test_secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U openidx"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: The server's side
+        env:
+          TEST_POSTGRES_DSN: postgres://openidx:test_secret@localhost:5432/openidx_contract?sslmode=disable
+        run: |
+          set -euo pipefail
+          out=$(go test ./internal/access/ -run '^TestAgentContract' -count=1 -v 2>&1) || { echo "$out"; exit 1; }
+          for want in TestAgentContractServerTypes TestAgentContractMessages TestAgentContractLifecycle; do
+            grep -q -- "--- PASS: $want " <<<"$out" \
+              || { echo "::error::$want did not run and pass — it was renamed, removed, or skipped"; exit 1; }
+          done
+      - name: The agent's side
+        working-directory: agent
+        run: |
+          set -euo pipefail
+          out=$(go test ./internal/agent/ ./internal/control/ -run '^TestContract' -count=1 -v 2>&1) || { echo "$out"; exit 1; }
+          for want in TestContractTypes TestContractRequests TestContractReport TestContractConfig TestContractDeviceState; do
+            grep -q -- "--- PASS: $want " <<<"$out" \
+              || { echo "::error::$want did not run and pass — it was renamed, removed, or skipped"; exit 1; }
+          done
+
   # Build matrix for different Go versions
   build-matrix:
     name: Build (Go ${{ matrix.go-version }})
@@ -3549,6 +3598,7 @@ jobs:
   status-check:
     name: Required Checks
     needs:
+      - agent-contract
       - build-matrix
       - ci-resilience-guards
       - dco

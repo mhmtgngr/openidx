@@ -1,0 +1,51 @@
+{
+  "agent_id": "agent-1",
+  "device_id": "device-1",
+  "results": [
+    {
+      "check_type": "os_version",
+      "severity": "high",
+      "ran_at": "2026-12-01T10:00:00Z",
+      "status": "pass",
+      "score": 1,
+      "message": "up to date",
+      "details": {
+        "version": "10.0.26100"
+      }
+    },
+    {
+      "check_type": "disk_encryption",
+      "severity": "medium",
+      "ran_at": "2026-12-01T10:00:00Z",
+      "status": "fail",
+      "score": 0,
+      "message": "not encrypted",
+      "remediation": "Turn on disk encryption"
+    }
+  ],
+  "reported_at": "2026-12-01T10:00:01Z",
+  "tunnel_status": {
+    "state": "connected",
+    "version": "1.18.7",
+    "last_seen": "2026-12-01T09:59:00Z",
+    "services": [
+      "files",
+      "git"
+    ],
+    "mode": "split",
+    "policy_version": "0123456789abcdef",
+    "policy_gaps": [
+      "block_direct",
+      "name_resolution"
+    ],
+    "last_error": "nft: not installed"
+  },
+  "logged_on_user": "dana@example.test",
+  "agent_version": "0.6.0",
+  "update_result": {
+    "state": "failed",
+    "version": "0.7.0",
+    "error": "signature",
+    "at": "2026-12-01T09:00:00Z"
+  }
+}

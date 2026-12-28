@@ -1,0 +1,453 @@
+openapi: 3.1.0
+info:
+  title: OpenIDX agent API
+  version: "1"
+  description: >-
+    What an agent on a device and the access service say to each other. Both
+    sides are checked against this file: internal/access/agent_contract_test.go
+    compares the server's types with it, and
+    agent/internal/agent/contract_test.go the Go agent's. A field added,
+    renamed or removed on one side only fails the `agent-contract` CI job.
+    CONTRIBUTING.md, "Changing the agent contract", has the rules.
+
+
+    Two marks say that a side leaves a field alone on purpose.
+    `x-server-ignores`: an agent sends it and the server does not read it.
+    `x-go-agent-ignores`: the Go agent neither sends nor reads it; another
+    client does (the Android agent, the app), or it is there for people.
+    A property with `deprecated: true` is an older shape that still works.
+
+
+    The files in api/agent-v1/ are one example of each message. The tests of
+    both sides use them.
+servers:
+  - url: /api/v1/access
+security:
+  - agentToken: []
+    agentId: []
+paths:
+  /agent/enroll:
+    post:
+      summary: Enrol a device with an enrolment token or a session code
+      description: >-
+        The token goes in the Authorization header as a bearer token. A device
+        that has a key signs the request with it (see deviceKeySignature); an
+        enrolled device nobody owns is handed to a person only when the
+        signature is by the key it holds.
+      security:
+        - enrolmentToken: []
+      requestBody: { $ref: '#/components/requestBodies/Enroll' }
+      responses:
+        '200': { $ref: '#/components/responses/Enrolled' }
+        '403': { $ref: '#/components/responses/Revoked' }
+        '409': { $ref: '#/components/responses/Refused' }
+  /agent/enroll/oauth:
+    post:
+      summary: Enrol a device as the signed-in person
+      description: The access token needs the agent.enroll scope.
+      security:
+        - userToken: []
+      requestBody: { $ref: '#/components/requestBodies/Enroll' }
+      responses:
+        '200': { $ref: '#/components/responses/Enrolled' }
+        '403': { $ref: '#/components/responses/Revoked' }
+        '409': { $ref: '#/components/responses/Refused' }
+  /agent/config:
+    get:
+      summary: What the device should check, and the policies that apply to it
+      parameters:
+        - name: X-Agent-Accept-Commands
+          in: header
+          description: '"1" from a process that runs fleet commands; without it none are handed over.'
+          schema: { type: string }
+      responses:
+        '200':
+          description: The device's configuration
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigResponse' }
+        '401': { $ref: '#/components/responses/Refused' }
+        '403': { $ref: '#/components/responses/Revoked' }
+  /agent/report:
+    post:
+      summary: Report posture, the tunnel, and the agent's version
+      description: Signed with the device key when the server holds one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReportRequest' }
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportResponse' }
+        '401': { $ref: '#/components/responses/Refused' }
+        '403': { $ref: '#/components/responses/Revoked' }
+  /agent/device-key:
+    post:
+      summary: Register the device's key, for a device that enrolled without one
+      description: Signed with the key it registers.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceKey' }
+      responses:
+        '201': { $ref: '#/components/responses/KeyBound' }
+        '200': { $ref: '#/components/responses/KeyBound' }
+        '403': { $ref: '#/components/responses/Revoked' }
+        '409': { $ref: '#/components/responses/Refused' }
+  /agent/commands/{command_id}/result:
+    post:
+      summary: Answer a fleet command
+      parameters:
+        - { name: command_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CommandResult' }
+      responses:
+        '200': { description: Stored }
+        '403': { $ref: '#/components/responses/Revoked' }
+  /agent/diagnostics:
+    post:
+      summary: Send what the device's doctor found
+      description: >-
+        The body is the bundle in agent/internal/doctor/testdata/bundle_v1.json,
+        which has its own version and its own check on both sides.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Stored }
+        '403': { $ref: '#/components/responses/Revoked' }
+  /agent/claim:
+    post:
+      summary: Make the signed-in person the owner of a device nobody owns
+      description: >-
+        Carries the person's access token as the bearer and the device's own
+        credential in X-Agent-ID and X-Auth-Token.
+      security:
+        - userToken: []
+          agentId: []
+          agentAuthToken: []
+      responses:
+        '200':
+          description: The device's owner
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimResponse' }
+        '409': { $ref: '#/components/responses/Refused' }
+  /agent/remote-support/sessions/{id}/consent:
+    post:
+      summary: Allow or refuse a remote-support session
+      security:
+        - agentAuthToken: []
+          agentId: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConsentRequest' }
+      responses:
+        '200': { description: Recorded }
+        '403': { $ref: '#/components/responses/Revoked' }
+  /agent/remote-support/sessions/{id}/ws:
+    get:
+      summary: Remote-support signalling, over a WebSocket
+      description: >-
+        Each text message is a SignalMessage. The server passes them between
+        the device and the administrator's browser without reading them.
+      security:
+        - agentAuthToken: []
+          agentId: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '101': { description: Switched to the WebSocket protocol }
+        '403': { $ref: '#/components/responses/Revoked' }
+  /enroll:
+    post:
+      summary: Get a one-time enrolment ticket for the overlay
+      description: >-
+        For a client that joins the overlay itself. The bearer is an access
+        token with the agent.enroll scope or an enrolment token. The body is
+        empty.
+      security:
+        - userToken: []
+        - enrolmentToken: []
+      responses:
+        '200':
+          description: The ticket
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OverlayTicket' }
+        '403': { $ref: '#/components/responses/Refused' }
+components:
+  securitySchemes:
+    agentToken: { type: http, scheme: bearer, description: The auth_token of the enrolment }
+    agentId: { type: apiKey, in: header, name: X-Agent-ID }
+    agentAuthToken: { type: apiKey, in: header, name: X-Auth-Token }
+    enrolmentToken: { type: http, scheme: bearer, description: An enrolment token or session code }
+    userToken: { type: http, scheme: bearer, description: An OAuth access token }
+  requestBodies:
+    Enroll:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/EnrollRequest' }
+  responses:
+    Enrolled:
+      description: The device's credentials
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/EnrollResponse' }
+    KeyBound:
+      description: The server holds the key
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/DeviceKeyResponse' }
+    Refused:
+      description: Refused; code says why
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Revoked:
+      description: >-
+        An administrator revoked the device (code agent_revoked) or holds it
+        (agent_quarantined). The agent stops; it does not enrol again by itself.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        code: { type: string }
+    EnrollRequest:
+      type: object
+      properties:
+        token: { type: string, description: 'The bearer token again' }
+        code: { type: string, description: The code of an enrolment session, x-go-agent-ignores: true }
+        hostname: { type: string }
+        os: { type: string }
+        arch: { type: string }
+        platform: { type: string, description: 'windows, macos, linux, android or ios; the Go agent sends os/arch' }
+        form_factor: { type: string, x-go-agent-ignores: true }
+        management_mode: { type: string, x-go-agent-ignores: true }
+        device_fingerprint: { type: string, description: 'Stable per machine; the same one keeps the same agent_id' }
+        device_fingerprint_prev: { type: string, deprecated: true, description: The fingerprint an older agent sent for this machine }
+        device_key: { $ref: '#/components/schemas/DeviceKey' }
+    DeviceKey:
+      type: object
+      required: [public_key, kind]
+      properties:
+        public_key: { type: string, description: 'Base64 of the PKIX DER of an ECDSA P-256 public key' }
+        kind: { type: string, description: 'tpm, software or file' }
+    DeviceKeyResponse:
+      type: object
+      required: [device_key_bound]
+      properties:
+        device_key_bound: { type: boolean }
+        kind: { type: string }
+    EnrollResponse:
+      type: object
+      required: [agent_id, device_id, auth_token, status]
+      properties:
+        agent_id: { type: string }
+        device_id: { type: string }
+        auth_token: { type: string }
+        status: { type: string, description: active or pending }
+        enrollment_method: { type: string, x-go-agent-ignores: true }
+        enrolled_at: { type: string, x-go-agent-ignores: true }
+        ziti_jwt: { type: string, description: 'One-time ticket for the overlay identity of the device' }
+        ziti_service: { type: string, description: The overlay service that fronts this API }
+        push_enroll_token: { type: string }
+        push_enroll_path: { type: string }
+        push_enroll_expires_in: { type: integer }
+        device_key_bound: { type: boolean }
+    ConfigResponse:
+      type: object
+      required: [checks, report_interval, device_trusted]
+      properties:
+        checks: { type: array, items: { $ref: '#/components/schemas/Check' } }
+        report_interval: { type: string, description: A Go duration }
+        enforcement_policy: { type: string, description: 'enforce, or block for a suspended device' }
+        enrollment_status: { type: string }
+        device_trusted: { type: boolean }
+        kiosk_policy: { type: object, x-go-agent-ignores: true }
+        remote_support: { $ref: '#/components/schemas/RemoteSupport' }
+        windows_app_discovery: { $ref: '#/components/schemas/WindowsAppDiscovery', x-go-agent-ignores: true }
+        org_network_policy: { $ref: '#/components/schemas/NetworkPolicy' }
+        update: { $ref: '#/components/schemas/Update' }
+        commands: { type: array, items: { $ref: '#/components/schemas/Command' } }
+        unclaimed: { type: boolean }
+    Check:
+      type: object
+      required: [name, enabled]
+      properties:
+        name: { type: string }
+        enabled: { type: boolean }
+        check_type: { type: string }
+        type: { type: string, deprecated: true }
+        severity: { type: string }
+        params: { type: object }
+    RemoteSupport:
+      type: object
+      required: [session_id, mode, ws_path, recording, consent_required]
+      properties:
+        session_id: { type: string }
+        mode: { type: string }
+        ws_path: { type: string }
+        ice_servers: {}
+        recording: { type: boolean }
+        consent_required: { type: boolean }
+        consent_status: { type: string }
+        consent_path: { type: string }
+        ziti_service: { type: string }
+        transport: { type: string, description: webrtc or relay }
+    WindowsAppDiscovery:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        report_path: { type: string }
+        interval: { type: string }
+    NetworkPolicy:
+      type: object
+      properties:
+        always_on: { type: boolean }
+        split_tunnel: { type: boolean }
+        block_direct_corporate_cidrs: { type: boolean }
+        corporate_cidrs: { type: array, items: { type: string } }
+        version: { type: string, description: '16 hexadecimal characters; the agent reports the one it applied' }
+        name_resolution: { type: string, description: '"agent" when the agent answers the names itself' }
+        name_pins: { type: array, items: { $ref: '#/components/schemas/NamePin' } }
+        name_pins_version: { type: string }
+    NamePin:
+      type: object
+      required: [name, ip]
+      properties:
+        name: { type: string }
+        ip: { type: string }
+        service: { type: string }
+    Update:
+      type: object
+      properties:
+        manifest_url: { type: string }
+        target_version: { type: string }
+        channel: { type: string }
+        paused: { type: boolean }
+        allow_downgrade: { type: boolean }
+    Command:
+      type: object
+      required: [id, kind]
+      properties:
+        id: { type: string }
+        kind: { type: string }
+        args: { type: object }
+    CommandResult:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, description: done or failed }
+        result: {}
+        artifact_b64: { type: string }
+        artifact_name: { type: string }
+    ReportRequest:
+      type: object
+      required: [results]
+      properties:
+        agent_id: { type: string, description: 'Must equal X-Agent-ID when present' }
+        device_id: { type: string }
+        results: { type: array, items: { $ref: '#/components/schemas/CheckResult' } }
+        reported_at: { type: string, x-server-ignores: true, description: 'By the clock of the device; the server uses its own' }
+        tunnel_status: { $ref: '#/components/schemas/TunnelStatus' }
+        logged_on_user: { type: string }
+        agent_version: { type: string }
+        update_result: { $ref: '#/components/schemas/UpdateResult' }
+    CheckResult:
+      type: object
+      required: [check_type]
+      properties:
+        check_type: { type: string }
+        severity: { type: string }
+        result: { $ref: '#/components/schemas/CheckOutcome' }
+        ran_at: { type: string }
+        status: { type: string, deprecated: true, x-go-agent-ignores: true, description: 'The outcome beside check_type, as Go agents sent it before result' }
+        score: { type: number, deprecated: true, x-go-agent-ignores: true }
+        message: { type: string, deprecated: true, x-go-agent-ignores: true }
+        remediation: { type: string, deprecated: true, x-go-agent-ignores: true }
+        details: { type: object, deprecated: true, x-go-agent-ignores: true }
+    CheckOutcome:
+      type: object
+      required: [status, score]
+      properties:
+        status: { type: string, description: 'pass, fail, warn or error' }
+        score: { type: number }
+        message: { type: string }
+        remediation: { type: string }
+        details: { type: object }
+    TunnelStatus:
+      type: object
+      required: [state]
+      properties:
+        state: { type: string, description: 'connected, degraded, starting, stopped, off, not_installed; up and down are read too' }
+        version: { type: string }
+        last_seen: { type: [string, 'null'] }
+        services:
+          description: Names, or objects with name, status and dial_failures
+          type: array
+        mode: { type: string, description: split or full }
+        policy_version: { type: string }
+        policy_gaps: { type: array, items: { type: string, enum: [full_tunnel, block_direct, name_resolution] } }
+        last_error: { type: string }
+        dial_failures: { type: integer, x-go-agent-ignores: true, description: 'Failed dials since the previous report' }
+    UpdateResult:
+      type: object
+      required: [state]
+      properties:
+        state: { type: string, description: 'ok, failed, applying or held' }
+        version: { type: string }
+        error: { type: string }
+        at: { type: string }
+    ReportResponse:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
+        compliance_score: { type: number, x-go-agent-ignores: true }
+        enforcement_actions: { type: array, x-go-agent-ignores: true }
+        org_network_policy: { $ref: '#/components/schemas/NetworkPolicy' }
+    ClaimResponse:
+      type: object
+      required: [agent_id, owner_user_id, claimed]
+      properties:
+        agent_id: { type: string }
+        owner_user_id: { type: string }
+        claimed: { type: boolean }
+    ConsentRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [grant, deny] }
+    SignalMessage:
+      type: object
+      required: [type]
+      properties:
+        type: { type: string }
+        payload: {}
+    OverlayTicket:
+      type: object
+      required: [ziti_enrollment_jwt, identity_name]
+      properties:
+        ziti_enrollment_jwt: { type: string }
+        identity_name: { type: string }
