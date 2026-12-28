@@ -80,15 +80,25 @@ func TestMirrorManifestIsResignedForTheBox(t *testing.T) {
 	if m.Version != "1.2.3" || m.SHA256 != strings.Repeat("a", 64) {
 		t.Fatalf("version/sha256 changed: %+v", m)
 	}
-	// The exact canonical form the agent's updater.signingInput builds.
-	want := "openidx-agent-update-manifest/v1\nversion=1.2.3\nurl=" + m.URL + "\nsha256=" + m.SHA256 + "\n"
-	digest := sha256.Sum256([]byte(want))
-	sig, err := base64.StdEncoding.DecodeString(m.Signature)
-	if err != nil {
-		t.Fatal(err)
+	expires, err := time.Parse(time.RFC3339, m.Expires)
+	if err != nil || time.Until(expires) < 24*time.Hour || time.Until(expires) > 8*24*time.Hour {
+		t.Fatalf("expires %q (%v), want about a week from now", m.Expires, err)
 	}
-	if err := rsa.VerifyPKCS1v15(cert.PublicKey.(*rsa.PublicKey), crypto.SHA256, digest[:], sig); err != nil {
-		t.Fatalf("signature does not verify against the pinned cert: %v", err)
+	// The exact canonical forms the agent's updater builds: signingInput, which
+	// older agents read, and signingInputV2.
+	body := "version=1.2.3\nurl=" + m.URL + "\nsha256=" + m.SHA256 + "\n"
+	for form, signature := range map[string]string{
+		"openidx-agent-update-manifest/v1\n" + body:                                 m.Signature,
+		"openidx-agent-update-manifest/v2\n" + body + "expires=" + m.Expires + "\n": m.SignatureV2,
+	} {
+		digest := sha256.Sum256([]byte(form))
+		sig, err := base64.StdEncoding.DecodeString(signature)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rsa.VerifyPKCS1v15(cert.PublicKey.(*rsa.PublicKey), crypto.SHA256, digest[:], sig); err != nil {
+			t.Fatalf("signature does not verify against the pinned cert over %q: %v", form, err)
+		}
 	}
 }
 

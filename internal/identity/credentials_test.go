@@ -14,6 +14,7 @@ import (
 	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/database"
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/common/secretcrypt"
 )
 
 // Credential storage and counting.
@@ -101,7 +102,7 @@ func newCredentialService(t *testing.T) (*Service, *database.PostgresDB, context
 		t.Fatalf("seed user: %v", err)
 	}
 
-	return &Service{db: db, cfg: &config.Config{}, logger: zap.NewNop()}, db, ctx
+	return &Service{db: db, cfg: &config.Config{}, logger: zap.NewNop(), idpCipher: secretcrypt.NewNoop()}, db, ctx
 }
 
 func TestBackupCodesAreStoredHashedAndSpentOnce(t *testing.T) {

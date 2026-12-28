@@ -2316,7 +2316,8 @@ type agentRecord struct {
 	// TunnelPolicyVersion is the tunnel policy version the device last
 	// reported applying, TunnelPolicyAppliedAt when that changed, and
 	// TunnelPolicyState "applied" when it is the organization's current
-	// version, "pending" when it is not, "" when the device reports no tunnel
+	// version ("applied_with_gaps" when the device cannot enforce part of
+	// it), "pending" when it is not, "" when the device reports no tunnel
 	// status (tunnel_policy.go).
 	TunnelPolicyVersion   *string    `json:"tunnel_policy_version"`
 	TunnelPolicyAppliedAt *time.Time `json:"tunnel_policy_applied_at"`
@@ -2450,7 +2451,7 @@ func (h *AgentAPIHandler) HandleListAgents(c *gin.Context) {
 		if orgTunnel != nil {
 			current = orgTunnel.forDevice(rec.Tags).Version
 		}
-		rec.TunnelPolicyState = tunnelPolicyState(rec.TunnelPolicyVersion, rec.TunnelStatus != nil, current)
+		rec.TunnelPolicyState = tunnelPolicyState(rec.TunnelPolicyVersion, rec.TunnelStatus, current)
 		rec.CredentialRefused = credentialRefused(authFailCount, rec.Status)
 		if timeout > 0 {
 			live := rec.LastReportAt != nil && now.Sub(*rec.LastReportAt) <= timeout

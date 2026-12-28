@@ -1,0 +1,72 @@
+name: Bug report
+description: Something in OpenIDX does not work as it should
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If this could let someone past a control, stop here and follow the
+        [security policy](https://github.com/mhmtgngr/openidx/security/policy).
+        Remove passwords, tokens, addresses and people's names from what you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: A release (v1.53.0) or a commit.
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment
+      options:
+        - Lite install (Docker Compose)
+        - Production Docker Compose
+        - Kubernetes (Helm)
+        - Local development
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - Sign-in, SSO and MFA
+        - Users, groups and provisioning
+        - Access proxy and published applications
+        - Privileged access and remote support
+        - Governance and access requests
+        - Audit
+        - Admin console
+        - Desktop or mobile client
+        - Installation and upgrade
+  - type: input
+    id: environment
+    attributes:
+      label: Browser and operating system
+      description: If they matter here.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      render: text

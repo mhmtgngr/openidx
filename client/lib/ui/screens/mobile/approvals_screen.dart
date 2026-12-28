@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../api/governance.dart';
+import '../../../mobile/push_listening.dart';
 import '../../../state/api_providers.dart';
 import '../qr_scan_screen.dart';
+import 'notifications_screen.dart';
 
 /// Pending governance approvals inbox. Approve/deny each with an optional
 /// comment; the list refreshes after each decision.
@@ -18,6 +20,7 @@ class ApprovalsScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('Approvals'),
         actions: [
+          const _NotificationsButton(),
           IconButton(
             icon: const Icon(Icons.qr_code_scanner),
             tooltip: 'Scan to sign in',
@@ -27,31 +30,60 @@ class ApprovalsScreen extends ConsumerWidget {
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: () async => ref.invalidate(myApprovalsProvider),
-        child: approvals.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (e, _) => _Retry(
-            message: '$e',
-            onRetry: () => ref.invalidate(myApprovalsProvider),
-          ),
-          data: (items) {
-            if (items.isEmpty) {
-              return ListView(
-                children: const [
-                  SizedBox(height: 120),
-                  Center(child: Text('No pending approvals')),
-                ],
-              );
-            }
-            return ListView.separated(
-              padding: const EdgeInsets.all(12),
-              itemCount: items.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (context, i) => _ApprovalCard(item: items[i]),
-            );
-          },
+      body: Column(children: [
+        const PushListeningBanner(),
+        Expanded(child: _list(ref, approvals)),
+      ]),
+    );
+  }
+
+  Widget _list(WidgetRef ref, AsyncValue<List<ApprovalItem>> approvals) {
+    return RefreshIndicator(
+      onRefresh: () async => ref.invalidate(myApprovalsProvider),
+      child: approvals.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) => _Retry(
+          message: '$e',
+          onRetry: () => ref.invalidate(myApprovalsProvider),
         ),
+        data: (items) {
+          if (items.isEmpty) {
+            return ListView(
+              children: const [
+                SizedBox(height: 120),
+                Center(child: Text('No pending approvals')),
+              ],
+            );
+          }
+          return ListView.separated(
+            padding: const EdgeInsets.all(12),
+            itemCount: items.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
+            itemBuilder: (context, i) => _ApprovalCard(item: items[i]),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Opens the notifications, with the number of unread ones.
+class _NotificationsButton extends ConsumerWidget {
+  const _NotificationsButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final unread = ref.watch(notificationsProvider).maybeWhen(
+        data: (items) => items.where((n) => !n.read).length, orElse: () => 0);
+    return IconButton(
+      tooltip: 'Notifications',
+      icon: Badge(
+        isLabelVisible: unread > 0,
+        label: Text('$unread'),
+        child: const Icon(Icons.notifications_outlined),
+      ),
+      onPressed: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const NotificationsScreen()),
       ),
     );
   }
@@ -137,8 +169,7 @@ class _ApprovalCardState extends ConsumerState<_ApprovalCard> {
               ],
             ),
             const SizedBox(height: 8),
-            if (item.requester.isNotEmpty)
-              Text('Requester: ${item.requester}'),
+            if (item.requester.isNotEmpty) Text('Requester: ${item.requester}'),
             if (item.resource.isNotEmpty) Text('Resource: ${item.resource}'),
             if (item.reason.isNotEmpty) ...[
               const SizedBox(height: 4),

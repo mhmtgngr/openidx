@@ -452,11 +452,18 @@ jobs:
     needs: [smoke-crosscompile, linux-packages]
     permissions:
       contents: write # create the release + upload assets on a tag
+    # Only a release signs: a pushed agent-v* tag, or a dispatch with
+    # release=true. It runs in the release-signing environment, whose required
+    # reviewer approves it and which should hold the two secrets
+    # (docs/runbooks/agent-code-signing.md). Every other build, pull requests
+    # included, runs without the environment and without the key, and its exe
+    # and MSI are unsigned.
+    environment: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && 'release-signing' || '' }}
     # Job-level env so the signing steps' `if:` can read whether a cert secret
     # is configured (step-level env isn't visible to that step's own `if`).
     env:
-      WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
-      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+      WINDOWS_CERT_PFX_BASE64: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && secrets.WINDOWS_CERT_PFX_BASE64 || '' }}
+      WINDOWS_CERT_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && secrets.WINDOWS_CERT_PASSWORD || '' }}
       # The agent's release channel: a release that never moves, whose assets
       # each agent release replaces. Not releases/latest/download/…, which is
       # where every default used to point: GitHub's "latest" is the newest
@@ -1042,8 +1049,13 @@ jobs:
           $sha = (Get-FileHash -Algorithm SHA256 $msi).Hash.ToLower()
           $url = "https://github.com/$($env:GH_REPOSITORY)/releases/download/$($env:GH_REF_NAME)/OpenIDX-$ver.msi"
 
-          # Canonical signing input — must match signingInput() byte for byte,
-          # LF line endings, one trailing newline.
+          # After this, agents no longer take the manifest as the newest
+          # version. agent-channel-refresh.yml signs the channel again monthly.
+          $exp = [DateTime]::UtcNow.AddDays(90).ToString("yyyy-MM-ddTHH:mm:ssZ", [Globalization.CultureInfo]::InvariantCulture)
+
+          # Canonical signing inputs — must match signingInput() and
+          # signingInputV2() byte for byte, LF line endings, one trailing
+          # newline. The first is for agents that do not know the expiry.
           $lines = @(
             "openidx-agent-update-manifest/v1",
             "version=$ver",
@@ -1052,6 +1064,14 @@ jobs:
           )
           $canonical = ($lines -join "`n") + "`n"
           $bytes = [Text.Encoding]::UTF8.GetBytes($canonical)
+          $linesV2 = @(
+            "openidx-agent-update-manifest/v2",
+            "version=$ver",
+            "url=$url",
+            "sha256=$sha",
+            "expires=$exp"
+          )
+          $bytesV2 = [Text.Encoding]::UTF8.GetBytes(($linesV2 -join "`n") + "`n")
 
           # EphemeralKeySet keeps the private key out of the runner's key store.
           # It is not supported for every PFX, so fall back to the default flags
@@ -1071,6 +1091,10 @@ jobs:
             [System.Security.Cryptography.HashAlgorithmName]::SHA256,
             [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
           $b64 = [Convert]::ToBase64String($sig)
+          $sigV2 = $rsa.SignData($bytesV2,
+            [System.Security.Cryptography.HashAlgorithmName]::SHA256,
+            [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+          $b64V2 = [Convert]::ToBase64String($sigV2)
 
           # Verify what was just produced, with the public half only, before it
           # is published: a signature nobody checks here is one every endpoint
@@ -1079,6 +1103,9 @@ jobs:
           $pubRsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($pub)
           $ok = $pubRsa.VerifyData($bytes, $sig,
             [System.Security.Cryptography.HashAlgorithmName]::SHA256,
+            [System.Security.Cryptography.RSASignaturePadding]::Pkcs1) -and
+            $pubRsa.VerifyData($bytesV2, $sigV2,
+            [System.Security.Cryptography.HashAlgorithmName]::SHA256,
             [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
           if (-not $ok) {
             throw "the manifest signature does not verify against agent/packaging/openidx-codesign.cer. " +
@@ -1086,7 +1113,7 @@ jobs:
                   "agent pins, so every agent would refuse this release."
           }
 
-          $manifest = [ordered]@{ version = $ver; url = $url; sha256 = $sha; signature = $b64 }
+          $manifest = [ordered]@{ version = $ver; url = $url; sha256 = $sha; signature = $b64; expires = $exp; signature_v2 = $b64V2 }
           $manifest | ConvertTo-Json | Set-Content -Path dist/latest.json -Encoding utf8
           Get-Content dist/latest.json
 

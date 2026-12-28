@@ -96,7 +96,7 @@ func TestClientManagementAnswersNotFoundForAnotherOrganizationsClient(t *testing
 			if changed := state(id) != before; changed != rt.changes {
 				t.Errorf("A's admin: changed = %v, want %v (%s)", changed, rt.changes, state(id))
 			}
-			if rt.method == http.MethodPost && !strings.Contains(state(id), strings.Trim(extract(body, "client_secret"), `"`)) {
+			if rt.method == http.MethodPost && !strings.Contains(state(id), storedClientSecret(strings.Trim(extract(body, "client_secret"), `"`))) {
 				t.Errorf("the regenerated secret answered to A's admin is not the one stored")
 			}
 		})
@@ -124,7 +124,7 @@ func TestARegeneratedSecretIsOneThatWasStored(t *testing.T) {
 	if err != nil || secret == "" {
 		t.Fatalf("regenerating A's client in A: %q, %v", secret, err)
 	}
-	if got := h.scalar(`SELECT client_secret FROM oauth_clients WHERE client_id = $1`, id); got != secret {
+	if got := h.scalar(`SELECT client_secret FROM oauth_clients WHERE client_id = $1`, id); got != storedClientSecret(secret) {
 		t.Errorf("the secret handed out is not the one stored")
 	}
 }

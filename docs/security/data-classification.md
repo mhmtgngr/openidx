@@ -40,8 +40,8 @@ usable. In production, configuration validation stops the start when either key 
 | Access proxy session tokens | `proxy_sessions` | Stored as a hash, expiry, RLS | `internal/access/service.go` |
 | OAuth codes and tokens | `oauth_authorization_codes`, `oauth_access_tokens`, `oauth_refresh_tokens` | Expiry, RLS | `internal/oauth/service.go` |
 | Account links sent to users | `password_reset_tokens`, `email_verification_tokens`, `user_invitations` | Expiry, RLS | `internal/identity/service.go` |
-| OAuth client secrets | `oauth_clients` | RLS | `internal/oauth/oauth_client_store.go` |
-| TOTP seeds | `mfa_totp` | RLS; left out of the data subject export | `internal/identity/service.go`, `internal/admin/privacy.go` |
+| OAuth client secrets | `oauth_clients` | Stored as a SHA-256 digest; RLS | `internal/oauth/oauth_client_store.go` |
+| TOTP seeds | `mfa_totp` | Sealed (AES-256-GCM); RLS; left out of the data subject export | `internal/identity/service.go`, `internal/admin/privacy.go` |
 | Push device tokens | `mfa_push_devices` | RLS; left out of the data subject export | `internal/identity/pushmfa.go`, `internal/admin/privacy.go` |
 | Hardware token secrets | `hardware_tokens` | Data key, RLS | `internal/identity/hardware_token.go` |
 | Token signing private keys | `oauth_signing_keys`, `eam_signing_keys` (installation-wide) | Data key | `internal/signingkeys/store.go`, `internal/oauth/eam_keys.go` |

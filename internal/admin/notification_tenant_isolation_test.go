@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/email"
 	"github.com/openidx/openidx/internal/migrations"
 )
 
@@ -119,8 +120,8 @@ func TestNotificationAdmin_TenantIsolation(t *testing.T) {
 				"passwords, invitations and one-time codes")
 		}
 
-		// And org B's list must not contain org A's, nor v129's starters: an
-		// organization created after the upgrade begins with none.
+		// And org B's list must not contain org A's: it holds its own and the
+		// default templates, which opening the page adds.
 		wb := call(s.handleListEmailTemplates, orgB, "GET", "/email-templates", "", nil)
 		var listedB struct {
 			Data []EmailTemplate `json:"data"`
@@ -128,8 +129,20 @@ func TestNotificationAdmin_TenantIsolation(t *testing.T) {
 		if err := json.Unmarshal(wb.Body.Bytes(), &listedB); err != nil {
 			t.Fatalf("bad json: %v", err)
 		}
-		if len(listedB.Data) != 1 || listedB.Data[0].Subject != "Welcome to B" {
-			t.Errorf("org B's list is %d entries, want exactly its own", len(listedB.Data))
+		var ownB, defaultsB int
+		for _, tpl := range listedB.Data {
+			def, isDefault := email.StoredDefaults[tpl.Slug]
+			switch {
+			case tpl.Subject == "Welcome to B":
+				ownB++
+			case isDefault && tpl.Subject == def.Subject:
+				defaultsB++
+			default:
+				t.Errorf("org B's list holds %q, which is not org B's", tpl.Subject)
+			}
+		}
+		if ownB != 1 || defaultsB != len(email.StoredDefaults) {
+			t.Errorf("org B's list holds %d of its own templates and %d defaults", ownB, defaultsB)
 		}
 
 		// And org B cannot read or rewrite org A's.

@@ -18,6 +18,10 @@ import (
 	"go.uber.org/zap"
 )
 
+// playgroundClient makes the developer playground's requests to this install's
+// own OAuth service.
+var playgroundClient = &http.Client{Timeout: 15 * time.Second}
+
 // DeveloperSettings holds global developer-facing configuration
 type DeveloperSettings struct {
 	APIKeyMaxPerUser    int      `json:"api_key_max_per_user"`
@@ -465,7 +469,7 @@ func (s *Service) executePlaygroundToken(session PlaygroundSession, code string)
 		"code_verifier": {session.CodeVerifier},
 	}.Encode()
 
-	resp, err := http.Post(tokenURL, "application/x-www-form-urlencoded", strings.NewReader(body))
+	resp, err := playgroundClient.Post(tokenURL, "application/x-www-form-urlencoded", strings.NewReader(body))
 	if err != nil {
 		return PlaygroundExecResult{
 			Step:    "token",
@@ -651,6 +655,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 )
 
 func main() {
@@ -662,7 +667,7 @@ func main() {
 	req.Header.Set("Authorization", "Bearer YOUR_ACCESS_TOKEN")
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{}
+	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		panic(err)
@@ -682,6 +687,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 )
 
 func main() {
@@ -698,7 +704,7 @@ func main() {
 	req.Header.Set("Authorization", "Bearer YOUR_ACCESS_TOKEN")
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{}
+	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		panic(err)

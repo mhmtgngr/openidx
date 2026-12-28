@@ -78,7 +78,7 @@ Notes:
 
 | Purpose | Algorithm, key size | Key | Source |
 |---|---|---|---|
-| Sealed database columns, including OAuth and EAM private keys, identity provider client secrets and hardware token secrets | AES-256-GCM, random 96-bit nonce | `ENCRYPTION_KEY` / `ENCRYPTION_KEYS` | `internal/common/secretcrypt/secretcrypt.go`, `internal/signingkeys/store.go`, `internal/identity/hardware_token.go` |
+| Sealed database columns, including OAuth and EAM private keys, identity provider client secrets, TOTP secrets and hardware token secrets | AES-256-GCM, random 96-bit nonce | `ENCRYPTION_KEY` / `ENCRYPTION_KEYS` | `internal/common/secretcrypt/secretcrypt.go`, `internal/signingkeys/store.go`, `internal/identity/hardware_token.go` |
 | Credential vault | HKDF-SHA256 per secret version, then AES-256-GCM | Vault KEK | `internal/vault/crypto.go` |
 | Session recordings (optional) | HKDF-SHA256 per session, then AES-256-GCM per frame | Recording key | `internal/access/recording_crypto.go`, `internal/access/guac_recording_sealer.go` |
 | Database backup from `cmd/backup` (optional) | scrypt (N=32768, r=8, p=1), then AES-256-GCM. Older backups with a SHA-256 derived key still decrypt | `BACKUP_ENCRYPTION_KEY` | `internal/backup/backup.go` |

@@ -258,13 +258,15 @@ func loadDeviceNetworkPolicy(ctx context.Context, db *database.PostgresDB, orgID
 
 // tunnelPolicyDevices counts the organization's active devices by whether
 // they run the current policy: applied (the version they last reported is
-// current), pending (they report a tunnel status, with another version or
+// current), applied_with_gaps (it is, and the device says it cannot enforce
+// part of it), pending (they report a tunnel status, with another version or
 // none), and unreported (no tunnel status at all: an agent older than the
 // tunnel, or one that has not reported since).
 type tunnelPolicyDevices struct {
-	Applied    int `json:"applied"`
-	Pending    int `json:"pending"`
-	Unreported int `json:"unreported"`
+	Applied         int `json:"applied"`
+	AppliedWithGaps int `json:"applied_with_gaps"`
+	Pending         int `json:"pending"`
+	Unreported      int `json:"unreported"`
 }
 
 // Each device is compared with its own current version: the one with the
@@ -275,25 +277,31 @@ func countTunnelPolicyDevices(ctx context.Context, db *database.PostgresDB, orgI
 	err := db.Pool.QueryRow(ctx,
 		`WITH a AS (
 		   SELECT tunnel_status, tunnel_policy_version,
+		          jsonb_array_length(COALESCE(tunnel_status->'policy_gaps', '[]'::jsonb)) > 0 AS gaps,
 		          CASE WHEN $2 = 'all' OR ($2 = 'tagged' AND COALESCE(tags, '{}') && $3::text[])
 		               THEN $4 ELSE $5 END AS want
 		     FROM enrolled_agents WHERE org_id = $1 AND status = 'active')
-		 SELECT count(*) FILTER (WHERE tunnel_status IS NOT NULL AND tunnel_policy_version = want),
+		 SELECT count(*) FILTER (WHERE tunnel_status IS NOT NULL AND tunnel_policy_version = want AND NOT gaps),
+		        count(*) FILTER (WHERE tunnel_status IS NOT NULL AND tunnel_policy_version = want AND gaps),
 		        count(*) FILTER (WHERE tunnel_status IS NOT NULL AND tunnel_policy_version IS DISTINCT FROM want),
 		        count(*) FILTER (WHERE tunnel_status IS NULL)
 		   FROM a`, orgID, o.Scope, o.Tags, on, off).
-		Scan(&d.Applied, &d.Pending, &d.Unreported)
+		Scan(&d.Applied, &d.AppliedWithGaps, &d.Pending, &d.Unreported)
 	return d, err
 }
 
 // tunnelPolicyState is one device's standing against the current version, for
-// the Agent Fleet page: "applied", "pending", or "" when the device reports
-// no tunnel status (or the current version is not known).
-func tunnelPolicyState(reported *string, hasStatus bool, current string) string {
-	if !hasStatus || current == "" {
+// the Agent Fleet page: "applied", "applied_with_gaps" when the device says it
+// cannot enforce part of it, "pending", or "" when the device reports no tunnel
+// status (or the current version is not known).
+func tunnelPolicyState(reported *string, status *agentTunnelStatus, current string) string {
+	if status == nil || current == "" {
 		return ""
 	}
 	if reported != nil && *reported == current {
+		if len(status.PolicyGaps) > 0 {
+			return "applied_with_gaps"
+		}
 		return "applied"
 	}
 	return "pending"

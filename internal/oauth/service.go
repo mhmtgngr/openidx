@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
-	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -3932,7 +3931,7 @@ func (s *Service) handleRefreshTokenGrant(c *gin.Context) {
 
 	// Verify client
 	client, err := s.GetClient(c.Request.Context(), clientID)
-	if err != nil || subtle.ConstantTimeCompare([]byte(client.ClientSecret), []byte(clientSecret)) != 1 {
+	if err != nil || !client.secretMatches(clientSecret) {
 		c.JSON(401, gin.H{"error": "invalid_client"})
 		return
 	}
@@ -4029,6 +4028,19 @@ func (s *Service) handleRefreshTokenGrant(c *gin.Context) {
 					zap.String("session_id", logsafe.Clean(token.SessionID)), zap.Error(err))
 			}
 			c.JSON(400, gin.H{"error": "invalid_grant", "error_description": "session_revoked"})
+			return
+		}
+		allowed, err := s.refreshAddressAllowed(c, client, token.SessionID, token.UserID)
+		if err != nil {
+			s.logger.Error("refresh grant: failed to check the session's address",
+				zap.String("session_id", logsafe.Clean(token.SessionID)), zap.Error(err))
+			writeServerOrUnavailable(c, err)
+			return
+		}
+		if !allowed {
+			// The token is left alone: refusing it here must not let whoever
+			// copied it sign the person out.
+			c.JSON(400, gin.H{"error": "invalid_grant", "error_description": "session_address_changed"})
 			return
 		}
 		// Debounced activity update (only if >30s since last update). The
@@ -4225,7 +4237,7 @@ func (s *Service) requireTokenEndpointClientAuth() gin.HandlerFunc {
 			return
 		}
 		if client.Type != "public" {
-			if subtle.ConstantTimeCompare([]byte(client.ClientSecret), []byte(clientSecret)) != 1 {
+			if !client.secretMatches(clientSecret) {
 				c.AbortWithStatusJSON(401, gin.H{"error": "invalid_client"})
 				return
 			}
@@ -4660,7 +4672,7 @@ func (s *Service) RegenerateClientSecret(ctx context.Context, clientID string) (
 		return "", err
 	}
 	newSecret := GenerateRandomToken(32)
-	tag, err := s.db.Pool.Exec(ctx, "UPDATE oauth_clients SET client_secret = $2, updated_at = NOW() WHERE client_id = $1 AND org_id = $3", clientID, newSecret, org.ID)
+	tag, err := s.db.Pool.Exec(ctx, "UPDATE oauth_clients SET client_secret = $2, updated_at = NOW() WHERE client_id = $1 AND org_id = $3", clientID, storedClientSecret(newSecret), org.ID)
 	if err != nil {
 		return "", err
 	}

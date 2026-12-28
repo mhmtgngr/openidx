@@ -98,6 +98,14 @@ stage
 sed -i 's/image: rockylinux:9/image: fedora:40/' "$(WF)"
 expect red "nfpm-smoke no longer covers rockylinux:9"
 
+stage
+sed -i 's/WINDOWS_CERT_PFX_BASE64: ${{ .*/WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}/' "$(WF)"
+expect red "a pull request build reads the signing key"
+
+stage
+sed -i '/^    environment: .*release-signing/d' "$(WF)"
+expect red "a release runs outside the release-signing environment"
+
 # --manifest mode
 mexpect() { # mexpect <ok|red> <name> <json> [version]
   local want="$1" name="$2" rc
@@ -109,17 +117,20 @@ mexpect() { # mexpect <ok|red> <name> <json> [version]
   else echo "  FAIL $name (rc=$rc)"; fail=$((fail+1)); fi
 }
 H=$(printf '%064d' 0 | tr 0 a)
-GOOD='{"version":"1.2.3","url":"https://github.com/o/r/releases/download/agent-v1.2.3/OpenIDX-1.2.3.msi","sha256":"'$H'","signature":"c2ln"}'
+GOOD='{"version":"1.2.3","url":"https://github.com/o/r/releases/download/agent-v1.2.3/OpenIDX-1.2.3.msi","sha256":"'$H'","signature":"c2ln","expires":"2999-01-01T00:00:00Z","signature_v2":"c2lnMg=="}'
 mexpect ok  "a versioned latest.json passes" "$GOOD" 1.2.3
 mexpect ok  "with a UTF-8 BOM" "$(printf '\357\273\277')$GOOD"
 mexpect red "version differs from the release" "$GOOD" 1.2.4
 mexpect red "url under releases/latest" "${GOOD/releases\/download\/agent-v1.2.3/releases\/latest\/download}"
 mexpect red "url names another version" "${GOOD/OpenIDX-1.2.3.msi/OpenIDX-1.2.2.msi}"
-BETA='{"version":"1.2.3-beta.1","url":"https://github.com/o/r/releases/download/agent-v1.2.3-beta.1/OpenIDX-1.2.3-beta.1.msi","sha256":"'$H'","signature":"c2ln"}'
+BETA='{"version":"1.2.3-beta.1","url":"https://github.com/o/r/releases/download/agent-v1.2.3-beta.1/OpenIDX-1.2.3-beta.1.msi","sha256":"'$H'","signature":"c2ln","expires":"2999-01-01T00:00:00Z","signature_v2":"c2lnMg=="}'
 mexpect ok  "a beta latest.json passes" "$BETA" 1.2.3-beta.1
 mexpect red "a version with a stray suffix" "${GOOD/\"1.2.3\"/\"1.2.3-\"}"
 mexpect red "short sha256" "${GOOD/$H/abc}"
-mexpect red "no signature" "${GOOD/c2ln/}"
+mexpect red "no signature" "${GOOD/\"c2ln\"/\"\"}"
+mexpect red "no signature over the expiry" "${GOOD/c2lnMg==/}"
+mexpect red "no expiry" "${GOOD/2999-01-01T00:00:00Z/}"
+mexpect red "an expiry in the past" "${GOOD/2999/2020}"
 
 echo "check-agent-release.test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

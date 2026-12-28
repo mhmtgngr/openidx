@@ -1210,6 +1210,7 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		agentHandler := NewAgentAPIHandler(svc.logger, svc.db, svc.ziti(), svc.config)
 		// openidx_tunnel_agents_down, for the tunnel-down alert.
 		RegisterTunnelDownGauge(svc.db, svc.logger)
+		RegisterAgentFleetCollector(svc.db, svc.logger)
 		// openidx_agents_update_failing, for the update-failing alert.
 		RegisterAgentUpdateFailingGauge(svc.db, svc.logger)
 		// openidx_agents_recent / openidx_agents_silent, for the silent-fleet alert.
@@ -3933,7 +3934,7 @@ func (s *Service) evaluatePolicies(c *gin.Context, route *ProxyRoute, session *P
 		if route.OrgID != "" {
 			req.Header.Set("X-Org-ID", route.OrgID)
 		}
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := internalCallClient.Do(req)
 		if err != nil {
 			return false, fmt.Errorf("failed to evaluate policy %s: %w", policyID, err)
 		}
@@ -3961,6 +3962,15 @@ func (s *Service) evaluatePolicies(c *gin.Context, route *ProxyRoute, session *P
 		}
 	}
 	return true, nil
+}
+
+// internalCallClient calls OpenIDX's own services. A request with a policy
+// waits on it, so a governance service that hangs refuses the request instead
+// of holding it. It follows no redirect: the request carries the internal
+// service token.
+var internalCallClient = &http.Client{
+	Timeout:       10 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
 // codeExchangeClient calls the token endpoint. It follows no redirect: the
@@ -4125,7 +4135,7 @@ func (s *Service) logAuditEvent(c *gin.Context, action, targetID, targetType str
 			req.Header.Set(middleware.InternalTokenHeader, internalToken)
 		}
 
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := internalCallClient.Do(req)
 		if err != nil {
 			s.logger.Warn("Failed to log audit event", zap.Error(err))
 			return

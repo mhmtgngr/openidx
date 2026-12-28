@@ -21,13 +21,18 @@ class NotificationsApi {
 
   /// `POST /api/v1/identity/notifications/mark-read`.
   ///
-  /// Pass specific [ids] to mark a subset, or omit to mark all read.
-  Future<void> markRead({List<String>? ids}) async {
+  /// The server refuses an empty list; [markAllRead] is a route of its own.
+  Future<void> markRead(List<String> ids) async {
     await _api.post<Map<String, dynamic>>(
       '/api/v1/identity/notifications/mark-read',
-      data: {
-        if (ids != null) 'ids': ids else 'all': true,
-      },
+      data: {'notification_ids': ids},
+    );
+  }
+
+  /// `POST /api/v1/identity/notifications/mark-all-read`.
+  Future<void> markAllRead() async {
+    await _api.post<Map<String, dynamic>>(
+      '/api/v1/identity/notifications/mark-all-read',
     );
   }
 

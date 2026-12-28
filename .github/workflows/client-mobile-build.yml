@@ -6,9 +6,12 @@ name: client-mobile-build
 # tests, and builds for Android + iOS. Nothing here is built in the repo
 # checkout — this workflow is the source of truth that the code compiles.
 
+# On main, and on a pull request. A push to any other branch used to run it too,
+# so every change under review built both platforms twice and waited twice for
+# the few macOS runners. Run a branch without a pull request by hand.
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     paths:
       - "client/**"
       - "agent/**"

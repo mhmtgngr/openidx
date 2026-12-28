@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../lib/api'
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { LoadingSpinner } from '../components/ui/loading-spinner'
@@ -46,7 +46,7 @@ export function EmailTemplatesPage() {
   const [previewHtml, setPreviewHtml] = useState('')
   const [showBranding, setShowBranding] = useState(false)
   const [branding, setBranding] = useState<EmailBranding>({
-    logo_url: '', primary_color: '#1e40af', accent_color: '#3b82f6', header_text: '', footer_text: '',
+    logo_url: '', primary_color: '#1a56db', accent_color: '#1a56db', header_text: '', footer_text: '',
   })
 
   const { data: templatesData, isLoading, isError, error } = useQuery({
@@ -59,8 +59,10 @@ export function EmailTemplatesPage() {
     queryFn: () => api.get<EmailBranding>('/api/v1/email-branding'),
   })
 
-  // Sync branding data when loaded
-  if (brandingData && brandingData.primary_color && branding.primary_color === '#1e40af' && brandingData.primary_color !== '#1e40af') {
+  // Show what is stored, once it is loaded and again after a save.
+  const [shownBranding, setShownBranding] = useState<EmailBranding>()
+  if (brandingData && brandingData !== shownBranding) {
+    setShownBranding(brandingData)
     setBranding(brandingData)
   }
 
@@ -141,6 +143,7 @@ export function EmailTemplatesPage() {
               <Palette className="h-5 w-5" />
               {t('pages.emailTemplates.branding.title')}
             </CardTitle>
+            <CardDescription>{t('pages.emailTemplates.branding.hint')}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             {/* The two placeholders below are samples of what goes in the

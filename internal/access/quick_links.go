@@ -119,6 +119,9 @@ func (s *Service) listQuickLinks(c *gin.Context, userScope bool) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "organization context required"})
 		return
 	}
+	// The browser terminal records nothing: where every session is recorded
+	// its entries open through the broker.
+	recorded := s.pamPolicyFor(ctx, org.ID).RecordInternal
 	rows, err := s.db.Pool.Query(ctx, `
 		SELECT q.id, q.title, q.description, q.category, q.icon, q.type,
 		       COALESCE(q.url,''), COALESCE(q.pam_entry_id::text,''),
@@ -142,6 +145,9 @@ func (s *Service) listQuickLinks(c *gin.Context, userScope bool) {
 			&q.URL, &q.PamEntryID, &q.PamRenderer, &q.MinRole, &q.SortOrder, &q.Enabled, &q.OpenInNew); err != nil {
 			s.logger.Warn("listQuickLinks: scan failed", zap.Error(err))
 			continue
+		}
+		if recorded && q.PamRenderer == "wasm-ssh" {
+			q.PamRenderer = "guacamole"
 		}
 		if userScope {
 			if !q.Enabled || quickLinkRank(q.MinRole) > maxRank {
