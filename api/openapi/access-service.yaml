@@ -3636,6 +3636,11 @@ paths:
                     items: {type: string, enum: [direct, ziti]}
                   direct_broker: {type: boolean}
                   ziti_broker: {type: boolean}
+                  records_every_session:
+                    type: boolean
+                    description: >-
+                      The organization records every session, so an SSH entry set
+                      to the browser terminal opens through the broker.
                   require_ztna:
                     type: string
                     enum: [off, observe, enforce]
@@ -4600,7 +4605,8 @@ paths:
         and dial_failures), dial_failures, and how the device applied the
         organization's tunnel policy: mode (split or full), policy_version
         (the org_network_policy version applied), policy_gaps (full_tunnel,
-        block_direct: what the policy asks for and the device cannot enforce)
+        block_direct, name_resolution: what the policy asks for and the
+        device cannot enforce)
         and last_error. It is stored on the agent (GET /agents returns it with
         tunnel_last_seen, the server's time of the last report that said up,
         and the applied version), and its dial failures since the previous
@@ -4764,7 +4770,8 @@ paths:
         tunnel_last_seen, tunnel_policy_version (the tunnel policy version it
         last reported applying), tunnel_policy_applied_at (when that changed)
         and tunnel_policy_state: applied when it is the organization's current
-        version, pending when it is not, empty when the device reports no
+        version, applied_with_gaps when it is and the device reports
+        policy_gaps, pending when it is not, empty when the device reports no
         tunnel status. last_report_at is the agent's last report and live
         whether it falls within AGENT_LIVENESS_TIMEOUT (a device that is not
         live is not trusted); live is omitted when that rule is off.
@@ -4939,7 +4946,7 @@ paths:
           type: string
     post:
       tags: [Agent Fleet]
-      summary: Lift a revoke so the device may enrol again (fresh MFA)
+      summary: Lift a revoke so the device may enrol again (fresh MFA), or a quarantine at once
       operationId: handleReinstateAgent
       x-openidx-handler: internal/access.(*AgentAPIHandler).HandleReinstateAgent
       responses:
@@ -9195,7 +9202,10 @@ paths:
         (`open_connections_closed`). `open_connections_not_reached` lists
         what could not be closed or confirmed, a replica that did not answer
         or a pool-backed route whose data path is the edge; it is empty when
-        there is nothing, and each entry is also in `warnings`.
+        there is nothing, and each entry is also in `warnings`. With
+        `quarantine_devices` the user's devices are suspended
+        (`devices_quarantined`) and enrolling them again does not bring them
+        back; `POST /api/v1/access/agents/{agent_id}/reinstate` does.
       operationId: userKillSwitch
       x-openidx-handler: internal/access.(*Service).handleUserKillSwitch
       requestBody:
@@ -9204,6 +9214,13 @@ paths:
           application/json:
             schema:
               type: object
+              properties:
+                reason:
+                  type: string
+                disable_user:
+                  type: boolean
+                quarantine_devices:
+                  type: boolean
               additionalProperties: true
       responses:
         '200':
@@ -12137,6 +12154,7 @@ components:
           properties:
             applied: { type: integer, description: Report this version }
             pending: { type: integer, description: Report a tunnel status with another version or none }
+            applied_with_gaps: { type: integer, description: Run the current policy and report a part they cannot enforce }
             unreported: { type: integer, description: Report no tunnel status at all }
     AgentNetworkPolicy:
       type: object

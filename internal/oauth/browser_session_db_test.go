@@ -537,3 +537,33 @@ func TestSSOSessionIsSubjectToTheAssignmentGate(t *testing.T) {
 	}
 	mintedCode(t, db, ssoAuthorize(t, svc, token, nil), userID)
 }
+
+// A session bound to its address sends the browser back to the login page from
+// another one, and prompt=none gets login_required. Requests come from 192.0.2.1.
+func TestSSOSessionBoundToItsAddress(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	svc, db := ssoSetupDB(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, `CREATE TABLE system_settings (key TEXT PRIMARY KEY, value JSONB);
+		INSERT INTO system_settings VALUES ('system', '{"security":{"bind_session_to_ip":true}}')`); err != nil {
+		t.Fatal(err)
+	}
+	userID := uuid.New().String()
+	at := func(address string) string {
+		id, tok := ssoSession(t, svc, db, ssoTestOrg, userID, time.Minute, time.Hour, false)
+		if _, err := db.Pool.Exec(ctx, `UPDATE sessions SET ip_address = $2 WHERE id = $1`, id, address); err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	w := ssoAuthorize(t, svc, at("203.0.113.9"), nil)
+	expectLogin(t, w)
+	if !clearedSSOCookie(w) {
+		t.Fatal("the cookie of a session at another address must be cleared")
+	}
+	w = ssoAuthorize(t, svc, at("203.0.113.9"), url.Values{"prompt": {"none"}})
+	if u := locationOf(t, w); u.Query().Get("error") != ErrorLoginRequired {
+		t.Fatalf("prompt=none must be login_required, got %s", u)
+	}
+	mintedCode(t, db, ssoAuthorize(t, svc, at("192.0.2.1"), nil), userID)
+}

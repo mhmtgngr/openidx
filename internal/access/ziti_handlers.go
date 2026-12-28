@@ -579,7 +579,7 @@ func (s *Service) handleGetEnrollmentJWT(c *gin.Context) {
 		return
 	}
 
-	if enrollmentJWT != nil && *enrollmentJWT != "" {
+	if enrollmentJWT != nil && !enrollmentJWTExpired(*enrollmentJWT) {
 		c.JSON(http.StatusOK, gin.H{
 			"enrollment_jwt": *enrollmentJWT,
 			"ziti_id":        zitiID,
@@ -589,7 +589,7 @@ func (s *Service) handleGetEnrollmentJWT(c *gin.Context) {
 
 	// Try to fetch from controller
 	if s.ziti() != nil {
-		jwt, err := s.ziti().GetIdentityEnrollmentJWT(c.Request.Context(), zitiID)
+		jwt, err := s.pendingEnrollmentTicket(c.Request.Context(), zitiID)
 		if err == nil && jwt != "" {
 			// Cache it. This one really is best-effort, unlike its neighbours:
 			//silentwrite:ok a lost cache write costs one extra call to the Ziti

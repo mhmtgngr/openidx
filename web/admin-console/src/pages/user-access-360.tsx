@@ -141,6 +141,7 @@ interface KillSwitchResult {
   user_id: string
   username: string
   user_disabled: boolean
+  devices_quarantined?: number
   iam_sessions_revoked: number
   iam_api_keys_revoked: number
   pam_checkouts_revoked: number
@@ -201,6 +202,7 @@ export function UserAccess360Page() {
   const [killOpen, setKillOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [disableUser, setDisableUser] = useState(false)
+  const [quarantineDevices, setQuarantineDevices] = useState(false)
   // What the last press could not close. It stays on the page: a toast is gone
   // before anyone can act on it.
   const [notReached, setNotReached] = useState<{ user: string; entries: string[] }>()
@@ -245,7 +247,7 @@ export function UserAccess360Page() {
   })
 
   const killMutation = useMutation({
-    mutationFn: (body: { reason: string; disable_user: boolean }) =>
+    mutationFn: (body: { reason: string; disable_user: boolean; quarantine_devices: boolean }) =>
       api.post<KillSwitchResult>(`/api/v1/access/users/${id}/kill-switch`, body),
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['user-access-map', id] })
@@ -262,6 +264,9 @@ export function UserAccess360Page() {
         t('pages.userAccess360.kill.partNetwork', {
           n: res.ziti_edge_sessions_terminated + res.ziti_api_sessions_terminated,
         }),
+        ...(res.devices_quarantined
+          ? [t('pages.userAccess360.kill.partDevices', { n: res.devices_quarantined })]
+          : []),
       ]
       const detail = parts.join(', ')
       toast({
@@ -275,6 +280,7 @@ export function UserAccess360Page() {
       setKillOpen(false)
       setReason('')
       setDisableUser(false)
+      setQuarantineDevices(false)
     },
     onError: () => toast({ title: t('pages.userAccess360.kill.failed'), variant: 'destructive' }),
   })
@@ -807,11 +813,15 @@ export function UserAccess360Page() {
                 />
               </span>
             </label>
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={quarantineDevices} onCheckedChange={v => setQuarantineDevices(v === true)} />
+              <span>{t('pages.userAccess360.kill.quarantineDevices')}</span>
+            </label>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setKillOpen(false)}>{t('common.cancel')}</Button>
             <Button variant="destructive" disabled={killMutation.isPending}
-              onClick={() => killMutation.mutate({ reason, disable_user: disableUser })}>
+              onClick={() => killMutation.mutate({ reason, disable_user: disableUser, quarantine_devices: quarantineDevices })}>
               <Zap className="mr-2 h-4 w-4" />
               {killMutation.isPending
                 ? t('pages.userAccess360.kill.severing')

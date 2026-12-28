@@ -114,8 +114,11 @@ Response:
 }
 ```
 
+The access token must carry the `agent.enroll` scope; without it the answer is
+403 `insufficient_scope`.
+
 - `ziti_enrollment_jwt` — one-time OTT, `iss/ctrls = https://ctrl.acme.example:1280`,
-  short-lived but **always fresh** (the backend re-issues if the previous one
+  good for 15 minutes and **always fresh** (the backend re-issues if the previous one
   lapsed). Enroll with it promptly.
 - `identity_name` — the user id the identity is bound to (informational).
 
@@ -130,6 +133,7 @@ suspend fun fetchEnrollmentJwt(accessToken: String): String {
         .build()
     apiClient.newCall(req).execute().use { resp ->
         if (resp.code == 401) error("not authenticated — refresh token first")
+        if (resp.code == 403) error("the token lacks the agent.enroll scope")
         if (!resp.isSuccessful) error("enroll failed: ${resp.code}")
         val body = resp.body!!.string()
         return JSONObject(body).getString("ziti_enrollment_jwt")

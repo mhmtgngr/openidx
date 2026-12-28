@@ -1,0 +1,59 @@
+name: Agent Channel Refresh
+
+# Agents refuse a channel's latest.json once it has expired, so that nobody can
+# hold a fleet on an old version by serving an old manifest. A release signs one
+# for 90 days; this signs the current one again each month, for the months
+# without a release. It changes the expiry and nothing else.
+
+on:
+  schedule:
+    - cron: '41 4 3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-channel-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: sign the channel manifests again
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-signing
+    permissions:
+      contents: write # replaces latest.json on the channel releases
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Sign and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PFX: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "$PFX" ] || { echo "::error::WINDOWS_CERT_PFX_BASE64 is not set, so the agent channel cannot be signed again"; exit 1; }
+          umask 077
+          work="$RUNNER_TEMP/refresh"; mkdir -p "$work"
+          trap 'rm -rf "$work"' EXIT
+          base64 -d <<<"$PFX" >"$work/cert.pfx"
+          openssl pkcs12 -in "$work/cert.pfx" -nocerts -nodes -passin env:PFX_PASSWORD -out "$work/key.pem" 2>/dev/null ||
+            openssl pkcs12 -legacy -in "$work/cert.pfx" -nocerts -nodes -passin env:PFX_PASSWORD -out "$work/key.pem"
+          for channel in agent-latest agent-beta; do
+            if ! gh release view "$channel" --json assets --jq '.assets[].name' >"$work/assets" 2>/dev/null ||
+               ! grep -qx latest.json "$work/assets"; then
+              echo "::notice::$channel publishes no latest.json"
+              continue
+            fi
+            gh release download "$channel" --pattern latest.json --dir "$work" --clobber
+            bash scripts/refresh-agent-manifest.sh "$work/latest.json" "$work/key.pem" agent/packaging/openidx-codesign.cer 90
+            bash scripts/check-agent-release.sh --manifest "$work/latest.json"
+            gh release upload "$channel" --clobber "$work/latest.json"
+          done

@@ -265,13 +265,13 @@ func TestDeviceRevoke_CrossPillar(t *testing.T) {
 	if err := db.Pool.QueryRow(ctx, `SELECT trusted FROM known_devices WHERE id=$1`, kd).Scan(&trusted); err != nil || trusted {
 		t.Errorf("known device still trusted = %v (err %v)", trusted, err)
 	}
-	// ziti_identity_id must be cleared so a later reconcile doesn't retry a
-	// stale identity.
+	// No controller is connected, so the overlay identity was not deleted and
+	// the row keeps naming it for the next revoke.
 	var zid *string
 	if err := db.Pool.QueryRow(ctx, `SELECT ziti_identity_id FROM enrolled_agents WHERE agent_id='agent-x'`).Scan(&zid); err != nil {
 		t.Fatalf("read agent: %v", err)
 	}
-	if zid != nil && *zid != "" {
-		t.Errorf("ziti_identity_id not cleared: %q", *zid)
+	if zid == nil || *zid != "zid-x" {
+		t.Errorf("ziti_identity_id = %v, want zid-x", zid)
 	}
 }

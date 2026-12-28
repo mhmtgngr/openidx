@@ -93,8 +93,9 @@ func enrollOnce(logger *zap.Logger, serverURL, token, configDir, manifestURL str
 	if key, keyErr := openEnrollDeviceKey(configDir); keyErr == nil {
 		if pub, encErr := devicekey.PublicKeyBase64(key); encErr == nil {
 			client.SetEnrollmentDeviceKey(pub, key.Kind())
+			client.SetSigner(devicekey.Signer{Key: key})
 		}
-		key.Close()
+		defer key.Close()
 	} else {
 		logger.Warn("enrolling without a device key; the service will offer one later", zap.Error(keyErr))
 	}

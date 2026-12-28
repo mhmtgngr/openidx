@@ -268,7 +268,6 @@ type SecuritySettings struct {
 	BlockedCountries          []string       `json:"blocked_countries,omitempty"`
 	IdleTimeout               int            `json:"idle_timeout"`
 	AbsoluteTimeout           int            `json:"absolute_timeout"`
-	RememberMeDuration        int            `json:"remember_me_duration"`
 	ReauthInterval            int            `json:"reauth_interval"`
 	BindSessionToIP           bool           `json:"bind_session_to_ip"`
 	MaxConcurrentSessions     int            `json:"max_concurrent_sessions"`
@@ -779,11 +778,10 @@ func (s *Service) GetSettings(ctx context.Context) (*Settings, error) {
 			BlockedCountries:          []string{},
 			IdleTimeout:               1800,
 			AbsoluteTimeout:           86400,
-			RememberMeDuration:        2592000,
 			ReauthInterval:            0,
 			BindSessionToIP:           false,
 			MaxConcurrentSessions:     0,
-			ConcurrentSessionStrategy: "deny_new",
+			ConcurrentSessionStrategy: "terminate_oldest",
 		},
 		Authentication: AuthenticationSettings{
 			AllowRegistration:  true,

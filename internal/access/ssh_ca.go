@@ -322,6 +322,14 @@ func (s *Service) handleSSHConnect(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check permissions"})
 		return
 	}
+	// The organization's rules bind the certificate as they bind the entry's
+	// own connect. An external user was refused above.
+	pol := s.pamPolicyFor(ctx, org.ID)
+	target.RequireApproval = target.RequireApproval || pol.RequireApprovalInternal
+	target.RecordSession = target.RecordSession || pol.RecordInternal
+	if s.refuseNoLiveDevice(c, org.ID, pamCaller{UserID: userID, Admin: isAdmin}, target.EntryID) {
+		return
+	}
 	// A moderated entry is reached only through the session broker, where its
 	// moderator watches; a certificate would open a login nobody can.
 	if target.RequireModerator {

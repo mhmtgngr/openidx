@@ -229,6 +229,11 @@ func TestReenrolmentDoesNotBringARevokedDeviceBack(t *testing.T) {
 	t.Run("a device that was not revoked re-enrols on each path", func(t *testing.T) {
 		const fp = "win:still-active"
 		first := enrolled(t, byToken("fleet-token", fp))
+		// Owned by the person, so their own session may enrol it again. One
+		// nobody owns is agent_claim_testdb_test.go's subject.
+		if _, err := db.Pool.Exec(ctx, `UPDATE enrolled_agents SET enrolled_by_user_id = $2::uuid WHERE agent_id = $1`, first.AgentID, userID); err != nil {
+			t.Fatal(err)
+		}
 		again := enrolled(t, byToken("fleet-token", fp))
 		viaOAuth := enrolled(t, byOAuth(fp))
 		if again.AgentID != first.AgentID || viaOAuth.AgentID != first.AgentID {

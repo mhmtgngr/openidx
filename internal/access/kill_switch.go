@@ -97,7 +97,10 @@ type KillSwitchResult struct {
 	ZitiIdentityDeleted bool  `json:"ziti_identity_deleted"`
 	// DevicesSuspended is how many of the user's active agents a disabling
 	// kill switch suspended.
-	DevicesSuspended     int  `json:"devices_suspended"`
+	DevicesSuspended int `json:"devices_suspended"`
+	// DevicesQuarantined is how many of them quarantine_devices holds until
+	// an administrator reinstates them.
+	DevicesQuarantined   int  `json:"devices_quarantined"`
 	ZitiControllerOnline bool `json:"ziti_controller_online"`
 	// OpenConnectionsClosed counts the connections of the user on published
 	// applications that the replicas answering closed for this press.
@@ -113,7 +116,7 @@ type KillSwitchResult struct {
 // handleUserKillSwitch severs one user's live access across IAM, PAM and Ziti.
 // POST /api/v1/access/users/:id/kill-switch (admin)
 //
-// Body: {"reason": "...", "disable_user": bool}
+// Body: {"reason": "...", "disable_user": bool, "quarantine_devices": bool}
 func (s *Service) handleUserKillSwitch(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -127,8 +130,11 @@ func (s *Service) handleUserKillSwitch(c *gin.Context) {
 	var req struct {
 		Reason      string `json:"reason"`
 		DisableUser bool   `json:"disable_user"`
+		// QuarantineDevices takes the overlay access of the user's devices
+		// until an administrator reinstates them.
+		QuarantineDevices bool `json:"quarantine_devices"`
 	}
-	_ = c.ShouldBindJSON(&req) // both fields optional
+	_ = c.ShouldBindJSON(&req) // every field is optional
 
 	username, _, err := s.verifyOrgUser(ctx, org.ID, userID)
 	if err != nil {
@@ -144,6 +150,9 @@ func (s *Service) handleUserKillSwitch(c *gin.Context) {
 	}
 
 	result := s.executeKillSwitch(ctx, org.ID, userID, username, actorIDStr, req.Reason, req.DisableUser)
+	if req.QuarantineDevices {
+		result.DevicesQuarantined = s.quarantineUserDevices(ctx, org.ID, userID, result)
+	}
 
 	// Cross-pillar audit: one unified event carrying the full severance
 	// summary, visible in the same stream as the ziti/guacamole activity it
@@ -172,6 +181,7 @@ func (s *Service) handleUserKillSwitch(c *gin.Context) {
 			"ziti_api_sessions_terminated":   result.ZitiAPISessions,
 			"ziti_identity_deleted":          result.ZitiIdentityDeleted,
 			"open_connections_closed":        result.OpenConnectionsClosed,
+			"devices_quarantined":            result.DevicesQuarantined,
 		}
 		if err := s.auditService.RecordEvent(ctx, "openidx", "user.kill_switch", "", userID, c.ClientIP(), details); err != nil {
 			s.logger.Warn("kill-switch: unified audit write failed", zap.Error(err))
@@ -794,6 +804,50 @@ func (s *Service) suspendUserDevices(ctx context.Context, zm *ZitiManager, orgID
 			if err := zm.SyncDeviceIdentity(ctx, d.agentID); err != nil {
 				warn("sync_device_identity", err)
 			}
+		}
+	}
+	return len(devs)
+}
+
+// quarantineUserDevices suspends the user's devices so that only an
+// administrator brings them back: their overlay identities lose what lets them
+// dial and their open circuits are cut. Nothing is deleted.
+func (s *Service) quarantineUserDevices(ctx context.Context, orgID, userID string, res *KillSwitchResult) int {
+	warn := func(step string, err error) {
+		s.logger.Warn("kill-switch: step failed", zap.String("step", step),
+			zap.String("user_id", logsafe.Clean(userID)), zap.Error(err))
+		res.Warnings = append(res.Warnings, step+": "+err.Error())
+	}
+	rows, err := s.db.Pool.Query(ctx, `
+		UPDATE enrolled_agents SET status = 'suspended', quarantined_at = NOW()
+		 WHERE enrolled_by_user_id = $1 AND org_id = $2 AND status IN ('active', 'suspended', 'pending')
+		RETURNING agent_id, COALESCE(known_device_id::text, '')`, userID, orgID)
+	if err != nil {
+		warn("quarantine_devices", err)
+		return 0
+	}
+	type dev struct{ AgentID, KnownDeviceID string }
+	devs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[dev])
+	if err != nil {
+		warn("quarantine_devices", err)
+	}
+	zm := s.ziti()
+	if zm == nil && len(devs) > 0 {
+		res.Warnings = append(res.Warnings,
+			"quarantine_devices: ziti controller not connected; the devices lose their overlay access on the next sync")
+	}
+	for _, d := range devs {
+		if d.KnownDeviceID != "" {
+			if _, err := s.db.Pool.Exec(ctx,
+				`UPDATE known_devices SET trusted = false WHERE id = $1 AND org_id = $2`, d.KnownDeviceID, orgID); err != nil {
+				warn("untrust_known_device", err)
+			}
+		}
+		if zm != nil {
+			if err := zm.SyncDeviceIdentity(ctx, d.AgentID); err != nil {
+				warn("sync_device_identity", err)
+			}
+			zm.SeverDeviceCircuits(ctx, d.AgentID)
 		}
 	}
 	return len(devs)

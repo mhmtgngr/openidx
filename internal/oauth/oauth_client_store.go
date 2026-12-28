@@ -278,7 +278,7 @@ func (r *PostgresOAuthClientStore) Create(ctx context.Context, client *OAuthClie
 			created_at, updated_at, org_id, back_channel_logout_uri,
 			post_logout_redirect_uris, api_access, token_exchange_audiences
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, NULLIF($21, ''), $22, $23, $24)
-	`, client.ID, client.ClientID, client.ClientSecret, client.Name, client.Description,
+	`, client.ID, client.ClientID, storedClientSecret(client.ClientSecret), client.Name, client.Description,
 		client.Type, redirectURIsJSON, grantTypesJSON, responseTypesJSON, scopesJSON,
 		client.LogoURI, client.PolicyURI, client.TOSUri, client.PKCERequired,
 		client.AllowRefreshToken, client.AccessTokenLifetime, client.RefreshTokenLifetime,

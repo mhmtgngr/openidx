@@ -58,6 +58,13 @@ describe('TunnelPolicyBadge', () => {
     expect(badge.getAttribute('title')).toContain('0123456789abcdef')
   })
 
+  it('sets a policy applied with gaps apart from an applied one', () => {
+    render(<TunnelPolicyBadge state="applied_with_gaps" version="0123456789abcdef" />)
+    const badge = screen.getByTestId('tunnel-policy')
+    expect(badge).toHaveTextContent('Policy applied in part')
+    expect(badge.getAttribute('title')).toContain('0123456789abcdef')
+  })
+
   it('shows a pending policy', () => {
     render(<TunnelPolicyBadge state="pending" version={null} />)
     expect(screen.getByTestId('tunnel-policy')).toHaveTextContent('Policy pending')

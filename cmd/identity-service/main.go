@@ -420,6 +420,7 @@ func main() {
 	if serviceProfile.ServesAdmin() {
 		identityService.StartRoleExpirationChecker(bgCtx)
 		identityService.StartExternalAccountSweep(bgCtx)
+		identityService.StartStoredSecretUpkeep(bgCtx)
 		// Disables (never deletes) push devices unseen for
 		// PUSH_DEVICE_DISABLE_DAYS, across every org: admin-plane work too.
 		identityService.StartPushDeviceSweep(bgCtx)

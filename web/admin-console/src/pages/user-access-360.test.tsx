@@ -262,7 +262,20 @@ describe('UserAccess360Page', () => {
     await user.click(screen.getByRole('button', { name: /sever all access/i }))
     expect(api.post).toHaveBeenCalledWith(
       '/api/v1/access/users/u-1/kill-switch',
-      expect.objectContaining({ disable_user: false }),
+      expect.objectContaining({ disable_user: false, quarantine_devices: false }),
+    )
+  })
+
+  it('quarantines the devices without disabling the account when only that is ticked', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'alice' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /kill switch/i }))
+    await user.click(await screen.findByRole('checkbox', { name: /quarantine the user's devices/i }))
+    await user.click(screen.getByRole('button', { name: /sever all access/i }))
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/v1/access/users/u-1/kill-switch',
+      expect.objectContaining({ disable_user: false, quarantine_devices: true }),
     )
   })
 

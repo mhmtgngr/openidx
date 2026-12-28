@@ -156,10 +156,10 @@ void main() {
     expect(entries[1].reachMode, 'direct');
   });
 
-  test('zitiDial() extracts the bound address', () async {
+  test('zitiDial() returns the address the engine answers with', () async {
     mockEngine({
       'start': () => null,
-      'zitiDial': () => '{"addr":"127.0.0.1:54321"}',
+      'zitiDial': () => '127.0.0.1:54321',
     });
     final addr = await newClient().zitiDial('my-service');
     expect(addr, '127.0.0.1:54321');

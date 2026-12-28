@@ -16,7 +16,7 @@ export interface TunnelStatus {
 }
 
 const KNOWN_STATES = ['up', 'down', 'starting', 'stopped', 'off', 'not_installed', 'unknown'] as const
-const KNOWN_GAPS = ['full_tunnel', 'block_direct'] as const
+const KNOWN_GAPS = ['full_tunnel', 'block_direct', 'name_resolution'] as const
 
 /**
  * TunnelStatusBadge shows a device's tunnel state on the Agent Fleet page. Its
@@ -59,9 +59,9 @@ export function TunnelStatusBadge({ status, lastSeen }: { status?: TunnelStatus 
 /**
  * TunnelPolicyBadge says whether a device runs the organization's current
  * tunnel policy (tunnel_policy_state from GET /api/v1/access/agents): applied,
- * or pending until its agent next reports. Nothing for a device that reports
- * no tunnel status. A device that applied the policy with gaps is still
- * applied; the gaps are on the tunnel badge.
+ * applied_with_gaps when the device cannot enforce part of it (the tunnel badge
+ * names the part), or pending until its agent next reports. Nothing for a
+ * device that reports no tunnel status.
  */
 export function TunnelPolicyBadge({
   state,
@@ -73,9 +73,9 @@ export function TunnelPolicyBadge({
   appliedAt?: string | null
 }) {
   const { t } = useTranslation()
-  if (state !== 'applied' && state !== 'pending') return null
+  if (state !== 'applied' && state !== 'applied_with_gaps' && state !== 'pending') return null
   const title =
-    state === 'applied'
+    state !== 'pending'
       ? t('pages.agentFleet.policyAppliedDetail', {
           version: version || '—',
           when: appliedAt ? new Date(appliedAt).toLocaleString() : '—',

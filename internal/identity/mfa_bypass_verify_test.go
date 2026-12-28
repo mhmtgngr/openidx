@@ -11,6 +11,7 @@ import (
 
 	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/common/secretcrypt"
 )
 
 // MFA bypass codes are the break-glass credential: a string that gets a user
@@ -92,7 +93,7 @@ func newBypassService(t *testing.T) (*Service, context.Context) {
 		}
 	}
 
-	return &Service{db: db, cfg: &config.Config{}, logger: zap.NewNop()}, ctx
+	return &Service{db: db, cfg: &config.Config{}, logger: zap.NewNop(), idpCipher: secretcrypt.NewNoop()}, ctx
 }
 
 // issueBypassCode writes a code the way GenerateBypassCode does, so the tests

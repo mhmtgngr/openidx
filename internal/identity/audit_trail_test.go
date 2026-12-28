@@ -14,6 +14,7 @@ import (
 	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/database"
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/common/secretcrypt"
 )
 
 // Two failures, both of the same kind: a control that exists but is not
@@ -199,7 +200,7 @@ func newAuditService(t *testing.T) (*Service, *database.PostgresDB, context.Cont
 
 	// The user repository is wired because AuthenticateUser's success path
 	// reads the full user back through it.
-	s := &Service{db: db, cfg: &config.Config{}, logger: zap.NewNop()}
+	s := &Service{db: db, cfg: &config.Config{}, logger: zap.NewNop(), idpCipher: secretcrypt.NewNoop()}
 	s.users = NewPostgresUserRepository(db)
 	s.groups = NewPostgresGroupRepository(db)
 	return s, db, ctx

@@ -7073,11 +7073,9 @@ const en = {
         idleHint: '0 = disabled. Default: 1800 (30 min)',
         absoluteTimeout: 'Absolute Timeout (seconds)',
         absoluteHint: '0 = disabled. Default: 86400 (24h)',
-        rememberMe: 'Remember Me Duration (seconds)',
-        rememberMeHint: 'Default: 2592000 (30 days)',
         nativeHint: 'These timeouts are for browser sessions. The desktop and mobile apps follow their own client lifetime instead: a session ends after 30 days (14 on the phone) without use, or 90 days after sign-in.',
         maxConcurrent: 'Max Concurrent Sessions',
-        maxConcurrentHint: '0 = unlimited',
+        maxConcurrentHint: '0 = the default of 10',
         strategy: 'Concurrent Session Strategy',
         strategies: {
           deny_new: 'Deny New Login',
@@ -7085,6 +7083,7 @@ const en = {
           prompt_user: 'Ask User to Choose',
         },
         bindToIp: 'Bind sessions to IP address',
+        bindToIpHint: 'A browser session used from another address must sign in again. People on mobile networks or a VPN will sign in often. The desktop and mobile apps, and applications that refresh sessions from their own server, are not affected.',
       },
       geo: {
         title: 'Country-Based Access Control',
@@ -7444,7 +7443,7 @@ const en = {
           'The bundled tunneler intercepts only network resources, so devices keep running split and report the full tunnel as not enforced.',
         blockDirectScope:
           'Enforced by the agent on Linux devices where it runs as root (nftables). Windows and macOS devices report it as not enforced.',
-        rollout: 'Applied on {{applied}} devices · pending on {{pending}} · {{unreported}} not reporting a tunnel',
+        rollout: 'Applied on {{applied}} devices · in part on {{gaps}} · pending on {{pending}} · {{unreported}} not reporting a tunnel',
         version: 'Policy version {{version}}',
         saved: 'Network policy saved',
         saveFailed: 'Could not save the network policy',
@@ -8400,6 +8399,8 @@ const en = {
         reasonPlaceholder: "Why is this user's access being severed?",
         disableAccount:
           'Also <1>disable the account</1> and delete the Ziti identity (full deprovision, blocks new logins)',
+        quarantineDevices:
+          "Also quarantine the user's devices: they lose their network access until an administrator lifts it on the Agent Fleet page",
         severing: 'Severing…',
         severAll: 'Sever All Access',
         executed: 'Kill switch executed',
@@ -8412,6 +8413,7 @@ const en = {
         partJit: '{{n}} JIT grants',
         partPrivSessions: '{{n}} privileged sessions',
         partPamGrants: '{{n}} PAM connection grants',
+        partDevices: '{{n}} devices quarantined',
         partNetwork: '{{n}} network sessions',
         notReachedTitle: 'Open connections not confirmed closed',
       },
@@ -9244,10 +9246,12 @@ const en = {
       tunnelGapNames: {
         full_tunnel: 'full tunnel',
         block_direct: 'blocking direct corporate access',
+        name_resolution: 'answering resource names',
       },
       tunnelLastError: 'Last error: {{error}}',
       policyStates: {
         applied: 'Policy applied',
+        applied_with_gaps: 'Policy applied in part',
         pending: 'Policy pending',
       },
       policyAppliedDetail: 'Runs policy version {{version}} since {{when}}',
@@ -9257,6 +9261,8 @@ const en = {
       approveAgent: 'Approve agent',
       viewPosture: 'View posture & tier',
       copyAgentId: 'Copy agent ID',
+      quarantined: 'quarantined',
+      liftQuarantine: 'Lift quarantine',
       revoke: 'Revoke',
       // Agent lifecycle and compliance vocabularies, resolved by key with the
       // prettified raw value as the fallback.
@@ -9279,6 +9285,8 @@ const en = {
         approved: 'Agent approved',
         approveFailed: 'Failed to approve',
         revoked: 'Agent revoked',
+        quarantineLifted: 'Quarantine lifted',
+        quarantineLiftFailed: 'Failed to lift the quarantine',
         revokeFailed: 'Failed to revoke',
         copied: 'Copied to clipboard',
       },
@@ -10721,6 +10729,7 @@ const en = {
         general: 'General',
       },
       branding: {
+        hint: 'The look of the built-in mails. A template you have edited keeps its own. The top band uses the primary color; buttons and links use the accent color.',
         title: 'Email Branding',
         logoUrl: 'Logo URL',
         headerText: 'Header Text',

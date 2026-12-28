@@ -175,7 +175,7 @@ func (t Trust) Describe() string {
 	return fmt.Sprintf("%s (%s)", src, strings.Join(subjects, "; "))
 }
 
-// signingInput is the exact byte string a publisher signs.
+// signingInput is the exact byte string a publisher signs for Signature.
 //
 // A canonical form built from the manifest's fields, NOT the JSON bytes: JSON
 // has no single serialization, and the producer (PowerShell, via
@@ -186,18 +186,33 @@ func (t Trust) Describe() string {
 // The first line is a domain separator, so a signature made by this key for
 // anything else — now or later — cannot be replayed as a manifest.
 //
-// Every field of Manifest except Signature itself appears here.
-// TestTheSignatureCoversEveryManifestField enumerates the struct by reflection
-// and fails if a field is ever added without being covered, because a field
-// outside the signature is a field an attacker can choose.
+// Its fields are frozen: agents already installed build this string. Expires is
+// in signingInputV2.
 func signingInput(m *Manifest) ([]byte, error) {
-	fields := [][2]string{
+	return canonical(signingDomain, [][2]string{
 		{"version", m.Version},
 		{"url", m.URL},
 		{"sha256", m.SHA256},
-	}
+	})
+}
+
+// signingInputV2 is the byte string SignatureV2 covers: every field of Manifest
+// except the two signatures. TestTheSignatureCoversEveryManifestField
+// enumerates the struct by reflection and fails if a field is ever added
+// without being covered, because a field outside the signature is a field an
+// attacker can choose.
+func signingInputV2(m *Manifest) ([]byte, error) {
+	return canonical(signingDomainV2, [][2]string{
+		{"version", m.Version},
+		{"url", m.URL},
+		{"sha256", m.SHA256},
+		{"expires", m.Expires},
+	})
+}
+
+func canonical(domain string, fields [][2]string) ([]byte, error) {
 	var b strings.Builder
-	b.WriteString(signingDomain)
+	b.WriteString(domain)
 	b.WriteByte('\n')
 	for _, f := range fields {
 		// A newline inside a value would let one field's content pose as
@@ -215,12 +230,17 @@ func signingInput(m *Manifest) ([]byte, error) {
 
 // signingDomain separates this signature's meaning from every other use of the
 // same key. Changing it invalidates every existing manifest, so it is versioned.
-const signingDomain = "openidx-agent-update-manifest/v1"
+const (
+	signingDomain   = "openidx-agent-update-manifest/v1"
+	signingDomainV2 = "openidx-agent-update-manifest/v2"
+)
 
-// Verify checks the manifest's signature against the trusted publisher.
+// Verify checks the manifest's second signature against the trusted publisher,
+// and that the manifest has not expired. The first signature is not enough: a
+// manifest stripped of its expiry would pass on it.
 //
 // Refuses, naming the reason, when: the Trust is empty; the manifest carries no
-// signature; the signature is not base64; the publisher's validity window does
+// expiry or is past it; it carries no signature; the signature is not base64; the publisher's validity window does
 // not contain now; or no trusted key verifies it.
 //
 // The validity window is enforced deliberately. A pinned self-signed key has no
@@ -229,12 +249,42 @@ const signingDomain = "openidx-agent-update-manifest/v1"
 // never be scheduled. The cost of enforcing it is that updates stop, which is
 // the safe direction, and the error says so in as many words.
 func Verify(m *Manifest, trust Trust) error {
+	input, err := signingInputV2(m)
+	if err != nil {
+		return err
+	}
+	if err := verifySigned(input, m.SignatureV2, trust); err != nil {
+		return err
+	}
+	expires, err := time.Parse(time.RFC3339, m.Expires)
+	if err != nil {
+		return fmt.Errorf("the manifest names no valid expiry (%q)", m.Expires)
+	}
+	if now := time.Now(); now.After(expires) {
+		return fmt.Errorf("the manifest expired at %s, so it says nothing about the newest version. "+
+			"The release channel has to be signed again, or this machine's clock (%s) corrected",
+			m.Expires, now.UTC().Format(time.RFC3339))
+	}
+	return nil
+}
+
+// verifyPinned checks a manifest for a version the server named: its first
+// signature, whatever its age. See fetch.
+func verifyPinned(m *Manifest, trust Trust) error {
+	input, err := signingInput(m)
+	if err != nil {
+		return err
+	}
+	return verifySigned(input, m.Signature, trust)
+}
+
+func verifySigned(input []byte, signature string, trust Trust) error {
 	if trust.Empty() {
 		return fmt.Errorf("no trusted update publisher is configured, so this agent will not " +
 			"install anything: the manifest names the artifact AND the digest that matches it, " +
 			"so without a signature there is nothing to check the manifest itself against")
 	}
-	sig := strings.TrimSpace(m.Signature)
+	sig := strings.TrimSpace(signature)
 	if sig == "" {
 		return fmt.Errorf("the manifest carries no signature. Expected one from %s. An unsigned "+
 			"manifest is an instruction to run an installer as SYSTEM from whoever served it",
@@ -243,10 +293,6 @@ func Verify(m *Manifest, trust Trust) error {
 	raw, err := base64.StdEncoding.DecodeString(sig)
 	if err != nil {
 		return fmt.Errorf("the manifest's signature is not base64: %w", err)
-	}
-	input, err := signingInput(m)
-	if err != nil {
-		return err
 	}
 	if err := trust.verifyAny(input, raw); err != nil {
 		return fmt.Errorf("the manifest is not signed by %s: %w", trust.Describe(), err)

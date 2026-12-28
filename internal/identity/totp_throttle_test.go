@@ -13,6 +13,7 @@ import (
 	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/database"
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/common/secretcrypt"
 )
 
 // TOTP verification had no attempt limit at all.
@@ -72,7 +73,11 @@ func newTOTPService(t *testing.T) (*Service, *database.PostgresDB, context.Conte
 		t.Fatalf("seed totp: %v", err)
 	}
 
-	s := &Service{db: db, cfg: &config.Config{}, logger: zap.NewNop()}
+	cipher, err := secretcrypt.New("0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{db: db, cfg: &config.Config{}, logger: zap.NewNop(), idpCipher: cipher}
 	return s, db, ctx, secret
 }
 

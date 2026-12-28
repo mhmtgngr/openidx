@@ -64,7 +64,10 @@ for the lack of one.
    the browser SSH terminal and an SSH certificate record nothing, so an
    entry whose sessions are recorded (`record_session`) refuses both
    (`recorded_entry_needs_broker`), and an entry cannot be both recorded and
-   set to open in the browser terminal. Recordings and transcripts
+   set to open in the browser terminal. The PAM policy counts as the entry's
+   own setting: where it records every internal session, both are refused, and
+   the console opens such an entry through the broker instead. Recordings and
+   transcripts
    are reviewable from the console; the audit trail links session,
    credential, and user.
 7. **Quick Links.** Curate a searchable launcher of external tools and

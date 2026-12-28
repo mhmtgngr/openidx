@@ -31,7 +31,6 @@ interface Settings {
     blocked_countries: string[]
     idle_timeout: number
     absolute_timeout: number
-    remember_me_duration: number
     reauth_interval: number
     bind_session_to_ip: boolean
     max_concurrent_sessions: number
@@ -504,17 +503,6 @@ export function SettingsPage() {
                       />
                       <p className="text-xs text-muted-foreground">{t('pages.settings.sessionPolicies.absoluteHint')}</p>
                     </div>
-                    <div className="space-y-2">
-                      <label htmlFor="settings-remember-me" className="text-sm font-medium">{t('pages.settings.sessionPolicies.rememberMe')}</label>
-                      <Input id="settings-remember-me"
-                        type="number"
-                        min={0}
-                        max={7776000}
-                        value={formData.security.remember_me_duration ?? 2592000}
-                        onChange={(e) => updateSecurity('remember_me_duration', parseInt(e.target.value) || 0)}
-                      />
-                      <p className="text-xs text-muted-foreground">{t('pages.settings.sessionPolicies.rememberMeHint')}</p>
-                    </div>
                   </div>
                   <p className="text-xs text-muted-foreground">{t('pages.settings.sessionPolicies.nativeHint')}</p>
                   <div className="grid gap-4 md:grid-cols-2">
@@ -533,7 +521,7 @@ export function SettingsPage() {
                       <label htmlFor="settings-strategy" className="text-sm font-medium">{t('pages.settings.sessionPolicies.strategy')}</label>
                       <select id="settings-strategy"
                         className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                        value={formData.security.concurrent_session_strategy ?? 'deny_new'}
+                        value={formData.security.concurrent_session_strategy || 'terminate_oldest'}
                         onChange={(e) => updateSecurity('concurrent_session_strategy', e.target.value)}
                       >
                         <option value="deny_new">{t('pages.settings.sessionPolicies.strategies.deny_new')}</option>
@@ -552,6 +540,7 @@ export function SettingsPage() {
                       />
                       <span className="text-sm font-medium">{t('pages.settings.sessionPolicies.bindToIp')}</span>
                     </label>
+                    <p className="text-xs text-muted-foreground">{t('pages.settings.sessionPolicies.bindToIpHint')}</p>
                   </div>
                 </CardContent>
               </Card>

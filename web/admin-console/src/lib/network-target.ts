@@ -48,7 +48,7 @@ export interface NetworkPolicy {
   /** The version devices receive; read-only. */
   version?: string
   /** Active devices by whether they report applying that version; read-only. */
-  devices?: { applied: number; pending: number; unreported: number }
+  devices?: { applied: number; applied_with_gaps?: number; pending: number; unreported: number }
 }
 
 /** The editable form of a target: lists as text, one entry per line or comma. */

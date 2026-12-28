@@ -2607,6 +2607,10 @@ func (s *Service) EnrollTOTP(ctx context.Context, userID, secret, verificationCo
 
 	now := time.Now()
 	totpID := uuid.New().String()
+	sealed, err := s.idpCipher.Encrypt(secret)
+	if err != nil {
+		return fmt.Errorf("failed to seal the TOTP secret: %w", err)
+	}
 
 	// The delete and the insert are one transaction.
 	//
@@ -2629,7 +2633,7 @@ func (s *Service) EnrollTOTP(ctx context.Context, userID, secret, verificationCo
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO mfa_totp (id, user_id, secret, enabled, enrolled_at, created_at, updated_at, org_id, last_step)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-	`, totpID, userID, secret, true, now, now, now, org.ID, step); err != nil {
+	`, totpID, userID, sealed, true, now, now, now, org.ID, step); err != nil {
 		return fmt.Errorf("failed to enroll TOTP: %w", err)
 	}
 
@@ -2682,6 +2686,10 @@ func (s *Service) VerifyTOTP(ctx context.Context, userID, code string) (bool, er
 		return false, ErrTOTPLockedOut
 	}
 
+	// A secret from before secrets were sealed passes through as it is.
+	if secret, err = s.idpCipher.Decrypt(secret); err != nil {
+		return false, fmt.Errorf("failed to open the TOTP secret: %w", err)
+	}
 	step, ok := totpStepOf(code, secret, time.Now())
 	if !ok {
 		s.recordFailedTOTP(ctx, userID, org.ID)

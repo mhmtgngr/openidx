@@ -63,7 +63,10 @@ func (r storedRow) Scan(dest ...any) error {
 
 type fakeStore struct{ row storedRow }
 
-func (f fakeStore) QueryRow(_ context.Context, _ string, args ...any) pgx.Row {
+func (f fakeStore) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
+	if strings.Contains(sql, "email_branding") {
+		return storedRow{err: pgx.ErrNoRows}
+	}
 	if args[0] != "password-reset" || args[1] != "org-1" {
 		return storedRow{err: pgx.ErrNoRows}
 	}

@@ -2,9 +2,10 @@ package access
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,6 +45,13 @@ func (s *Service) handleEnroll(c *gin.Context) {
 
 	subject, method, err := s.resolveEnrollSubject(c, &req)
 	if err != nil {
+		s.logAuditEvent(c, "access.enroll_denied", "", "ziti_identity", map[string]interface{}{
+			"reason": err.Error(),
+		})
+		if errors.Is(err, errEnrollScope) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "insufficient_scope", "error_description": err.Error()})
+			return
+		}
 		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
 		return
 	}
@@ -73,6 +81,15 @@ type enrollError struct{ msg string }
 
 func (e enrollError) Error() string { return e.msg }
 
+// errEnrollScope refuses a session whose token was not issued for enrolling a
+// device: a console token lives in a browser for an hour, and the identity
+// minted here lasts.
+var errEnrollScope = errors.New("enrolling a device needs a token issued with the " + enrollScope + " scope")
+
+// enrollTicketTTL is how long the one-time ticket this door hands out is good
+// for. The caller uses it at once.
+const enrollTicketTTL = 15 * time.Minute
+
 // resolveEnrollSubject determines whose Ziti identity to mint, from (in order) a
 // verified bearer session, an enrollment token, or a passkey. Returns the
 // subject id (a user_id for the session path, or an enrollment-token-derived
@@ -89,7 +106,11 @@ func (s *Service) resolveEnrollSubject(c *gin.Context, req *darkEnrollRequest) (
 			if _, oerr := middleware.CheckTokenOrg(c, claims); oerr == nil {
 				revoked, rerr := middleware.TokenRevoked(c, token, claims)
 				if sub, _ := claims["sub"].(string); sub != "" && !revoked && rerr == nil {
-					return sub, "session", nil
+					scope, _ := claims["scope"].(string)
+					if slices.Contains(strings.Fields(scope), enrollScope) {
+						return sub, "session", nil
+					}
+					err = errEnrollScope
 				}
 			}
 		}
@@ -109,6 +130,9 @@ func (s *Service) resolveEnrollSubject(c *gin.Context, req *darkEnrollRequest) (
 		return "", "", enrollError{"passkey enrollment not supported here yet — use a session or enrollment token"}
 	}
 
+	if err != nil {
+		return "", "", err
+	}
 	return "", "", enrollError{"entitlement required (session, enrollment_token, or passkey)"}
 }
 
@@ -176,7 +200,7 @@ func (s *Service) mintZitiEnrollmentJWT(ctx context.Context, subject string) (jw
 	// When ZITI_CTRL_PUBLIC_ADDRESS is configured we also re-issue on that address
 	// mismatch so a mobile device always gets a reachable controller address.
 	publicAddr := s.config.ZitiCtrlPublicAddress
-	if stored != nil && *stored != "" && !enrollmentJWTExpired(*stored) &&
+	if stored != nil && *stored != "" && !enrollmentJWTExpired(*stored) && !enrollmentJWTOutlives(*stored, enrollTicketTTL) &&
 		!enrollmentJWTAddressStale(*stored, publicAddr) {
 		return *stored, name, nil
 	}
@@ -185,17 +209,19 @@ func (s *Service) mintZitiEnrollmentJWT(ctx context.Context, subject string) (jw
 	// or lapsed) re-enroll to mint a fresh one. Re-issue when the controller's copy
 	// is missing, expired, OR carries a stale (internal-only) controller address.
 	jwt, err = zm.GetIdentityEnrollmentJWT(ctx, zitiID)
-	if err != nil || jwt == "" || enrollmentJWTExpired(jwt) || enrollmentJWTAddressStale(jwt, publicAddr) {
-		fresh, rerr := zm.ReEnrollIdentity(ctx, zitiID)
-		if rerr != nil {
-			// If we have no usable token at all, surface the refresh error;
-			// otherwise fall through with whatever non-empty (but possibly
-			// stale) jwt we managed to read.
-			if jwt == "" {
-				return "", "", fmt.Errorf("mint fresh ziti enrollment jwt: %w", rerr)
-			}
-		} else {
-			jwt = fresh
+	if err != nil || jwt == "" || enrollmentJWTExpired(jwt) || enrollmentJWTOutlives(jwt, enrollTicketTTL) ||
+		enrollmentJWTAddressStale(jwt, publicAddr) {
+		jwt, err = zm.ReEnrollIdentity(ctx, zitiID, enrollTicketTTL)
+		if err == nil && enrollmentJWTOutlives(jwt, enrollTicketTTL) {
+			// The controller reissued with its own lifetime; the pending
+			// ticket can now be refreshed with ours.
+			jwt, err = zm.ReEnrollIdentity(ctx, zitiID, enrollTicketTTL)
+		}
+		if err != nil {
+			return "", "", fmt.Errorf("mint fresh ziti enrollment jwt: %w", err)
+		}
+		if enrollmentJWTOutlives(jwt, enrollTicketTTL) {
+			return "", "", enrollError{"the controller did not shorten the enrollment ticket"}
 		}
 	}
 	if jwt == "" {
@@ -211,6 +237,19 @@ func (s *Service) mintZitiEnrollmentJWT(ctx context.Context, subject string) (jw
 	return jwt, name, nil
 }
 
+// consoleTicketTTL is how long a ticket downloaded from the console is good for.
+const consoleTicketTTL = 7 * 24 * time.Hour
+
+// pendingEnrollmentTicket returns the ticket of an identity that has not
+// enrolled yet, renewed when it lapsed, or "" when none is pending.
+func (s *Service) pendingEnrollmentTicket(ctx context.Context, zitiID string) (string, error) {
+	jwt, err := s.ziti().GetIdentityEnrollmentJWT(ctx, zitiID)
+	if err != nil || jwt == "" || !enrollmentJWTExpired(jwt) {
+		return jwt, err
+	}
+	return s.ziti().ReEnrollIdentity(ctx, zitiID, consoleTicketTTL)
+}
+
 // enrollmentJWTExpired reports whether an OTT enrollment JWT is expired (or so
 // malformed we can't trust it). It parses WITHOUT verifying the signature — the
 // token is issued by our own controller and we only need its `exp` to decide
@@ -218,35 +257,28 @@ func (s *Service) mintZitiEnrollmentJWT(ctx context.Context, subject string) (jw
 // than hand out a broken token. A token expiring within a small skew is also
 // treated as expired so a device isn't handed one about to lapse mid-enrollment.
 func enrollmentJWTExpired(token string) bool {
+	exp, ok := enrollmentJWTExpiry(token)
+	// 60s skew: don't hand out a token that lapses during enrollment.
+	return !ok || time.Now().Add(60*time.Second).After(exp)
+}
+
+// enrollmentJWTOutlives reports whether the ticket is good for longer than ttl
+// from now, give or take a minute of clock skew with the controller.
+func enrollmentJWTOutlives(token string, ttl time.Duration) bool {
+	exp, ok := enrollmentJWTExpiry(token)
+	return ok && exp.After(time.Now().Add(ttl+time.Minute))
+}
+
+func enrollmentJWTExpiry(token string) (time.Time, bool) {
 	parsed, _, err := jwt.NewParser().ParseUnverified(token, jwt.MapClaims{})
 	if err != nil || parsed == nil {
-		return true
+		return time.Time{}, false
 	}
-	claims, ok := parsed.Claims.(jwt.MapClaims)
-	if !ok {
-		return true
+	exp, err := parsed.Claims.GetExpirationTime()
+	if err != nil || exp == nil {
+		return time.Time{}, false
 	}
-	expRaw, ok := claims["exp"]
-	if !ok {
-		return true
-	}
-	var exp int64
-	switch v := expRaw.(type) {
-	case float64:
-		exp = int64(v)
-	case int64:
-		exp = v
-	case json.Number:
-		n, err := v.Int64()
-		if err != nil {
-			return true
-		}
-		exp = n
-	default:
-		return true
-	}
-	// 60s skew: don't hand out a token that lapses during enrollment.
-	return time.Now().Add(60 * time.Second).After(time.Unix(exp, 0))
+	return exp.Time, true
 }
 
 // enrollmentJWTAddressStale reports whether an OTT enrollment JWT points a client
