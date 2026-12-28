@@ -1640,6 +1640,12 @@ func (h *AgentAPIHandler) verifyPlayIntegrityResult(
 	agentID string,
 	r checkResult,
 ) checkResult {
+	// The details are the device's to send or leave out, and the verdict is
+	// written into them below.
+	if r.Result.Details == nil {
+		r.Result.Details = map[string]interface{}{}
+	}
+
 	// Pull the agent-supplied token out of the details map. Anything else
 	// in the bag (nonce, version info) is preserved.
 	token := ""
