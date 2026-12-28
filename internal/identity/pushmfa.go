@@ -22,6 +22,10 @@ import (
 	"github.com/openidx/openidx/internal/common/logsafe"
 )
 
+// pushClient calls Google's and Apple's push services. The person is waiting at
+// the sign-in page while it does.
+var pushClient = &http.Client{Timeout: 10 * time.Second}
+
 // ErrPushMFADisabled is returned when the push factor is exercised on an
 // installation that has turned it off. Mirrors ErrSMSMFANotConfigured: refuse
 // instead of pretend.
@@ -853,7 +857,7 @@ func (s *Service) sendFCMNotification(ctx context.Context, token string, payload
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := pushClient.Do(req)
 	if err != nil {
 		s.logger.Error("FCM request failed", zap.Error(err))
 		return fmt.Errorf("FCM request failed: %w", err)
@@ -932,7 +936,7 @@ func (s *Service) sendAPNSNotification(ctx context.Context, token string, payloa
 	req.Header.Set("apns-push-type", "alert")
 	req.Header.Set("apns-priority", "10")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := pushClient.Do(req)
 	if err != nil {
 		s.logger.Error("APNS request failed", zap.Error(err))
 		return fmt.Errorf("APNS request failed: %w", err)
