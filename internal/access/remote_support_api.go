@@ -856,16 +856,6 @@ func (h *RemoteSupportHandler) HandleAgentWS(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "the person at the device has not allowed this session", "code": "consent_pending"})
 		return
 	}
-	joins, err := h.deviceMayJoin(c.Request.Context(), id, agentID)
-	if err != nil {
-		h.logger.Error("could not check a device's consent", logsafe.String("session_id", id), zap.Error(err))
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "could not check the session's consent"})
-		return
-	}
-	if !joins {
-		c.JSON(http.StatusForbidden, gin.H{"error": "the person at the device has not allowed this session", "code": "consent_pending"})
-		return
-	}
 	conn, err := h.upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		h.logger.Warn("HandleAgentWS: upgrade failed", zap.Error(err))
