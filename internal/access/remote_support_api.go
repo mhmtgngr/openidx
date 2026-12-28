@@ -988,7 +988,7 @@ func (h *RemoteSupportHandler) runPeer(ctx context.Context, sessionID string, ra
 		if mt == websocket.TextMessage {
 			if !texts.allow(time.Now()) {
 				h.logger.Warn("remote support: too many messages; closing the connection",
-					zap.String("session_id", sessionID), zap.Int("role", int(role)))
+					logsafe.String("session_id", sessionID), zap.Int("role", int(role)))
 				_ = rawConn.WriteControl(websocket.CloseMessage,
 					websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "too many messages"), time.Now().Add(time.Second))
 				return
