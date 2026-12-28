@@ -33,7 +33,7 @@ for the lack of one.
 
 ## For admins: setting it up
 
-1. **Create a connection (PAM entry).** Console → **PAM Connections**.
+1. **Create a connection (PAM entry).** Console → **Privileged Connections**.
    Choose the protocol (SSH/RDP/VNC) and the **renderer**:
    *Guacamole* (the default full remote-desktop broker) or *wasm-ssh*
    (in-browser xterm.js SSH over a WebSocket relay — no guacd needed).
@@ -59,8 +59,9 @@ for the lack of one.
    `pam.ws_connect` audit event say so (`host_key_pinned: false`), so
    "which of my entries accept any host key" is a question you can answer.
    Set `PAM_SSH_REQUIRE_HOST_KEY=true` to refuse unpinned entries outright.
-6. **Recordings & retention.** Sessions are recorded encrypted at rest,
-   with retention policies and **legal holds**. The session broker records;
+6. **Recordings & retention.** A recording is encrypted once its session has
+   ended, when `RECORDINGS_ENCRYPTION_KEY` is set (the install scripts and the
+   Helm chart generate one). It is kept until the period you set, with retention policies and **legal holds**. The session broker records;
    the browser SSH terminal and an SSH certificate record nothing, so an
    entry whose sessions are recorded (`record_session`) refuses both
    (`recorded_entry_needs_broker`), and an entry cannot be both recorded and

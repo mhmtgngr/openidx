@@ -165,13 +165,21 @@ func (s *Service) pamEntryAllowed(ctx context.Context, orgID, entryID, userID st
 // entry list, My Network and the connect assistant's map all ask it, so none of
 // them can show more than the others.
 func pamGrantVisibleSQL(userIdx, rolesIdx, groupsIdx int) string {
-	return fmt.Sprintf(`
-		   AND EXISTS (SELECT 1 FROM pam_entry_grants g
+	return `
+		   AND ` + pamGrantHeldSQL("", userIdx, rolesIdx, groupsIdx)
+}
+
+// pamGrantHeldSQL is the EXISTS over the caller's live grants on entry e that
+// allow action, or any action when it is empty. action is a constant of this
+// package, never input.
+func pamGrantHeldSQL(action string, userIdx, rolesIdx, groupsIdx int) string {
+	return fmt.Sprintf(`EXISTS (SELECT 1 FROM pam_entry_grants g
 		                WHERE g.entry_id = e.id
+		                  AND ('%[4]s' = '' OR '%[4]s' = ANY(g.actions))
 		                  AND (g.expires_at IS NULL OR g.expires_at > NOW())
-		                  AND ((g.principal_type = 'user' AND g.principal_id = $%d)
-		                    OR (g.principal_type = 'role' AND g.principal_id = ANY($%d))
-		                    OR (g.principal_type = 'group' AND g.principal_id = ANY($%d))))`, userIdx, rolesIdx, groupsIdx)
+		                  AND ((g.principal_type = 'user' AND g.principal_id = $%[1]d)
+		                    OR (g.principal_type = 'role' AND g.principal_id = ANY($%[2]d))
+		                    OR (g.principal_type = 'group' AND g.principal_id = ANY($%[3]d))))`, userIdx, rolesIdx, groupsIdx, action)
 }
 
 // userGroupIDs returns the group IDs (as strings) the user belongs to in the

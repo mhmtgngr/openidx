@@ -87,6 +87,11 @@ nav:
       - Concepts — the four pillars: guide/concepts.md
       - Installation: guide/installation.md
       - Quick Start: guide/quickstart.md
+      - First web application: guide/first-web-application.md
+      - First single sign-on: guide/first-sso.md
+      - First server: guide/first-server.md
+      - Who OpenIDX is for: guide/who-it-is-for.md
+      - Comparison with other products: guide/comparison.md
       - Architecture: guide/architecture.md
       - Configuration: guide/configuration.md
 

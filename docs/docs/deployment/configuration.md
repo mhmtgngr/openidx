@@ -135,6 +135,10 @@ with `POST /api/v1/admin/oauth/signing-keys/rotate`.
 | `ACCESS_SESSION_SECRET` | string | - | Signs the access proxy's session cookies. Required in production. |
 | `AUDIT_CHAIN_SECRET` | string | - | HMAC key the audit hash chain seals events with. Deliberately separate from every other secret: whoever can write the audit database must not hold the key that would let them re-seal a doctored trail. Required in production. |
 | `AUDIT_CHAIN_INTERVAL` | duration | `1m` | How often the sealer sweeps for unsealed rows. |
+| `RECORDINGS_ENCRYPTION_KEY` | string | - | 32 random bytes in base64. Seals the recordings of privileged sessions after they end, and remote-support recordings in local storage. Without it they stay unencrypted. Losing it loses the recordings. |
+| `RECORDINGS_ENCRYPTION_KEYS` | string | - | Comma-separated `id:key` pairs for rotation. When set, it replaces the key above, which counts as id 0. |
+| `RECORDINGS_ENCRYPTION_ACTIVE_KEY_ID` | integer | `0` | Which of those keys new recordings use. |
+| `RECORDINGS_DEFAULT_RETENTION_DAYS` | integer | `0` | How long recordings are kept where the organization set no period. Unset: 90 days when remote support has a recording store, otherwise no limit. |
 | `VAULT_KEK` | string | - | Key-encryption key for the PAM credential vault. Governance, admin-api and access-service refuse to start without a vault keyring, by design. |
 | `VAULT_KEKS` | string | - | Comma-separated `id:key` pairs for vault KEK rotation. |
 | `VAULT_ACTIVE_KEK_ID` | string | - | Which vault KEK new writes use. |

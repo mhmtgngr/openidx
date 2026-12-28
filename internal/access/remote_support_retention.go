@@ -7,7 +7,8 @@
 //  2. retention_days on recording_retention_policies for the session's org
 //  3. RecordingsDefaultRetentionDays config (global default)
 //  4. retentionHardFallbackDays (90) — last-ditch so a misconfigured
-//     deployment doesn't keep recordings forever.
+//     deployment doesn't keep recordings forever. Without a recording store
+//     (the broker's own recordings only) nothing is purged at this layer.
 //
 // A retention_days of 0 anywhere in the chain means "infinite retention" —
 // useful for compliance regimes that need indefinite hold under a separate
@@ -81,7 +82,7 @@ func (h *RemoteSupportHandler) HandleGetRetentionPolicy(c *gin.Context) {
 			// behavior, not just "unset".
 			c.JSON(http.StatusOK, gin.H{
 				"org_id":         orgID,
-				"retention_days": h.defaultRetentionDays,
+				"retention_days": h.installRetention(),
 				"source":         "default",
 			})
 			return
@@ -172,9 +173,25 @@ func (h *RemoteSupportHandler) resolveEffectiveRetention(
 		if err == nil {
 			return v
 		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			// The organization may keep its recordings longer than the default:
+			// purge nothing on a guess.
+			h.logger.Warn("resolveEffectiveRetention: policy read failed; keeping the recording", zap.Error(err))
+			return 0
+		}
 	}
-	if h.defaultRetentionDays > 0 {
+	return h.installRetention()
+}
+
+// installRetention is the period of an organization that set none. Where no
+// recording store is configured the only recordings are the broker's, which
+// nothing purged before: they are kept until somebody chooses a period.
+func (h *RemoteSupportHandler) installRetention() int {
+	switch {
+	case h.defaultRetentionDays > 0:
 		return h.defaultRetentionDays
+	case h.recordingStore == nil:
+		return 0
 	}
 	return retentionHardFallbackDays
 }
@@ -197,7 +214,7 @@ func (h *RemoteSupportHandler) resolveEffectiveRetention(
 // upstream changes their policy.
 func (h *RemoteSupportHandler) StartRecordingRetentionEnforcer(ctx context.Context, interval time.Duration) {
 	ctx = orgctx.WithBypassRLS(ctx)
-	if h.recordingStore == nil || h.db == nil || h.db.Pool == nil {
+	if h.db == nil || h.db.Pool == nil || (h.recordingStore == nil && h.guacRecordingsRoot == "") {
 		return
 	}
 	go func() {
@@ -241,6 +258,9 @@ type purgeCandidate struct {
 }
 
 func (h *RemoteSupportHandler) sweepExpiredRecordings(ctx context.Context) {
+	if h.recordingStore == nil {
+		return // these live in the store
+	}
 	// Sweeper SKIPS sessions with an active legal hold. The NOT EXISTS
 	// subquery rides the partial unique index uq_recording_legal_holds_active
 	// so this stays a single index lookup per session.

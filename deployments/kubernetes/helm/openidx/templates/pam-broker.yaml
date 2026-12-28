@@ -52,6 +52,9 @@ spec:
         {{- include "openidx.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: pam-guacd
     spec:
+      # As access-service: one group for the volume both use.
+      securityContext:
+        fsGroup: {{ .Values.podSecurityContext.fsGroup | default 1000 }}
       containers:
         - name: guacd
           image: {{ .Values.pamBroker.guacd.image | quote }}
@@ -167,6 +170,9 @@ spec:
         {{- include "openidx.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: pam-guacd-ziti
     spec:
+      # As access-service: one group for the volume both use.
+      securityContext:
+        fsGroup: {{ .Values.podSecurityContext.fsGroup | default 1000 }}
       containers:
         - name: guacd
           image: {{ .Values.pamBroker.guacd.image | quote }}

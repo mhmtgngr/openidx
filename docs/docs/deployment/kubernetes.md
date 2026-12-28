@@ -370,6 +370,7 @@ Store these connection strings under `<remoteKeyPrefix>/`:
 | `access-session-secret` | | `ACCESS_SESSION_SECRET`, 32 random characters or more |
 | `audit-chain-secret` | | `AUDIT_CHAIN_SECRET`, 32 random characters or more |
 | `vault-kek` | | `VAULT_KEK`, from `openssl rand -base64 32` |
+| `recordings-encryption-key` | | with `pamBroker.enabled: true`: `RECORDINGS_ENCRYPTION_KEY`, from `openssl rand -base64 32` |
 | `elasticsearch-username`, `elasticsearch-password` | | with `externalSecrets.elasticsearch: true` |
 | `ziti-admin-password` | | with `accessService.ziti.enabled: true` |
 

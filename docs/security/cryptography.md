@@ -50,15 +50,15 @@ what the project recommends; the platform does not enforce them (see Not covered
 | SAML service provider certificates | Database, public part only, supplied by the service provider | Management API or metadata import | Replaced by the new value | `internal/oauth/saml_sp.go`, [SAML](../SAML.md) |
 | Column encryption key (data encryption) | Process environment | Keyring: `ENCRYPTION_KEYS` and `ENCRYPTION_ACTIVE_KEK_ID`, then `cmd/rekey` | Drop the old id after `cmd/rekey`. `ENCRYPTION_KEY` itself must still be set | `internal/common/secretcrypt/secretcrypt.go`, `cmd/rekey`, [Secret rotation](../architecture/secret-rotation.md) |
 | Vault key-encryption key (KEK) | Environment, or OpenBao KV v2 read at startup | Add an id to `VAULT_KEKS`, set `VAULT_ACTIVE_KEK_ID`, restart | Old ids stay in the ring while secret versions use them. `cmd/rekey` does not re-seal vault data | `internal/vault/crypto.go`, `internal/vault/config.go`, [OpenBao](../OPENBAO_KEK.md) |
-| Recording key | Service configuration | `recordings_encryption_keys` and `recordings_encryption_active_key_id` | Remove an old key once every recording under it has been purged | `internal/access/recording_crypto.go` |
+| Recording key | Service configuration | `RECORDINGS_ENCRYPTION_KEYS` and `RECORDINGS_ENCRYPTION_ACTIVE_KEY_ID` | Remove an old key once every recording under it has been purged | `internal/access/recording_crypto.go` |
 | Audit sealing key | `AUDIT_CHAIN_SECRET`, environment | No rotation procedure (see Not covered) | None | `internal/audit/chain.go`, `internal/audit/logger.go` |
 | Backup passphrase | `BACKUP_ENCRYPTION_KEY`, environment of the backup tool | Change the value; keep the old one for as long as old backups are needed | With the backups it protects | `internal/backup/backup.go`, `cmd/backup/main.go` |
 | SSH certificate authority, one per organization | Credential vault | No rotation route. `init` returns the existing key | None | `internal/access/ssh_ca.go` |
 
 Notes:
 
-- The recording key has a single-key form, `RECORDINGS_ENCRYPTION_KEY`, with an environment
-  binding in `internal/common/config/config.go`. The multi-key settings are configuration keys.
+- The recording key has a single-key form, `RECORDINGS_ENCRYPTION_KEY`, and a keyring form for
+  rotation, `RECORDINGS_ENCRYPTION_KEYS` with `RECORDINGS_ENCRYPTION_ACTIVE_KEY_ID`.
 - With OpenBao configured, a failed read stops startup; there is no fallback to environment keys.
   OpenBao is a source for the vault KEK only.
 - Without `VAULT_KEK` or `VAULT_KEKS` (outside production) the vault uses `ENCRYPTION_KEY`.

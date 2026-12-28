@@ -80,6 +80,17 @@ services:
   # RemoteApp needs FreeRDP 2, which 1.6.0 defaults to — a guacd built against
   # FreeRDP >=3.4.0 breaks RemoteApp entirely (GUACAMOLE-2072, fix unreleased).
   # ---- Direct broker ----
+  # A new volume belongs to root and guacd runs as 1000:1000. access-service
+  # joins that group (group_add) to read what guacd writes, and to seal it.
+  pam-recordings-init:
+    image: guacamole/guacd:1.6.0
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["/bin/sh", "-c", "chown 1000:1000 /recordings && chmod 2770 /recordings"]
+    volumes:
+      - pam_recordings:/recordings
+    restart: "no"
+
   pam-guacd:
     image: guacamole/guacd:1.6.0
     container_name: openidx-pam-guacd
@@ -88,6 +99,9 @@ services:
       # Shared recording substrate: guacd WRITES recordings here; access-service
       # reads them for retention/transcript.
       - pam_recordings:/recordings
+    depends_on:
+      pam-recordings-init:
+        condition: service_completed_successfully
     networks:
       - openidx-network
 
@@ -136,6 +150,9 @@ services:
     restart: unless-stopped
     volumes:
       - pam_recordings:/recordings
+    depends_on:
+      pam-recordings-init:
+        condition: service_completed_successfully
     networks:
       - openidx-network
 
@@ -221,6 +238,10 @@ services:
       - GUACAMOLE_ZITI_ADMIN_PASSWORD=${GUACAMOLE_ZITI_ADMIN_PASSWORD:?GUACAMOLE_ZITI_ADMIN_PASSWORD required - run scripts/generate-secrets.sh}
       # Shared recording substrate (matches the volume mount below).
       - GUACAMOLE_RECORDING_PATH=/recordings
+      # Seals each recording once its session has ended. Losing it loses them.
+      - RECORDINGS_ENCRYPTION_KEY=${RECORDINGS_ENCRYPTION_KEY:-}
+    # guacd's group: see pam-recordings-init.
+    group_add: ["1000"]
     volumes:
       - pam_recordings:/recordings
 

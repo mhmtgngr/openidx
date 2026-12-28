@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,7 +39,7 @@ func TestGuacLegalHoldBlocksPurge(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Ended session, 100 days old (past the 90-day hard-fallback retention).
+	// Ended session, 100 days old (past the 90-day default).
 	var sessionID string
 	if err := db.Pool.QueryRow(ctx, `
 		INSERT INTO guacamole_sessions (org_id, connection_id, recording_path, status, started_at, ended_at)
@@ -47,7 +48,7 @@ func TestGuacLegalHoldBlocksPurge(t *testing.T) {
 		t.Fatalf("seed guac session: %v", err)
 	}
 
-	h := &RemoteSupportHandler{logger: zap.NewNop(), db: db, guacRecordingsRoot: root}
+	h := &RemoteSupportHandler{logger: zap.NewNop(), db: db, guacRecordingsRoot: root, defaultRetentionDays: 90}
 
 	// Active hold → the sweep must NOT purge.
 	if _, err := db.Pool.Exec(ctx,
@@ -83,5 +84,66 @@ func assertGuacPurged(t *testing.T, ctx context.Context, db *database.PostgresDB
 	}
 	if got := purgedAt != nil; got != want {
 		t.Errorf("recording_purged_at set=%v, want %v", got, want)
+	}
+}
+
+// Sealing and retention of the broker's recordings do not need a remote-support
+// store: the broker writes files whether or not that feature is set up.
+func TestBrokerRecordingsAreSealedAndExpireWithoutAStore(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	if err := migrations.NewMigrator(db.Pool.Raw(), zap.NewNop()).MigrateTo(ctx, -1); err != nil {
+		t.Fatalf("migrate to latest: %v", err)
+	}
+	const org = "00000000-0000-0000-0000-000000000010"
+	root := t.TempDir()
+	file := filepath.Join(root, "old-recording")
+	if err := os.WriteFile(file, []byte("4.size,1.0;"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	if err := db.Pool.QueryRow(ctx, `
+		INSERT INTO guacamole_sessions (org_id, connection_id, recording_path, status, started_at, ended_at)
+		VALUES ($1::uuid, gen_random_uuid(), $2, 'ended', NOW() - INTERVAL '101 days', NOW() - INTERVAL '100 days')
+		RETURNING id::text`, org, file).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	is := func(column string) bool {
+		var set bool
+		if err := db.Pool.QueryRow(ctx, `SELECT `+column+` IS NOT NULL FROM guacamole_sessions WHERE id = $1::uuid`, id).Scan(&set); err != nil {
+			t.Fatal(err)
+		}
+		return set
+	}
+	until := func(column string) {
+		t.Helper()
+		for i := 0; !is(column); i++ {
+			if i == 100 {
+				t.Fatalf("%s was not set", column)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	h := &RemoteSupportHandler{logger: zap.NewNop(), db: db, guacRecordingsRoot: root, guacRecordingRing: makeTestRing(t)}
+
+	// Nobody chose a period: the recording is sealed and kept.
+	h.StartRecordingRetentionEnforcer(ctx, 100*time.Millisecond)
+	until("recording_sealed_at")
+	if b, err := os.ReadFile(file); err != nil || strings.Contains(string(b), "4.size") {
+		t.Fatalf("the sealed recording is readable: %q, %v", b, err)
+	}
+	if is("recording_purged_at") {
+		t.Fatal("a recording was removed although nobody chose a period")
+	}
+
+	// The organization chose one.
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO recording_retention_policies (org_id, retention_days) VALUES ($1::uuid, 30)`, org); err != nil {
+		t.Fatal(err)
+	}
+	until("recording_purged_at")
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("the expired recording is still there: %v", err)
 	}
 }

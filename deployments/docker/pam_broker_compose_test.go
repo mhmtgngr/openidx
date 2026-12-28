@@ -22,6 +22,7 @@ func TestPamBrokerComposeStructure(t *testing.T) {
 	// Both brokers + the dedicated postgres + the tunnel sidecar.
 	for _, svc := range []string{
 		"pam-guac-postgres:",
+		"pam-recordings-init:",
 		"pam-guacd:",
 		"pam-guacamole:",
 		"pam-guacd-ziti:",
@@ -44,6 +45,8 @@ func TestPamBrokerComposeStructure(t *testing.T) {
 		"GUACAMOLE_URL=http://pam-guacamole:8080/guacamole",
 		"GUACAMOLE_ZITI_URL=http://pam-guacamole-ziti:8080/guacamole",
 		"GUACAMOLE_RECORDING_PATH=/recordings",
+		"RECORDINGS_ENCRYPTION_KEY=",
+		`group_add: ["1000"]`,
 	} {
 		if !strings.Contains(s, env) {
 			t.Errorf("access-service override is missing %q", env)

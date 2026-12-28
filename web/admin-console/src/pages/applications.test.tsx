@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -71,6 +71,25 @@ describe('ApplicationsPage', () => {
     await waitFor(() => {
       expect(screen.getByText('Test App')).toBeInTheDocument()
     })
+  })
+
+  it('shows the secret of a new confidential application once', async () => {
+    const register = async (answer: object) => {
+      vi.mocked(api.post).mockResolvedValueOnce(answer)
+      const { unmount } = render(<ApplicationsPage />, { wrapper: createWrapper() })
+      await userEvent.click((await screen.findAllByRole('button', { name: /register application/i }))[0])
+      const dialog = within(await screen.findByRole('dialog'))
+      await userEvent.type(dialog.getByLabelText(/name/i), 'Wiki')
+      await userEvent.type(dialog.getByLabelText(/^redirect uris/i), 'https://wiki.example.com/cb')
+      await userEvent.click(dialog.getByRole('button', { name: /register/i }))
+      return unmount
+    }
+    const unmount = await register({ client_id: 'c1', client_secret: 's3cret-value', type: 'confidential' })
+    expect(await screen.findByText('s3cret-value')).toBeInTheDocument()
+    unmount()
+    await register({ client_id: 'c2', client_secret: 'unused-value', type: 'public' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByText('unused-value')).not.toBeInTheDocument()
   })
 
   it('has add application button', async () => {

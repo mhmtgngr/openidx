@@ -32,7 +32,7 @@ What each level asks for:
 | RLS | PostgreSQL forced row-level security on `org_id` | `docs/SECURITY-TENANCY.md`, `internal/common/database/rls.go`, `internal/migrations` |
 | Data key | AES-256-GCM with `ENCRYPTION_KEY`, or a keyring in `ENCRYPTION_KEYS`; `cmd/rekey` re-seals after rotation | `internal/common/secretcrypt/secretcrypt.go` |
 | Vault key | AES-256-GCM with a per-version key derived from `VAULT_KEK` or `VAULT_KEKS` | `internal/vault/crypto.go` |
-| Recording key | AES-256-GCM encryption of session recordings with `RECORDINGS_ENCRYPTION_KEY`, or a keyring in the configuration key `recordings_encryption_keys` | `internal/access/recording_crypto.go` |
+| Recording key | AES-256-GCM encryption of session recordings with `RECORDINGS_ENCRYPTION_KEY`, or a keyring in `RECORDINGS_ENCRYPTION_KEYS` | `internal/access/recording_crypto.go` |
 | Password hash | Argon2id; older bcrypt hashes still verify and are upgraded at sign-in | `internal/common/pwhash/pwhash.go` |
 
 Set a 32-byte data key and a vault key before storing real data. Services warn when the data key is not
@@ -75,7 +75,7 @@ usable. In production, configuration validation stops the start when either key 
 | Sign-in history, IP address, location, device | `login_history`, `known_devices`, `trusted_browsers`, `sessions` | RLS; sessions are revoked on timeout | `internal/risk/service.go`, `internal/oauth/session_worker.go` |
 | Device posture | `device_posture_results`, `agent_posture_results` | RLS; expired device results are deleted | `internal/access/posture.go` |
 | Audit events | `audit_events`, `unified_audit_events` | RLS; HMAC hash chain on `audit_events` when `AUDIT_CHAIN_SECRET` is set | `internal/audit/chain.go` |
-| Session recordings | files; `guacamole_sessions`, `pam_entry_sessions`, `remote_support_sessions` | Recording key when set; retention sweep and legal holds when a recording store is configured | `internal/access/remote_support_retention.go`, `internal/access/pam_entry_recording.go` |
+| Session recordings | files; `guacamole_sessions`, `pam_entry_sessions`, `remote_support_sessions` | Recording key when set; retention sweep and legal holds | `internal/access/remote_support_retention.go`, `internal/access/pam_entry_recording.go` |
 | Privacy requests | `data_subject_requests` | RLS | `internal/admin/privacy.go` |
 
 ## L2 and L1

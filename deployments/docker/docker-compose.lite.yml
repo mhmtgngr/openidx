@@ -594,7 +594,7 @@ services:
       - CSRF_TRUSTED_DOMAIN=${CSRF_TRUSTED_DOMAIN:-}
       # This install's services: none of them can be published. Add your own with
       # PUBLISH_PLATFORM_HOSTS_EXTRA.
-      - PUBLISH_PLATFORM_HOSTS=postgres,redis,redis-ratelimit,redis-revocation,migrate,seed,identity-service,governance-service,provisioning-service,audit-service,admin-api,oauth-service,access-service,admin-console,elasticsearch,guacamole-db-init,guacd,guacamole,ziti-controller,browzer-cert-init,ziti-router-init,ziti-router,ziti-trust-init,prometheus,alertmanager,grafana,loki,promtail,jaeger,${PUBLISH_PLATFORM_HOSTS_EXTRA:-}
+      - PUBLISH_PLATFORM_HOSTS=postgres,redis,redis-ratelimit,redis-revocation,migrate,seed,identity-service,governance-service,provisioning-service,audit-service,admin-api,oauth-service,access-service,admin-console,elasticsearch,guacamole-db-init,recordings-init,guacd,guacamole,ziti-controller,browzer-cert-init,ziti-router-init,ziti-router,ziti-trust-init,prometheus,alertmanager,grafana,loki,promtail,jaeger,${PUBLISH_PLATFORM_HOSTS_EXTRA:-}
       - OAUTH_ISSUER=${OPENIDX_PUBLIC_URL:-http://localhost:3000}
       - OAUTH_JWKS_URL=http://oauth-service:8006/.well-known/jwks.json
       - GOVERNANCE_URL=http://governance-service:8002
@@ -624,8 +624,14 @@ services:
       - TRACING_ENABLED=${OPENIDX_TRACING_ENABLED:-false}
       - OTEL_EXPORTER_OTLP_ENDPOINT=jaeger:4317
       - OTEL_SERVICE_NAME=access-service
+      # Where guacd writes session recordings; this service plays them back.
+      - GUACAMOLE_RECORDING_PATH=/recordings
+      - RECORDINGS_ENCRYPTION_KEY=${RECORDINGS_ENCRYPTION_KEY:-}
+    # guacd's group: see recordings-init.
+    group_add: ["1000"]
     volumes:
       - ziti_access_proxy:/ziti
+      - pam_recordings:/recordings
     ports:
       - "127.0.0.1:8007:8007"
     depends_on:
@@ -780,12 +786,34 @@ services:
           memory: 64M
     logging: *logging
 
+  # A new volume belongs to root and guacd runs as 1000:1000. access-service
+  # joins that group (group_add) to read what guacd writes, and to seal it.
+  recordings-init:
+    image: guacamole/guacd:1.6.0
+    profiles: ["guacamole"]
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["/bin/sh", "-c", "chown 1000:1000 /recordings && chmod 2770 /recordings"]
+    volumes:
+      - pam_recordings:/recordings
+    restart: "no"
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    logging: *logging
+
   # Pinned to 1.6.0 for the reason docker-compose.yml gives (RemoteApp needs
   # FreeRDP 2).
   guacd:
     image: guacamole/guacd:1.6.0
     profiles: ["guacamole"]
     restart: unless-stopped
+    volumes:
+      - pam_recordings:/recordings
+    depends_on:
+      recordings-init:
+        condition: service_completed_successfully
     deploy:
       resources:
         limits:
@@ -1143,6 +1171,7 @@ volumes:
   ziti_router_data:
   ziti_router_shared:
   ziti_access_proxy:
+  pam_recordings:
   browzer_certs:
   prometheus_data:
   grafana_data:

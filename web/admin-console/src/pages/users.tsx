@@ -37,6 +37,8 @@ import { LoadingSpinner } from '../components/ui/loading-spinner'
 import { TableSkeleton } from '../components/ui/skeleton'
 import { QueryError } from '../components/query-error'
 import { LoginAddressesSection } from '../components/login-addresses-section'
+import { apiErrorMessage } from '../lib/api-error'
+import { SetPasswordDialog } from '../components/set-password-dialog'
 import { api } from '../lib/api'
 import { useToast } from '../hooks/use-toast'
 
@@ -126,6 +128,7 @@ export function UsersPage() {
     password: '',
   })
   const [selectedRoles, setSelectedRoles] = useState<string[]>([])
+  const [setPasswordTarget, setSetPasswordTarget] = useState<{ id: string; username: string } | null>(null)
   const [resetPasswordTarget, setResetPasswordTarget] = useState<{id: string, username: string} | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<{id: string, username: string} | null>(null)
   const [importModal, setImportModal] = useState(false)
@@ -186,10 +189,29 @@ export function UsersPage() {
 
   // Create user mutation
   const createUserMutation = useMutation({
-    mutationFn: (userData: Partial<User> & { password?: string }) =>
-      api.post<RawUser>('/api/v1/identity/users', toApiUser(userData)),
-    onSuccess: (data) => {
+    mutationFn: async ({ password, ...userData }: Partial<User> & { password?: string }) => {
+      const created = await api.post<RawUser>('/api/v1/identity/users', toApiUser(userData))
+      let passwordError = ''
+      if (password) {
+        try {
+          await api.post(`/api/v1/identity/users/${toFlatUser(created).id}/set-password`, { password, temporary: true })
+        } catch (e) {
+          // The account exists: say so, and what is left to do.
+          passwordError = apiErrorMessage(e)
+        }
+      }
+      return { created, passwordError }
+    },
+    onSuccess: ({ created: data, passwordError }) => {
       queryClient.invalidateQueries({ queryKey: ['users'] })
+      if (passwordError) {
+        toast({
+          title: t('pages.users.toasts.passwordNotSet', { name: toFlatUser(data).username }),
+          description: passwordError,
+          variant: 'destructive',
+        })
+        setSetPasswordTarget({ id: toFlatUser(data).id, username: toFlatUser(data).username })
+      }
       toast({
         title: t('common.success'),
         description: t('pages.users.toasts.created', { name: toFlatUser(data).username }),
@@ -569,6 +591,10 @@ export function UsersPage() {
                               <Key className="mr-2 h-4 w-4" />
                               {t('pages.users.menu.resetPassword')}
                             </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => setSetPasswordTarget({ id: user.id, username: user.username })}>
+                              <Key className="mr-2 h-4 w-4" />
+                              {t('pages.users.menu.setPassword')}
+                            </DropdownMenuItem>
                             <DropdownMenuItem onClick={() => handleManageRoles(user.id)}>
                               <Shield className="mr-2 h-4 w-4" />
                               {t('pages.users.menu.manageRoles')}
@@ -678,6 +704,18 @@ export function UsersPage() {
                 />
               </div>
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="new_password">{t('pages.users.addDialog.password')}</Label>
+              <Input
+                id="new_password"
+                name="password"
+                type="password"
+                autoComplete="new-password"
+                value={formData.password}
+                onChange={handleInputChange}
+              />
+              <p className="text-xs text-muted-foreground">{t('pages.users.addDialog.passwordHint')}</p>
+            </div>
             <div className="flex justify-end gap-2 pt-4">
               <Button
                 type="button"
@@ -694,6 +732,10 @@ export function UsersPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {setPasswordTarget && (
+        <SetPasswordDialog user={setPasswordTarget} onClose={() => setSetPasswordTarget(null)} />
+      )}
 
       {/* Edit User Modal */}
       <Dialog open={editUserModal} onOpenChange={setEditUserModal}>

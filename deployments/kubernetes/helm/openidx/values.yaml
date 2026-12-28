@@ -48,10 +48,13 @@ secrets:
   # Keys a production service refuses to start without. Empty generates each on
   # the first install and keeps it (templates/generated-keys.yaml). vaultKek is
   # 32 random bytes in base64 and seals the credentials in the vault: back it up
-  # with the database. Set all three when the chart is rendered without a cluster.
+  # with the database. recordingsEncryptionKey, the same shape, seals the
+  # recordings of privileged sessions. Set all four when the chart is rendered
+  # without a cluster.
   accessSessionSecret: ""
   auditChainSecret: ""
   vaultKek: ""
+  recordingsEncryptionKey: ""
   # The Ziti controller's administrator, needed with accessService.ziti.enabled.
   zitiAdminPassword: ""
   # `elastic` on the bundled Elasticsearch. Empty generates and keeps one.

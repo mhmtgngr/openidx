@@ -131,6 +131,36 @@ describe('UsersPage', () => {
     })
   })
 
+  it('gives a new user a temporary password, apart from the account itself', async () => {
+    vi.mocked(api.post).mockResolvedValueOnce({ id: 'u-9', userName: 'alice' }).mockResolvedValueOnce({})
+    render(<UsersPage />, { wrapper: createWrapper() })
+    await userEvent.click(await screen.findByRole('button', { name: /add user/i }))
+    await userEvent.type(screen.getByLabelText('Username *'), 'alice')
+    await userEvent.type(screen.getByLabelText('Email *'), 'alice@example.com')
+    await userEvent.type(screen.getByLabelText('Temporary password'), 'correct horse battery')
+    await userEvent.click(screen.getByRole('button', { name: 'Create User' }))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/api/v1/identity/users/u-9/set-password', {
+        password: 'correct horse battery',
+        temporary: true,
+      }),
+    )
+    expect(JSON.stringify(vi.mocked(api.post).mock.calls[0])).not.toContain('correct horse')
+  })
+
+  it('offers the password again when the service refuses it', async () => {
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ id: 'u-9', userName: 'alice' })
+      .mockRejectedValueOnce({ response: { data: { error: 'password is one of the most common' } } })
+    render(<UsersPage />, { wrapper: createWrapper() })
+    await userEvent.click(await screen.findByRole('button', { name: /add user/i }))
+    await userEvent.type(screen.getByLabelText('Username *'), 'alice')
+    await userEvent.type(screen.getByLabelText('Email *'), 'alice@example.com')
+    await userEvent.type(screen.getByLabelText('Temporary password'), 'password1234')
+    await userEvent.click(screen.getByRole('button', { name: 'Create User' }))
+    expect(await screen.findByText('Set a password for alice')).toBeInTheDocument()
+  })
+
   it('shows empty state when no users found', async () => {
     const wrapper = createWrapper()
 
