@@ -3,6 +3,7 @@
 package oauth
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
@@ -741,8 +743,13 @@ func (s *Service) handleQRLoginCreate(c *gin.Context) {
 		return
 	}
 
-	// Store mapping from QR session token back to the OAuth login session
-	s.redis.Client.Set(ctx, "qr_oauth:"+qrSession.SessionToken, req.LoginSession, 5*time.Minute)
+	// The sign-in this code was drawn for. The poll answers no other: the code is
+	// on a screen, where people other than its owner can read it.
+	if err := s.redis.Client.Set(ctx, "qr_oauth:"+qrSession.SessionToken, req.LoginSession, time.Until(qrSession.ExpiresAt)).Err(); err != nil {
+		s.logger.Error("Failed to bind a QR login session to its sign-in", zap.Error(err))
+		c.JSON(503, gin.H{"error": "temporarily_unavailable", "error_description": "failed to create QR login session"})
+		return
+	}
 
 	qrContent := fmt.Sprintf("openidx://qr-login?session=%s", qrSession.SessionToken)
 
@@ -777,6 +784,19 @@ func (s *Service) handleQRLoginPoll(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
+
+	// Only the sign-in the code was drawn for may ask about it. Anyone who saw
+	// the code could otherwise poll with a sign-in of their own and be the one
+	// the owner's approval let in.
+	drawnFor, err := s.redis.Client.Get(ctx, "qr_oauth:"+sessionToken).Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		writeServerOrUnavailable(c, err)
+		return
+	}
+	if err != nil || subtle.ConstantTimeCompare([]byte(drawnFor), []byte(loginSession)) != 1 {
+		c.JSON(404, gin.H{"error": "not_found", "error_description": "QR login session not found or expired"})
+		return
+	}
 
 	qrSession, err := s.identityService.GetQRLoginSession(ctx, sessionToken)
 	if err != nil {

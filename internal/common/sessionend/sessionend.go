@@ -196,3 +196,25 @@ func RevokeUserRefreshTokens(ctx context.Context, exec Execer, orgID, userID, ke
 	}
 	return tag.RowsAffected(), nil
 }
+
+// EndUser ends everything userID is signed in to in orgID: it captures the
+// live sessions for the relying parties, revokes every refresh token and
+// revokes the sessions. A path that disables an account calls it: the sign-in
+// paths refuse a disabled account, but sessions left alive would work again
+// the day it is enabled.
+func EndUser(ctx context.Context, exec Execer, orgID, userID string) error {
+	// Each step runs whether or not the one before it worked: a relying party
+	// that is not told is no reason to leave the session alive.
+	captured := ForUser(ctx, exec, orgID, userID)
+	if errors.Is(captured, ErrNoTenant) || errors.Is(captured, ErrNoSubject) {
+		return captured
+	}
+	_, tokens := RevokeUserRefreshTokens(ctx, exec, orgID, userID, "")
+	_, sessions := exec.Exec(ctx, `
+		UPDATE sessions SET revoked = true, revoked_at = NOW()
+		 WHERE user_id = $1 AND org_id = $2 AND (revoked IS NULL OR revoked = false)`, userID, orgID)
+	if sessions != nil {
+		sessions = fmt.Errorf("sessionend: revoke the user's sessions: %w", sessions)
+	}
+	return errors.Join(captured, tokens, sessions)
+}

@@ -215,3 +215,18 @@ func TestJSONBodyBoundsWhatItParses(t *testing.T) {
 		t.Fatalf("deeply nested input should be withheld, got %.80q", got)
 	}
 }
+
+// An invitation's token is in the path, so a path has to be cleaned of it. The
+// rest of the address stays: it is what makes the line useful.
+func TestPathDropsAnInvitationsToken(t *testing.T) {
+	for in, want := range map[string]string{
+		"/api/v1/identity/invitations/tok-1/accept": "/api/v1/identity/invitations/" + RedactedMarker + "/accept",
+		"/api/v1/identity/invitations/tok-1/mfa/":   "/api/v1/identity/invitations/" + RedactedMarker + "/mfa/",
+		"/api/v1/identity/invitations/7f0c":         "/api/v1/identity/invitations/7f0c",
+		"/api/v1/identity/users/7f0c":               "/api/v1/identity/users/7f0c",
+	} {
+		if got := Path(in); got != want {
+			t.Errorf("Path(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -129,7 +129,7 @@ func CSRFProtection(cfg CSRFConfig, logger *zap.Logger) gin.HandlerFunc {
 
 		// Cookie present but no Origin/Referer — block (suspicious browser request)
 		logger.Warn("CSRF: Cookie-authenticated request with no Origin/Referer header",
-			logsafe.String("path", c.Request.URL.Path),
+			logsafe.String("path", logsafe.Path(c.Request.URL.Path)),
 			logsafe.String("method", method))
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 			"error": "missing origin header",

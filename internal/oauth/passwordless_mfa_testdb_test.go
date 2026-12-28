@@ -31,7 +31,9 @@ func (x *externalHarness) approvedQR(user string) string {
 
 func (x *externalHarness) pollQR(user string) (int, map[string]interface{}) {
 	x.t.Helper()
-	w := x.get("/oauth/qr-login/poll?" + url.Values{"session_token": {x.approvedQR(user)}, "login_session": {x.loginSession()}}.Encode())
+	token, login := x.approvedQR(user), x.loginSession()
+	x.issuer.redis.Client.Set(context.Background(), "qr_oauth:"+token, login, time.Minute)
+	w := x.get("/oauth/qr-login/poll?" + url.Values{"session_token": {token}, "login_session": {login}}.Encode())
 	var out map[string]interface{}
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
 	return w.Code, out

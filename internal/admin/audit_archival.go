@@ -523,10 +523,19 @@ func (s *Service) handleRestoreAuditArchive(c *gin.Context) {
 		return
 	}
 
+	// All of the archive or none of it: a restore that skipped what would not go
+	// in reported success for a trail with holes.
 	restored := 0
+	ctx := c.Request.Context()
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to restore the archive"})
+		return
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after the commit
 	for _, evt := range events {
 		details, _ := json.Marshal(evt["details"])
-		_, err := s.db.Pool.Exec(c.Request.Context(),
+		tag, err := tx.Exec(ctx,
 			`INSERT INTO audit_events (id, timestamp, event_type, category, action, outcome,
 			  actor_id, actor_type, actor_ip, target_id, target_type, resource_id,
 			  details, session_id, request_id, org_id)
@@ -535,9 +544,18 @@ func (s *Service) handleRestoreAuditArchive(c *gin.Context) {
 			evt["id"], evt["timestamp"], evt["event_type"], evt["category"], evt["action"], evt["outcome"],
 			evt["actor_id"], evt["actor_type"], evt["actor_ip"], evt["target_id"], evt["target_type"], evt["resource_id"],
 			details, evt["session_id"], evt["request_id"], org.ID)
-		if err == nil {
-			restored++
+		if err != nil {
+			s.logger.Error("audit archive not restored", logsafe.String("archive_id", id),
+				zap.Int("events", len(events)), zap.Error(err))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "An event in the archive could not be restored; nothing was changed"})
+			return
 		}
+		restored += int(tag.RowsAffected())
+	}
+	if err := tx.Commit(ctx); err != nil {
+		s.logger.Error("audit archive not restored", logsafe.String("archive_id", id), zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to restore the archive"})
+		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": fmt.Sprintf("Restored %d events", restored), "restored_count": restored})

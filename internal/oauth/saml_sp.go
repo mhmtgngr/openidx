@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -276,6 +277,10 @@ func (s *Service) handleCreateSAMLServiceProvider(c *gin.Context) {
 	// Create the SP
 	sp, err := s.createSAMLServiceProvider(c.Request.Context(), &req)
 	if err != nil {
+		if errors.Is(err, errSPAddress) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		s.logger.Error("Failed to create SAML service provider", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create service provider"})
 		return
@@ -305,6 +310,10 @@ func (s *Service) handleUpdateSAMLServiceProvider(c *gin.Context) {
 	if err != nil {
 		if errors.Is(err, ErrSPNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Service provider not found"})
+			return
+		}
+		if errors.Is(err, errSPAddress) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
 		s.logger.Error("Failed to update SAML service provider", zap.Error(err), logsafe.String("id", spID))
@@ -453,6 +462,10 @@ func (s *Service) handleImportSAMLMetadata(c *gin.Context) {
 
 	sp, err := s.createSAMLServiceProvider(c.Request.Context(), createReq)
 	if err != nil {
+		if errors.Is(err, errSPAddress) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		s.logger.Error("Failed to create SP from metadata", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to import service provider"})
 		return
@@ -572,8 +585,22 @@ func (s *Service) getSAMLServiceProviderByEntityID(ctx context.Context, entityID
 	return &sp, nil
 }
 
+// errSPAddress refuses a service provider's address that is not a web address.
+var errSPAddress = errors.New("acs_url and slo_url must be http or https addresses")
+
+// webAddress reports whether raw is an absolute http or https address. An
+// assertion is posted to acs_url by a form in the user's browser, on this
+// server's own page, and slo_url is a redirect: any other scheme there is code.
+func webAddress(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https")
+}
+
 // createSAMLServiceProvider creates a new SP in the database
 func (s *Service) createSAMLServiceProvider(ctx context.Context, req *CreateSAMLServiceProviderRequest) (*SAMLServiceProvider, error) {
+	if !webAddress(req.ACSURL) || (req.SLOURL != "" && !webAddress(req.SLOURL)) {
+		return nil, errSPAddress
+	}
 	id := uuid.New().String()
 	enabled := resolveSPEnabled(req.Enabled)
 
@@ -651,6 +678,9 @@ var samlSPColumnRE = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
 // updateSAMLServiceProvider updates an existing SP
 func (s *Service) updateSAMLServiceProvider(ctx context.Context, id string, req *UpdateSAMLServiceProviderRequest) (*SAMLServiceProvider, error) {
+	if (req.ACSURL != nil && !webAddress(*req.ACSURL)) || (derefStr(req.SLOURL) != "" && !webAddress(*req.SLOURL)) {
+		return nil, errSPAddress
+	}
 	// Get existing SP
 	sp, err := s.getSAMLServiceProviderByID(ctx, id)
 	if err != nil {

@@ -563,7 +563,7 @@ func (s *Service) getBlockedCountries(ctx context.Context) []string {
 	err = s.db.Pool.QueryRow(ctx,
 		"SELECT value FROM system_settings WHERE key = 'system'").Scan(&valueBytes)
 	if err != nil {
-		s.logger.Debug("Failed to load system settings for country block", zap.Error(err))
+		s.logger.Warn("country restriction not applied: the settings could not be read", zap.Error(err))
 		return nil
 	}
 
@@ -3717,12 +3717,14 @@ func (s *Service) handleAuthorizationCodeGrant(c *gin.Context) {
 	client, err := s.GetClient(c.Request.Context(), clientID)
 	if err != nil {
 		s.logger.Debug("Failed to get client", zap.String("client_id", clientID), zap.Error(err))
+		s.auditClientAuthFailure(c)
 		c.JSON(401, gin.H{"error": "invalid_client"})
 		return
 	}
 
 	// The client's secret, or for a client that has none, PKCE (below).
 	if !client.mayRedeemCode(clientSecret, authCode.CodeChallenge != "") {
+		s.auditClientAuthFailure(c)
 		c.JSON(401, gin.H{"error": "invalid_client"})
 		return
 	}
@@ -3932,6 +3934,7 @@ func (s *Service) handleRefreshTokenGrant(c *gin.Context) {
 	// Verify client
 	client, err := s.GetClient(c.Request.Context(), clientID)
 	if err != nil || !client.secretMatches(clientSecret) {
+		s.auditClientAuthFailure(c)
 		c.JSON(401, gin.H{"error": "invalid_client"})
 		return
 	}
@@ -4172,7 +4175,7 @@ func (s *Service) handleClientCredentialsGrant(c *gin.Context) {
 	// so anyone could mint a token those APIs accept.
 	client, err := s.authenticateConfidentialClient(c)
 	if err != nil {
-		writeClientAuthError(c, err)
+		s.writeClientAuthError(c, err)
 		return
 	}
 	clientID := client.ClientID
@@ -4233,11 +4236,13 @@ func (s *Service) requireTokenEndpointClientAuth() gin.HandlerFunc {
 		}
 		client, err := s.GetClient(c.Request.Context(), clientID)
 		if err != nil || client == nil {
+			s.auditClientAuthFailure(c)
 			c.AbortWithStatusJSON(401, gin.H{"error": "invalid_client"})
 			return
 		}
 		if client.Type != "public" {
 			if !client.secretMatches(clientSecret) {
+				s.auditClientAuthFailure(c)
 				c.AbortWithStatusJSON(401, gin.H{"error": "invalid_client"})
 				return
 			}
@@ -5027,7 +5032,9 @@ func (s *Service) handleLogout(c *gin.Context) {
 	if bearerToken != "" {
 		if claims, err := s.parseVerifiedClaims(bearerToken, false); err == nil {
 			if expSec, ok := claims["exp"].(float64); ok && expSec > 0 {
-				_ = s.MarkAccessTokenRevoked(c.Request.Context(), bearerToken, time.Unix(int64(expSec), 0))
+				if err := s.MarkAccessTokenRevoked(c.Request.Context(), bearerToken, time.Unix(int64(expSec), 0)); err != nil {
+					s.logger.Error("logout: the access token was not revoked", zap.Error(err))
+				}
 			}
 		}
 	}
@@ -5050,8 +5057,12 @@ func (s *Service) handleLogout(c *gin.Context) {
 	}
 
 	if userID != "" {
-		s.revokeAllUserSessions(c.Request.Context(), userID)
-		s.revokeAllUserRefreshTokens(c.Request.Context(), userID)
+		if err := s.revokeAllUserSessions(c.Request.Context(), userID); err != nil {
+			s.logger.Error("logout: the user's sessions were not ended", logsafe.String("user_id", userID), zap.Error(err))
+		}
+		if err := s.revokeAllUserRefreshTokens(c.Request.Context(), userID); err != nil {
+			s.logger.Error("logout: the user's refresh tokens were not revoked", logsafe.String("user_id", userID), zap.Error(err))
+		}
 
 		// If the caller authenticated this logout with a Bearer access
 		// token, the per-token blacklist above already kills that exact

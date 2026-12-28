@@ -105,7 +105,7 @@ func Guard(serving string, logger *zap.Logger) gin.HandlerFunc {
 			logger.Warn("request carried a token minted in another cell",
 				logsafe.String("token_cell", asString),
 				zap.String("serving_cell", serving),
-				logsafe.String("path", c.Request.URL.Path))
+				logsafe.String("path", logsafe.Path(c.Request.URL.Path)))
 		}
 		c.AbortWithStatusJSON(http.StatusMisdirectedRequest, gin.H{
 			"error":             "misdirected_request",

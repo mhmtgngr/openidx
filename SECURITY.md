@@ -56,6 +56,9 @@ Handling is best effort. There is no service-level agreement.
   30 days for a high one and 90 days for a medium one, counted from its
   assessment. The same targets apply to a known vulnerability in a dependency
   that OpenIDX is exposed to.
+- **Dependency updates:** Renovate opens update pull requests every week, and
+  at once for a known vulnerability. We aim to merge or decline a minor or patch
+  update within 30 days and a major one within 90.
 - **Fix and release:** the fix ships in a release. The advisory, and a CVE
   where one applies, is published when that release is available.
 - **Disclosure:** coordinated. We ask for up to 90 days from the report to a

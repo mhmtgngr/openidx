@@ -14,6 +14,17 @@ It describes the code in this repository. Paths are relative to the repository r
 
 The table is the target. The inventory below says which controls exist for each store.
 
+What each level asks for:
+
+| Requirement | L4 | L3 | L2 | L1 |
+|---|---|---|---|---|
+| Encryption in the database | Hash or column encryption | Disk or volume encryption by the operator | Same as L3 | None |
+| Encryption in transit | TLS | TLS | TLS | TLS |
+| Integrity | Authenticated encryption | Audit records are chained by hash | Database constraints | Signature or TLS |
+| In logs | Never | Identifiers only | Allowed | Allowed |
+| Retention | Until used, replaced or expired | A period the operator sets | While in use | While in use |
+| Export | Not exported | By an administrator, and audited | By an administrator | Free |
+
 ## Controls referred to below
 
 | Short name | What it is | Source |
@@ -87,6 +98,30 @@ usable. In production, configuration validation stops the start when either key 
 | Diagnostic text | AI model provider, when configured | Masking level `off`, `mask` (default) or `strict` | `internal/agentic/redact.go` |
 | Phone number or email, and the message | SMS and mail providers | Operator-configured provider | `internal/sms`, `internal/notifications` |
 | First 5 characters of a password's SHA-1 | Breach lookup service, when `PASSWORD_BREACH_CHECK` is on (default on) | The password is not sent | `internal/identity/password_rules.go`, `internal/identity/passwords.go` |
+
+### Every outside service the platform can call
+
+A guarded address is checked when it is called and refused if it points at the
+server itself, a cloud metadata address or a platform service
+(`internal/common/netutil/outbound.go`).
+
+| Service | Address set by | Source |
+|---|---|---|
+| Upstream OIDC and social providers, their key sets | Administrator; guarded | `internal/federation/oidcrp`, `internal/oauth/social_login.go` |
+| Back-channel logout, shared signals, webhooks | Administrator or application owner; guarded | `internal/oauth/backchannel_logout.go`, `internal/oauth/ssf.go`, `internal/webhooks` |
+| LDAP, Entra ID and HR directories | Administrator | `internal/directory` |
+| Outbound SCIM targets | Administrator; guarded | `internal/scimclient` |
+| SMS providers and webhook, SMTP server | Operator or administrator | `internal/sms`, `internal/email` |
+| Push services (APNs, FCM, ntfy) | Fixed, or operator for ntfy | `internal/identity/pushmfa.go`, `internal/notifications/ntfy.go` |
+| Password breach lookup, IP geolocation | Fixed default; operator can change the geolocation service | `internal/identity/passwords.go`, `internal/risk/service.go` |
+| Bot challenge | Operator | `internal/botgate/turnstile.go` |
+| Endpoint detection (EDR) sources, MCP servers | Administrator; guarded | `internal/access/edr`, `internal/access/mcp_gateway.go` |
+| Play Integrity | Fixed | `internal/access/play_integrity.go` |
+| Cloud just-in-time access | Fixed per cloud | `internal/access/cloud_jit.go` |
+| Ticket systems | Administrator | `internal/governance/ticket` |
+| SIEM, backup object storage, OpenBao | Operator | `internal/audit/siem_sinks.go`, `internal/backup/storage.go`, `internal/vault/openbao.go` |
+| AI model provider | Operator or administrator | `internal/agentic/provider`, `internal/ai` |
+| Published applications | Administrator; checked when published | `internal/access/publish_target_pin.go` |
 
 ## Logs, caching, retention and export
 

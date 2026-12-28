@@ -87,7 +87,7 @@ func opaAuthz(client *opa.Client, logger *zap.Logger, devMode, observe bool) gin
 		if err != nil {
 			logger.Warn("OPA authorization error",
 				zap.Error(err),
-				logsafe.String("path", c.Request.URL.Path),
+				logsafe.String("path", logsafe.Path(c.Request.URL.Path)),
 				zap.String("user_id", uid),
 			)
 			if devMode || observe {
@@ -109,7 +109,7 @@ func opaAuthz(client *opa.Client, logger *zap.Logger, devMode, observe bool) gin
 			}
 			logger.Info(verdict,
 				logsafe.String("route", c.FullPath()),
-				logsafe.String("path", c.Request.URL.Path),
+				logsafe.String("path", logsafe.Path(c.Request.URL.Path)),
 				logsafe.String("method", c.Request.Method),
 				zap.String("user_id", uid),
 				zap.Bool("allow", decision.Allow),

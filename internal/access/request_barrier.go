@@ -218,7 +218,7 @@ func (s *Service) recordBarrier(c *gin.Context, ctx context.Context, routeID, mo
 	s.logger.Warn("cross-application request",
 		zap.String("mode", mode), zap.Bool("refused", refused), zap.String("reason", reason),
 		logsafe.String("host", c.Request.Host), logsafe.String("method", c.Request.Method),
-		logsafe.String("path", c.Request.URL.Path), logsafe.String("origin", source))
+		logsafe.String("path", logsafe.Path(c.Request.URL.Path)), logsafe.String("origin", source))
 
 	details := map[string]interface{}{
 		"reason": "cross_app_request", "barrier_reason": reason, "mode": mode,

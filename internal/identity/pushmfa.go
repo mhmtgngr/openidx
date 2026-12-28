@@ -11,6 +11,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -925,8 +926,8 @@ func (s *Service) sendAPNSNotification(ctx context.Context, token string, payloa
 	if s.cfg.PushMFA.APNSProduction {
 		host = "https://api.push.apple.com"
 	}
-	url := fmt.Sprintf("%s/3/device/%s", host, token)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(jsonBody))
+	endpoint := host + "/3/device/" + url.PathEscape(token)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(jsonBody))
 	if err != nil {
 		return fmt.Errorf("failed to create APNS request: %w", err)
 	}

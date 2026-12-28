@@ -41,10 +41,38 @@ services:
       - ./init-pam-guac.sh:/docker-entrypoint-initdb.d/00-init-pam-guac.sh:ro
       - ./init-guacamole.sql:/docker-entrypoint-initdb.d/guacamole-schema.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U guacamole"]
+      # Over TCP: the server that runs the init scripts answers on the socket
+      # only, so this passes once both databases are in place.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U guacamole"]
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - openidx-network
+
+  # Gives guacadmin the generated password in both brokers before they start. The
+  # schema seeds guacadmin/guacadmin, and both brokers publish a port. Runs on
+  # every start, so an older install is corrected too.
+  pam-guac-admin-password:
+    image: postgres:16-alpine
+    container_name: openidx-pam-guac-admin-password
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        GUACAMOLE_DATABASE_URL="$$DIRECT_DATABASE_URL" GUACAMOLE_ADMIN_PASSWORD="$$DIRECT_ADMIN_PASSWORD" sh /seed/guacamole-admin-password.sh
+        GUACAMOLE_DATABASE_URL="$$ZITI_DATABASE_URL" GUACAMOLE_ADMIN_PASSWORD="$$ZITI_ADMIN_PASSWORD" sh /seed/guacamole-admin-password.sh
+    environment:
+      - PGPASSWORD=${PAM_GUAC_DB_PASSWORD:?PAM_GUAC_DB_PASSWORD required - run scripts/generate-secrets.sh}
+      - DIRECT_DATABASE_URL=postgres://guacamole@pam-guac-postgres:5432/guac_direct?sslmode=disable
+      - DIRECT_ADMIN_PASSWORD=${GUACAMOLE_ADMIN_PASSWORD:?GUACAMOLE_ADMIN_PASSWORD required - run scripts/generate-secrets.sh}
+      - ZITI_DATABASE_URL=postgres://guacamole@pam-guac-postgres:5432/guac_ziti?sslmode=disable
+      - ZITI_ADMIN_PASSWORD=${GUACAMOLE_ZITI_ADMIN_PASSWORD:?GUACAMOLE_ZITI_ADMIN_PASSWORD required - run scripts/generate-secrets.sh}
+    volumes:
+      - ./guacamole-admin-password.sh:/seed/guacamole-admin-password.sh:ro
+    depends_on:
+      pam-guac-postgres:
+        condition: service_healthy
+    restart: "no"
     networks:
       - openidx-network
 
@@ -92,8 +120,10 @@ services:
       - REMOTE_IP_VALVE_ENABLED=true
       - REMOTE_IP_VALVE_INTERNAL_PROXIES=127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.89\.\d{1,3}\.\d{1,3}
     depends_on:
-      - pam-guacd
-      - pam-guac-postgres
+      pam-guacd:
+        condition: service_started
+      pam-guac-admin-password:
+        condition: service_completed_successfully
     ports:
       - "8086:8080"
     networks:
@@ -169,8 +199,10 @@ services:
       - REMOTE_IP_VALVE_ENABLED=true
       - REMOTE_IP_VALVE_INTERNAL_PROXIES=127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.89\.\d{1,3}\.\d{1,3}
     depends_on:
-      - pam-guacd-ziti
-      - pam-guac-postgres
+      pam-guacd-ziti:
+        condition: service_started
+      pam-guac-admin-password:
+        condition: service_completed_successfully
     ports:
       - "8087:8080"
     networks:

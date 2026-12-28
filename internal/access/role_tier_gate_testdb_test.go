@@ -64,7 +64,7 @@ func TestOperatorPagesNeedTheOperatorTier(t *testing.T) {
 		{http.MethodGet, rs + "/" + session, ""},
 		{http.MethodPost, rs + "/" + session + "/end", `{"reason":"tier test"}`},
 		{http.MethodGet, rs + "/" + session + "/ws", ""},
-		{http.MethodPost, rs + "/" + session + "/recording/chunk", "recorded-" + f.suffix},
+		{http.MethodPost, rs + "/" + session + "/recording/chunk", "\x1a\x45\xdf\xa3recorded-" + f.suffix},
 		{http.MethodPost, rs + "/" + session + "/recording/finalize", ""},
 		{http.MethodGet, rs + "/" + session + "/recording", ""},
 		// Agent Fleet.

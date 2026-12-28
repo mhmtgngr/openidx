@@ -227,7 +227,7 @@ func warnUnanswerableCrossOrg(c *gin.Context, cfg TenantResolverConfig) {
 	cfg.Logger.Warn(
 		"X-Org-ID ignored: TenantResolver ran before authentication, so the platform-admin predicate has no roles to read. "+
 			"Mount the resolver after the auth middleware (see cmd/admin-api) if this service is meant to honor cross-org access.",
-		logsafe.String("path", c.Request.URL.Path),
+		logsafe.String("path", logsafe.Path(c.Request.URL.Path)),
 		logsafe.String("method", c.Request.Method),
 	)
 }

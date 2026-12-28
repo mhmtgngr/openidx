@@ -418,15 +418,15 @@ func (s *Service) executePlaygroundAuthorize(session PlaygroundSession) Playgrou
 		}
 	}
 
-	authURL := fmt.Sprintf(
-		"%s/oauth/authorize?response_type=code&client_id=%s&redirect_uri=%s&scope=%s&state=%s&code_challenge=%s&code_challenge_method=S256",
-		oauthBaseURL,
-		session.ClientID,
-		session.RedirectURI,
-		strings.ReplaceAll(session.Scopes, " ", "+"),
-		session.State,
-		session.CodeChallenge,
-	)
+	authURL := oauthBaseURL + "/oauth/authorize?" + url.Values{
+		"response_type":         {"code"},
+		"client_id":             {session.ClientID},
+		"redirect_uri":          {session.RedirectURI},
+		"scope":                 {session.Scopes},
+		"state":                 {session.State},
+		"code_challenge":        {session.CodeChallenge},
+		"code_challenge_method": {"S256"},
+	}.Encode()
 
 	return PlaygroundExecResult{
 		Step:    "authorize",

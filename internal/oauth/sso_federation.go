@@ -392,6 +392,14 @@ func (s *Service) handleCallback(c *gin.Context) {
 		ssoRefuse(c, externalErrUnavailable, loginSession)
 		return
 	}
+	// Every provider answers at this one address. One that names itself in the
+	// answer (RFC 9207) must be the one this sign-in was sent to, or the code
+	// would be handed to another provider's token endpoint.
+	if iss := c.Query("iss"); iss != md.Issuer && (iss != "" || md.IssParameterSupported) {
+		audit("sso_login", "failure", "", idpDetails(map[string]interface{}{"reason": "issuer_mismatch"}))
+		ssoRefuse(c, ssoErrIdP, loginSession)
+		return
+	}
 	rawIDToken, err := s.exchangeSSOCode(ctx, md, idp, code, originalParams["upstream_code_verifier"])
 	if err != nil {
 		s.logger.Warn("SSO: code exchange failed", zap.Error(err))

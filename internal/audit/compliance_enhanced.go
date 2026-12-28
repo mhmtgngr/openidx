@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"mime"
 	"net/http"
 	"time"
 
@@ -1253,7 +1254,7 @@ func (s *Service) handleDownloadEvidence(c *gin.Context) {
 		}
 
 		c.Header("Content-Disposition",
-			fmt.Sprintf("attachment; filename=evidence_%s_%s.json", report.Framework, report.GeneratedAt.Format("2006-01-02")))
+			mime.FormatMediaType("attachment", map[string]string{"filename": fmt.Sprintf("evidence_%s_%s.json", report.Framework, report.GeneratedAt.Format("2006-01-02"))}))
 		c.JSON(http.StatusOK, evidencePackage)
 		return
 	}
@@ -1276,7 +1277,7 @@ func (s *Service) handleDownloadEvidence(c *gin.Context) {
 	}
 
 	c.Header("Content-Disposition",
-		fmt.Sprintf("attachment; filename=evidence_%s_%s.json", report.Framework, report.GeneratedAt.Format("2006-01-02")))
+		mime.FormatMediaType("attachment", map[string]string{"filename": fmt.Sprintf("evidence_%s_%s.json", report.Framework, report.GeneratedAt.Format("2006-01-02"))}))
 	c.JSON(http.StatusOK, evidencePackage)
 }
 

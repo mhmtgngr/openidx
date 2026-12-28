@@ -155,7 +155,7 @@ func GinMiddleware(logger *zap.Logger) gin.HandlerFunc {
 		fields := []zap.Field{
 			zap.Int("status", status),
 			logsafe.String("method", c.Request.Method),
-			logsafe.String("path", path),
+			logsafe.String("path", logsafe.Path(path)),
 			logsafe.QueryField("query", query),
 			logsafe.String("ip", c.ClientIP()),
 			logsafe.String("user-agent", c.Request.UserAgent()),
