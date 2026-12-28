@@ -14,6 +14,7 @@ import (
 
 	"github.com/openidx/openidx/agent/internal/agent"
 	"github.com/openidx/openidx/agent/internal/devicekey"
+	"github.com/openidx/openidx/agent/internal/secretfile"
 	"github.com/openidx/openidx/agent/internal/transport"
 	"github.com/openidx/openidx/agent/internal/updater"
 )
@@ -141,7 +142,7 @@ func enrollOnce(logger *zap.Logger, serverURL, token, configDir, manifestURL str
 	// already present on disk (the device enrolled its identity on a prior run),
 	// wire the Ziti transport now — even without a fresh JWT. Otherwise a device
 	// that already enrolled its identity would keep dialing an empty service.
-	identityPath := filepath.Join(configDir, "ziti-identity.json")
+	identityPath := filepath.Join(configDir, zitiIdentityFile)
 	if resp.ZitiService != "" {
 		if _, statErr := os.Stat(identityPath); statErr == nil {
 			cfg.ZitiIdentityFile = identityPath
@@ -158,11 +159,12 @@ func enrollOnce(logger *zap.Logger, serverURL, token, configDir, manifestURL str
 	// Step 3: Ziti enrollment (if server provided a Ziti JWT). The JWT is
 	// exchanged for a Ziti identity right here — no operator step — and the
 	// transport factory picks up ziti-identity.json on the next run. The JWT
-	// is also kept on disk so a failed exchange can be retried manually
-	// (`ziti edge enroll ziti-enrollment.jwt`).
+	// is on disk only until the exchange succeeds, so a failed one can be
+	// retried manually (`ziti edge enroll ziti-enrollment.jwt`). Both files are
+	// private from the start: whoever copies the identity can be this device.
 	if resp.ZitiJWT != "" {
-		jwtPath := filepath.Join(configDir, "ziti-enrollment.jwt")
-		if err := os.WriteFile(jwtPath, []byte(resp.ZitiJWT), 0600); err != nil {
+		jwtPath := filepath.Join(configDir, zitiJWTFile)
+		if err := secretfile.WritePrivatePlain(jwtPath, []byte(resp.ZitiJWT)); err != nil {
 			logger.Warn("Failed to save Ziti JWT", zap.Error(err))
 		} else {
 			logger.Info("Ziti enrollment JWT saved", zap.String("path", jwtPath))
@@ -177,7 +179,7 @@ func enrollOnce(logger *zap.Logger, serverURL, token, configDir, manifestURL str
 			if err := cfg.Save(configDir); err != nil {
 				logger.Warn("Failed to update config with Ziti identity path", zap.Error(err))
 			}
-			if err := enrollZitiIdentity(resp.ZitiJWT, identityPath); err != nil {
+			if err := exchangeZitiJWT(resp.ZitiJWT, identityPath); err != nil {
 				// Not fatal: the agent still works over HTTPS, and the saved
 				// JWT allows a later retry while it is still valid.
 				logger.Warn("Ziti identity enrollment failed; agent will use HTTPS transport",
@@ -185,6 +187,9 @@ func enrollOnce(logger *zap.Logger, serverURL, token, configDir, manifestURL str
 			} else {
 				logger.Info("Ziti identity enrolled", zap.String("path", identityPath))
 				result.ZitiIdentity = identityPath
+				if err := secretfile.Remove(jwtPath); err != nil {
+					logger.Warn("could not delete the used Ziti enrollment JWT", zap.Error(err))
+				}
 			}
 		}
 	}
@@ -195,6 +200,35 @@ func enrollOnce(logger *zap.Logger, serverURL, token, configDir, manifestURL str
 
 	return result, nil
 }
+
+const (
+	zitiIdentityFile = "ziti-identity.json"
+	zitiJWTFile      = "ziti-enrollment.jwt"
+)
+
+// ProtectOverlayKey closes the overlay key and the enrollment JWT an older
+// agent, or a program in the user's session, left readable to others, and
+// deletes a JWT that has been exchanged. The Windows service calls it before it
+// uses the key.
+func ProtectOverlayKey(configDir string) error {
+	jwtPath := filepath.Join(configDir, zitiJWTFile)
+	err := secretfile.MakePrivate(filepath.Join(configDir, zitiIdentityFile))
+	if err == nil {
+		return secretfile.Remove(jwtPath)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Not exchanged yet: the JWT is what a retry needs.
+	if err := secretfile.MakePrivate(jwtPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// exchangeZitiJWT is enrollZitiIdentity; a variable so that a test can stand in
+// for the controller.
+var exchangeZitiJWT = enrollZitiIdentity
 
 // enrollZitiIdentity exchanges a one-time enrollment JWT for a Ziti identity
 // (key + certs) and writes it to identityPath. Mirrors the access-service's
@@ -235,7 +269,7 @@ func enrollZitiIdentity(jwtStr, identityPath string) error {
 	if err != nil {
 		return fmt.Errorf("marshal identity: %w", err)
 	}
-	if err := os.WriteFile(identityPath, data, 0600); err != nil {
+	if err := secretfile.WritePrivatePlain(identityPath, data); err != nil {
 		return fmt.Errorf("write identity file: %w", err)
 	}
 	return nil

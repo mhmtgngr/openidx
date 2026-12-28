@@ -12,15 +12,25 @@ import (
 	"sync"
 
 	"github.com/openziti/sdk-golang/ziti"
+
+	"github.com/openidx/openidx/agent/internal/overlaypipe"
 )
 
 // Dialer holds a loaded Ziti context (an enrolled identity).
 type Dialer struct {
 	ctx ziti.Context
+	// broker dials instead of ctx in a process that may not read the identity.
+	broker func(service string) (net.Conn, error)
 }
 
 // NewDialer loads the enrolled Ziti identity file and initialises a context.
+//
+// When the identity is readable only by the Windows service, the service dials
+// for this process.
 func NewDialer(identityFile string) (*Dialer, error) {
+	if overlaypipe.Needed(identityFile) {
+		return &Dialer{broker: overlaypipe.Dial}, nil
+	}
 	cfg, err := ziti.NewConfigFromFile(identityFile)
 	if err != nil {
 		return nil, fmt.Errorf("load ziti identity: %w", err)
@@ -34,6 +44,9 @@ func NewDialer(identityFile string) (*Dialer, error) {
 
 // Dial opens a connection to the named Ziti service over the overlay.
 func (d *Dialer) Dial(service string) (net.Conn, error) {
+	if d.broker != nil {
+		return d.broker(service)
+	}
 	return d.ctx.Dial(service)
 }
 
@@ -59,7 +72,7 @@ func (d *Dialer) Bridge(service string) (localAddr string, stop func(), err erro
 		return "", nil, fmt.Errorf("loopback listen: %w", err)
 	}
 
-	stop = serveBridge(ln, sameUser, func() (net.Conn, error) { return d.ctx.Dial(service) })
+	stop = serveBridge(ln, sameUser, func() (net.Conn, error) { return d.Dial(service) })
 	return ln.Addr().String(), stop, nil
 }
 

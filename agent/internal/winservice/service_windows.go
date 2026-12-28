@@ -6,8 +6,10 @@ package winservice
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
+	"net"
 	"os"
 	"sync"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/openidx/openidx/agent/internal/agent"
 	"github.com/openidx/openidx/agent/internal/enrollment"
 	"github.com/openidx/openidx/agent/internal/ipc"
+	"github.com/openidx/openidx/agent/internal/overlaypipe"
 	"github.com/openidx/openidx/agent/internal/tunnel"
 	"github.com/openidx/openidx/agent/internal/updater"
 )
@@ -147,6 +150,9 @@ func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- svc.S
 			cancel()
 			return
 		}
+		if err := enrollment.ProtectOverlayKey(h.configDir); err != nil {
+			h.logger.Error("service: the overlay key may be readable by other accounts", zap.Error(err))
+		}
 		// The service runs in session 0 (no interactive desktop), so screen
 		// capture would be black and injected input would go nowhere. Remote
 		// support runs in the TRAY (user session) instead; the service only does
@@ -173,6 +179,13 @@ func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- svc.S
 			h.logger.Warn("service: ipc server stopped", zap.Error(err))
 		}
 	}()
+	// Overlay connections for the tray and the desktop app, which cannot read
+	// the device's overlay key.
+	go func() {
+		if err := overlaypipe.Serve(ctx, h.dialOverlay); err != nil {
+			h.logger.Warn("service: overlay pipe stopped", zap.Error(err))
+		}
+	}()
 	// Periodic self-update (no-op unless update_manifest_url is configured).
 	go h.updateLoop(ctx)
 	// The tray in every signed-in session, right after an install or upgrade
@@ -196,6 +209,22 @@ func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- svc.S
 			}
 		}
 	}
+}
+
+// dialOverlay dials an overlay service with the running agent's identity.
+func (h *handler) dialOverlay(service string) (net.Conn, error) {
+	h.mu.Lock()
+	a := h.agent
+	h.mu.Unlock()
+	if a == nil {
+		return nil, errors.New("this device is not enrolled")
+	}
+	conn, err := a.DialOverlay(service)
+	if err != nil {
+		h.logger.Warn("service: overlay connection for the signed-in user failed",
+			zap.String("service", service), zap.Error(err))
+	}
+	return conn, err
 }
 
 // IsWindowsService reports whether the process was started by the SCM.

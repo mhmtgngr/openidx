@@ -77,12 +77,11 @@
 // enrolled user" when the service writes first?) is recorded in
 // docs/CLIENT-ACCESS-DESIGN.md §4.
 //
-// NOT COVERED, and said rather than implied: ziti-identity.json is written by
-// the OpenZiti SDK's own enrolment call and read back by the SDK's transport,
-// neither of which goes through this package. Sealing it would hand the SDK
-// ciphertext, and unsealing it to a temporary file to hand over would put the
-// private key back on disk to no purpose. It needs an SDK-side change and is
-// recorded in docs/CLIENT-ACCESS-DESIGN.md §4 rather than half-done here.
+// ziti-identity.json is private but NOT SEALED. The OpenZiti SDK and the tunnel
+// read it themselves, so sealing it would hand them ciphertext. It is written
+// with WritePrivatePlain, and the Windows service applies MakePrivate to one an
+// older agent left behind. A program in the user's session that needs the
+// overlay asks the service for a connection (internal/overlaypipe).
 package secretfile
 
 import (
@@ -150,6 +149,27 @@ func WritePrivatePlain(path string, data []byte) error {
 		err = cerr
 	}
 	return err
+}
+
+// MakePrivate gives an existing file the protection WritePrivatePlain gives a
+// new one, whoever wrote it and with whatever permissions. The contents move to
+// a new file that then takes the name, because the account that created a file
+// owns it, and an owner can undo any restriction. The old file stays until the
+// new one is complete.
+func MakePrivate(path string) error {
+	data, err := os.ReadFile(path) //nolint:gosec // G304: the caller names one of the agent's own files
+	if err != nil {
+		return err
+	}
+	next := path + ".new"
+	if err := WritePrivatePlain(next, data); err != nil {
+		return err
+	}
+	if err := os.Rename(next, path); err != nil {
+		_ = Remove(next)
+		return err
+	}
+	return nil
 }
 
 func write(path string, data []byte, shared bool) error {

@@ -27,6 +27,9 @@ type Agent struct {
 	config    *AgentConfig
 	configDir string
 	client    transport.Transport
+	// overlay is client for DialOverlay, whose callers are not on the agent's
+	// own loop.
+	overlay   atomic.Pointer[transport.Transport]
 	registry  *checks.Registry
 	engine    *checks.Engine
 	serverCfg *ServerConfig
@@ -163,6 +166,7 @@ func NewAgent(logger *zap.Logger, configDir string) (*Agent, error) {
 		engine:    engine,
 		serverCfg: &defaultCfg,
 	}
+	a.overlay.Store(&client)
 
 	return a, nil
 }
@@ -574,6 +578,8 @@ func (a *Agent) reloadIfReenrolled() bool {
 	a.config = cfg
 	a.client = transport.NewTransport(cfg.ServerURL, cfg.AuthToken, cfg.AgentID,
 		cfg.ZitiIdentityFile, cfg.ZitiServiceName, a.logger)
+	overlay := a.client
+	a.overlay.Store(&overlay)
 	if a.deviceKey != nil {
 		transport.SetSigner(a.client, devicekey.Signer{Key: a.deviceKey, AgentID: cfg.AgentID})
 	}

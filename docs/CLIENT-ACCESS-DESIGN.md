@@ -324,14 +324,13 @@ fails the build.
 Two files, and both are said here rather than left to be discovered:
 
 - **`ziti-identity.json`** — the private key that puts the device on the
-  overlay. The OpenZiti SDK writes it during enrolment and reads it back itself
-  through `ZitiIdentityFile`; neither call goes through `agent/internal/secretfile`.
-  Sealing it would hand the SDK ciphertext, and unsealing it to a temporary file
-  to hand over would put the private key back on disk for no gain. It needs an
-  SDK-side change — an identity loaded from bytes rather than from a path — and
-  is deliberately not half-done. On the phone it is still covered by the backup
-  rules and the sandbox; what it lacks is the key-in-the-OS layer the other two
-  now have.
+  overlay. The OpenZiti SDK and the tunnel read it themselves, so sealing it
+  would hand them ciphertext. On Windows it is readable only by SYSTEM,
+  administrators and the account that enrolled the device; the service takes
+  over a file an older agent left open, and deletes the enrollment JWT once it
+  is used. The tray and the desktop app ask the service for a connection
+  instead of reading the key (`agent/internal/overlaypipe`). On the phone it is
+  covered by the backup rules and the sandbox.
 - **`agent.json` on Windows** — unchanged, and for the reason it always had:
   both the SYSTEM service and the user's tray read it, so the per-user DPAPI
   blob and the writer-named DACL that protect `user-tokens.json` would lock one
