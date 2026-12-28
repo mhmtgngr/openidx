@@ -1743,7 +1743,7 @@ func (s *Service) handleDownloadReport(c *gin.Context) {
 		if !name.known() {
 			name = ReportTypeCustom
 		}
-		c.Header("Content-Type", "text/csv")
+		c.Header("Content-Type", "text/csv; charset=utf-8")
 		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s_%s.csv", name, report.GeneratedAt.Format("2006-01-02")))
 		c.String(200, content.String())
 	} else {
@@ -1810,7 +1810,7 @@ func (s *Service) handleExportEvents(c *gin.Context) {
 			escapeCSV(e.TargetType))
 	}
 
-	c.Header("Content-Type", "text/csv")
+	c.Header("Content-Type", "text/csv; charset=utf-8")
 	// How many matched, and how many of them are in the file: the caller must be
 	// able to say that an export is not the whole answer.
 	c.Header("X-Total-Count", strconv.Itoa(total))

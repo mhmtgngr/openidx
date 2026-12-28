@@ -94,7 +94,7 @@ func riskOpenAPISpecHandler() gin.HandlerFunc {
 func docsHTMLHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		html := generateDocsHTML()
-		c.Header("Content-Type", "text/html")
+		c.Header("Content-Type", "text/html; charset=utf-8")
 		c.String(http.StatusOK, html)
 	}
 }

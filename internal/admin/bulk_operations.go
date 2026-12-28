@@ -189,6 +189,7 @@ func (s *Service) executeBulkOperation(orgID, opID, opType string, userIDs []str
 			errMsg = bulkActionResult(tag, err)
 			if errMsg == "" {
 				s.revokeAfterSever(ctx, uid, "bulk disable_users")
+				s.endSessionsAfterDisable(ctx, orgID, uid, "bulk disable_users")
 				s.signalAfterSever(ctx, orgID, uid, "bulk disable_users")
 			}
 		case "delete_users":

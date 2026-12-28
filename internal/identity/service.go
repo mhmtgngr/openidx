@@ -5917,7 +5917,7 @@ func (s *Service) handleExportUsersCSV(c *gin.Context) {
 		return
 	}
 
-	c.Header("Content-Type", "text/csv")
+	c.Header("Content-Type", "text/csv; charset=utf-8")
 	c.Header("Content-Disposition", "attachment; filename=users.csv")
 
 	writer := csv.NewWriter(c.Writer)

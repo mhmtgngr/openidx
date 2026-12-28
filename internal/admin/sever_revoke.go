@@ -6,6 +6,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
+	"github.com/openidx/openidx/internal/common/sessionend"
 	"github.com/openidx/openidx/internal/common/ssfsignal"
 	"github.com/openidx/openidx/internal/revocation"
 )
@@ -68,6 +69,15 @@ func (s *Service) claimsChanged(ctx context.Context, orgID, userID, why string) 
 	}
 	if err := ssfsignal.EnqueueClaimsChange(ctx, s.db.Pool, orgID, why, userID); err != nil {
 		s.logger.Error("a role or group changed, but the token-claims-change signal was not enqueued",
+			zap.String("path", why), logsafe.String("user_id", userID), zap.Error(err))
+	}
+}
+
+// endSessionsAfterDisable ends the sessions of an account that was just
+// disabled. The disable has happened by now, so a failure is logged.
+func (s *Service) endSessionsAfterDisable(ctx context.Context, orgID, userID, why string) {
+	if err := sessionend.EndUser(ctx, s.db.Pool, orgID, userID); err != nil {
+		s.logger.Error("account disabled, but its sessions were not all ended",
 			zap.String("path", why), logsafe.String("user_id", userID), zap.Error(err))
 	}
 }

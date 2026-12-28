@@ -41,6 +41,8 @@ type Metadata struct {
 	ClaimsSupported                  []string `json:"claims_supported,omitempty"`
 	IDTokenSigningAlgValuesSupported []string `json:"id_token_signing_alg_values_supported,omitempty"`
 	CodeChallengeMethodsSupported    []string `json:"code_challenge_methods_supported,omitempty"`
+	// RFC 9207: the provider names itself in every authorization response.
+	IssParameterSupported bool `json:"authorization_response_iss_parameter_supported,omitempty"`
 }
 
 // SupportsPKCE reports whether the provider advertises the S256 code

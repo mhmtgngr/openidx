@@ -13,6 +13,7 @@ import (
 	"github.com/openidx/openidx/internal/common/database"
 	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/secretcrypt"
+	"github.com/openidx/openidx/internal/common/sessionend"
 	"github.com/openidx/openidx/internal/common/ssfsignal"
 )
 
@@ -618,6 +619,7 @@ func (e *SyncEngine) syncUsers(ctx context.Context, connector *LDAPConnector, di
 						result.Errors = append(result.Errors, fmt.Sprintf("failed to disable user %s: %v", user.Username, err))
 					} else {
 						e.revokeTokens(ctx, user.ID, "LDAP sync deprovision (disable)")
+						e.endSessions(ctx, orgID, user.ID)
 						e.signalAccountDisabled(ctx, orgID, user.ID, user.Email, "ldap_disabled")
 						result.UsersDisabled++
 					}
@@ -916,6 +918,7 @@ func (e *SyncEngine) syncAzureADUsers(ctx context.Context, connector *AzureADCon
 						result.Errors = append(result.Errors, fmt.Sprintf("failed to disable user %s: %v", user.Username, err))
 					} else {
 						e.revokeTokens(ctx, user.ID, "Azure AD sync deprovision (disable)")
+						e.endSessions(ctx, orgID, user.ID)
 						e.signalAccountDisabled(ctx, orgID, user.ID, user.Email, "azure_ad_disabled")
 						result.UsersDisabled++
 					}
@@ -1127,6 +1130,15 @@ func (e *SyncEngine) revokeTokens(ctx context.Context, userID, why string) {
 		return
 	}
 	e.revoke(ctx, userID, why)
+}
+
+// endSessions ends the sessions of an account the sync just disabled, so that
+// none works again if the account comes back.
+func (e *SyncEngine) endSessions(ctx context.Context, orgID, userID string) {
+	if err := sessionend.EndUser(ctx, e.db.Pool, orgID, userID); err != nil {
+		e.logger.Error("account disabled by a sync, but its sessions were not all ended",
+			zap.String("user_id", userID), zap.Error(err))
+	}
 }
 
 // signalClaimsChanged enqueues CAEP token-claims-change for users whose group

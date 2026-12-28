@@ -13,6 +13,23 @@ Related documents:
 
 ## Key management as implemented
 
+### Policy
+
+The key lifecycle follows the phases of NIST SP 800-57 Part 1. The periods are
+what the project recommends; the platform does not enforce them (see Not covered).
+
+| Key | Recommended period of use | Replace at once when |
+|---|---|---|
+| OAuth/OIDC and EAM signing keys | 1 year | A host or backup holding it is exposed |
+| Column, vault and recording encryption keys | 2 years | The process environment is exposed |
+| Audit sealing key, backup passphrase | 2 years | A person who knew it leaves |
+| Internal TLS certificates | Their validity, above | The private key is exposed |
+
+- A secret or private key is not shared between environments and is not sent by
+  mail or chat.
+- People get access to a key only if they operate the service that uses it.
+- A replaced key is kept only while data or tokens made with it are in use.
+
 ### Generation
 
 - Keys made by the Go services use `crypto/rand` (files named in the tables below).

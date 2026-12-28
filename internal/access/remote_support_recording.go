@@ -12,6 +12,8 @@
 package access
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -424,6 +426,18 @@ func (h *RemoteSupportHandler) SetRecordingStore(s recordingStore) {
 // purely a safety net against an upload buffer claiming infinite memory.
 const maxRecordingChunkBytes int64 = 50 * 1024 * 1024
 
+// maxRecordingBytes bounds one session's recording: over a day of the console's
+// video. Without it a session could fill the store in 50 MiB steps.
+const maxRecordingBytes int64 = 32 << 30
+
+// startsVideo reports whether head, the first 8 bytes of a recording, opens a
+// file of a type the console records: WebM (the EBML header), or MP4 where the
+// browser has no WebM recorder.
+func startsVideo(head []byte) bool {
+	return bytes.HasPrefix(head, []byte{0x1A, 0x45, 0xDF, 0xA3}) ||
+		(len(head) >= 8 && string(head[4:8]) == "ftyp")
+}
+
 // RecordingChunkRoute is the route that takes those chunks. It is exempt from
 // the service's body limit, which is smaller.
 const RecordingChunkRoute = "/api/v1/access/remote-support/sessions/:id/recording/chunk"
@@ -454,7 +468,19 @@ func (h *RemoteSupportHandler) HandleUploadRecordingChunk(c *gin.Context) {
 	body := http.MaxBytesReader(c.Writer, c.Request.Body, maxRecordingChunkBytes)
 	defer body.Close()
 
-	written, err := h.recordingStore.Append(sessionID, chunkIndex, body)
+	if row.RecordingSizeBytes >= maxRecordingBytes {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "this session's recording has reached its size limit"})
+		return
+	}
+	chunk := bufio.NewReader(body)
+	if row.RecordingSizeBytes == 0 {
+		if head, _ := chunk.Peek(8); !startsVideo(head) {
+			c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": "a recording must be a WebM or MP4 video"})
+			return
+		}
+	}
+
+	written, err := h.recordingStore.Append(sessionID, chunkIndex, chunk)
 	if err != nil {
 		h.logger.Warn("HandleUploadRecordingChunk: append failed",
 			logsafe.String("session_id", sessionID), zap.Int("chunk", chunkIndex), zap.Error(err))

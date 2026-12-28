@@ -54,6 +54,9 @@ func (x *externalHarness) ssoSignIn(sub, email string, extra map[string]interfac
 	}
 	code := x.provider.codeWith(sub, email, claims)
 	callback := "/oauth/callback?" + url.Values{"code": {code}, "state": {loc.Query().Get("state")}}.Encode()
+	if x.callbackIss != "" {
+		callback += "&iss=" + url.QueryEscape(x.callbackIss)
+	}
 	if x.beforeCallback != nil {
 		x.beforeCallback(callback)
 	}
@@ -310,4 +313,21 @@ func TestSSORefusesAnUnknownLoginSession(t *testing.T) {
 	x := newExternalHarness(t)
 	w := x.get("/oauth/authorize?" + url.Values{"idp_hint": {x.idp}, "login_session": {"nope"}}.Encode())
 	refusedWith(t, w, externalErrUnavailable)
+}
+
+// Every provider answers at one address. One that names itself in the answer
+// (RFC 9207) must be the one the sign-in was sent to.
+func TestSSOCallbackChecksTheIssuerInTheAnswer(t *testing.T) {
+	x := newExternalHarness(t)
+	user := x.seedUser(middleware.DefaultOrgID, "sso-iss")
+	sub := "sso-iss-" + x.suffix
+	x.exec(`UPDATE users SET idp_id = $1::uuid, external_user_id = $2 WHERE id = $3::uuid`, x.idp, sub, user)
+	var issuer string
+	if err := x.db.Pool.QueryRow(context.Background(), `SELECT issuer_url FROM identity_providers WHERE id = $1::uuid`, x.idp).Scan(&issuer); err != nil {
+		t.Fatal(err)
+	}
+	x.callbackIss = "https://another.example.test"
+	refusedWith(t, x.ssoSignIn(sub, "", nil, nil).callback, ssoErrIdP)
+	x.callbackIss = issuer
+	issuedCode(t, x.ssoSignIn(sub, "", nil, nil).callback)
 }

@@ -45,6 +45,7 @@ front door; this directory is the full depth behind it.
 | [security/authentication-and-limits.md](./security/authentication-and-limits.md) | Ways to sign in, their strength, session lifetimes and rate limits |
 | [security/authorization-rules.md](./security/authorization-rules.md) | Who may do what, by service, record and field |
 | [security/data-classification.md](./security/data-classification.md) | What data is kept, its sensitivity and its protection |
+| [security/input-rules.md](./security/input-rules.md) | What each input must look like, and how to reset a second factor safely |
 | [security/logging-inventory.md](./security/logging-inventory.md) | What each component logs, where, and for how long |
 
 ## Concepts & architecture (product docs)

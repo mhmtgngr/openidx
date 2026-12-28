@@ -149,6 +149,8 @@ type externalHarness struct {
 	jar map[string]*http.Cookie
 	// beforeCallback, when set, sees the callback address before it is opened.
 	beforeCallback func(callback string)
+	// callbackIss is the iss parameter the provider answers with; "" sends none.
+	callbackIss string
 }
 
 func newExternalHarness(t *testing.T) *externalHarness {

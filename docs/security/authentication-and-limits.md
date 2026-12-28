@@ -96,6 +96,16 @@ How lifetimes relate:
 - Ending a session revokes its refresh tokens, and the refresh grant requires a live session (`internal/oauth/session_policy.go`).
 - Refreshing does not extend the absolute timeout, which counts from sign-in.
 - An access token is self-contained until it expires unless a revocation check covers it.
+- Disabling an account ends its sessions and refresh tokens, whichever path disables it (`internal/common/sessionend`).
+
+With other systems:
+
+| Relation | What happens | Source |
+|---|---|---|
+| Upstream OIDC provider, social provider | The OpenIDX session is independent after sign-in. Its lifetime does not follow the provider's session, and signing out of OpenIDX does not sign out of the provider | `internal/oauth/sso_federation.go`, `social_login.go` |
+| Applications using OIDC | A session that ends is announced to clients with a registered `back_channel_logout_uri`. Others keep their own session until it ends by their rules | `internal/oauth/backchannel_logout.go`, `internal/common/sessionend` |
+| Applications using SAML | Single logout, for service providers with a logout address | `internal/oauth/saml_slo.go` |
+| Applications behind the access proxy | Per-route idle and absolute limits | `internal/access/service.go` |
 
 ### Comparison with NIST SP 800-63B-4 reauthentication
 
@@ -120,11 +130,18 @@ Request body limits per service (`cmd/*/main.go`): oauth, governance, audit 1 Mi
 | Platform and BrowZer certificates | PEM certificate and private key, parsed before use | 16 MiB request | `internal/access/platform_certs.go`, `browzer_config.go` |
 | PAM import (RDM) | JSON export in a JSON body | 16 MiB request; 5000 objects | `internal/access/pam_import.go` |
 | Windows application discovery | JSON report in a JSON body | 16 MiB request | `internal/access/windows_apps_launch.go` |
-| Remote support recording | Media chunks | 50 MiB per chunk | `internal/access/remote_support_recording.go` |
+| Remote support recording | WebM or MP4 video, checked by its first bytes | 50 MiB per chunk; 32 GiB per session | `internal/access/remote_support_recording.go` |
 | Agent posture report | JSON | 4 MiB read | `internal/access/agent_api.go`, `agent_device_key.go` |
 | Agent diagnostics | Diagnostic bundle | 64 KiB | `internal/diagnose/bundle.go` |
 | Agent command artifact | Base64 in JSON | 8 MiB artifact | `internal/access/agent_commands.go` |
 | SAML service provider metadata | XML text in a JSON field | 1 MiB request | `internal/oauth/saml_sp.go` |
+
+Rules that hold for every upload:
+
+- The file name and extension a client sends are not used to choose a storage path or a type. Content is parsed, or for a recording recognised by its first bytes.
+- No upload is unpacked: archives are not an accepted type, so there is no unpacked size to bound. The one compressed input, a SAML redirect message, is bounded after inflation (`internal/oauth/saml.go`).
+- Content that does not parse is refused and not stored. There is no malware scan; a file is not executed or rendered by the server.
+- Recordings are served back with a fixed media type and as a download.
 
 SCIM bulk is not supported (`internal/provisioning/scim_handlers.go`).
 
@@ -139,6 +156,9 @@ SCIM bulk is not supported (`internal/provisioning/scim_handlers.go`).
 | One-time codes and magic links | User or address | Section 2 | section 2 sources |
 | Device enrollment tokens (`AGENT_ENROLLMENT_QUOTA_PER_HOUR`) | Organization | 100 per hour | `internal/common/config/config.go` |
 | Access request duration (`ACCESS_REQUEST_MAX_DURATION_HOURS`) | Request | 2160 hours | `config.go` |
+| PAM exclusive checkout | Entry | One holder at a time; the lease lasts 15 minutes | `internal/access/pam_checkout_control.go` |
+| Secret reveal lease (`VAULT_REVEAL_LEASE_TTL_SECONDS`) | Reveal | 300 seconds | `internal/common/config/config.go`, `internal/vault/store.go` |
+| Uses of a fleet enrollment token (`max_uses`) | Token | No cap unless set; other enrollment tokens work once | `internal/access/agent_api.go` |
 | SCIM list results | Request | 200 | `internal/provisioning/scim_handlers.go` |
 
 | Costly operation | What bounds it | Source |
@@ -149,6 +169,8 @@ SCIM bulk is not supported (`internal/provisioning/scim_handlers.go`).
 | Imports | Sizes in section 4 | section 4 sources |
 | Calls to Ziti and Guacamole | 8 s timeout and circuit breaker | `config.go` |
 | Calls to AI providers | 60 s timeout | `config.go` |
+
+A caller's own timeout: a service stops reading a request and writing its answer after a fixed time set per service (15 seconds each in the OAuth service, `cmd/oauth-service/main.go`). Work that can take longer, such as bulk operations and directory synchronisation, runs in the background and is asked about by its id. A caller that gives up first can repeat a read; a write it repeats may be applied twice unless the resource has a unique key.
 
 Cost classes only refuse requests when a budget is set and the mode is `enforce`.
 

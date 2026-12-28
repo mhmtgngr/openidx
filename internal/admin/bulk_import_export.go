@@ -495,7 +495,7 @@ func (s *Service) handleExportUsersCSV(c *gin.Context) {
 		return
 	}
 
-	c.Header("Content-Type", "text/csv")
+	c.Header("Content-Type", "text/csv; charset=utf-8")
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=users_export_%s.csv", time.Now().Format("2006-01-02")))
 
 	// Use streaming export for better performance

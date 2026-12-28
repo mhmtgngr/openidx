@@ -251,6 +251,7 @@ func (e *SyncEngine) deprovisionHR(ctx context.Context, orgID, userID, username,
 	// stops the next login; without this their access token keeps answering
 	// for the rest of its life.
 	e.revokeTokens(ctx, userID, "HRIS deprovision (terminate)")
+	e.endSessions(ctx, orgID, userID)
 	e.signalAccountDisabled(ctx, orgID, userID, "", "hris_terminated")
 	result.UsersDisabled++
 }
