@@ -1505,11 +1505,12 @@ func (zm *ZitiManager) GetIdentityEnrollmentJWT(ctx context.Context, zitiID stri
 //   - Already-enrolled identity (no pending OTT): fall back to
 //     POST /identities/{id}/re-enroll to reissue an OTT.
 //
-// Callers should persist the returned JWT.
-func (zm *ZitiManager) ReEnrollIdentity(ctx context.Context, zitiID string) (string, error) {
+// ttl is how long the new token is good for. Callers should persist the
+// returned JWT.
+func (zm *ZitiManager) ReEnrollIdentity(ctx context.Context, zitiID string, ttl time.Duration) (string, error) {
 	// Prefer refreshing a pending OTT enrollment when one exists.
 	if enrID := zm.pendingOTTEnrollmentID(ctx, zitiID); enrID != "" {
-		expiry := time.Now().Add(7 * 24 * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
+		expiry := time.Now().Add(ttl).UTC().Format("2006-01-02T15:04:05.000Z")
 		body, _ := json.Marshal(map[string]interface{}{"expiresAt": expiry})
 		_, statusCode, err := zm.mgmtRequest("POST",
 			fmt.Sprintf("/edge/management/v1/enrollments/%s/refresh", enrID), body)
@@ -1533,7 +1534,7 @@ func (zm *ZitiManager) ReEnrollIdentity(ctx context.Context, zitiID string) (str
 		// issue a new one-time enrollment through POST /enrollments instead.
 		// Without this a device whose identity was enrolled under an old
 		// controller address could never be handed one on the current one.
-		expiry := time.Now().Add(7 * 24 * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
+		expiry := time.Now().Add(ttl).UTC().Format("2006-01-02T15:04:05.000Z")
 		body, _ := json.Marshal(map[string]interface{}{"identityId": zitiID, "method": "ott", "expiresAt": expiry})
 		_, statusCode, err = zm.mgmtRequest("POST", "/edge/management/v1/enrollments", body)
 		if err != nil {

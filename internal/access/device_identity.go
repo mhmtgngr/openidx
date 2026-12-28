@@ -228,14 +228,19 @@ const deviceSyncStaleAfter = 5 * time.Minute
 
 // syncStaleDeviceIdentities is the poller's share: devices with an identity
 // but no ziti_identities row (enrolled before this release), and rows older
-// than deviceSyncStaleAfter. At most a page per cycle.
+// than deviceSyncStaleAfter. A quarantined device is included until its
+// attributes were taken once, for a controller that was away at the time. At
+// most a page per cycle.
 func (zm *ZitiManager) syncStaleDeviceIdentities(ctx context.Context) {
 	//orgscope:ignore background sweep across orgs for stale device identities; bounded to a page, and each agent's own org_id scopes its sync
 	rows, err := zm.db.Pool.Query(orgctx.WithBypassRLS(ctx), `
 		SELECT ea.agent_id FROM enrolled_agents ea
 		  LEFT JOIN ziti_identities zi ON zi.agent_id = ea.agent_id
-		 WHERE ea.status = 'active' AND COALESCE(ea.ziti_identity_id,'') <> ''
-		   AND (zi.id IS NULL OR zi.group_attrs_synced_at IS NULL OR zi.group_attrs_synced_at < NOW() - $1::interval)
+		 WHERE COALESCE(ea.ziti_identity_id,'') <> ''
+		   AND ((ea.status = 'active' AND (zi.id IS NULL OR zi.group_attrs_synced_at IS NULL
+		                                   OR zi.group_attrs_synced_at < NOW() - $1::interval))
+		     OR (ea.status = 'suspended' AND (zi.id IS NULL OR zi.group_attrs_synced_at IS NULL
+		                                      OR zi.group_attrs_synced_at < ea.quarantined_at)))
 		 ORDER BY zi.group_attrs_synced_at NULLS FIRST
 		 LIMIT 50`, deviceSyncStaleAfter.String())
 	if err != nil {

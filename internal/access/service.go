@@ -1222,8 +1222,8 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		if svc.redis != nil {
 			agentHandler.SetRedis(svc.redis.Client)
 		}
-		agentHandler.SetDeviceRevoker(func(ctx context.Context, orgID, agentID, zitiIdentityID, knownDeviceID string) {
-			svc.executeDeviceRevoke(ctx, orgID, agentID, zitiIdentityID, knownDeviceID)
+		agentHandler.SetDeviceRevoker(func(ctx context.Context, orgID, agentID, zitiIdentityID, knownDeviceID string) *DeviceRevokeResult {
+			return svc.executeDeviceRevoke(ctx, orgID, agentID, zitiIdentityID, knownDeviceID)
 		})
 		agentHandler.RegisterAgentAdminRoutes(api, svc.requireFreshMFA("agent.token_mint"), adminOnly, operatorTier)
 		// Every minute: the same loop takes trust from devices whose agent
@@ -4083,7 +4083,7 @@ func (s *Service) logAuditEvent(c *gin.Context, action, targetID, targetType str
 
 	switch action {
 	case "proxy_access_denied", "pam.ssh_cert_denied", "pam.cloud_jit_denied",
-		"pam.reveal_denied", "pam.launch_denied", "pam.ztna.denied":
+		"pam.reveal_denied", "pam.launch_denied", "pam.ztna.denied", "access.enroll_denied":
 		event["outcome"] = "failure"
 	}
 

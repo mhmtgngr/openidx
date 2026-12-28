@@ -75,9 +75,16 @@ func bearerJWKS(t *testing.T) string {
 // naming no organization when org is empty.
 func bearerFor(t *testing.T, org string) string {
 	t.Helper()
+	return scopedBearer(t, org, "openid "+enrollScope)
+}
+
+// scopedBearer is bearerFor with the scopes named.
+func scopedBearer(t *testing.T, org, scope string) string {
+	t.Helper()
 	claims := jwt.MapClaims{
 		"sub": bearerSubject, "client_id": "agent-a", "roles": []interface{}{"admin"},
-		middleware.APIAccessClaim: true, "exp": time.Now().Add(time.Hour).Unix(),
+		middleware.APIAccessClaim: true, "exp": time.Now().Add(time.Hour).Unix(), "scope": scope,
+		"iat": time.Now().Unix(),
 	}
 	if org != "" {
 		claims[middleware.OrgIDClaim] = org

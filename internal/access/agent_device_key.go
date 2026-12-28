@@ -127,6 +127,39 @@ func verifyAgentRequestSignature(pub *ecdsa.PublicKey, method, path, agentID str
 	return nil
 }
 
+// readEnrollRequest reads an enrolment's body, which may be absent. An agent
+// that already holds a device key signs the request with it, with no agent id
+// in the signed text, and that proves the key it names is its own.
+func readEnrollRequest(c *gin.Context) enrollRequest {
+	var req enrollRequest
+	if c.Request.Body == nil {
+		return req
+	}
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	if err != nil || json.Unmarshal(body, &req) != nil || req.DeviceKey == nil {
+		return req
+	}
+	pub, _, err := parseDeviceKey(*req.DeviceKey)
+	if err == nil && verifyAgentRequestSignature(pub, c.Request.Method, c.Request.URL.Path, "", body,
+		c.GetHeader(headerAgentKeyTimestamp), c.GetHeader(headerAgentKeySignature), time.Now()) == nil {
+		req.provenKey = pub
+	}
+	return req
+}
+
+// provesKey reports whether the request was signed with the stored key.
+func (r enrollRequest) provesKey(stored string) bool {
+	if r.provenKey == nil || stored == "" {
+		return false
+	}
+	der, err := base64.StdEncoding.DecodeString(stored)
+	if err != nil {
+		return false
+	}
+	pub, err := x509.ParsePKIXPublicKey(der)
+	return err == nil && r.provenKey.Equal(pub)
+}
+
 // agentDeviceKey returns the key the server holds for an agent, or nil.
 func (h *AgentAPIHandler) agentDeviceKey(ctx context.Context, agentID string) (*ecdsa.PublicKey, error) {
 	var b64, kind string

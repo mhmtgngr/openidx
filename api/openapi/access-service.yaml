@@ -4946,7 +4946,7 @@ paths:
           type: string
     post:
       tags: [Agent Fleet]
-      summary: Lift a revoke so the device may enrol again (fresh MFA)
+      summary: Lift a revoke so the device may enrol again (fresh MFA), or a quarantine at once
       operationId: handleReinstateAgent
       x-openidx-handler: internal/access.(*AgentAPIHandler).HandleReinstateAgent
       responses:
@@ -9202,7 +9202,10 @@ paths:
         (`open_connections_closed`). `open_connections_not_reached` lists
         what could not be closed or confirmed, a replica that did not answer
         or a pool-backed route whose data path is the edge; it is empty when
-        there is nothing, and each entry is also in `warnings`.
+        there is nothing, and each entry is also in `warnings`. With
+        `quarantine_devices` the user's devices are suspended
+        (`devices_quarantined`) and enrolling them again does not bring them
+        back; `POST /api/v1/access/agents/{agent_id}/reinstate` does.
       operationId: userKillSwitch
       x-openidx-handler: internal/access.(*Service).handleUserKillSwitch
       requestBody:
@@ -9211,6 +9214,13 @@ paths:
           application/json:
             schema:
               type: object
+              properties:
+                reason:
+                  type: string
+                disable_user:
+                  type: boolean
+                quarantine_devices:
+                  type: boolean
               additionalProperties: true
       responses:
         '200':

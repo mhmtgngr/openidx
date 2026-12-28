@@ -3,6 +3,7 @@ package access
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -41,11 +42,11 @@ type AgentAPIHandler struct {
 	// revokeDevice, when set, is the full cross-pillar device revoke the
 	// user-devices page runs (Service.executeDeviceRevoke), so a revoke from
 	// Agent Fleet cuts as much as one from the user's page.
-	revokeDevice func(ctx context.Context, orgID, agentID, zitiIdentityID, knownDeviceID string)
+	revokeDevice func(ctx context.Context, orgID, agentID, zitiIdentityID, knownDeviceID string) *DeviceRevokeResult
 }
 
 // SetDeviceRevoker wires the full device revoke into HandleRevokeAgent.
-func (h *AgentAPIHandler) SetDeviceRevoker(f func(ctx context.Context, orgID, agentID, zitiIdentityID, knownDeviceID string)) {
+func (h *AgentAPIHandler) SetDeviceRevoker(f func(ctx context.Context, orgID, agentID, zitiIdentityID, knownDeviceID string) *DeviceRevokeResult) {
 	h.revokeDevice = f
 }
 
@@ -273,6 +274,9 @@ type enrollRequest struct {
 	// device presented and the tags it stamps (v250).
 	enrolledWithTokenID string
 	tokenTags           []string
+	// provenKey is DeviceKey once the request's own signature showed that the
+	// caller holds its private half (readEnrollRequest).
+	provenKey *ecdsa.PublicKey
 }
 
 // enrollResponse is returned by HandleEnroll on success.
@@ -342,7 +346,11 @@ type issuedAgentCredentials struct {
 // revokedAgentError is issueAgentCredentials' refusal to re-enrol a device
 // whose fingerprint names an agent that an administrator revoked. agentID is
 // that agent, for the audit record; it is never sent to the caller.
-type revokedAgentError struct{ agentID string }
+type revokedAgentError struct {
+	agentID string
+	// quarantined: the device is suspended by an administrator, not revoked.
+	quarantined bool
+}
 
 func (e revokedAgentError) Error() string {
 	return "agent " + e.agentID + " has been revoked; enrolment does not reinstate it"
@@ -355,7 +363,12 @@ func (e revokedAgentError) Error() string {
 // its device trust. A fleet-token enrolment names no person and may still
 // re-enrol it (the owner stays); moving a device to someone else is an
 // administrator's change.
-type ownedAgentError struct{ agentID string }
+type ownedAgentError struct {
+	agentID string
+	// unproven: nobody owns the device, and the request did not show it comes
+	// from the device.
+	unproven bool
+}
 
 func (e ownedAgentError) Error() string {
 	return "agent " + e.agentID + " belongs to another user; enrolment does not move it"
@@ -429,7 +442,8 @@ func (h *AgentAPIHandler) issueAgentCredentials(
 		// any more, and a re-enrolled pending row gets no more than a fresh
 		// enrolment with the same token would.
 		if fp := strings.TrimSpace(req.DeviceFingerprint); fp != "" {
-			var existingAgentID, existingDeviceID, existingStatus, existingOwner string
+			var existingAgentID, existingDeviceID, existingStatus, existingOwner, existingKey string
+			var quarantined bool
 			// The row is found by the stable fingerprint or by the one an older
 			// agent sent for this machine (v252), the stable one first. A retired
 			// row is out of the fleet: its machine enrolling again is a new row.
@@ -438,18 +452,28 @@ func (h *AgentAPIHandler) issueAgentCredentials(
 				prev = fp
 			}
 			err := h.db.Pool.QueryRow(ctx, `
-                SELECT agent_id, device_id, status, COALESCE(enrolled_by_user_id::text, '')
+                SELECT agent_id, device_id, status, COALESCE(enrolled_by_user_id::text, ''),
+                       COALESCE(device_public_key, ''), quarantined_at IS NOT NULL
                   FROM enrolled_agents
                 WHERE device_fingerprint IN ($1, $3) AND org_id = $2 AND status <> 'retired'
                 ORDER BY (device_fingerprint = $1) DESC, last_seen_at DESC NULLS LAST
                 LIMIT 1
-            `, fp, orgID, prev).Scan(&existingAgentID, &existingDeviceID, &existingStatus, &existingOwner)
+            `, fp, orgID, prev).Scan(&existingAgentID, &existingDeviceID, &existingStatus, &existingOwner, &existingKey, &quarantined)
 			if err == nil && existingStatus == agentStatusRevoked {
 				return issuedAgentCredentials{}, revokedAgentError{agentID: existingAgentID}
+			}
+			if err == nil && quarantined {
+				return issuedAgentCredentials{}, revokedAgentError{agentID: existingAgentID, quarantined: true}
 			}
 			if err == nil && enrolledByUserID != "" && existingOwner != "" &&
 				!strings.EqualFold(existingOwner, enrolledByUserID) {
 				return issuedAgentCredentials{}, ownedAgentError{agentID: existingAgentID}
+			}
+			// The fingerprint is a claim any local account of the machine can
+			// compute. A person naming a device nobody owns has to show the
+			// device itself is asking, by signing with the key on its row.
+			if err == nil && enrolledByUserID != "" && existingOwner == "" && !req.provesKey(existingKey) {
+				return issuedAgentCredentials{}, ownedAgentError{agentID: existingAgentID, unproven: true}
 			}
 			if err == nil && existingAgentID != "" {
 				// A person enrolling the device again from their own session
@@ -475,7 +499,7 @@ func (h *AgentAPIHandler) issueAgentCredentials(
                            enrolled_by_user_id = COALESCE(enrolled_by_user_id, $11::uuid),
                            device_fingerprint = $12,
                            hostname = COALESCE(NULLIF($13,''), hostname)
-                     WHERE agent_id = $1 AND org_id = $9 AND status NOT IN ($10, 'retired')
+                     WHERE agent_id = $1 AND org_id = $9 AND status NOT IN ($10, 'retired') AND quarantined_at IS NULL
                        AND ($11::uuid IS NULL OR enrolled_by_user_id IS NULL OR enrolled_by_user_id = $11::uuid)
                 `, existingAgentID, authTokenHash, metadata,
 					platform, formFactor, method, managementMode, isDeviceOwner, orgID, agentStatusRevoked, claimArg,
@@ -558,10 +582,23 @@ func (h *AgentAPIHandler) issueAgentCredentials(
 // was minted; a single-use token stays spent. The audit names the device and
 // the person who tried, because a session re-enrolling a colleague's machine
 // is what someone taking it over looks like.
-func (h *AgentAPIHandler) refuseOwnedReenrolment(c *gin.Context, orgID, agentID, detail string) {
+func (h *AgentAPIHandler) refuseOwnedReenrolment(c *gin.Context, orgID string, owned ownedAgentError, detail string) {
+	agentID := owned.agentID
 	ctx := c.Request.Context()
 	if orgID != "" {
 		ctx = orgctx.With(ctx, orgctx.Org{ID: orgID})
+	}
+	if owned.unproven {
+		detail = "fingerprint_not_owned: the device did not prove itself; re-enrolment refused " + detail
+		h.logAuditEvent("agent.enroll_denied", agentID, "denied", detail)
+		h.logAuditEventToDB(ctx, "agent.enroll_denied", agentID, "denied", detail)
+		c.JSON(http.StatusConflict, gin.H{
+			"error": "device is already enrolled",
+			"code":  "agent_ownership_unproven",
+			"error_description": "this device is already enrolled for the organization and names no person; " +
+				"sign in from the agent's tray to make it yours, or ask an administrator to assign it to you",
+		})
+		return
 	}
 	detail = "device belongs to another user; re-enrolment refused " + detail
 	h.logAuditEvent("agent.enroll_denied", agentID, "denied", detail)
@@ -600,10 +637,23 @@ func (h *AgentAPIHandler) agentOwnedByAnother(ctx context.Context, agentID, orgI
 //
 // detail names the enrolment path and who or what admitted it, so the audit
 // trail shows who tried to bring the device back.
-func (h *AgentAPIHandler) refuseRevokedReenrolment(c *gin.Context, orgID, agentID, detail string) {
+func (h *AgentAPIHandler) refuseRevokedReenrolment(c *gin.Context, orgID string, refused revokedAgentError, detail string) {
+	agentID := refused.agentID
 	ctx := c.Request.Context()
 	if orgID != "" {
 		ctx = orgctx.With(ctx, orgctx.Org{ID: orgID})
+	}
+	if refused.quarantined {
+		detail = "agent quarantined; re-enrolment refused " + detail
+		h.logAuditEvent("agent.enroll_denied", agentID, "denied", detail)
+		h.logAuditEventToDB(ctx, "agent.enroll_denied", agentID, "denied", detail)
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": "device quarantined",
+			"code":  "agent_quarantined",
+			"error_description": "an administrator quarantined this device; enrolling it again does not lift that, " +
+				"an administrator must reinstate it",
+		})
+		return
 	}
 	detail = "agent revoked; re-enrolment refused " + detail
 	h.logAuditEvent("agent.enroll_denied", agentID, "denied", detail)
@@ -755,8 +805,7 @@ func agentZitiOverlayEnabled() bool {
 // When the DB is unavailable, it falls back to accepting any non-empty token (dev mode).
 func (h *AgentAPIHandler) HandleEnroll(c *gin.Context) {
 	// Parse optional device info + enrollment-session code from the body first.
-	var enrollReq enrollRequest
-	c.ShouldBindJSON(&enrollReq)
+	enrollReq := readEnrollRequest(c)
 
 	// The bearer token may arrive in the Authorization header (classic/MDM) or as
 	// the `code` field (unified deep-link / short-code onboarding).
@@ -825,12 +874,12 @@ func (h *AgentAPIHandler) HandleEnroll(c *gin.Context) {
 			if enrolledBy != "" {
 				detail = fmt.Sprintf("(method=%s token_id=%s user=%s)", method, tokenID, enrolledBy)
 			}
-			h.refuseRevokedReenrolment(c, tok.OrgID, revoked.agentID, detail)
+			h.refuseRevokedReenrolment(c, tok.OrgID, revoked, detail)
 			return
 		}
 		var owned ownedAgentError
 		if errors.As(err, &owned) {
-			h.refuseOwnedReenrolment(c, tok.OrgID, owned.agentID,
+			h.refuseOwnedReenrolment(c, tok.OrgID, owned,
 				fmt.Sprintf("(method=%s token_id=%s user=%s)", method, tokenID, enrolledBy))
 			return
 		}
@@ -1004,8 +1053,7 @@ func (h *AgentAPIHandler) HandleEnrollOAuth(c *gin.Context) {
 		return
 	}
 
-	var enrollReq enrollRequest
-	_ = c.ShouldBindJSON(&enrollReq)
+	enrollReq := readEnrollRequest(c)
 
 	org, _ := orgctx.From(c.Request.Context())
 	// Same auto-trust decision the enrollment-session path makes: MFA-verified
@@ -1021,13 +1069,13 @@ func (h *AgentAPIHandler) HandleEnrollOAuth(c *gin.Context) {
 	if errors.As(err, &revoked) {
 		// Refused before the known-device link and the token binding below:
 		// neither may attach a revoked machine to this user.
-		h.refuseRevokedReenrolment(c, org.ID, revoked.agentID,
+		h.refuseRevokedReenrolment(c, org.ID, revoked,
 			"(method=oauth user="+logsafe.Clean(userID)+")")
 		return
 	}
 	var owned ownedAgentError
 	if errors.As(err, &owned) {
-		h.refuseOwnedReenrolment(c, org.ID, owned.agentID,
+		h.refuseOwnedReenrolment(c, org.ID, owned,
 			"(method=oauth user="+logsafe.Clean(userID)+")")
 		return
 	}
@@ -2256,6 +2304,7 @@ type agentRecord struct {
 	Hostname         string     `json:"hostname"`
 	Platform         string     `json:"platform"`
 	Status           string     `json:"status"`
+	Quarantined      bool       `json:"quarantined"` // suspended by an administrator
 	ComplianceStatus string     `json:"compliance_status"`
 	ComplianceScore  float64    `json:"compliance_score"`
 	LastSeenAt       *time.Time `json:"last_seen_at"`
@@ -2324,7 +2373,8 @@ func (h *AgentAPIHandler) HandleListAgents(c *gin.Context) {
 		       ea.last_report_at,
 		       COALESCE(u.id::text, ''), COALESCE(u.username, ''),
 		       ea.auth_fail_count, ea.auth_failed_at,
-		       COALESCE(ea.agent_version, ''), ea.update_state, COALESCE(ea.tags, '{}')
+		       COALESCE(ea.agent_version, ''), ea.update_state, COALESCE(ea.tags, '{}'),
+		       ea.quarantined_at IS NOT NULL
 		FROM enrolled_agents ea
 		LEFT JOIN users u ON u.id = ea.enrolled_by_user_id AND u.org_id = ea.org_id
 		WHERE ea.org_id = $1 AND ($2 OR ea.status <> 'retired')
@@ -2383,6 +2433,7 @@ func (h *AgentAPIHandler) HandleListAgents(c *gin.Context) {
 			&rec.AgentVersion,
 			&updateRaw,
 			&rec.Tags,
+			&rec.Quarantined,
 		); scanErr != nil {
 			h.logger.Warn("HandleListAgents: failed to scan row", zap.Error(scanErr))
 			continue
@@ -2559,11 +2610,22 @@ func (h *AgentAPIHandler) HandleRevokeAgent(c *gin.Context) {
 				c.JSON(http.StatusConflict, gin.H{"error": "the device is retired; there is nothing to revoke"})
 				return
 			}
-			h.revokeDevice(ctx, org.ID, agentID, zitiIdentityID, knownDeviceID)
-			h.logger.Info("Agent revoked", logsafe.String("agent_id", agentID))
-			h.logAuditEvent("agent.revoked", agentID, "success", "admin action")
-			h.logAuditEventToDB(ctx, "agent.revoked", agentID, "success", "admin action")
-			c.JSON(http.StatusOK, gin.H{"status": "revoked", "agent_id": agentID})
+			res := h.revokeDevice(ctx, org.ID, agentID, zitiIdentityID, knownDeviceID)
+			outcome, detail := "success", "admin action"
+			if len(res.Warnings) > 0 {
+				outcome, detail = "partial", "admin action; not done: "+strings.Join(res.Warnings, "; ")
+			}
+			if !res.AgentRevoked {
+				outcome = "failure"
+			}
+			h.logAuditEvent("agent.revoked", agentID, outcome, detail)
+			h.logAuditEventToDB(ctx, "agent.revoked", agentID, outcome, detail)
+			if !res.AgentRevoked {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to revoke agent", "agent_id": agentID, "result": res})
+				return
+			}
+			h.logger.Info("Agent revoked", logsafe.String("agent_id", agentID), zap.Int("warnings", len(res.Warnings)))
+			c.JSON(http.StatusOK, gin.H{"status": "revoked", "agent_id": agentID, "result": res})
 			return
 		}
 

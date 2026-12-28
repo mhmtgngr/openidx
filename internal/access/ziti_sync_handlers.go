@@ -225,10 +225,10 @@ func (s *Service) handleGetMyZitiIdentity(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to query enrollment JWT"})
 			return
 		}
-		if enrollmentJWT != nil && *enrollmentJWT != "" {
+		if enrollmentJWT != nil && !enrollmentJWTExpired(*enrollmentJWT) {
 			result["enrollment_jwt"] = *enrollmentJWT
 		} else if s.ziti() != nil {
-			jwt, jwtErr := s.ziti().GetIdentityEnrollmentJWT(c.Request.Context(), zitiID)
+			jwt, jwtErr := s.pendingEnrollmentTicket(c.Request.Context(), zitiID)
 			if jwtErr == nil && jwt != "" {
 				result["enrollment_jwt"] = jwt
 			}

@@ -3,10 +3,13 @@ package access
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -87,6 +90,24 @@ func TestReenrolmentClaimsAnOwnerlessDeviceAndOnlyThat(t *testing.T) {
 		router.ServeHTTP(w, req)
 		return w
 	}
+	// signedSend enrols naming key, with a signature by signer over the body.
+	signedSend := func(path string, header map[string]string, fp, pub string, signer *ecdsa.PrivateKey) *httptest.ResponseRecorder {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"hostname": "PC", "platform": "windows", "device_fingerprint": fp,
+			"device_key": map[string]string{"public_key": pub, "kind": "file"}})
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+		for k, v := range header {
+			req.Header.Set(k, v)
+		}
+		ts, sig := signAgentRequest(t, signer, http.MethodPost, path, "", time.Now(), body)
+		req.Header.Set(headerAgentKeyTimestamp, ts)
+		req.Header.Set(headerAgentKeySignature, sig)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	const tokenPath, oauthPath = "/api/v1/access/agent/enroll", "/api/v1/access/agent/enroll/oauth"
+	fleet := map[string]string{"Authorization": "Bearer fleet-token"}
 	byToken := func(fp string) *httptest.ResponseRecorder {
 		return send("/api/v1/access/agent/enroll", map[string]string{"Authorization": "Bearer fleet-token"}, fp)
 	}
@@ -105,30 +126,62 @@ func TestReenrolmentClaimsAnOwnerlessDeviceAndOnlyThat(t *testing.T) {
 		}
 		return e
 	}
-	type row struct{ owner, hash string }
+	type row struct{ owner, hash, status, key string }
 	read := func(t *testing.T, agentID string) row {
 		t.Helper()
 		var r row
 		if err := db.Pool.QueryRow(ctx,
-			`SELECT COALESCE(enrolled_by_user_id::text, ''), auth_token_hash FROM enrolled_agents WHERE agent_id = $1`,
-			agentID).Scan(&r.owner, &r.hash); err != nil {
+			`SELECT COALESCE(enrolled_by_user_id::text, ''), auth_token_hash, status, COALESCE(device_public_key, '') FROM enrolled_agents WHERE agent_id = $1`,
+			agentID).Scan(&r.owner, &r.hash, &r.status, &r.key); err != nil {
 			t.Fatalf("read %s: %v", agentID, err)
 		}
 		return r
 	}
 
-	t.Run("a fleet token names no one; the person who enrols it again claims it", func(t *testing.T) {
+	t.Run("a fleet token names no one; the device's own signature lets a person claim it", func(t *testing.T) {
 		const fp = "win:claim-ownerless"
-		first := enrolled(t, byToken(fp))
-		if got := read(t, first.AgentID).owner; got != "" {
-			t.Fatalf("a token-enrolled device has owner %q, want none", got)
+		key, pub := newTestDeviceKey(t)
+		first := enrolled(t, signedSend(tokenPath, fleet, fp, pub, key))
+		if got := read(t, first.AgentID); got.owner != "" || got.key != pub {
+			t.Fatalf("a token-enrolled device has owner %q and key %q, want none and its key", got.owner, got.key)
 		}
-		again := enrolled(t, byOAuth(alice, fp))
+		caller = alice
+		again := enrolled(t, signedSend(oauthPath, nil, fp, pub, key))
 		if again.AgentID != first.AgentID {
 			t.Fatalf("re-enrolment changed the agent: %q -> %q", first.AgentID, again.AgentID)
 		}
 		if got := read(t, first.AgentID).owner; got != alice {
 			t.Errorf("after alice re-enrolled it the owner is %q, want alice (%s)", got, alice)
+		}
+	})
+
+	t.Run("naming the fingerprint of a device nobody owns does not take it over", func(t *testing.T) {
+		const keyed, keyless = "win:unproven-keyed", "win:unproven-keyless"
+		key, pub := newTestDeviceKey(t)
+		mine, minePub := newTestDeviceKey(t)
+		withKey := enrolled(t, signedSend(tokenPath, fleet, keyed, pub, key))
+		without := enrolled(t, byToken(keyless))
+		if _, err := db.Pool.Exec(ctx, `UPDATE enrolled_agents SET status = 'suspended' WHERE agent_id = $1`, withKey.AgentID); err != nil {
+			t.Fatal(err)
+		}
+		caller = bob
+		for name, try := range map[string]struct {
+			agent string
+			send  func() *httptest.ResponseRecorder
+		}{
+			"unsigned":                      {withKey.AgentID, func() *httptest.ResponseRecorder { return byOAuth(bob, keyed) }},
+			"signed with bob's own key":     {withKey.AgentID, func() *httptest.ResponseRecorder { return signedSend(oauthPath, nil, keyed, minePub, mine) }},
+			"device's key, bob's signature": {withKey.AgentID, func() *httptest.ResponseRecorder { return signedSend(oauthPath, nil, keyed, pub, mine) }},
+			"a device with no key on file":  {without.AgentID, func() *httptest.ResponseRecorder { return signedSend(oauthPath, nil, keyless, minePub, mine) }},
+		} {
+			before := read(t, try.agent)
+			w := try.send()
+			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "agent_ownership_unproven") {
+				t.Errorf("%s: %d %s, want 409 agent_ownership_unproven", name, w.Code, w.Body.String())
+			}
+			if after := read(t, try.agent); after != before {
+				t.Errorf("%s: the refused enrolment changed the device: %+v -> %+v", name, before, after)
+			}
 		}
 	})
 
