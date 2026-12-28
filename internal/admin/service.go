@@ -1289,6 +1289,7 @@ func RegisterRoutes(router *gin.RouterGroup, svc *Service) {
 
 	// Session management
 	admin.GET("/sessions", svc.handleListAllSessions)
+	admin.DELETE("/sessions", svc.handleAdminRevokeAllSessions)
 	admin.DELETE("/sessions/:id", svc.handleAdminRevokeSession)
 	admin.DELETE("/users/:id/sessions", svc.handleAdminRevokeAllUserSessions)
 

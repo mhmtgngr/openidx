@@ -15,6 +15,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/database"
+	"github.com/openidx/openidx/internal/common/netutil"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
@@ -517,7 +518,7 @@ func (s *Service) GeoIPLookup(ctx context.Context, ip string) (*GeoResult, error
 		}
 	}
 
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 5 * time.Second}
 	resp, err := client.Get(s.geoIPServiceURL + "/" + ip)
 	if err != nil {
 		return nil, fmt.Errorf("geo-IP lookup failed: %w", err)

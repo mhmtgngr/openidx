@@ -223,11 +223,20 @@ func queryParamCensus(t *testing.T, root string) (map[string]string, int) {
 			if !ok || len(call.Args) == 0 {
 				return true
 			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || (sel.Sel.Name != "Query" && sel.Sel.Name != "DefaultQuery") {
+			arg := 0
+			switch fun := call.Fun.(type) {
+			case *ast.SelectorExpr:
+				if fun.Sel.Name != "Query" && fun.Sel.Name != "DefaultQuery" {
+					return true
+				}
+			case *ast.Ident: // oauth's readers of the query or the form
+				if arg = 1; (fun.Name != "queryOrForm" && fun.Name != "eamParam") || len(call.Args) < 2 {
+					return true
+				}
+			default:
 				return true
 			}
-			lit, ok := call.Args[0].(*ast.BasicLit)
+			lit, ok := call.Args[arg].(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING {
 				return true
 			}

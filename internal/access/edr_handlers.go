@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"go.uber.org/zap"
 )
@@ -158,7 +159,8 @@ func (s *Service) handleSyncEDRSource(c *gin.Context) {
 	}
 	status, err := s.syncEDRSource(c.Request.Context(), id)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		s.logger.Error("EDR sync failed", logsafe.String("source_id", id), zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "the sync failed; the source's last sync error says why"})
 		return
 	}
 	c.JSON(http.StatusOK, status)

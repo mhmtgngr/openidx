@@ -528,10 +528,11 @@ func (es *EventStreamer) handleRegisterWebhook(c *gin.Context) {
 		return
 	}
 
+	// Deliveries are not signed, so a secret that is sent is neither kept nor
+	// echoed: it would be one more credential at rest that nothing reads.
 	subscription := &WebhookSubscription{
 		ID:        generateUUID(),
 		URL:       req.URL,
-		Secret:    req.Secret,
 		Enabled:   req.Enabled,
 		Filters:   req.Filters,
 		CreatedAt: time.Now().UTC(),

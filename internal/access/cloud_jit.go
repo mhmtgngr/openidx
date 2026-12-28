@@ -35,6 +35,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
+	"github.com/openidx/openidx/internal/common/netutil"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/externalid"
 )
@@ -72,7 +73,7 @@ var newAssumeRoleClient = func(region, accessKeyID, secretAccessKey string) assu
 var (
 	awsFederationEndpoint = "https://signin.aws.amazon.com/federation"
 	awsConsoleDestination = "https://console.aws.amazon.com/"
-	cloudJITHTTPClient    = &http.Client{Timeout: 15 * time.Second}
+	cloudJITHTTPClient    = &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 15 * time.Second}
 )
 
 // cloudConnectReq is the JIT elevation request.

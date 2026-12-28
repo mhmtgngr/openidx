@@ -6297,6 +6297,9 @@ func (s *Service) handleAdminResetPassword(c *gin.Context) {
 			tokenBytes := make([]byte, 16)
 			rand.Read(tokenBytes)
 			req.NewPassword = "Tmp!" + hex.EncodeToString(tokenBytes)[:12]
+		} else if err := s.CheckNewDirectoryPassword(ctx, req.NewPassword, username, email); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
 		}
 
 		if err := s.directoryService.ResetPassword(ctx, *directoryID, username, req.NewPassword); err != nil {

@@ -89,7 +89,8 @@ type Client struct {
 // NewClient creates a new OPA client with SSRF protection
 func NewClient(baseURL string, logger *zap.Logger) *Client {
 	rawClient := &http.Client{
-		Timeout: 5 * time.Second,
+		CheckRedirect: netutil.NoRedirect,
+		Timeout:       5 * time.Second,
 	}
 	cb := resilience.NewCircuitBreaker(resilience.CircuitBreakerConfig{
 		Name:         "opa",
@@ -225,7 +226,7 @@ func (c *Client) CheckPolicy(ctx context.Context) error {
 	req.Header.Set("Content-Type", "application/json")
 	// Not the circuit breaker's client: a service waiting for OPA at start
 	// would open the breaker for its own first requests.
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	resp, err := (&http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 5 * time.Second}).Do(req)
 	if err != nil {
 		return fmt.Errorf("OPA request: %w", err)
 	}

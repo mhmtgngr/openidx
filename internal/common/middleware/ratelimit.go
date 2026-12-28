@@ -226,6 +226,7 @@ func DistributedRateLimit(redisClient *redis.Client, cfg RateLimitConfig, logger
 					retryAfter := int64(window.Seconds()) - (time.Now().Unix() % int64(window.Seconds()))
 					c.Header("Retry-After", fmt.Sprintf("%d", retryAfter))
 					rlHitsTotal.WithLabelValues("uname").Inc()
+					logFirstRefusal(c, logger, "uname", n, limit)
 					c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "rate limit exceeded"})
 					return
 				}
@@ -283,6 +284,7 @@ func DistributedRateLimit(redisClient *redis.Client, cfg RateLimitConfig, logger
 			retryAfter := int64(window.Seconds()) - (time.Now().Unix() % int64(window.Seconds()))
 			c.Header("Retry-After", fmt.Sprintf("%d", retryAfter))
 			rlHitsTotal.WithLabelValues(scope).Inc()
+			logFirstRefusal(c, logger, scope, count, limit)
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
 				"error": "rate limit exceeded",
 			})
@@ -291,6 +293,19 @@ func DistributedRateLimit(redisClient *redis.Client, cfg RateLimitConfig, logger
 
 		c.Next()
 	}
+}
+
+// logFirstRefusal records that a caller reached a limit: once per window, so
+// that a flood is one line and not a line for every request of it.
+func logFirstRefusal(c *gin.Context, logger *zap.Logger, scope string, count int64, limit int) {
+	if count != int64(limit)+1 {
+		return
+	}
+	logger.Warn("rate limit reached",
+		zap.String("scope", scope),
+		zap.Int("limit", limit),
+		logsafe.String("client_ip", c.ClientIP()),
+		logsafe.String("path", logsafe.Path(c.Request.URL.Path)))
 }
 
 // rateLimitFailClosed rejects an auth-sensitive request when the rate-limit

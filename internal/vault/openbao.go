@@ -21,6 +21,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // BaoConfig locates the KEK secret in OpenBao. All three of Addr, Token and
@@ -81,8 +83,9 @@ func fetchBaoKeyMaterial(ctx context.Context, cfg BaoConfig) (*baoKeyMaterial, e
 		tlsCfg.RootCAs = pool
 	}
 	client := &http.Client{
-		Timeout:   10 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: tlsCfg},
+		CheckRedirect: netutil.NoRedirect,
+		Timeout:       10 * time.Second,
+		Transport:     &http.Transport{TLSClientConfig: tlsCfg},
 	}
 
 	// KV v2 read: GET {addr}/v1/{mount}/data/{path}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/orgctx"
@@ -271,6 +272,70 @@ func (s *Service) handleAdminRevokeSession(c *gin.Context) {
 		resp["warnings"] = warnings
 	}
 	c.JSON(http.StatusOK, resp)
+}
+
+// handleAdminRevokeAllSessions signs everyone in the organization out, the
+// caller included: every session, refresh token and access token. It answers
+// once it knows whom it concerns and does the work after, person by person,
+// because a large organization takes longer than a request may.
+func (s *Service) handleAdminRevokeAllSessions(c *gin.Context) {
+	if !requireAdmin(c) {
+		return
+	}
+	var body struct {
+		Reason  string `json:"reason"`
+		Confirm bool   `json:"confirm"`
+	}
+	_ = c.ShouldBindJSON(&body)
+	if !body.Confirm {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "this signs everyone out; send confirm: true"})
+		return
+	}
+	adminID := c.GetString("user_id")
+	if adminID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
+		return
+	}
+	ctx := orgctx.Detached(c.Request.Context())
+	org, err := orgctx.From(ctx)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "organization context required"})
+		return
+	}
+	// The caller comes last, so that a failure before is still theirs to see.
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT id FROM (
+			SELECT user_id::text AS id FROM sessions WHERE org_id = $1 AND (revoked IS NULL OR revoked = false)
+			UNION
+			SELECT user_id::text FROM oauth_refresh_tokens
+			 WHERE org_id = $1 AND user_id IS NOT NULL AND revoked_at IS NULL AND expires_at > NOW()
+		) u ORDER BY id = $2, id`, org.ID, adminID)
+	var users []string
+	if err == nil {
+		users, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	}
+	if err != nil {
+		s.logger.Error("could not list whom to sign out", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to end the sessions"})
+		return
+	}
+	s.logger.Warn("ending every session of the organization", zap.String("org_id", org.ID),
+		zap.String("admin_id", adminID), zap.Int("users", len(users)), logsafe.String("reason", body.Reason))
+	go func() {
+		failed := 0
+		for _, id := range users {
+			if err := sessionend.EndUser(ctx, s.db.Pool, org.ID, id); err != nil {
+				failed++
+				s.logger.Error("a user's sessions were not all ended", zap.String("user_id", id), zap.Error(err))
+			}
+			if len(s.cutAllOfUser(ctx, org.ID, id)) > 0 {
+				failed++
+			}
+		}
+		s.logger.Warn("every session of the organization was ended", zap.String("org_id", org.ID),
+			zap.Int("users", len(users)), zap.Int("failures", failed))
+	}()
+	c.JSON(http.StatusAccepted, gin.H{"message": "Everyone is being signed out", "users": len(users)})
 }
 
 // handleAdminRevokeAllUserSessions revokes all active sessions for a user

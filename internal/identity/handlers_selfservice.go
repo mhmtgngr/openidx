@@ -210,16 +210,22 @@ func (s *Service) handleListUserConsents(c *gin.Context) {
 	}
 
 	rows, err := s.db.Pool.Query(c.Request.Context(), `
-		SELECT rt.client_id,
-		       COALESCE(oc.name, rt.client_id) AS client_name,
+		SELECT a.client_id,
+		       COALESCE(oc.name, a.client_id) AS client_name,
 		       COALESCE(oc.logo_uri, '') AS logo_uri,
-		       string_agg(DISTINCT rt.scope, ' ') AS scope,
-		       MIN(rt.created_at) AS authorized_at,
-		       MAX(rt.created_at) AS last_used_at
-		FROM oauth_refresh_tokens rt
-		LEFT JOIN oauth_clients oc ON oc.client_id = rt.client_id AND oc.org_id = rt.org_id
-		WHERE rt.user_id = $1 AND rt.org_id = $2 AND rt.expires_at > NOW()
-		GROUP BY rt.client_id, oc.name, oc.logo_uri
+		       string_agg(DISTINCT a.scope, ' ') AS scope,
+		       MIN(a.at) AS authorized_at,
+		       MAX(a.at) AS last_used_at
+		FROM (
+			SELECT client_id, scope, created_at AS at, org_id FROM oauth_refresh_tokens
+			 WHERE user_id = $1 AND org_id = $2 AND expires_at > NOW()
+			UNION ALL
+			-- A recorded consent stands after the last token has expired.
+			SELECT client_id, scopes, updated_at, org_id FROM oauth_user_consents
+			 WHERE user_id = $1 AND org_id = $2
+		) a
+		LEFT JOIN oauth_clients oc ON oc.client_id = a.client_id AND oc.org_id = a.org_id
+		GROUP BY a.client_id, oc.name, oc.logo_uri
 		ORDER BY authorized_at DESC
 	`, userID, org.ID)
 	if err != nil {

@@ -135,6 +135,9 @@ type IssuedAt struct {
 	Seconds int64
 	// GrantedMicros is the token's GrantedAtClaim, or 0 when it has none.
 	GrantedMicros int64
+	// SessionID is the login session the token was issued in, its sid claim.
+	// Empty when it was issued in none (client credentials, device grant).
+	SessionID string
 }
 
 // EarliestMicros is the earliest instant the token may date from, in
@@ -296,8 +299,8 @@ func AccessTokenBlacklistKey(token string) string {
 }
 
 // IsAccessTokenRevoked reports whether an access token has been revoked, by
-// either of the two mechanisms this product has: the token's own blacklist
-// entry, or the user's "revoke everything issued up to T" marker standing at or
+// any of the three mechanisms this product has: the token's own blacklist
+// entry, the end of the session it was issued in, or the user's "revoke everything issued up to T" marker standing at or
 // after the time the token dates from (Cutoff.Revokes).
 //
 // It takes the revocation Redis, not a general client. An error means the
@@ -315,6 +318,14 @@ func IsAccessTokenRevoked(ctx context.Context, client redis.UniversalClient, tok
 		return false, err
 	} else if n > 0 {
 		return true, nil
+	}
+
+	// A session ended on its own: signed out from the sessions page, ended by
+	// an administrator, idle, over its age or pushed out by the limit.
+	if issuedAt.SessionID != "" {
+		if ended, err := IsSessionRevoked(ctx, client, issuedAt.SessionID); err != nil || ended {
+			return ended, err
+		}
 	}
 
 	// The per-user marker only bears on a token that says who it is for and

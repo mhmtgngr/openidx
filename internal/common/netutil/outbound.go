@@ -545,3 +545,8 @@ func hostPort(u *url.URL) string {
 	}
 	return net.JoinHostPort(u.Hostname(), port)
 }
+
+// NoRedirect is the CheckRedirect of a client that calls one configured
+// address with a credential: the answer comes from that address, and the
+// credential is not carried to another one.
+func NoRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,9 @@ import (
 	"github.com/openidx/openidx/internal/common/middleware"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
+
+// supportedScopes are the scopes the discovery document publishes.
+var supportedScopes = []string{"openid", "profile", "email", "offline_access"}
 
 // Dynamic Client Registration (RFC 7591) + management (RFC 7592).
 //
@@ -261,7 +265,12 @@ func (s *Service) buildClientFromMetadata(md *clientMetadata) (*OAuthClient, err
 		responseTypes = []string{"code"}
 	}
 
-	scopes := splitScope(md.Scope)
+	// A registrant names itself, so it gets the published scopes only; RFC
+	// 7591 section 2 lets the server leave the others out, and the answer
+	// says what was registered.
+	scopes := slices.DeleteFunc(splitScope(md.Scope), func(scope string) bool {
+		return !slices.Contains(supportedScopes, scope)
+	})
 
 	client := &OAuthClient{
 		ID:                     uuid.NewString(),

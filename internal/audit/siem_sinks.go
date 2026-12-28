@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // ─── syslog / CEF sink ──────────────────────────────────────────────────────
@@ -188,7 +190,8 @@ func newHECSink(cfg SIEMConfig) *hecSink {
 	return &hecSink{
 		cfg: cfg,
 		client: &http.Client{
-			Timeout: 20 * time.Second,
+			CheckRedirect: netutil.NoRedirect,
+			Timeout:       20 * time.Second,
 			Transport: &http.Transport{
 				TLSClientConfig: &tls.Config{
 					InsecureSkipVerify: cfg.InsecureSkipVerify, //nolint:gosec // operator opt-in for self-signed HEC

@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // TurnstileVerifier validates Cloudflare Turnstile tokens against the
@@ -36,7 +38,7 @@ func NewTurnstileVerifier(secret string) ChallengeVerifier {
 	return &TurnstileVerifier{
 		secret:   secret,
 		endpoint: turnstileSiteverify,
-		client:   &http.Client{Timeout: 5 * time.Second},
+		client:   &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 5 * time.Second},
 	}
 }
 

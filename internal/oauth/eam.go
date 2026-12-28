@@ -244,6 +244,11 @@ func eamRefuse(code, reason string, replyable bool) *eamAuthorizeError {
 
 // validateEAMRequest checks Entra's request and verifies its id_token_hint.
 func (s *Service) validateEAMRequest(c *gin.Context) (*eamRequest, *eamAuthorizeError) {
+	for _, name := range []string{"client_id", "redirect_uri", "state", "nonce", "scope", "claims", "id_token_hint", "response_type", "response_mode"} {
+		if repeatedParam(c, name) {
+			return nil, eamRefuse("invalid_request", name+" was sent more than once", false)
+		}
+	}
 	clientID := eamParam(c, "client_id")
 	if s.eamClientID() == "" || clientID != s.eamClientID() {
 		return nil, eamRefuse("unauthorized_client", "client_id is not the configured EAM application", false)

@@ -27,6 +27,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // NtfyConfig configures the push channel. Enabled only when both BaseURL and
@@ -70,7 +72,7 @@ func (s *Service) SetNtfy(cfg NtfyConfig) {
 		base:   base,
 		token:  cfg.Token,
 		secret: []byte(cfg.TopicSecret),
-		client: &http.Client{Timeout: 5 * time.Second},
+		client: &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 5 * time.Second},
 	}
 	s.logger.Info("ntfy push channel enabled", zap.String("server", base))
 }

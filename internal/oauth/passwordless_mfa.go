@@ -52,6 +52,14 @@ func (s *Service) passwordlessNeedsMore(c *gin.Context, userID string, oauthPara
 	if s.riskService != nil {
 		fingerprint = s.riskService.ComputeDeviceFingerprint(clientIP, userAgent)
 		deviceTrusted = s.riskService.IsDeviceTrusted(ctx, userID, fingerprint)
+		// The password sign-in asks the same question; see handleLogin.
+		if s.deviceTrustGateBlocks(oauthParams["client_id"], deviceTrusted) {
+			deviceID, _, _ := s.riskService.RegisterDevice(ctx, userID, fingerprint, clientIP, userAgent, "")
+			if !s.requestDeviceTrust(ctx, userID, deviceID, fingerprint, clientIP, userAgent) {
+				return refuse(http.StatusForbidden, "device_not_trusted", deviceNotTrustedMessage)
+			}
+			deviceTrusted = true
+		}
 	}
 	ev := s.evaluateMFA(ctx, user, clientIP, userAgent, fingerprint, "", deviceTrusted, 0, nil,
 		identity.SignInContext{ClientID: oauthParams["client_id"]})

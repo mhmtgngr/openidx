@@ -211,7 +211,8 @@ func NewTwilioProvider(accountSID, authToken, fromNumber string, logger *zap.Log
 		authToken:  authToken,
 		fromNumber: fromNumber,
 		client: &http.Client{
-			Timeout: 30 * time.Second,
+			CheckRedirect: netutil.NoRedirect,
+			Timeout:       30 * time.Second,
 		},
 		logger: logger,
 	}, nil
@@ -286,7 +287,8 @@ func NewAWSSNSProvider(region, accessKey, secretKey string, logger *zap.Logger) 
 		accessKey: accessKey,
 		secretKey: secretKey,
 		client: &http.Client{
-			Timeout: 30 * time.Second,
+			CheckRedirect: netutil.NoRedirect,
+			Timeout:       30 * time.Second,
 		},
 		logger: logger,
 	}, nil

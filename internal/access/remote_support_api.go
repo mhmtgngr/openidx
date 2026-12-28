@@ -965,6 +965,7 @@ func (h *RemoteSupportHandler) runPeer(ctx context.Context, sessionID string, ra
 		}
 	}()
 
+	texts := messageBudget{}
 	for {
 		mt, data, err := rawConn.ReadMessage()
 		if err != nil {
@@ -983,6 +984,18 @@ func (h *RemoteSupportHandler) runPeer(ctx context.Context, sessionID string, ra
 				}
 			}
 			continue
+		}
+		if mt == websocket.TextMessage {
+			if !texts.allow(time.Now()) {
+				h.logger.Warn("remote support: too many messages; closing the connection",
+					zap.String("session_id", sessionID), zap.Int("role", int(role)))
+				_ = rawConn.WriteControl(websocket.CloseMessage,
+					websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "too many messages"), time.Now().Add(time.Second))
+				return
+			}
+			if !isSignalingMessage(data) {
+				continue
+			}
 		}
 		h.touchSession(ctx, sessionID)
 		// Buffer for replay to a peer that joins later, then relay to the peer
@@ -1010,6 +1023,38 @@ func (h *RemoteSupportHandler) runPeer(ctx context.Context, sessionID string, ra
 			}
 		}
 	}
+}
+
+// A peer may send this many text messages at once, and this many a second
+// after that. Typing, dragging and an ICE exchange stay far below it.
+const (
+	signalingBurst     = 500
+	signalingPerSecond = 100
+)
+
+// messageBudget is one connection's allowance of text messages.
+type messageBudget struct {
+	used float64
+	last time.Time
+}
+
+func (b *messageBudget) allow(now time.Time) bool {
+	if !b.last.IsZero() {
+		b.used = max(0, b.used-now.Sub(b.last).Seconds()*signalingPerSecond)
+	}
+	b.last = now
+	b.used++
+	return b.used <= signalingBurst
+}
+
+// isSignalingMessage reports whether a text message has the shape both ends
+// speak: an object that names its type (sdp, ice, control) or its input event.
+func isSignalingMessage(data []byte) bool {
+	var m struct {
+		Type  string `json:"type"`
+		Event string `json:"event"`
+	}
+	return json.Unmarshal(data, &m) == nil && (m.Type != "" || m.Event != "")
 }
 
 // isKeyframeRequest reports whether a viewer's text message is exactly a

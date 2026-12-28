@@ -1455,6 +1455,7 @@ export function LoginPage() {
                   </li>
                 ))}
               </ul>
+              <p className="mt-3 text-sm text-muted-foreground">{t('login.consent.duration')}</p>
             </div>
 
             <div className="flex gap-3">

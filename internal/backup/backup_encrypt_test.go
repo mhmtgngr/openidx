@@ -19,7 +19,7 @@ func TestBackupEncryptRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}
-	if !bytes.HasPrefix(ct, backupKeyMagic) {
+	if !bytes.HasPrefix(ct, backupKeyMagicV3) {
 		t.Errorf("ciphertext missing scrypt-format magic prefix")
 	}
 	if bytes.Contains(ct, plaintext) {
@@ -77,5 +77,23 @@ func TestBackupDecryptWrongPassphrase(t *testing.T) {
 	}
 	if _, err := m.decrypt(ct, "wrong"); err == nil {
 		t.Error("decrypt with wrong passphrase should fail")
+	}
+}
+
+// A backup written at the earlier scrypt cost is still read.
+func TestBackupDecryptEarlierCost(t *testing.T) {
+	const pass = "correct horse battery staple"
+	salt, nonce := bytes.Repeat([]byte{7}, backupSaltLen), bytes.Repeat([]byte{9}, 12)
+	key, err := deriveBackupKey(pass, salt, 1<<15)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := aes.NewCipher(key)
+	gcm, _ := cipher.NewGCM(block)
+	old := append(append(append([]byte{}, backupKeyMagic...), salt...), nonce...)
+	old = gcm.Seal(old, nonce, []byte("archive"), nil)
+	got, err := (&Manager{}).decrypt(old, pass)
+	if err != nil || string(got) != "archive" {
+		t.Fatalf("%q, %v", got, err)
 	}
 }

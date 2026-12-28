@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1914,7 +1915,7 @@ func (s *Service) handleDiscovery(c *gin.Context) {
 		// RFC 8628 §4: advertising this is how an input-constrained client
 		// discovers it can use the device flow instead of giving up on a browser.
 		DeviceAuthorizationEndpoint: base + "/oauth/device_authorization",
-		ScopesSupported:             []string{"openid", "profile", "email", "offline_access"},
+		ScopesSupported:             slices.Clone(supportedScopes),
 		// Only the authorization code flow is implemented: the authorize path
 		// always issues a code (see the response_type it sets on the consent
 		// redirect), and no handler produces an implicit or hybrid response.
@@ -2262,6 +2263,18 @@ func (s *Service) deviceTrustGateBlocks(clientID string, deviceTrusted bool) boo
 		!deviceTrusted
 }
 
+const deviceNotTrustedMessage = "This device must be approved before clientless access. " +
+	"An approval request has been filed; try again after an administrator approves it."
+
+// requestDeviceTrust files a request to trust the device of a clientless
+// sign-in and reports whether it was approved at once.
+func (s *Service) requestDeviceTrust(ctx context.Context, userID, deviceID, fingerprint, clientIP, userAgent string) bool {
+	req, err := s.identityService.CreateDeviceTrustRequest(ctx, userID, deviceID, fingerprint,
+		parseBrowserNameFromUA(userAgent), "browser", clientIP, userAgent,
+		"clientless (BrowZer) access from an untrusted device")
+	return err == nil && req != nil && req.Status == "approved"
+}
+
 // challengeRefusal is the 403 body for a login the bot gate refused, and what
 // it says depends on whether the login page can actually DO anything about it.
 //
@@ -2472,24 +2485,15 @@ func (s *Service) handleLogin(c *gin.Context) {
 		// targeting the clientless client is refused a session and a trust request
 		// is filed (dedups; auto-approves on known IP / corporate device).
 		if s.deviceTrustGateBlocks(oauthParams["client_id"], deviceTrusted) {
-			req, derr := s.identityService.CreateDeviceTrustRequest(c.Request.Context(),
-				user.ID, deviceID, fingerprint, parseBrowserNameFromUA(userAgent),
-				"browser", clientIP, userAgent,
-				"clientless (BrowZer) access from an untrusted device")
-			if derr == nil && req != nil && req.Status == "approved" {
-				// Auto-approved (e.g. known corporate IP) → treat as trusted and
-				// let the login proceed.
-				deviceTrusted = true
-			} else {
+			if !s.requestDeviceTrust(c.Request.Context(), user.ID, deviceID, fingerprint, clientIP, userAgent) {
 				s.logger.Warn("clientless login blocked: device not trusted",
 					zap.String("user_id", user.ID),
 					zap.String("client_id", oauthParams["client_id"]))
-				c.JSON(403, gin.H{
-					"error":             "device_not_trusted",
-					"error_description": "This device must be approved before clientless access. An approval request has been filed; try again after an administrator approves it.",
-				})
+				c.JSON(403, gin.H{"error": "device_not_trusted", "error_description": deviceNotTrustedMessage})
 				return
 			}
+			// Approved at once (a known corporate address, for one).
+			deviceTrusted = true
 		}
 
 		// Calculate risk score
@@ -4944,33 +4948,40 @@ func audienceClientID(claims map[string]interface{}) string {
 	return ""
 }
 
+// repeatedParam reports whether a parameter came more than once, counting the
+// query and the form together. Two readers could each take another value.
+func repeatedParam(c *gin.Context, name string) bool {
+	return len(c.QueryArray(name))+len(c.PostFormArray(name)) > 1
+}
+
+func queryOrForm(c *gin.Context, name string) string {
+	if v := c.Query(name); v != "" {
+		return v
+	}
+	return c.PostForm(name)
+}
+
 func (s *Service) handleLogout(c *gin.Context) {
 	// Try to identify user from id_token_hint or Bearer token
-	idTokenHint := c.Query("id_token_hint")
-	if idTokenHint == "" {
-		idTokenHint = c.PostForm("id_token_hint")
+	for _, name := range []string{"id_token_hint", "post_logout_redirect_uri", "state", "client_id"} {
+		if repeatedParam(c, name) {
+			c.JSON(400, gin.H{"error": "invalid_request", "error_description": name + " was sent more than once"})
+			return
+		}
 	}
-	postLogoutRedirectURI := c.Query("post_logout_redirect_uri")
-	if postLogoutRedirectURI == "" {
-		postLogoutRedirectURI = c.PostForm("post_logout_redirect_uri")
-	}
+	idTokenHint := queryOrForm(c, "id_token_hint")
+	postLogoutRedirectURI := queryOrForm(c, "post_logout_redirect_uri")
 	// §2: "state ... OPTIONAL. Opaque value used by the RP to maintain state
 	// between the logout request and the callback". If it is sent, the OP
 	// MUST hand it back — a relying party that uses it to tell its own
 	// logout callback from a forged one cannot do that without it.
-	logoutState := c.Query("state")
-	if logoutState == "" {
-		logoutState = c.PostForm("state")
-	}
+	logoutState := queryOrForm(c, "state")
 	// §2: client_id identifies the RP, and is how an RP that no longer holds
 	// the ID token (expired, discarded at sign-out, never stored) still gets
 	// its registered landing page. It restricts the redirect to THAT client's
 	// own registered values, so naming someone else's client buys nothing but
 	// their landing page.
-	requestedClientID := c.Query("client_id")
-	if requestedClientID == "" {
-		requestedClientID = c.PostForm("client_id")
-	}
+	requestedClientID := queryOrForm(c, "client_id")
 
 	var userID string
 	var bearerToken string

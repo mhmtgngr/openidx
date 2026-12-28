@@ -59,7 +59,7 @@ usable. In production, configuration validation stops the start when either key 
 | Identity provider and directory credentials | `identity_providers`, `directory_integrations` | Data key, RLS | `internal/identity/service.go`, `internal/directory/secrets.go` |
 | Outbound SCIM, posture source and event stream credentials | `scim_target_apps`, `edr_posture_sources`, `ssf_streams` | Data key, RLS | `internal/provisioning/service.go`, `internal/access/edr_ingest.go`, `internal/oauth/ssf.go` |
 | Webhook signing secrets | `webhook_subscriptions` | Data key, RLS | `internal/webhooks/service.go` |
-| Audit stream webhook secrets | `audit_webhook_subscriptions` | RLS | `internal/audit/stream.go` |
+| Audit stream webhook secrets (written by earlier releases; no longer stored) | `audit_webhook_subscriptions` | RLS | `internal/audit/stream.go` |
 | Remote access broker passwords, AI provider keys | `guacamole_users`, `org_agentic_settings` | Data key, RLS | `internal/access/guacamole_users.go`, `internal/access/agentic_settings.go` |
 | Network controller admin password | `system_settings` | Data key | `internal/access/ziti_settings.go` |
 | SMS provider credentials | `system_settings` | Read and changed only by an administrator of the default organization; masked on read | `internal/admin/service.go`, `internal/sms` |

@@ -44,10 +44,10 @@ func (s *Service) ChangeOwnPassword(ctx context.Context, userID, current, next, 
 		return nil, err
 	}
 	var source, directoryID, passwordHash *string
-	var username string
+	var username, address string
 	if err := s.db.Pool.QueryRow(ctx, `
-		SELECT username, source, directory_id, password_hash FROM users WHERE id = $1 AND org_id = $2
-	`, userID, org.ID).Scan(&username, &source, &directoryID, &passwordHash); err != nil {
+		SELECT username, COALESCE(email, ''), source, directory_id, password_hash FROM users WHERE id = $1 AND org_id = $2
+	`, userID, org.ID).Scan(&username, &address, &source, &directoryID, &passwordHash); err != nil {
 		return nil, fmt.Errorf("read the account: %w", err)
 	}
 
@@ -56,6 +56,9 @@ func (s *Service) ChangeOwnPassword(ctx context.Context, userID, current, next, 
 	}
 
 	if source != nil && (*source == "ldap" || *source == "active_directory") && directoryID != nil && s.directoryService != nil {
+		if err := s.CheckNewDirectoryPassword(ctx, next, username, address); err != nil {
+			return nil, &PasswordChangeError{err.Error()}
+		}
 		if err := s.directoryService.ChangePassword(ctx, *directoryID, username, current, next); err != nil {
 			s.logger.Warn("Directory password change failed", zap.String("user_id", logsafe.Clean(userID)), zap.Error(err))
 			return nil, &PasswordChangeError{err.Error()}

@@ -32,11 +32,18 @@ import (
 // (legacy branch in decrypt). The 8-byte marker makes the two formats unambiguous.
 var backupKeyMagic = []byte("OIDXbk2\x00")
 
-const backupSaltLen = 16
+// backupKeyMagicV3 marks the same format with the key derived at the cost OWASP
+// asks of scrypt (N=2^17). New backups have it; the older ones are still read.
+var backupKeyMagicV3 = []byte("OIDXbk3\x00")
+
+const (
+	backupSaltLen = 16
+	backupKeyCost = 1 << 17
+)
 
 // deriveBackupKey derives a 32-byte AES-256 key from the passphrase using scrypt over salt.
-func deriveBackupKey(passphrase string, salt []byte) ([]byte, error) {
-	return scrypt.Key([]byte(passphrase), salt, 1<<15, 8, 1, 32)
+func deriveBackupKey(passphrase string, salt []byte, n int) ([]byte, error) {
+	return scrypt.Key([]byte(passphrase), salt, n, 8, 1, 32)
 }
 
 // Backup represents a database backup with metadata
@@ -598,7 +605,7 @@ func (m *Manager) encrypt(data []byte, passphrase string) ([]byte, error) {
 	if _, err := io.ReadFull(rand.Reader, salt); err != nil {
 		return nil, err
 	}
-	key, err := deriveBackupKey(passphrase, salt)
+	key, err := deriveBackupKey(passphrase, salt, backupKeyCost)
 	if err != nil {
 		return nil, err
 	}
@@ -618,7 +625,7 @@ func (m *Manager) encrypt(data []byte, passphrase string) ([]byte, error) {
 	}
 
 	// magic || salt || nonce || sealed
-	out := append([]byte{}, backupKeyMagic...)
+	out := append([]byte{}, backupKeyMagicV3...)
 	out = append(out, salt...)
 	out = append(out, nonce...)
 	return gcm.Seal(out, nonce, data, nil), nil
@@ -630,14 +637,19 @@ func (m *Manager) encrypt(data []byte, passphrase string) ([]byte, error) {
 func (m *Manager) decrypt(data []byte, passphrase string) ([]byte, error) {
 	var key []byte
 
-	if bytes.HasPrefix(data, backupKeyMagic) {
+	v3 := bytes.HasPrefix(data, backupKeyMagicV3)
+	if v3 || bytes.HasPrefix(data, backupKeyMagic) {
+		cost := 1 << 15
+		if v3 {
+			cost = backupKeyCost
+		}
 		body := data[len(backupKeyMagic):]
 		if len(body) < backupSaltLen {
 			return nil, fmt.Errorf("ciphertext too short")
 		}
 		salt := body[:backupSaltLen]
 		data = body[backupSaltLen:] // remaining: nonce || sealed
-		k, err := deriveBackupKey(passphrase, salt)
+		k, err := deriveBackupKey(passphrase, salt, cost)
 		if err != nil {
 			return nil, err
 		}

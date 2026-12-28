@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // AzureADConnector manages Microsoft Graph API connections for Azure AD / Entra ID
@@ -31,7 +33,7 @@ func NewAzureADConnector(cfg AzureADConfig, logger *zap.Logger) *AzureADConnecto
 	return &AzureADConnector{
 		cfg:    cfg,
 		logger: logger.With(zap.String("component", "azure-ad-connector")),
-		client: &http.Client{Timeout: 30 * time.Second},
+		client: &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 30 * time.Second},
 	}
 }
 

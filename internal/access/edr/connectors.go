@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // httpDo is a small helper shared by the connectors: it issues a request with
@@ -46,7 +48,7 @@ func (c Config) httpClient() *http.Client {
 	if c.Client != nil {
 		return c.Client
 	}
-	return &http.Client{Timeout: 30 * time.Second}
+	return &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 30 * time.Second}
 }
 
 // ---------------------------------------------------------------------------

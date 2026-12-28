@@ -90,6 +90,15 @@ export function SessionsAdminPage() {
     onError: () => toast({ title: t('pages.sessions.toasts.bulkFailed'), variant: 'destructive' }),
   })
 
+  const endAllMutation = useMutation({
+    mutationFn: (reason: string) => api.delete('/api/v1/sessions', { data: { reason, confirm: true } }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-sessions'] })
+      toast({ title: t('pages.sessions.toasts.everyoneStarted') })
+    },
+    onError: () => toast({ title: t('pages.sessions.toasts.bulkFailed'), variant: 'destructive' }),
+  })
+
   const formatDate = (d: string) => new Date(d).toLocaleString()
 
   // Calculate session stats
@@ -117,6 +126,24 @@ export function SessionsAdminPage() {
             ? t('pages.sessions.adminSubtitle')
             : t('pages.sessions.mySubtitle')}
         </p>
+        {isAdmin && (
+          <div className="mt-3">
+            <ConfirmAction
+              title={t('pages.sessions.revoke.everyoneTitle')}
+              description={t('pages.sessions.revoke.everyoneDescription')}
+              destructive
+              requireReason
+              confirmLabel={t('pages.sessions.revoke.everyoneButton')}
+              onConfirm={(reason) => endAllMutation.mutateAsync(reason || '')}
+            >
+              {(open) => (
+                <Button variant="outline" size="sm" onClick={open}>
+                  {t('pages.sessions.revoke.everyoneButton')}
+                </Button>
+              )}
+            </ConfirmAction>
+          </div>
+        )}
       </div>
 
       {/* Session Stats */}

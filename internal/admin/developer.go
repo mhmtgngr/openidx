@@ -16,11 +16,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // playgroundClient makes the developer playground's requests to this install's
 // own OAuth service.
-var playgroundClient = &http.Client{Timeout: 15 * time.Second}
+var playgroundClient = &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 15 * time.Second}
 
 // DeveloperSettings holds global developer-facing configuration
 type DeveloperSettings struct {
@@ -527,7 +529,7 @@ func (s *Service) executePlaygroundUserinfo(accessToken string) PlaygroundExecRe
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return PlaygroundExecResult{
@@ -667,7 +669,7 @@ func main() {
 	req.Header.Set("Authorization", "Bearer YOUR_ACCESS_TOKEN")
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		panic(err)
@@ -704,7 +706,7 @@ func main() {
 	req.Header.Set("Authorization", "Bearer YOUR_ACCESS_TOKEN")
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		panic(err)

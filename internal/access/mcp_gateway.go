@@ -272,7 +272,8 @@ func (s *Service) handleMCPInvoke(c *gin.Context) {
 	status, respBody, ferr := s.forwardMCP(c.Request.Context(), server, tool, body)
 	if ferr != nil {
 		s.auditMCP(c.Request.Context(), clientID, subject, server.Name, tool, "error")
-		c.JSON(http.StatusBadGateway, gin.H{"error": "mcp forward failed", "detail": ferr.Error()})
+		s.logger.Warn("handleMCPInvoke: forward failed", zap.String("server", server.Name), zap.Error(ferr))
+		c.JSON(http.StatusBadGateway, gin.H{"error": "mcp forward failed"})
 		return
 	}
 	s.auditMCP(c.Request.Context(), clientID, subject, server.Name, tool, "allowed")

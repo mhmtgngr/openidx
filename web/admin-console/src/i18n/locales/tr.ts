@@ -1159,6 +1159,7 @@ const tr: typeof en = {
       scopesLabel: 'İstenen izinler',
       approve: 'İzin ver',
       deny: 'Reddet',
+      duration: 'Bu erişim, profilinizdeki Yetkili Uygulamalar bölümünden kaldırana kadar geçerlidir.',
     },
     enroll: {
       title: 'Bir giriş yöntemi ekleyin',
@@ -1675,12 +1676,16 @@ const tr: typeof en = {
           'Bu işlem, kullanıcının tüm etkin oturumlarını iptal eder. Tüm cihazlardaki oturumları hemen kapatılacak.',
         allConfirm: 'Tüm Oturumları İptal Et',
         allButton: 'Tümünü İptal Et',
+        everyoneTitle: 'Herkesin oturumunu kapat',
+        everyoneDescription: 'Bu kurumdaki herkesin, sizinki dahil, tüm cihazlardaki oturumlarını sonlandırır. Herkesin yeniden giriş yapması gerekir.',
+        everyoneButton: 'Herkesin oturumunu kapat',
       },
       toasts: {
         revoked: 'Oturum iptal edildi',
         signedOut: 'O oturum kapatıldı',
         revokeFailed: 'Oturum iptal edilemedi',
         allRevoked: 'Kullanıcının tüm oturumları iptal edildi',
+        everyoneStarted: 'Herkesin oturumu kapatılıyor',
         bulkFailed: 'Oturumlar iptal edilemedi',
       },
     },
@@ -2050,6 +2055,7 @@ const tr: typeof en = {
         update: 'Profili Güncelle',
       },
       mfa: {
+        endSessionsPrompt: 'Giriş yöntemleriniz değişti. Hesabınızı başka biri kullanmış olabilirse her yerden çıkış yapın.',
         title: 'Çok Faktörlü Kimlik Doğrulama',
         hint: 'Hesabınıza ek bir güvenlik katmanı ekleyin',
         setupPrompt: 'Kuruluşunuz ikinci bir oturum açma yöntemi zorunlu kılıyor. Aşağıdan birini ekleyin.',
@@ -2079,6 +2085,7 @@ const tr: typeof en = {
         invalidVerifyDesc: 'Kod kabul edilmedi. Cihaz saatinizin doğru olduğundan emin olun ve geçerli 6 haneli kodu girin (kod her 30 saniyede değişir).',
       },
       sms: {
+        risk: 'Telefon numaranızı ele geçiren biri kısa mesajı okuyabilir. Doğrulama uygulaması ya da geçiş anahtarı daha güvenlidir.',
         title: 'SMS Kimlik Doğrulama',
         desc: 'Doğrulama kodlarını kısa mesajla alın',
         setup: 'SMS Kur',

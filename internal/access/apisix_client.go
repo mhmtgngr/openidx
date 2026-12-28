@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/openidx/openidx/internal/common/netutil"
 )
 
 // APISIXClient satisfies the reconciler's apisixAdmin seam.
@@ -20,7 +22,7 @@ type APISIXClient struct {
 }
 
 func NewAPISIXClient(adminURL, adminKey string) *APISIXClient {
-	return &APISIXClient{adminURL: adminURL, adminKey: adminKey, http: &http.Client{Timeout: 10 * time.Second}}
+	return &APISIXClient{adminURL: adminURL, adminKey: adminKey, http: &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 10 * time.Second}}
 }
 
 func (c *APISIXClient) do(ctx context.Context, method, path string, body []byte) (*http.Response, error) {

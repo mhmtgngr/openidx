@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
+	"github.com/openidx/openidx/internal/common/netutil"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
@@ -417,7 +418,7 @@ func (s *Service) fetchGeoIP(ctx context.Context, ip string) (country, city stri
 	}
 	req.Header.Set("Accept", "application/json")
 
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 5 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", ""
