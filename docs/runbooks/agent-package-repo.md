@@ -47,7 +47,7 @@ repository, so put its expiry date in your calendar.
 ## Build
 
 First check that the packages are the released ones
-([agent-linux-macos.md](agent-linux-macos.md#verifying-a-release-by-hand)):
+([agent-linux-macos.md](https://github.com/mhmtgngr/openidx/blob/main/docs/runbooks/agent-linux-macos.md#verifying-a-release-by-hand)):
 
 ```sh
 gh release download agent-vX.Y.Z --dir release --pattern '*.deb' --pattern '*.rpm' --pattern 'SHA256SUMS*'
