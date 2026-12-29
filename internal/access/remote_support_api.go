@@ -25,6 +25,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -640,12 +641,17 @@ type consentDecisionRequest struct {
 // session so the admin can never view/control without an explicit Allow.
 func (h *RemoteSupportHandler) HandleAgentConsent(c *gin.Context) {
 	id := c.Param("id")
-	agentID, ok := h.deviceSession(c, id)
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, maxAgentSmallBody))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "failed to read body"})
+		return
+	}
+	agentID, ok := h.deviceSession(c, id, body)
 	if !ok {
 		return
 	}
 	var req consentDecisionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := json.Unmarshal(body, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
@@ -842,7 +848,7 @@ func (h *RemoteSupportHandler) HandleAdminWS(c *gin.Context) {
 // X-Auth-Token header; we verify against enrolled_agents.auth_token_hash.
 func (h *RemoteSupportHandler) HandleAgentWS(c *gin.Context) {
 	id := c.Param("id")
-	agentID, ok := h.deviceSession(c, id)
+	agentID, ok := h.deviceSession(c, id, nil)
 	if !ok {
 		return
 	}
@@ -864,13 +870,13 @@ func (h *RemoteSupportHandler) HandleAgentWS(c *gin.Context) {
 	h.runPeer(c.Request.Context(), id, conn, peerAgent)
 }
 
-// deviceSession authenticates the device calling about session id and checks
-// that the session is its own. The device carries no organization: it is the
+// deviceSession authenticates the device calling about session id, by its
+// token and its signature over body, and checks that the session is its own. The device carries no organization: it is the
 // one its enrolment is in, and the session is looked up there. (Looked up in
 // the request's organization, which for a device is the installation's default
 // one, a session with a device of any other organization was never found.)
 // On a refusal it has answered the request.
-func (h *RemoteSupportHandler) deviceSession(c *gin.Context, id string) (agentID string, ok bool) {
+func (h *RemoteSupportHandler) deviceSession(c *gin.Context, id string, body []byte) (agentID string, ok bool) {
 	agentID = c.GetHeader("X-Agent-ID")
 	orgID, status, ok := h.verifyAgentAuth(c.Request.Context(), agentID, c.GetHeader("X-Auth-Token"))
 	if !ok {
@@ -883,6 +889,9 @@ func (h *RemoteSupportHandler) deviceSession(c *gin.Context, id string) (agentID
 	}
 	if orgID != "" {
 		c.Request = c.Request.WithContext(orgctx.With(c.Request.Context(), orgctx.Org{ID: orgID}))
+	}
+	if !signatureChecker(h.auditAgent, h.logger, h.db).requireSignatureOnceShown(c, agentID, body) {
+		return "", false
 	}
 	row, err := h.fetchSession(c.Request.Context(), id)
 	if err != nil {

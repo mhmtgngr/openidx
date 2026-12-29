@@ -74,7 +74,7 @@ usable. In production, configuration validation stops the start when either key 
 | External account links and provider profile data | `user_identity_links`, `social_account_links` | RLS | `internal/oauth/social_link.go`, `internal/oauth/social_login.go` |
 | Sign-in history, IP address, location, device | `login_history`, `known_devices`, `trusted_browsers`, `sessions` | RLS; sessions are revoked on timeout | `internal/risk/service.go`, `internal/oauth/session_worker.go` |
 | Device posture | `device_posture_results`, `agent_posture_results` | RLS; expired device results are deleted | `internal/access/posture.go` |
-| Audit events | `audit_events`, `unified_audit_events` | RLS; HMAC hash chain on `audit_events` when `AUDIT_CHAIN_SECRET` is set | `internal/audit/chain.go` |
+| Audit events | `audit_events`, `unified_audit_events` | RLS; HMAC hash chain on each when `AUDIT_CHAIN_SECRET` is set | `internal/audit/chain.go` |
 | Session recordings | files; `guacamole_sessions`, `pam_entry_sessions`, `remote_support_sessions` | Recording key when set; retention sweep and legal holds | `internal/access/remote_support_retention.go`, `internal/access/pam_entry_recording.go` |
 | Privacy requests | `data_subject_requests` | RLS | `internal/admin/privacy.go` |
 

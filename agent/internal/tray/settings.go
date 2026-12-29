@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/openidx/openidx/agent/internal/ipc"
-
+	"github.com/openidx/openidx/agent/internal/sso"
 	"github.com/openidx/openidx/agent/internal/updater"
 )
 
@@ -32,58 +32,57 @@ func shouldStart(launchedForAutostart, userDisabledAutostart bool) bool {
 func updateMessage(current string, manifestURL string, m *updater.Manifest, err error) string {
 	switch {
 	case manifestURL == "":
-		return "Automatic updates are not configured on this device.\n\nYou are on OpenIDX " + current + "."
+		return fmt.Sprintf(T.UpdateNotConfigured, current)
 	case err != nil:
-		return "The update server could not be checked.\n\n" + err.Error()
+		return fmt.Sprintf(T.UpdateCheckFailed, err.Error())
 	case m == nil:
-		return "The update server answered with no manifest."
+		return T.UpdateNoManifest
 	case updater.Newer(current, m.Version):
-		return fmt.Sprintf("OpenIDX %s is available; you are on %s.\n\n"+
-			"The OpenIDX service installs updates on its own, within six hours.", m.Version, current)
+		return fmt.Sprintf(T.UpdateAvailable, m.Version, current)
 	}
-	return "OpenIDX " + current + " is up to date."
+	return fmt.Sprintf(T.UpdateCurrent, current)
 }
 
 // aboutText is the About box: build, update channel and the last update
 // check's outcome, server and device (B8.11).
 func aboutText(version, server, agentID, deviceID, configDir string, st *ipc.Status, signedIn bool) string {
 	if server == "" {
-		server = "(not enrolled)"
+		server = T.AboutNotEnrolled
 	}
-	msg := "OpenIDX agent " + version
+	msg := fmt.Sprintf(T.AboutVersion, version)
 	if st != nil {
 		ch := st.UpdateChannel
 		if ch == "" {
 			ch = "stable"
 		}
-		msg += "\nUpdate channel: " + ch
+		msg += "\n" + fmt.Sprintf(T.AboutChannel, ch)
 		switch {
 		case st.UpdatePaused:
-			msg += " (updates paused by your organization)"
+			msg += " " + T.AboutPaused
 		case st.UpdateState == "failed":
-			msg += "\nLast update: failed" + versionSuffix(st.UpdateVersion)
+			msg += "\n" + T.AboutUpdateFailed + versionSuffix(st.UpdateVersion)
 		case st.UpdateState == "applying":
-			msg += "\nLast update: installing" + versionSuffix(st.UpdateVersion)
+			msg += "\n" + T.AboutInstalling + versionSuffix(st.UpdateVersion)
 		case st.UpdateState == "ok":
-			msg += "\nLast update check: up to date"
+			msg += "\n" + T.AboutUpToDate
 		}
 	}
-	msg += "\n\nServer: " + server
+	msg += "\n\n" + fmt.Sprintf(T.AboutServer, server)
 	if agentID != "" {
-		msg += "\nAgent ID: " + agentID
+		msg += "\n" + fmt.Sprintf(T.AboutAgentID, agentID)
 	}
 	if deviceID != "" {
-		msg += "\nDevice ID: " + deviceID
+		msg += "\n" + fmt.Sprintf(T.AboutDeviceID, deviceID)
 	}
 	if signedIn {
-		msg += "\nSigned in: yes"
+		msg += "\n" + T.AboutSignedIn
 	} else {
-		msg += "\nSigned in: no (the network works without it; My Connections needs it)"
+		msg += "\n" + T.AboutSignedOut
 	}
 	if st != nil && st.Unclaimed {
-		msg += "\nOwner: nobody yet. Sign in to claim this device."
+		msg += "\n" + T.AboutUnclaimed
 	}
-	return msg + "\nConfiguration: " + configDir
+	return msg + "\n" + fmt.Sprintf(T.AboutConfig, configDir)
 }
 
 func versionSuffix(v string) string {
@@ -91,6 +90,17 @@ func versionSuffix(v string) string {
 		return ""
 	}
 	return " (" + v + ")"
+}
+
+// claimText words the result of claiming the device after a sign-in.
+func claimText(msg string) string {
+	switch msg {
+	case sso.ClaimedMessage:
+		return T.Claimed
+	case sso.ClaimOwnedByAnotherMsg:
+		return T.ClaimOwnedByAnother
+	}
+	return msg
 }
 
 // claimPrompt is what the tray shows for an unclaimed device, "" when it is

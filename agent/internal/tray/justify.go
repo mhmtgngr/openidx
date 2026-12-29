@@ -1,6 +1,7 @@
 package tray
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"unicode/utf8"
@@ -41,9 +42,9 @@ func validJustification(reason string) string {
 	n := utf8.RuneCountInString(strings.TrimSpace(reason))
 	switch {
 	case n < justifyMinLen:
-		return "Please write at least 10 characters: what you need to do and why."
+		return fmt.Sprintf(T.JustifyTooShort, justifyMinLen)
 	case n > justifyMaxLen:
-		return "Please keep the reason under 500 characters."
+		return fmt.Sprintf(T.JustifyTooLong, justifyMaxLen)
 	}
 	return ""
 }

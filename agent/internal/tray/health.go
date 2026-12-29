@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/openidx/openidx/agent/internal/devicestate"
 	"github.com/openidx/openidx/agent/internal/ipc"
 )
 
@@ -30,8 +31,7 @@ func launchRefusal(st *ipc.Status) string {
 		return ""
 	}
 	if st.EnforcementPolicy == "block" {
-		return "An administrator has suspended this device, so privileged connections " +
-			"cannot be started from it.\n\nContact your administrator."
+		return T.RefusalSuspended
 	}
 	if st.ComplianceStatus != "non_compliant" {
 		return ""
@@ -42,12 +42,11 @@ func launchRefusal(st *ipc.Status) string {
 			lines = append(lines, "• "+issueSummary(i))
 		}
 	}
-	msg := "This device fails a critical security check, so privileged connections " +
-		"cannot be started from it until it is fixed."
+	msg := T.RefusalCritical
 	if len(lines) > 0 {
 		msg += "\n\n" + strings.Join(lines, "\n")
 	}
-	return msg + "\n\nDevice health in the OpenIDX menu lists what to do."
+	return msg + "\n\n" + T.RefusalFooter
 }
 
 // issueTitle is an issue's line in the Device health submenu.
@@ -56,52 +55,34 @@ func issueTitle(i ipc.PostureIssue) string {
 	if i.Severity == "critical" && i.Status == "fail" {
 		mark = "⛔"
 	}
-	return fmt.Sprintf("%s %s (%s)", mark, checkLabel(i.Check), i.Severity)
+	return fmt.Sprintf("%s %s (%s)", mark, checkLabel(i.Check), word(T.Severities, i.Severity))
 }
 
 // issueDetail is what clicking an issue shows.
 func issueDetail(i ipc.PostureIssue) string {
 	msg := issueSummary(i)
 	if i.Remediation != "" {
-		msg += "\n\nHow to fix it:\n" + i.Remediation
+		msg += "\n\n" + T.HowToFix + "\n" + i.Remediation
 	}
 	return msg
 }
 
 func issueSummary(i ipc.PostureIssue) string {
 	if i.Message == "" {
-		return checkLabel(i.Check) + ": " + i.Status
+		return checkLabel(i.Check) + ": " + word(T.Results, i.Status)
 	}
 	return checkLabel(i.Check) + ": " + i.Message
 }
 
 // checkLabel is a check's name as a person reads it.
-func checkLabel(check string) string {
-	switch check {
-	case "disk_encryption":
-		return "Disk encryption"
-	case "firewall":
-		return "Firewall"
-	case "antivirus":
-		return "Antivirus"
-	case "edr":
-		return "Endpoint protection"
-	case "os_version":
-		return "Windows version"
-	case "patch_level":
-		return "Windows updates"
-	case "screen_lock":
-		return "Screen lock"
-	case "domain_joined":
-		return "Domain membership"
-	case "process_running":
-		return "Required software"
-	case "integrity":
-		return "Agent integrity"
-	case "agent_version":
-		return "OpenIDX agent version"
+func checkLabel(check string) string { return word(T.CheckNames, check) }
+
+// word is key's entry in a catalogue table, or key itself when it has none.
+func word(table map[string]string, key string) string {
+	if w, ok := table[key]; ok {
+		return w
 	}
-	return check
+	return key
 }
 
 // postureNote is the status line's posture part, or "".
@@ -110,13 +91,13 @@ func postureNote(st *ipc.Status) string {
 	case st == nil:
 		return ""
 	case st.EnforcementPolicy == "block":
-		return "SUSPENDED"
+		return devicestate.Suspended.In(T.Lang).Word
 	case st.ComplianceStatus == "non_compliant":
-		return "NOT COMPLIANT"
+		return T.NotCompliant
 	case len(st.Issues) == 1:
-		return "1 health issue"
+		return T.HealthIssueOne
 	case len(st.Issues) > 1:
-		return fmt.Sprintf("%d health issues", len(st.Issues))
+		return fmt.Sprintf(T.HealthIssuesN, len(st.Issues))
 	}
 	return ""
 }

@@ -123,9 +123,7 @@ func (h *AgentAPIHandler) logAuditEventToDB(ctx context.Context, action, agentID
 	}
 	detailsJSON, _ := json.Marshal(details)
 	// user_id must be NULL for agent-lifecycle events: an agent_id is not a
-	// users.id, and unified_audit_events.user_id has an FK to users, so passing
-	// the agent_id here fails the constraint (the event was silently dropped).
-	// The agent_id is preserved in details.agent_id above.
+	// users.id. The agent_id is in details.agent_id above.
 	//
 	// The org comes from the request. An agent enrolling before it belongs to
 	// anyone has none, and falls back to the primary org rather than losing the
@@ -1235,6 +1233,9 @@ type agentReport struct {
 	// its last update attempt (agent_updates.go). Both optional.
 	AgentVersion string             `json:"agent_version,omitempty"`
 	UpdateResult *agentUpdateResult `json:"update_result,omitempty"`
+	// SignsRequests is true from an agent that signs every request it makes
+	// with the device key, not its reports only (agent_request_signature.go).
+	SignsRequests bool `json:"signs_requests,omitempty"`
 }
 
 // checkResult represents a single posture check sent by the agent.
@@ -1399,6 +1400,9 @@ func (h *AgentAPIHandler) HandleReport(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error": "agent_id in the body does not match the authenticated agent"})
 		return
+	}
+	if c.GetBool(ctxAgentRequestSigned) && !report.SignsRequests {
+		h.recordSignsRequests(c.Request.Context(), agentID, false)
 	}
 
 	h.logger.Info("agent report received",
@@ -1843,8 +1847,11 @@ func (h *AgentAPIHandler) writeActiveAgentConfig(c *gin.Context, agentID string,
 	cfg.Unclaimed = h.agentUnclaimed(c.Request.Context(), agentID)
 	cfg.Update = h.updateBlockFor(c.Request.Context(), agentID)
 	// Only the process that runs commands (the service) takes them; the
-	// tray syncs with the same credential and must not drain the queue.
-	if c.GetHeader("X-Agent-Accept-Commands") == "1" {
+	// tray syncs with the same credential and must not drain the queue. A
+	// signature covers the query and not the header, so a signed request says
+	// it in both.
+	if c.GetHeader("X-Agent-Accept-Commands") == "1" &&
+		(!c.GetBool(ctxAgentRequestSigned) || c.Query("commands") == "1") {
 		cfg.Commands = h.deliverAgentCommands(c.Request.Context(), agentID)
 	}
 	c.JSON(http.StatusOK, cfg)
@@ -2109,6 +2116,10 @@ func (h *AgentAPIHandler) HandleConfig(c *gin.Context) {
 		return
 	}
 
+	if !h.requireSignatureOnceShown(c, agentID, nil) {
+		return
+	}
+
 	// 2. Fall back to defaults when the DB is unavailable. (An unauthenticated
 	//    caller no longer reaches this: it is answered 401 above. An agent's own
 	//    client treats any error as "use defaults", so nothing breaks for one.)
@@ -2182,6 +2193,14 @@ func (h *AgentAPIHandler) HandleConfig(c *gin.Context) {
 		return
 
 	case "active":
+		// The default list, when there is none of the organization's own to
+		// send. The device is still told what it is.
+		fallback := func() agentConfigResponse {
+			cfg := h.defaultConfigWithSupport(ctx, agentID)
+			cfg.EnrollmentStatus, cfg.DeviceTrusted = status, trusted
+			return cfg
+		}
+
 		// 5. Query enabled posture checks ordered by severity, filtered to the
 		//    agent's platform when one was recorded at enrollment. platforms
 		//    is a JSONB array (see migration 202605150002); the ? operator
@@ -2209,7 +2228,7 @@ func (h *AgentAPIHandler) HandleConfig(c *gin.Context) {
 		if queryErr != nil {
 			h.logger.Warn("HandleConfig: could not query posture_checks",
 				logsafe.String("agent_id", agentID), zap.Error(queryErr))
-			h.writeActiveAgentConfig(c, agentID, h.defaultConfigWithSupport(ctx, agentID))
+			h.writeActiveAgentConfig(c, agentID, fallback())
 			return
 		}
 		defer rows.Close()
@@ -2248,7 +2267,7 @@ func (h *AgentAPIHandler) HandleConfig(c *gin.Context) {
 		// has a support session (and, for attended support, could never grant
 		// consent). checks stays empty; the rest of the config is the default.
 		if len(checks) == 0 {
-			h.writeActiveAgentConfig(c, agentID, h.defaultConfigWithSupport(ctx, agentID))
+			h.writeActiveAgentConfig(c, agentID, fallback())
 			return
 		}
 

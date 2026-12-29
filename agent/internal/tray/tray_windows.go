@@ -9,6 +9,7 @@ package tray
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -75,6 +76,7 @@ type app struct {
 	tunnelSlot  []*systray.MenuItem
 	healthIssue []ipc.PostureIssue // slot index -> issue shown there
 	lastStatus  *ipc.Status        // the service's latest answer, for the launch gate
+	lastLine    string             // the status line last logged
 }
 
 // Run starts the tray UI and blocks until the user quits.
@@ -278,7 +280,16 @@ func (a *app) updateStatus() {
 	} else {
 		a.mClaim.Hide()
 	}
-	a.mStatus.SetTitle(composeStatus(signedIn, a.server() != "", st))
+	serverKnown := a.server() != ""
+	line := composeStatus(signedIn, serverKnown, st)
+	a.mStatus.SetTitle(line)
+	a.mu.Lock()
+	changed := line != a.lastLine
+	a.lastLine = line
+	a.mu.Unlock()
+	if changed {
+		LogStatus(a.logger, shownState(serverKnown, st), line)
+	}
 }
 
 // updateNetwork shows the tunnel's state and its services under Network.
@@ -616,7 +627,7 @@ func (a *app) offerWayThrough(entryID string, err error) {
 		if wantsDiagnosis(err) && a.explain(entryID) {
 			return
 		}
-		a.tell(desktoppam.UserMessage(err))
+		a.tell(T.Connect.Message(err))
 	}
 }
 
@@ -657,7 +668,7 @@ func (a *app) explain(entryID string) bool {
 	case errors.Is(err, errReportTimeout):
 		a.tell(T.RecheckNoReport)
 	case err != nil:
-		a.tell(desktoppam.UserMessage(err))
+		a.tell(T.Connect.Message(err))
 	case next.Healthy:
 		a.tell(T.RecheckFixed)
 	default:
@@ -675,12 +686,12 @@ func (a *app) requestAccess(entryID string) {
 		return
 	}
 	host, _ := os.Hostname()
-	reason := "Requested from the OpenIDX tray on " + host
+	reason := fmt.Sprintf(T.RequestReason, host)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := desktoppam.RequestAccess(ctx, a.server(), t.AccessToken, entryID, reason); err != nil {
 		a.logger.Warn("tray: access request failed", zap.String("entry", entryID), zap.Error(err))
-		a.tell(T.AccessSendFail + desktoppam.UserMessage(err))
+		a.tell(T.AccessSendFail + T.Connect.Message(err))
 		return
 	}
 	a.tell(T.AccessSent)
@@ -754,12 +765,14 @@ func (a *app) claimAfterSignIn(t *sso.Tokens) {
 	if err != nil || cfg == nil || cfg.AgentID == "" || cfg.AuthToken == "" {
 		return
 	}
-	msg, err := sso.ClaimAfterSignIn(transport.NewClient(a.server(), cfg.AuthToken, cfg.AgentID), t)
+	client := transport.NewClient(a.server(), cfg.AuthToken, cfg.AgentID)
+	client.SetSigner(agent.RequestSigner(a.configDir, cfg.AgentID))
+	msg, err := sso.ClaimAfterSignIn(client, t)
 	if err != nil {
 		a.logger.Warn("tray: claiming the device after sign-in failed", zap.Error(err))
 	}
 	if msg != "" {
-		a.tell(msg)
+		a.tell(claimText(msg))
 	}
 }
 
@@ -882,7 +895,7 @@ func (a *app) connect(id string, afterSignIn bool) {
 	if _, err := desktoppam.Connect(ctx, a.server(), t.AccessToken, id); err != nil {
 		a.logger.Warn("tray: connect failed", zap.String("entry", id), zap.Error(err))
 		if afterSignIn && refusalActionFor(err) == actionSignIn {
-			a.tell(desktoppam.UserMessage(err))
+			a.tell(T.Connect.Message(err))
 			return
 		}
 		// The log is for the operator; the person who clicked needs to know

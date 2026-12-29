@@ -190,3 +190,20 @@ func TestDeviceStateAgainstAnOlderServer(t *testing.T) {
 		t.Error("device_trusted = true from a server that said nothing about trust")
 	}
 }
+
+// A server that refuses the request's signature was reached, and does not say
+// that this device has to enroll again: the wrong clock is a likelier cause.
+func TestDeviceStateWhenTheSignatureIsRefused(t *testing.T) {
+	for _, code := range []string{"device_signature_required", "device_signature_invalid"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"code":"` + code + `"}`))
+		}))
+		out, derr := enrolledEngine(t, srv.URL).DeviceState()
+		srv.Close()
+		st := decodeState(t, out, derr)
+		if st.State != "unknown" || !st.ServerReachable || st.Error == "" {
+			t.Errorf("%s: %+v, want an unknown state from a server that answered", code, st)
+		}
+	}
+}

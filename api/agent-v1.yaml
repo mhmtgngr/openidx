@@ -20,6 +20,27 @@ info:
 
     The files in api/agent-v1/ are one example of each message. The tests of
     both sides use them.
+
+
+    A device with a key signs its requests with it, in the headers
+    X-Agent-Key-Timestamp (Unix seconds) and X-Agent-Key-Signature (base64 of
+    an ECDSA P-256 signature, ASN.1 DER, over the SHA-256 of the text below).
+    Each line ends with a line feed: "openidx-agent-request/v1", the method,
+    the path with its query if there is one, the agent id (empty when
+    enrolling), the timestamp, and the SHA-256 of the body in lower-case
+    hexadecimal. The clock of the device may be five minutes off. The server
+    accepts a signature once, so a request sent again is signed again.
+
+
+    While the server holds a key for the device, /agent/report,
+    /agent/commands/{command_id}/result and /agent/diagnostics need its
+    signature. The other routes that carry the device's credential need one
+    from the first signature the server accepts on any of them: that is how it
+    tells an agent that signs every request from an older one. A signed report
+    without signs_requests, or an enrolment, puts the device back. Without the
+    signature the answer is 401, with the code device_signature_required,
+    device_signature_invalid or device_signature_replayed; it is 503 when the
+    server could not record that the signature was used.
 servers:
   - url: /api/v1/access
 security:
@@ -31,7 +52,7 @@ paths:
       summary: Enrol a device with an enrolment token or a session code
       description: >-
         The token goes in the Authorization header as a bearer token. A device
-        that has a key signs the request with it (see deviceKeySignature); an
+        that has a key signs the request with it, as described above; an
         enrolled device nobody owns is handed to a person only when the
         signature is by the key it holds.
       security:
@@ -59,6 +80,12 @@ paths:
         - name: X-Agent-Accept-Commands
           in: header
           description: '"1" from a process that runs fleet commands; without it none are handed over.'
+          schema: { type: string }
+        - name: commands
+          in: query
+          description: >-
+            "1" beside X-Agent-Accept-Commands. A signature covers the query and
+            not the header, so a signed request without it gets no commands.
           schema: { type: string }
       responses:
         '200':
@@ -111,6 +138,7 @@ paths:
             schema: { $ref: '#/components/schemas/CommandResult' }
       responses:
         '200': { description: Stored }
+        '401': { $ref: '#/components/responses/Refused' }
         '403': { $ref: '#/components/responses/Revoked' }
   /agent/diagnostics:
     post:
@@ -125,6 +153,7 @@ paths:
             schema: { type: object }
       responses:
         '200': { description: Stored }
+        '401': { $ref: '#/components/responses/Refused' }
         '403': { $ref: '#/components/responses/Revoked' }
   /agent/claim:
     post:
@@ -142,6 +171,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ClaimResponse' }
+        '401': { $ref: '#/components/responses/Refused' }
         '409': { $ref: '#/components/responses/Refused' }
   /agent/remote-support/sessions/{id}/consent:
     post:
@@ -158,6 +188,7 @@ paths:
             schema: { $ref: '#/components/schemas/ConsentRequest' }
       responses:
         '200': { description: Recorded }
+        '401': { $ref: '#/components/responses/Refused' }
         '403': { $ref: '#/components/responses/Revoked' }
   /agent/remote-support/sessions/{id}/ws:
     get:
@@ -172,6 +203,7 @@ paths:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
         '101': { description: Switched to the WebSocket protocol }
+        '401': { $ref: '#/components/responses/Refused' }
         '403': { $ref: '#/components/responses/Revoked' }
   /enroll:
     post:
@@ -380,6 +412,7 @@ components:
         logged_on_user: { type: string }
         agent_version: { type: string }
         update_result: { $ref: '#/components/schemas/UpdateResult' }
+        signs_requests: { type: boolean, description: The agent signs every request it makes and not its reports only }
     CheckResult:
       type: object
       required: [check_type]

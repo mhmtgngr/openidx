@@ -8,6 +8,10 @@
 // they name a service on a local pipe and the service dials it for them.
 //
 // The protocol is one JSON line each way, then the raw connection.
+//
+// The device key is the service's in the same way, so the same pipe signs the
+// few requests such a program makes to the server as this device: one line with
+// the request, one with its signature.
 package overlaypipe
 
 import (
@@ -29,6 +33,9 @@ const (
 	requestTimeout = 5 * time.Second
 	// dialTimeout is how long a caller waits for the service to connect.
 	dialTimeout = 45 * time.Second
+	// signTimeout is how long a caller waits for a signature; a TPM takes a
+	// moment, and a caller without an answer sends its request unsigned.
+	signTimeout = 10 * time.Second
 )
 
 // Needed reports whether the overlay key belongs to another account, so that a
@@ -41,17 +48,31 @@ func Needed(identityFile string) bool {
 	return errors.Is(err, fs.ErrPermission)
 }
 
+// Signer signs one request to the server with the device key, or says why not.
+type Signer func(method, path string, body []byte) (timestamp, signature string, err error)
+
 type request struct {
-	Service string `json:"service"`
+	Service string `json:"service,omitempty"`
+	// Sign asks for a signature instead of a connection. A service that
+	// predates it sees no service name and answers with an error.
+	Sign *signRequest `json:"sign,omitempty"`
+}
+
+type signRequest struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Body   []byte `json:"body,omitempty"`
 }
 
 type reply struct {
-	Error string `json:"error,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Timestamp string `json:"timestamp,omitempty"`
+	Signature string `json:"signature,omitempty"`
 }
 
 // handle serves one caller: it reads the service's name, dials it, answers, and
-// copies both ways until either side closes.
-func handle(conn net.Conn, dial func(service string) (net.Conn, error)) {
+// copies both ways until either side closes; or it signs one request.
+func handle(conn net.Conn, dial func(service string) (net.Conn, error), sign Signer) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(requestTimeout))
 	var req request
@@ -59,6 +80,15 @@ func handle(conn net.Conn, dial func(service string) (net.Conn, error)) {
 		return
 	}
 	_ = conn.SetDeadline(time.Time{})
+	if req.Sign != nil {
+		var rep reply
+		var err error
+		if rep.Timestamp, rep.Signature, err = sign(req.Sign.Method, req.Sign.Path, req.Sign.Body); err != nil {
+			rep = reply{Error: err.Error()}
+		}
+		_ = writeLine(conn, rep)
+		return
+	}
 	if req.Service == "" {
 		_ = writeLine(conn, reply{Error: "service is required"})
 		return
@@ -101,6 +131,27 @@ func open(conn net.Conn, service string) (net.Conn, error) {
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return conn, nil
+}
+
+// askSignature asks for a signature on a connection to the broker and closes it.
+func askSignature(conn net.Conn, method, path string, body []byte) (timestamp, signature string, err error) {
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(signTimeout))
+	err = writeLine(conn, request{Sign: &signRequest{Method: method, Path: path, Body: body}})
+	var rep reply
+	if err == nil {
+		err = readLine(conn, &rep)
+	}
+	if err == nil && rep.Error != "" {
+		err = errors.New(rep.Error)
+	}
+	if err == nil && (rep.Timestamp == "" || rep.Signature == "") {
+		err = errors.New("no signature in the answer")
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("the OpenIDX service did not sign the request: %w", err)
+	}
+	return rep.Timestamp, rep.Signature, nil
 }
 
 func writeLine(w io.Writer, v any) error {

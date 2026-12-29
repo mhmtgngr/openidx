@@ -95,16 +95,18 @@ Sign-ins, administration, governance and most privileged access events go to the
 `audit_events` table.
 Events from the access proxy, the overlay and the kill switch also go to a
 second table, `unified_audit_events`. Both are in your PostgreSQL and both are
-shown in the console. They are two stores, and they are protected differently.
+shown in the console. They are two stores with the same protection.
 
-- `audit_events` is chained with HMAC per organization when
+- Each table is chained with HMAC per organization when
   `AUDIT_CHAIN_SECRET` is set. Production mode requires it. Check the chain
-  with `GET /api/v1/audit/chain/verify`. Events are sealed on a sweep
+  with `GET /api/v1/audit/chain/verify`, which covers both. Events are sealed on a sweep
   (`AUDIT_CHAIN_INTERVAL`, default one minute), so the newest ones are not yet
-  covered. The chain detects changes. It does not prevent them.
-- `unified_audit_events` is not part of that chain.
+  covered. The chain detects changes. It does not prevent them, and someone
+  with full write access to the database is only covered when a SIEM holds a copy:
+  see [What is detected](../reference/audit.md#what-is-detected).
 - SIEM forwarding (`AUDIT_SIEM_ENABLED`, `AUDIT_SIEM_ENDPOINT`,
-  `AUDIT_SIEM_FORMAT`) reads `audit_events` only.
+  `AUDIT_SIEM_FORMAT`) sends the events of both tables, and the signed
+  heads of their chains.
 
 ### One kill switch
 

@@ -17,11 +17,13 @@
 // so an administrator can see it. Elsewhere the key is a PEM file in the
 // config directory, readable by its owner only.
 //
-// WHAT IT SIGNS. A request's method, path, the agent id, a timestamp and the
-// SHA-256 of its body, under a versioned domain line (RequestSigningInput).
-// The server holds the public key from enrolment (or from the device's first
-// registration) and, once it has one, refuses a posture report without a
-// valid signature.
+// WHAT IT SIGNS. A request's method, path (with its query, when it has one),
+// the agent id, a timestamp and the SHA-256 of its body, under a versioned
+// domain line (RequestSigningInput). The server holds the public key from
+// enrolment (or from the device's first registration) and, once it has one,
+// refuses a posture report without a valid signature; once the device has
+// signed another request, it refuses any request without one. It accepts each
+// signature once.
 package devicekey
 
 import (

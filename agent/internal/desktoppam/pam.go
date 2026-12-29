@@ -144,31 +144,52 @@ func classify(err error) error {
 	return err
 }
 
-// UserMessage is the one-line explanation the tray shows for a failed
-// connect: what happened and what the person can do about it.
-func UserMessage(err error) string {
+// Words are the sentences for a failed connect, so a shell can say them in the
+// person's language. Refused and Failed take the reason (%s), RefusedStatus the
+// HTTP status (%d). The server's own reason is passed through as it came.
+type Words struct {
+	StepUp, Justify, Approval, SessionExpired, Refused, RefusedStatus, Failed string
+}
+
+// EnglishWords is UserMessage's table.
+var EnglishWords = Words{
+	StepUp:         "This connection needs a recently verified second factor. Sign out, sign in again, and retry.",
+	Justify:        "This connection asks why you are opening it. Write a reason and send the request.",
+	Approval:       "This connection needs an approved access request. Ask your administrator, or file a request in the OpenIDX portal.",
+	SessionExpired: "Your session has expired. Sign in again.",
+	Refused:        "The server refused the connection: %s",
+	RefusedStatus:  "The server refused the connection (HTTP %d).",
+	Failed:         "Could not start the connection: %s",
+}
+
+// UserMessage is Message in English.
+func UserMessage(err error) string { return EnglishWords.Message(err) }
+
+// Message is the one-line explanation the tray shows for a failed connect:
+// what happened and what the person can do about it.
+func (w Words) Message(err error) string {
 	var ref *Refusal
 	switch {
 	case err == nil:
 		return ""
 	case errors.Is(err, ErrStepUpRequired):
-		return "This connection needs a recently verified second factor. Sign out, sign in again, and retry."
+		return w.StepUp
 	case errors.Is(err, ErrJustificationRequired):
-		return "This connection asks why you are opening it. Write a reason and send the request."
+		return w.Justify
 	case errors.Is(err, ErrApprovalRequired):
-		return "This connection needs an approved access request. Ask your administrator, or file a request in the OpenIDX portal."
+		return w.Approval
 	case errors.Is(err, ErrNotSignedIn):
-		return "Your session has expired. Sign in again."
+		return w.SessionExpired
 	case errors.As(err, &ref):
 		switch {
 		case ref.Detail != "":
-			return "The server refused the connection: " + ref.Detail
+			return fmt.Sprintf(w.Refused, ref.Detail)
 		case ref.Code != "":
-			return "The server refused the connection: " + ref.Code
+			return fmt.Sprintf(w.Refused, ref.Code)
 		}
-		return fmt.Sprintf("The server refused the connection (HTTP %d).", ref.Status)
+		return fmt.Sprintf(w.RefusedStatus, ref.Status)
 	}
-	return "Could not start the connection: " + err.Error()
+	return fmt.Sprintf(w.Failed, err.Error())
 }
 
 // ListEntries returns the caller's launchable PAM connections.

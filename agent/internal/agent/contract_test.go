@@ -238,6 +238,8 @@ func TestContractReport(t *testing.T) {
 		},
 		LoggedOnUser: "dana@example.test", AgentVersion: "0.6.0",
 		UpdateResult: &updater.Result{State: "failed", Version: "0.7.0", Error: "signature", At: "2026-12-01T09:00:00Z"},
+
+		SignsRequests: true,
 	}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -272,6 +274,7 @@ func TestContractConfig(t *testing.T) {
 			{Type: "disk_encryption", Severity: "critical", Disabled: true},
 		},
 		ReportInterval: "1h", EnforcementPolicy: "enforce", OrgNetworkPolicy: &policy, Unclaimed: true,
+		EnrollmentStatus: "active", DeviceTrusted: true,
 		RemoteSupport: &RemoteSupportBlock{
 			SessionID: "session-1", Mode: "control", WSPath: "/api/v1/access/agent/remote-support/sessions/session-1/ws",
 			Recording: true, ConsentRequired: true, ConsentStatus: "pending",

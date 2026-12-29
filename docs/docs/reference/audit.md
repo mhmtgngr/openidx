@@ -60,13 +60,14 @@ type ChainSealer struct { /* unexported fields */ }
 func NewChainSealer(db poolQuerier, secret string, log *zap.Logger) (*ChainSealer, error)
 func (s *ChainSealer) Start(ctx context.Context, interval time.Duration)
 func (s *ChainSealer) SealAll(ctx context.Context) (int, error)
-func (s *ChainSealer) SealOrg(ctx context.Context, orgID string) (int, error)
-func (s *ChainSealer) VerifyChain(ctx context.Context, orgID string) (*ChainVerification, error)
+func (s *ChainSealer) VerifyChain(ctx context.Context, orgID string, known ...ChainHead) (*ChainVerification, error)
 
 type ChainVerification struct {
     OrgID string; Sealed, Unsealed, LastSeq int64
     Intact bool; Break, BreakEventID string
+    Head *ChainHead; Unified *ChainVerification
 }
+type ChainHead struct { Sequence int64; Hash string; SealedAt time.Time /* … */ }
 ```
 
 Audit rows are written unchained and sealed by a background sweep, which chains
@@ -76,6 +77,11 @@ a canonical form of **every** stored column (migration v181 adds the three
 columns). The sweep runs under a per-org advisory lock, so one order is
 produced no matter how many services are writing.
 
+`unified_audit_events`, which holds device and agent, proxy, overlay and
+kill-switch events, gets a second sequence per
+organization from the same sweep and key (migration v282). `Unified` carries its
+result. Its rows keep the ids of a user or route that has since been deleted.
+
 Sealing is a sweep rather than a hash on insert because sixteen statements
 across the tree insert into `audit_events`, several inside request transactions:
 taking a per-org lock at each would put a serialization point in the middle of
@@ -83,10 +89,63 @@ login. The consequence is stated rather than hidden — an event is tamper-evide
 once sealed, and `VerifyChain` reports the unsealed count so the sweep's lag is
 visible in the evidence rather than assumed away.
 
-The chain detects an edit to any sealed row, a deleted sealed row (the gap in
-`chain_seq` cannot be closed without recomputing every later hash) and a row
-backdated into a sealed run. It does not protect a row that has not been sealed
-yet, nor defend against an attacker holding the HMAC key — which is why
+### Chain heads
+
+Rows vouch for the rows before them, so the newest ones need something else to
+vouch for them. In the transaction that seals a batch, the sealer records the
+chain's head in `audit_chain_heads`: organization, table, sequence, hash and
+time, signed with the chain key (migration v282). Verification requires the
+chain to reach the head and to hold the hash it names. A trigger lets a head
+only move forward, and refuses to delete one while its organization exists. When
+rows up to the head are missing, the sealer goes on after the head, so later
+events do not fill the gap.
+
+With the SIEM forwarder on, a head that has moved is also sent to the SIEM, at
+most every five minutes per chain, as an event of type `audit.chain_head`. This
+needs `DATABASE_BYPASS_URL`, which production requires; without it heads are
+recorded and verified, but not sent.
+
+| Field (syslog, HEC / CEF) | Content |
+| --- | --- |
+| `org_id` / `orgId` | the organization |
+| `target_type` / `targetType` | the table |
+| `target_id` / `duser` | `<table>:<sequence>:<hash>` |
+| time / `rt` | when it was sealed, in milliseconds |
+| `event_id` / `eventId` | the signature |
+
+The signature is the hex HMAC-SHA256, under `AUDIT_CHAIN_SECRET`, of
+`audit_chain_head`, the table, the organization, the sequence, the hash and the
+time (UTC, `2006-01-02T15:04:05.000Z`), joined with NUL bytes.
+
+To check the database against a head the SIEM holds, pass its `target_id` to
+the verify endpoint as `head`. The parameter can be repeated, for example once
+per table. An event that is gone, or another one in its place, is a break.
+
+```bash
+curl -sS -G -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode "head=audit_events:18342:$HASH" \
+  http://localhost:8004/api/v1/audit/chain/verify
+```
+
+### What is detected
+
+| Change to the database | Database alone | With the heads in the SIEM |
+| --- | --- | --- |
+| A sealed row edited, or a row deleted from inside the chain | yes | yes |
+| The newest sealed rows deleted, or unsealed and edited, while the head stands | yes | yes |
+| Any sealed rows edited or deleted, however old, by someone who can also remove the trigger and replace or delete the head | **no** | yes, for events up to the last head the SIEM received |
+| A row edited or deleted before it was sealed | no | not by the chain; compare with the event in the SIEM if it had been sent |
+| Anything done by someone who holds `AUDIT_CHAIN_SECRET` and can write the database | no | yes, for events up to the last head the SIEM received |
+
+So someone with full write access to the database, such as its owner or a
+superuser, is **not covered when there is no copy outside it**: they can put
+back an earlier, consistent state of the rows and the head. Forward to a SIEM
+that the database's administrators cannot change, and check its heads with the
+`head` parameter; the plain verify call sees only the database. The last column
+does not hold for what was changed before a head reached the SIEM. If heads stop
+arriving for an organization that is active, find out why. Restoring the
+database from a backup also puts it behind the heads in the SIEM.
+
 `AUDIT_CHAIN_SECRET` is generated separately from every other secret and belongs
 in a different trust domain from the audit database.
 
@@ -111,12 +170,26 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
   "sealed_events": 18342,
   "unsealed_events": 7,
   "last_sequence": 18342,
-  "intact": true
+  "intact": true,
+  "head": {"sequence": 18342, "hash": "…", "sealed_at": "…"},
+  "unified_events": {
+    "org_id": "…",
+    "sealed_events": 90211,
+    "unsealed_events": 3,
+    "last_sequence": 90211,
+    "intact": true,
+    "head": {"sequence": 90211, "hash": "…", "sealed_at": "…"}
+  }
 }
 ```
 
+The top-level counts are those of `audit_events`; `unified_events` has those of
+`unified_audit_events`. The top-level `intact` is false when either chain is
+broken. `head` is the recorded head the chain was checked against; it is
+null or absent until the first sweep after the upgrade to v282.
+
 `intact: false` carries `break` (what is wrong, in a sentence) and
-`break_event_id` (where). `enabled: false` means no secret is configured: the
+`break_event_id` (where; empty when the end of the chain is missing). `enabled: false` means no secret is configured: the
 trail is readable and complete, and it carries no tamper evidence.
 
 ## Search

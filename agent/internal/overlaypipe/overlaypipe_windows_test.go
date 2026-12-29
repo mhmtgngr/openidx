@@ -18,7 +18,7 @@ func servePipe(t *testing.T, owner string) string {
 	name := `\\.\pipe\openidx-test-` + strings.ReplaceAll(t.Name(), "/", "-")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, name, "O:"+owner+pipeSDDL, overlayWith("signal")) }()
+	go func() { done <- serve(ctx, name, "O:"+owner+pipeSDDL, overlayWith("signal"), signFor) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done

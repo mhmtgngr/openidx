@@ -65,6 +65,38 @@ func TestARefusedCredentialBecomesAStateAfterSeveralSyncs(t *testing.T) {
 	require.Equal(t, int32(0), reports.Load(), "nothing the server would refuse is posted")
 }
 
+// TestARefusedSignatureNeverBecomesARefusedCredential: a device whose clock is
+// wrong has its signatures refused for as long as that lasts. It keeps trying,
+// and does not spend its sealed token on an enrolment it does not need.
+func TestARefusedSignatureNeverBecomesARefusedCredential(t *testing.T) {
+	var reports, others atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/agent/report"):
+			reports.Add(1)
+		case !strings.HasSuffix(r.URL.Path, "/agent/config"):
+			others.Add(1)
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"code":"device_signature_invalid"}`))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	saveTestConfig(t, dir, &AgentConfig{ServerURL: srv.URL, AgentID: "a1", DeviceID: "d1", AuthToken: "good", DeviceKeyBound: true})
+	require.NoError(t, SaveSealedToken(dir, "fleet-token"))
+	a, err := NewAgent(zap.NewNop(), dir)
+	require.NoError(t, err)
+	a.DisableRemoteSupport = true // as the Windows service runs it
+
+	for i := 0; i < authFailThreshold+1; i++ {
+		_ = a.RunOnce(context.Background())
+	}
+	require.False(t, a.AuthInvalid())
+	require.Equal(t, int32(authFailThreshold+1), reports.Load(), "it goes on trying")
+	require.Zero(t, others.Load(), "it enrolled again")
+}
+
 // TestAServiceTakesUpAReEnrolmentWithoutARestart: the device is enrolled
 // again while the service runs (a code enrolment writes a new token to
 // agent.json and does not restart a running service). The next refused sync

@@ -412,6 +412,143 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # ---- The device journey, end to end (#1172 F1-11) ---------------------------
+  # The MSI this run built is installed and enrols against a fake server
+  # (agent/internal/e2efake) over TLS, under a test CA passed as SERVER_CA, the
+  # documented way to trust a private CA. The service reports, the tray starts
+  # and shows the device enrolled, the server revokes it, and the service and
+  # the tray show it revoked. The tray's state is read from its log and the
+  # service's from its status pipe, not from the screen.
+  #
+  # Not a required check yet. It becomes one after it has proven stable: the
+  # notification area and the session a hosted runner gives a tray are not
+  # something this repository controls.
+  windows-journey:
+    name: Windows end-to-end journey
+    runs-on: windows-latest
+    needs: build-msi
+    timeout-minutes: 20
+    env:
+      JOURNEY_DIR: ${{ github.workspace }}\journey
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.27'
+          cache-dependency-path: agent/go.sum
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: openidx-windows-client-*
+          merge-multiple: true
+          path: art
+      - name: Build the journey tool
+        working-directory: agent
+        shell: pwsh
+        run: go build -o "$env:JOURNEY_DIR\e2e-journey.exe" ./cmd/e2e-journey
+      - name: install, enrol, report, tray, revoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = $env:JOURNEY_DIR
+          $tool = Join-Path $dir 'e2e-journey.exe'
+          function Journey {
+            & $tool @args
+            if ($LASTEXITCODE -ne 0) { throw "e2e-journey $args failed" }
+          }
+          $msi = Get-ChildItem art -Recurse -Filter 'OpenIDX-*.msi' | Select-Object -First 1
+          if (-not $msi) { throw 'artifact has no MSI' }
+          $token = 'journey-' + [guid]::NewGuid().ToString('N')
+          $ca = Join-Path $dir 'ca.pem'
+          $contract = Join-Path $env:GITHUB_WORKSPACE 'api\agent-v1'
+
+          Start-Process $tool -ArgumentList @('serve', '-contract', "`"$contract`"", '-token', $token, '-ca', "`"$ca`"") `
+            -RedirectStandardError (Join-Path $dir 'server.log') -RedirectStandardOutput (Join-Path $dir 'server.out') | Out-Null
+          Journey wait -timeout '30s' server up
+
+          # 1. Install; the MSI enrols the device.
+          $log = Join-Path $dir 'install.log'
+          $p = Start-Process msiexec.exe -PassThru -ArgumentList @('/i', "`"$($msi.FullName)`"",
+            'SERVER_URL=https://127.0.0.1:18443', "ENROLL_TOKEN=$token", "SERVER_CA=`"$ca`"",
+            'TUNNEL_ENABLED=0', 'UPDATE_MANIFEST_URL=""', '/qn', '/l*v', "`"$log`"")
+          $null = $p.Handle
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); throw 'msiexec did not finish in 10 minutes' }
+          if ($p.ExitCode -notin 0, 3010) { throw "msiexec failed: $($p.ExitCode)" }
+
+          # A service has no console: have it write its log to a file too.
+          New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\OpenIDXAgent' -Name Environment `
+            -PropertyType MultiString -Value @("OPENIDX_AGENT_LOG_FILE=$dir\service.log") -Force | Out-Null
+          Stop-Service OpenIDXAgent -NoWait
+          (Get-Service OpenIDXAgent).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
+          Start-Service OpenIDXAgent
+          (Get-Service OpenIDXAgent).WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
+
+          # 2. The device enrolled and the service reports.
+          Journey wait -timeout '120s' server enrolled
+          Journey wait -timeout '180s' server reported
+          Journey wait -timeout '60s' service enrolled
+
+          # 3. The tray, started with the command line the MSI registered for
+          #    sign-in. One the service already started in this session is
+          #    stopped first: its log goes nowhere.
+          $exe = Join-Path $env:ProgramFiles 'OpenIDX\openidx-agent.exe'
+          $run = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run').OpenIDXTray
+          if ($run -ne "`"$exe`" tray --autostart") { throw "unexpected Run value: $run" }
+          Get-CimInstance Win32_Process -Filter "Name='openidx-agent.exe'" |
+            Where-Object CommandLine -match '\stray(\s|$)' |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force; Wait-Process -Id $_.ProcessId -Timeout 30 -ErrorAction SilentlyContinue }
+          $trayLog = Join-Path $dir 'tray.log'
+          $tray = Start-Process $exe -PassThru -ArgumentList 'tray', '--autostart' `
+            -RedirectStandardError $trayLog -RedirectStandardOutput (Join-Path $dir 'tray.out')
+          Journey wait -timeout '90s' tray trusted $trayLog
+          if ($tray.HasExited) { throw 'the tray exited' }
+
+          # 4. Revoke: the server refuses the device, and both say so. The
+          #    install left two sealed copies of the token; neither stays.
+          $sealed = 'enroll-token', 'enroll-token.sealed' |
+            ForEach-Object { Join-Path $env:ProgramData "OpenIDX\agent\$_" }
+          foreach ($f in $sealed) {
+            if (-not (Test-Path $f)) { throw "the install left no $f" }
+          }
+          Journey revoke
+          Journey wait -timeout '60s' server refused-revoked
+          Journey wait -timeout '60s' service revoked
+          Journey wait -timeout '90s' tray revoked $trayLog
+          foreach ($f in $sealed) {
+            if (Test-Path $f) { throw "$f survived the revoke" }
+          }
+          if ($tray.HasExited) { throw 'the tray exited' }
+          Journey state
+      - name: collect the state
+        if: failure()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $dir = $env:JOURNEY_DIR
+          $tool = Join-Path $dir 'e2e-journey.exe'
+          & {
+            '--- server'; & $tool state
+            '--- service status'; & $tool status
+            '--- service'; sc.exe queryex OpenIDXAgent; sc.exe qc OpenIDXAgent
+            '--- processes'
+            Get-CimInstance Win32_Process -Filter "Name='openidx-agent.exe'" | Format-List ProcessId, SessionId, CommandLine
+            '--- sessions'; query.exe session
+            '--- files'
+            Get-ChildItem "$env:ProgramFiles\OpenIDX", "$env:ProgramData\OpenIDX" -Recurse | Format-Table FullName, Length
+            '--- events'
+            Get-WinEvent -LogName System -MaxEvents 50 | Where-Object ProviderName -eq 'Service Control Manager' | Format-List TimeCreated, Message
+            Get-WinEvent -LogName Application -MaxEvents 30 | Format-List TimeCreated, ProviderName, Message
+          } *>&1 | Out-String -Width 200 | Set-Content (Join-Path $dir 'state.txt')
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-journey-logs
+          path: |
+            journey/*.log
+            journey/*.out
+            journey/state.txt
+          if-no-files-found: warn
+          retention-days: 7
+
   # macOS: universal binary in an unsigned pkg with the LaunchDaemon (no Apple
   # Developer ID yet, so Gatekeeper needs a right-click Open or MDM).
   macos-pkg:

@@ -17,6 +17,7 @@ package access
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 
@@ -56,12 +57,24 @@ func (s *Service) handleAgentWindowsAppReport(c *gin.Context) {
 	token := c.GetHeader("X-Auth-Token")
 	ctx := c.Request.Context()
 
-	if agentOrg, agentStatus, ok := s.verifyAgentToken(ctx, agentID, token); !ok {
+	agentOrg, agentStatus, ok := s.verifyAgentToken(ctx, agentID, token)
+	if !ok {
 		if agentStatus == agentStatusRevoked {
 			refuseRevokedAgent(c, s.agentHandler, agentOrg, agentID)
 			return
 		}
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid agent credentials"})
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, maxAgentReportBytes))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "failed to read body"})
+		return
+	}
+	if agentOrg != "" {
+		c.Request = c.Request.WithContext(orgctx.With(ctx, orgctx.Org{ID: agentOrg}))
+	}
+	if !signatureChecker(s.agentHandler, s.logger, s.db).requireSignatureOnceShown(c, agentID, body) {
 		return
 	}
 
@@ -72,7 +85,7 @@ func (s *Service) handleAgentWindowsAppReport(c *gin.Context) {
 	// host.
 	rctx := orgctx.WithBypassRLS(ctx)
 	var hostEntryID, orgID string
-	err := s.db.Pool.QueryRow(rctx, `
+	err = s.db.Pool.QueryRow(rctx, `
 		SELECT ea.windows_app_host_entry_id::text, pe.org_id::text
 		  FROM enrolled_agents ea
 		  JOIN pam_entries pe ON pe.id = ea.windows_app_host_entry_id AND pe.org_id = ea.org_id
@@ -85,7 +98,7 @@ func (s *Service) handleAgentWindowsAppReport(c *gin.Context) {
 	}
 
 	var report discoveryReport
-	if err := json.NewDecoder(c.Request.Body).Decode(&report); err != nil {
+	if err := json.Unmarshal(body, &report); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid discovery JSON: " + err.Error()})
 		return
 	}

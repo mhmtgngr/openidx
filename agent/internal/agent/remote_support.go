@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/agent/internal/remotesupport"
+	"github.com/openidx/openidx/agent/internal/transport"
 )
 
 // wsSignalConn adapts a gorilla WebSocket to remotesupport.SignalConn.
@@ -267,7 +268,7 @@ func (a *Agent) dialSignaling(ctx context.Context, rs *RemoteSupportBlock, wsURL
 			d := websocket.Dialer{
 				NetDial: func(network, addr string) (net.Conn, error) { return netConn, nil },
 			}
-			conn, _, werr := d.DialContext(ctx, ovURL, hdr)
+			conn, werr := a.openSignaling(ctx, &d, ovURL, rs.WSPath, hdr)
 			if werr == nil {
 				a.logger.Info("remote-support: signaling over Ziti overlay",
 					zap.String("service", rs.ZitiService), zap.String("session_id", rs.SessionID))
@@ -286,11 +287,19 @@ func (a *Agent) dialSignaling(ctx context.Context, rs *RemoteSupportBlock, wsURL
 	if strings.HasPrefix(wsURL, "wss://") {
 		dialer.TLSClientConfig = &tls.Config{InsecureSkipVerify: a.config.SkipsTLSVerify(a.configDir)} //nolint:gosec // G402: opt-in for a lab, only from a trusted agent.json
 	}
-	conn, _, err := dialer.DialContext(ctx, wsURL, hdr)
-	if err != nil {
-		return nil, err
+	return a.openSignaling(ctx, &dialer, wsURL, rs.WSPath, hdr)
+}
+
+// openSignaling signs the handshake and makes it. Each attempt has a signature
+// of its own: the server takes one once.
+func (a *Agent) openSignaling(ctx context.Context, d *websocket.Dialer, wsURL, path string, hdr http.Header) (*websocket.Conn, error) {
+	if s := a.signer.Load(); s != nil {
+		if err := transport.SignHeader(hdr, s, http.MethodGet, path, nil); err != nil {
+			return nil, err
+		}
 	}
-	return conn, nil
+	conn, _, err := d.DialContext(ctx, wsURL, hdr)
+	return conn, err
 }
 
 // remoteSupportFPS is the capture frame rate (overridable later via config).

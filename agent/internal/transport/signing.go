@@ -11,7 +11,8 @@ import (
 // RequestSigner signs one agent request with the device key. The values go in
 // the X-Agent-Key-Timestamp and X-Agent-Key-Signature headers
 // (agent/internal/devicekey). A transport without one sends no signature,
-// which a server that has no key for the device accepts as before.
+// which a server that has no key for the device accepts as before. Empty values
+// with no error mean the same: there is nothing here to sign with.
 type RequestSigner interface {
 	SignRequest(method, path string, body []byte) (timestamp, signature string, err error)
 }
@@ -39,17 +40,33 @@ func SetSigner(t Transport, signer RequestSigner) bool {
 
 // sign adds the device-key headers to req when a signer is installed. The
 // path signed is the request's own, so a request re-routed over the overlay
-// (http:// to the same path) signs the same bytes the server reads.
+// (http:// to the same path) signs the same bytes the server reads. A server
+// takes a signature once, so a request sent again is signed again.
 func sign(req *http.Request, signer RequestSigner, body []byte) error {
+	path := req.URL.EscapedPath()
+	if req.URL.RawQuery != "" {
+		path += "?" + req.URL.RawQuery
+	}
+	return SignHeader(req.Header, signer, req.Method, path, body)
+}
+
+// SignHeader adds the device-key headers for a request that is not made
+// through this package, such as a WebSocket handshake.
+func SignHeader(h http.Header, signer RequestSigner, method, path string, body []byte) error {
+	h.Del(headerKeyTimestamp)
+	h.Del(headerKeySignature)
 	if signer == nil {
 		return nil
 	}
-	ts, sig, err := signer.SignRequest(req.Method, req.URL.EscapedPath(), body)
+	ts, sig, err := signer.SignRequest(method, path, body)
 	if err != nil {
 		return fmt.Errorf("sign the request with the device key: %w", err)
 	}
-	req.Header.Set(headerKeyTimestamp, ts)
-	req.Header.Set(headerKeySignature, sig)
+	if sig == "" {
+		return nil
+	}
+	h.Set(headerKeyTimestamp, ts)
+	h.Set(headerKeySignature, sig)
 	return nil
 }
 

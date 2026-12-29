@@ -37,8 +37,9 @@ import (
 // row (the gap in chain_seq cannot be closed without recomputing every later
 // hash, which requires the secret), and any inserted row backdated into a
 // sealed run (it cannot be given a chain_seq that is both free and correctly
-// linked). What it does not detect is an edit to a row that has not been sealed
-// yet, or an attacker who holds the HMAC secret -- which is why the secret is
+// linked). The newest sealed rows have nothing after them to notice they are
+// gone; the recorded head covers those (chain_head.go). What it does not detect
+// is an edit to a row that has not been sealed yet, or an attacker who holds the HMAC secret -- which is why the secret is
 // configured separately from the database credentials and belongs in a
 // different trust domain from the audit store.
 
@@ -46,6 +47,12 @@ import (
 // that the advisory lock is held briefly, large enough that a busy install
 // catches up quickly.
 const chainBatchSize = 500
+
+// chainBatchesPerSweep bounds what one sweep does for one org in one trail.
+// Without it the first org with a large backlog (a table that has just joined
+// the chain, say) keeps every other org, and audit_events, unsealed until it is
+// through. What is left waits for the next sweep.
+const chainBatchesPerSweep = 20
 
 // chainGrace is how long a row is left alone before sealing. A statement that
 // began before the sweep started can commit a row with an earlier timestamp
@@ -69,6 +76,33 @@ const chainColumns = `id, timestamp, COALESCE(org_id::text, ''), COALESCE(actor_
 	                   COALESCE(target_type, ''), COALESCE(resource_id, ''), COALESCE(target_id, ''),
 	                   outcome, COALESCE(actor_ip, ''), COALESCE(session_id, ''), COALESCE(request_id, ''),
 	                   COALESCE(details::text, ''), COALESCE(prev_hash, ''), COALESCE(event_hash, '')`
+
+// unifiedChainColumns is the same projection over unified_audit_events, mapped
+// onto the AuditEvent fields the hash covers: every stored column except the
+// chain's own three and siem_forwarded_at, which the forwarder sets later. The
+// constant target_type keeps a hash of this table from standing in for one of
+// audit_events, since both chains use one key.
+const unifiedChainColumns = `id, created_at, org_id::text, COALESCE(user_id::text, ''),
+	                   '', event_type, source, '',
+	                   'unified_audit_events', COALESCE(route_id::text, ''), '',
+	                   '', COALESCE(actor_ip, ''), '', '',
+	                   COALESCE(details::text, ''), COALESCE(prev_hash, ''), COALESCE(event_hash, '')`
+
+// chainTrail is one table the sealer chains. Each has its own sequence per org.
+type chainTrail struct {
+	table   string
+	clock   string // the event-time column
+	columns string // the projection the hash covers
+	lock    string // advisory lock prefix; the org id follows
+}
+
+var (
+	eventTrail = chainTrail{"audit_events", "timestamp", chainColumns, "audit_chain:"}
+	// unifiedTrail holds the device and agent, proxy, overlay and kill-switch
+	// events (v282).
+	unifiedTrail = chainTrail{"unified_audit_events", "created_at", unifiedChainColumns, "unified_audit_chain:"}
+	chainTrails  = []chainTrail{eventTrail, unifiedTrail}
+)
 
 // scanChainRow reads one row of chainColumns into an AuditEvent.
 func scanChainRow(rows pgx.Rows) (*AuditEvent, error) {
@@ -139,14 +173,33 @@ func (s *ChainSealer) Start(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// SealAll seals the pending rows of every org that has any, and returns how
-// many rows it chained.
+// SealAll seals the pending rows of every org that has any, in both trails, and
+// returns how many rows it chained. A trail that cannot be sealed does not hold
+// up the other.
 func (s *ChainSealer) SealAll(ctx context.Context) (int, error) {
+	total := 0
+	var errs []error
+	for _, t := range chainTrails {
+		n, err := s.sealTrail(ctx, t)
+		total += n
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", t.table, err))
+		}
+	}
+	return total, errors.Join(errs...)
+}
+
+func (s *ChainSealer) sealTrail(ctx context.Context, t chainTrail) (int, error) {
 	ctx = orgctx.WithBypassRLS(ctx)
 	rows, err := s.db.Query(ctx,
-		//orgscope:ignore audit_events cross-org sealing sweep under bypass-RLS; each write below is scoped to the org it came from
-		`SELECT DISTINCT org_id FROM audit_events WHERE event_hash IS NULL AND org_id IS NOT NULL AND timestamp < $1`,
-		time.Now().Add(-chainGrace))
+		//orgscope:ignore cross-org sealing sweep under bypass-RLS; each write below is scoped to the org it came from
+		`SELECT DISTINCT org_id FROM `+t.table+` WHERE event_hash IS NULL AND org_id IS NOT NULL AND `+t.clock+` < $1
+		 UNION
+		 -- A chain sealed before heads were recorded gets one without a new event.
+		 SELECT o.id FROM organizations o
+		  WHERE (SELECT MAX(e.chain_seq) FROM `+t.table+` e WHERE e.org_id = o.id AND e.chain_seq IS NOT NULL)
+		        > COALESCE((SELECT h.chain_seq FROM audit_chain_heads h WHERE h.org_id = o.id AND h.trail = $2), 0)`,
+		time.Now().Add(-chainGrace), t.table)
 	if err != nil {
 		return 0, fmt.Errorf("find orgs with unsealed audit rows: %w", err)
 	}
@@ -166,19 +219,26 @@ func (s *ChainSealer) SealAll(ctx context.Context) (int, error) {
 
 	total := 0
 	for _, org := range orgs {
-		n, err := s.SealOrg(ctx, org)
-		total += n
-		if err != nil {
-			return total, fmt.Errorf("seal org %s: %w", org, err)
+		// Several batches, because one per sweep is 500 events a minute, which a
+		// proxy recording its decisions exceeds.
+		for i := 0; i < chainBatchesPerSweep; i++ {
+			n, err := s.sealOrg(ctx, t, org)
+			total += n
+			if err != nil {
+				return total, fmt.Errorf("seal org %s: %w", org, err)
+			}
+			if n < chainBatchSize {
+				break
+			}
 		}
 	}
 	return total, nil
 }
 
-// SealOrg chains up to chainBatchSize unsealed rows for one org, in
-// (timestamp, id) order, under an advisory lock so two sealers cannot both
+// sealOrg chains up to chainBatchSize unsealed rows of one trail for one org,
+// in (time, id) order, under an advisory lock so two sealers cannot both
 // extend the same chain.
-func (s *ChainSealer) SealOrg(ctx context.Context, orgID string) (int, error) {
+func (s *ChainSealer) sealOrg(ctx context.Context, t chainTrail, orgID string) (int, error) {
 	ctx = orgctx.WithBypassRLS(ctx)
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -188,25 +248,35 @@ func (s *ChainSealer) SealOrg(ctx context.Context, orgID string) (int, error) {
 
 	// The lock is transaction-scoped, so it is released by the commit or the
 	// rollback above whatever happens below.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "audit_chain:"+orgID); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, t.lock+orgID); err != nil {
 		return 0, fmt.Errorf("take the chain lock: %w", err)
+	}
+
+	// The policy on audit_chain_heads knows the organization, not the bypass
+	// setting, which an install without the bypass role still relies on.
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.org_id', $1, true)`, orgID); err != nil {
+		return 0, fmt.Errorf("scope the transaction: %w", err)
 	}
 
 	// The tail of the sealed chain. No rows means this org's chain starts here.
 	var lastSeq int64
 	var lastHash string
 	err = tx.QueryRow(ctx,
-		`SELECT chain_seq, event_hash FROM audit_events
+		`SELECT chain_seq, event_hash FROM `+t.table+`
 		  WHERE org_id = $1 AND chain_seq IS NOT NULL ORDER BY chain_seq DESC LIMIT 1`, orgID).
 		Scan(&lastSeq, &lastHash)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return 0, fmt.Errorf("read the chain tail: %w", err)
 	}
+	lastSeq, lastHash, head, moveHead, err := s.chainStart(ctx, tx, t, orgID, lastSeq, lastHash)
+	if err != nil {
+		return 0, err
+	}
 
 	rows, err := tx.Query(ctx,
-		`SELECT `+chainColumns+` FROM audit_events
-		  WHERE org_id = $1 AND event_hash IS NULL AND timestamp < $2
-		  ORDER BY timestamp, id LIMIT $3`,
+		`SELECT `+t.columns+` FROM `+t.table+`
+		  WHERE org_id = $1 AND event_hash IS NULL AND `+t.clock+` < $2
+		  ORDER BY `+t.clock+`, id LIMIT $3`,
 		orgID, time.Now().Add(-chainGrace), chainBatchSize)
 	if err != nil {
 		return 0, fmt.Errorf("read unsealed rows: %w", err)
@@ -232,7 +302,7 @@ func (s *ChainSealer) SealOrg(ctx context.Context, orgID string) (int, error) {
 		}
 		lastSeq++
 		tag, err := tx.Exec(ctx,
-			`UPDATE audit_events SET chain_seq = $1, prev_hash = $2, event_hash = $3
+			`UPDATE `+t.table+` SET chain_seq = $1, prev_hash = $2, event_hash = $3
 			  WHERE id = $4 AND org_id = $5 AND event_hash IS NULL`,
 			lastSeq, e.PreviousHash, e.Hash, e.ID, orgID)
 		if err != nil {
@@ -246,6 +316,12 @@ func (s *ChainSealer) SealOrg(ctx context.Context, orgID string) (int, error) {
 		}
 		lastHash = e.Hash
 		sealed++
+	}
+
+	if moveHead && lastSeq > 0 && (head == nil || lastSeq > head.Sequence) {
+		if err := s.recordChainHead(ctx, tx, t, orgID, lastSeq, lastHash); err != nil {
+			return 0, err
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -266,25 +342,69 @@ type ChainVerification struct {
 	// LastSeq is the tail of the chain, 0 when nothing is sealed.
 	LastSeq int64 `json:"last_sequence"`
 	// Intact is false when a hash does not verify, a link does not match, or a
-	// sealed row is missing from the sequence.
+	// sealed row is missing, from inside the sequence or from its end.
 	Intact bool `json:"intact"`
 	// Break names the first problem found, empty when Intact.
 	Break string `json:"break,omitempty"`
 	// BreakEventID is the event the break was found at.
 	BreakEventID string `json:"break_event_id,omitempty"`
+	// Head is the recorded head the chain was checked against, nil until the
+	// sealer has recorded one.
+	Head *ChainHead `json:"head,omitempty"`
+	// Unified is the same answer for the org's unified_audit_events chain. The
+	// counts above are audit_events alone; Intact above covers both.
+	Unified *ChainVerification `json:"unified_events,omitempty"`
 }
 
-// VerifyChain walks one org's sealed chain in order and reports the first
-// break. It reads in pages so a large trail does not have to fit in memory.
-func (s *ChainSealer) VerifyChain(ctx context.Context, orgID string) (*ChainVerification, error) {
+// VerifyChain walks an org's two sealed chains and reports the first break in
+// each. Intact is false if either is broken, so a caller that reads only that
+// field misses neither. known are heads the caller kept outside the database, as
+// the SIEM received them: the chains must still hold the events they name.
+func (s *ChainSealer) VerifyChain(ctx context.Context, orgID string, known ...ChainHead) (*ChainVerification, error) {
+	out, err := s.verifyTrail(ctx, eventTrail, orgID, known)
+	if err != nil {
+		return nil, err
+	}
+	if out.Unified, err = s.verifyTrail(ctx, unifiedTrail, orgID, known); err != nil {
+		return nil, fmt.Errorf("%s: %w", unifiedTrail.table, err)
+	}
+	if out.Intact && !out.Unified.Intact {
+		out.Intact = false
+		out.Break = unifiedTrail.table + ": " + out.Unified.Break
+		out.BreakEventID = out.Unified.BreakEventID
+	}
+	return out, nil
+}
+
+// verifyTrail walks one org's sealed chain in one trail in order and reports
+// the first break. It reads in pages so a large trail does not have to fit in
+// memory.
+func (s *ChainSealer) verifyTrail(ctx context.Context, t chainTrail, orgID string, known []ChainHead) (*ChainVerification, error) {
+	// Read before the rows, so a sweep in between cannot make it look ahead of
+	// them, and in the caller's organization, which its policy goes by.
+	head, err := readChainHead(ctx, s.db, t, orgID)
+	if err != nil {
+		return nil, err
+	}
 	ctx = orgctx.WithBypassRLS(ctx)
-	out := &ChainVerification{OrgID: orgID, Intact: true}
+	out := &ChainVerification{OrgID: orgID, Intact: true, Head: head}
+
+	var heads []ChainHead
+	for _, h := range known {
+		if h.trail == t.table {
+			heads = append(heads, h)
+		}
+	}
+	headSigned := head == nil || head.signedBy(s.logger.secret, orgID)
+	if head != nil && headSigned {
+		heads = append(heads, *head)
+	}
 
 	if err := s.db.QueryRow(ctx,
 		`SELECT COUNT(*) FILTER (WHERE chain_seq IS NOT NULL),
 		        COUNT(*) FILTER (WHERE chain_seq IS NULL),
 		        COALESCE(MAX(chain_seq), 0)
-		   FROM audit_events WHERE org_id = $1`, orgID).
+		   FROM `+t.table+` WHERE org_id = $1`, orgID).
 		Scan(&out.Sealed, &out.Unsealed, &out.LastSeq); err != nil {
 		return nil, fmt.Errorf("count the chain: %w", err)
 	}
@@ -294,7 +414,7 @@ func (s *ChainSealer) VerifyChain(ctx context.Context, orgID string) (*ChainVeri
 	const page = 1000
 	for after := int64(0); ; {
 		rows, err := s.db.Query(ctx,
-			`SELECT chain_seq, `+chainColumns+` FROM audit_events
+			`SELECT chain_seq, `+t.columns+` FROM `+t.table+`
 			  WHERE org_id = $1 AND chain_seq > $2 ORDER BY chain_seq LIMIT $3`,
 			orgID, after, page)
 		if err != nil {
@@ -341,6 +461,14 @@ func (s *ChainSealer) VerifyChain(ctx context.Context, orgID string) (*ChainVeri
 				rows.Close()
 				return out, nil
 			}
+			for _, h := range heads {
+				if h.Sequence == seq && h.Hash != e.Hash {
+					out.Intact, out.BreakEventID = false, e.ID
+					out.Break = fmt.Sprintf("event %d (%s) is not the one sealed there: the chain head recorded another hash", seq, e.ID)
+					rows.Close()
+					return out, nil
+				}
+			}
 			prevHash = e.Hash
 		}
 		rows.Close()
@@ -348,6 +476,17 @@ func (s *ChainSealer) VerifyChain(ctx context.Context, orgID string) (*ChainVeri
 			return nil, fmt.Errorf("read the chain: %w", err)
 		}
 		if n < page {
+			for _, h := range heads {
+				if h.Sequence > wantSeq && out.Intact {
+					out.Intact = false
+					out.Break = fmt.Sprintf("audit events %d through %d are missing from the chain; the chain head recorded that %d were sealed",
+						wantSeq+1, h.Sequence, h.Sequence)
+				}
+			}
+			if out.Intact && !headSigned {
+				out.Intact = false
+				out.Break = fmt.Sprintf("the recorded chain head (event %d) has been altered: its signature is not valid", head.Sequence)
+			}
 			return out, nil
 		}
 	}

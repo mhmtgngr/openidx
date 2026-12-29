@@ -43,12 +43,14 @@ func (h *handler) statusProvider() ipc.Status {
 	var posture *agent.PostureSummary
 	var tun *tunnel.Status
 	var tunDetail string
-	var unclaimed, namesByAgent bool
+	var unclaimed, namesByAgent, trusted bool
+	var enrollmentStatus string
 	var target *updater.Target
 	var lastUpdate *updater.Result
 	h.mu.Lock()
 	if h.agent != nil {
 		unclaimed = h.agent.Unclaimed()
+		enrollmentStatus, trusted = h.agent.EnrollmentState()
 		target = h.agent.UpdateTarget()
 		lastUpdate = h.agent.LastUpdateResult()
 		rsActive, rsControlled = h.agent.RemoteSupportState()
@@ -75,6 +77,7 @@ func (h *handler) statusProvider() ipc.Status {
 		NamesByAgent:            namesByAgent,
 	}
 	st.Unclaimed = unclaimed
+	st.EnrollmentStatus, st.DeviceTrusted = enrollmentStatus, trusted
 	if target != nil {
 		st.UpdateChannel, st.UpdatePaused = target.Channel, target.Paused
 	}
@@ -179,10 +182,10 @@ func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- svc.S
 			h.logger.Warn("service: ipc server stopped", zap.Error(err))
 		}
 	}()
-	// Overlay connections for the tray and the desktop app, which cannot read
-	// the device's overlay key.
+	// Overlay connections and signatures for the tray and the desktop app,
+	// which cannot read the device's overlay key or use its device key.
 	go func() {
-		if err := overlaypipe.Serve(ctx, h.dialOverlay); err != nil {
+		if err := overlaypipe.Serve(ctx, h.dialOverlay, h.signForSession); err != nil {
 			h.logger.Warn("service: overlay pipe stopped", zap.Error(err))
 		}
 	}()
@@ -225,6 +228,18 @@ func (h *handler) dialOverlay(service string) (net.Conn, error) {
 			zap.String("service", service), zap.Error(err))
 	}
 	return conn, err
+}
+
+// signForSession signs a request the signed-in user's program makes as this
+// device (agent.SignForSession says which).
+func (h *handler) signForSession(method, path string, body []byte) (timestamp, signature string, err error) {
+	h.mu.Lock()
+	a := h.agent
+	h.mu.Unlock()
+	if a == nil {
+		return "", "", errors.New("this device is not enrolled")
+	}
+	return a.SignForSession(method, path, body)
 }
 
 // IsWindowsService reports whether the process was started by the SCM.

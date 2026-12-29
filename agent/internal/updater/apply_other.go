@@ -28,6 +28,9 @@ const (
 // Pure (no side effects) so it can be unit-tested across platforms.
 func selectStrategy(goos, artifactPath string) updateStrategy {
 	ext := strings.ToLower(filepath.Ext(artifactPath))
+	if ext == ".msi" {
+		return strategyUnsupported // the Windows installer is not an executable here
+	}
 	switch goos {
 	case "darwin":
 		if ext == ".pkg" {
@@ -63,7 +66,7 @@ func apply(artifactPath string) error {
 	case strategyRPMPkg:
 		return runInstaller("rpm", "-U", "--force", artifactPath)
 	default:
-		return fmt.Errorf("self-update is not supported on %s", runtime.GOOS)
+		return fmt.Errorf("cannot install %s on %s", filepath.Base(artifactPath), runtime.GOOS)
 	}
 }
 

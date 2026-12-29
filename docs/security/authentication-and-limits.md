@@ -28,7 +28,7 @@ Settings reference: `docs/docs/deployment/configuration.md`, `internal/common/co
 | Token exchange | Confidential client and a live access token | Client must hold the grant; audience and revocation checked | - | `internal/oauth/token_exchange.go` |
 | Entra external method (`/eam/`) | Second factor for an Entra sign-in | MFA evaluation; configured tenants only | - | `internal/oauth/eam.go` |
 | API key (`oidx_`) | Bearer key, on services that enable it | `read:`/`write:` scope per resource, expiry, revocation | No session | `internal/common/middleware/middleware.go`, `internal/apikeys/service.go` |
-| Endpoint agent | Enrollment token, or an access token with `agent.enroll`; then the agent's own token, plus a device signature once a key is registered | Revoked agents refused; enrollment quota | No session | `internal/access/agent_api.go`, `agent_auth.go` |
+| Endpoint agent | Enrollment token, or an access token with `agent.enroll`; then the agent's own token, plus a device signature, accepted once, when a key is registered: on reports, command results and diagnostics always, on the other agent routes from the first one the device signs | Revoked agents refused; enrollment quota | No session | `internal/access/agent_api.go`, `agent_auth.go`, `agent_request_signature.go` |
 | AI agent (MCP) | OAuth client named by an active agent record | Per-organization allowlist | - | `internal/access/mcp_endpoint.go` |
 
 - SP-initiated SAML sign-on is refused (`internal/oauth/saml.go`).

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/openidx/openidx/agent/internal/agent"
 	"github.com/openidx/openidx/agent/internal/secretfile"
 )
 
@@ -23,7 +24,7 @@ import (
 // Protection is secretfile's: DPAPI plus an owner-only DACL on Windows, a 0600
 // file elsewhere. The MSI's deferred action and the service both run as
 // LocalSystem, so the DPAPI key that seals it is the one that opens it.
-const SealedTokenFile = "enroll-token.sealed"
+const SealedTokenFile = agent.InstallTokenFileName
 
 // SealedToken is what is kept: the token and the settings the enrolment that
 // carried it was given, so a retried enrolment is the same enrolment.

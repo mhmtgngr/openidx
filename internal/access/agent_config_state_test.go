@@ -33,7 +33,8 @@ var agentStateSchema = []string{
 	`CREATE TABLE IF NOT EXISTS enrolled_agents (
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(), agent_id VARCHAR(64) UNIQUE,
 		org_id UUID NOT NULL, auth_token_hash VARCHAR(128), status VARCHAR(20) DEFAULT 'pending',
-		platform VARCHAR(32), known_device_id UUID, enrolled_by_user_id UUID, tags TEXT[])`,
+		platform VARCHAR(32), known_device_id UUID, enrolled_by_user_id UUID, tags TEXT[],
+		device_public_key TEXT, device_key_kind VARCHAR(16), device_signs_requests_at TIMESTAMPTZ)`,
 	`CREATE TABLE IF NOT EXISTS posture_checks (
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(), check_type VARCHAR(64),
 		parameters JSONB, severity VARCHAR(10), enabled BOOLEAN DEFAULT true,
@@ -183,4 +184,65 @@ func TestAgentConfig_StateNeedsTheAgentsOwnCredential(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An organization with no enabled posture check is answered with the default
+// list, and the device still has to be told what it is: without it the tray and
+// the app say they cannot check with a server that has just answered them.
+func TestAgentConfig_StateWithoutPostureChecks(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	if db == nil {
+		t.SkipNow()
+	}
+	defer cleanup()
+
+	ctx := orgctx.With(context.Background(), orgctx.Org{ID: devOrg})
+	for _, stmt := range agentStateSchema {
+		if _, err := db.Pool.Exec(ctx, stmt); err != nil {
+			t.Fatalf("schema: %v", err)
+		}
+	}
+	const trustedKD = "44444444-0000-0000-0000-0000000000c1"
+	tokenHash := sha256Hex("agent-secret")
+	for _, seed := range []string{
+		`INSERT INTO known_devices (id, org_id, trusted) VALUES ('` + trustedKD + `','` + devOrg + `',true)`,
+		`INSERT INTO enrolled_agents (org_id, agent_id, auth_token_hash, status) VALUES ('` + devOrg + `','agent-plain','` + tokenHash + `','active')`,
+		`INSERT INTO enrolled_agents (org_id, agent_id, auth_token_hash, status, known_device_id) VALUES ('` + devOrg + `','agent-proven','` + tokenHash + `','active','` + trustedKD + `')`,
+	} {
+		if _, err := db.Pool.Exec(ctx, seed); err != nil {
+			t.Fatalf("seed: %v\n%s", err, seed)
+		}
+	}
+
+	gin.SetMode(gin.TestMode)
+	h := NewAgentAPIHandler(zap.NewNop(), db, nil, nil)
+
+	check := func(t *testing.T) {
+		t.Helper()
+		for agentID, wantTrusted := range map[string]bool{"agent-plain": false, "agent-proven": true} {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			req := httptest.NewRequest(http.MethodGet, "/agent/config", nil).WithContext(ctx)
+			req.Header.Set("X-Agent-ID", agentID)
+			req.Header.Set("X-Auth-Token", "agent-secret")
+			c.Request = req
+
+			h.HandleConfig(c)
+
+			var cfg agentConfigResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil || w.Code != http.StatusOK {
+				t.Fatalf("%s: response is not a config (%d): %s", agentID, w.Code, w.Body.String())
+			}
+			if cfg.EnrollmentStatus != "active" || cfg.DeviceTrusted != wantTrusted {
+				t.Errorf("%s: enrollment_status %q, device_trusted %v; want active, %v",
+					agentID, cfg.EnrollmentStatus, cfg.DeviceTrusted, wantTrusted)
+			}
+		}
+	}
+
+	t.Run("no enabled checks", check)
+	if _, err := db.Pool.Exec(ctx, `DROP TABLE posture_checks`); err != nil {
+		t.Fatalf("drop: %v", err)
+	}
+	t.Run("the checks cannot be read", check)
 }

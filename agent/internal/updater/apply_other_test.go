@@ -20,7 +20,8 @@ func TestSelectStrategy(t *testing.T) {
 		{"linux", "/tmp/openidx-1.2.0.rpm", strategyRPMPkg},
 		{"linux", "/tmp/OpenIDX-1.2.0.AppImage", strategySelfReplace},
 		{"linux", "/tmp/openidx-agent", strategySelfReplace},
-		{"linux", "/tmp/OpenIDX-1.2.0.MSI", strategySelfReplace}, // wrong-OS ext → still self-replace on linux
+		{"linux", "/tmp/OpenIDX-1.2.0.MSI", strategyUnsupported}, // the Windows installer never replaces the executable
+		{"darwin", "/tmp/OpenIDX-1.2.0.msi", strategyUnsupported},
 		{"freebsd", "/tmp/whatever", strategyUnsupported},
 	}
 	for _, c := range cases {

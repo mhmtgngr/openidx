@@ -200,15 +200,27 @@ paths:
         (the gap in the sequence), or a link that does not match the event
         before it. The product publishes a claim that this trail is
         tamper-evident; this is where an auditor, or the tenant, checks it
-        rather than taking the claim on faith. Migration v181 adds the chain
-        columns and internal/audit/chain.go seals them; without
+        rather than taking the claim on faith. There are two chains: one over
+        audit_events, and one over unified_audit_events, which holds device,
+        proxy and overlay events and is reported in unified_events. Migrations
+        v181 and v282 add the chain columns and internal/audit/chain.go seals
+        them; without
         AUDIT_CHAIN_SECRET the response is enabled=false, because reporting an
         intact chain over no chain is the failure this endpoint exists to
         prevent. unsealed_events is reported alongside the verdict so the
         sealer's lag -- the window in which a row is not yet covered -- is
-        visible rather than assumed away.
+        visible rather than assumed away. The end of each chain is checked
+        against its recorded head, and against any head passed in the request.
       operationId: verifyAuditChain
       x-openidx-handler: internal/audit.(*Service).handleVerifyChain
+      parameters:
+        - name: head
+          in: query
+          description: A chain head kept outside the database, as the SIEM received it in target_id (table, sequence and hash, joined with colons). Repeatable. The chain must hold the event it names.
+          schema:
+            type: array
+            items:
+              type: string
       responses:
         '200':
           description: The verdict, including the not-configured case
@@ -237,12 +249,63 @@ paths:
                     format: int64
                   intact:
                     type: boolean
+                    description: False when either chain is broken.
                   break:
                     type: string
                     description: What is wrong, in a sentence. Empty when intact.
                   break_event_id:
                     type: string
-                    description: The event the break was found at. Empty when intact.
+                    description: The event the break was found at. Empty when intact, or when the end of the chain is missing.
+                  head:
+                    type: object
+                    nullable: true
+                    description: The recorded head the chain was checked against, null until one is recorded.
+                    properties:
+                      sequence:
+                        type: integer
+                        format: int64
+                      hash:
+                        type: string
+                      sealed_at:
+                        type: string
+                        format: date-time
+                  unified_events:
+                    type: object
+                    description: The same answer for unified_audit_events alone. The counts above are those of audit_events.
+                    properties:
+                      org_id:
+                        type: string
+                      sealed_events:
+                        type: integer
+                        format: int64
+                      unsealed_events:
+                        type: integer
+                        format: int64
+                      last_sequence:
+                        type: integer
+                        format: int64
+                      intact:
+                        type: boolean
+                      break:
+                        type: string
+                        description: Absent when intact.
+                      break_event_id:
+                        type: string
+                        description: Absent when intact.
+                      head:
+                        type: object
+                        description: The recorded head of this chain. Absent until one is recorded.
+                        properties:
+                          sequence:
+                            type: integer
+                            format: int64
+                          hash:
+                            type: string
+                          sealed_at:
+                            type: string
+                            format: date-time
+        '400':
+          description: A head parameter that is not in the form above
         '403':
           description: Organization context required
         '500':

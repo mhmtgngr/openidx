@@ -18,7 +18,7 @@ const deviceKeyRetry = 6 * time.Hour
 // where keys come from; on Windows the real one creates a machine key.
 var openDeviceKey = devicekey.OpenOrCreate
 
-// bindDeviceKey loads the device key once, signs posture reports with it from
+// bindDeviceKey loads the device key once, signs every request with it from
 // then on, and, until the server holds it, offers it to the server.
 //
 // Best-effort throughout: a device that cannot make a key (no TPM and no
@@ -37,13 +37,13 @@ func (a *Agent) bindDeviceKey() {
 		k, err := openDeviceKey(a.configDir)
 		if err != nil {
 			a.deviceKeyFailed = true
-			a.logger.Warn("no device key: posture reports are not signed, and the server cannot "+
-				"tell this device's reports from a copy of its token", zap.Error(err))
+			a.logger.Warn("no device key: requests are not signed, and the server cannot "+
+				"tell this device from a copy of its token", zap.Error(err))
 			return
 		}
 		a.deviceKey = k
-		transport.SetSigner(a.client, devicekey.Signer{Key: k, AgentID: a.config.AgentID})
-		a.logger.Info("device key loaded; posture reports are signed", zap.String("kind", k.Kind()))
+		a.useSigner()
+		a.logger.Info("device key loaded; requests to the server are signed", zap.String("kind", k.Kind()))
 	}
 	if a.config.DeviceKeyBound || time.Since(a.lastKeyOffer) < deviceKeyRetry {
 		return

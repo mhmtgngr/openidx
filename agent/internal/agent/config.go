@@ -120,6 +120,10 @@ type ServerConfig struct {
 	// (internal/access/agent_api.go HandleConfig), "enforce" otherwise. The
 	// tray refuses privileged launches while it is "block".
 	EnforcementPolicy string `json:"enforcement_policy,omitempty"`
+	// EnrollmentStatus and DeviceTrusted are what the server says this device
+	// is, for the tray (internal/devicestate). An older server sends neither.
+	EnrollmentStatus string `json:"enrollment_status,omitempty"`
+	DeviceTrusted    bool   `json:"device_trusted,omitempty"`
 	// OrgNetworkPolicy is the organization's network policy, when the server
 	// sends one. Optional: an older server sends nothing and the device's own
 	// tunnel.enabled decides.

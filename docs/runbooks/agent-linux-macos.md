@@ -12,6 +12,10 @@ The package installs:
 | `/etc/openidx-agent/agent.env` | environment, conffile (kept on upgrade). Put `HTTPS_PROXY`/`NO_PROXY` here. |
 | `/var/lib/openidx-agent/` | config dir (`agent.json`, identity), 0700 |
 
+The public release channel (`agent-latest`) names only the Windows installer, so
+against it the update check fails with `cannot install ... .msi on linux` and
+changes nothing. Upgrade by installing the new package.
+
 `postinstall` creates the system user, copies a legacy
 `/etc/openidx-agent/agent.json` into `/var/lib/openidx-agent` once, enables the
 timer and (re)starts the service. `preremove` stops and disables units on

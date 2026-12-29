@@ -49,11 +49,13 @@ The Helm chart ships no log collector. Container logs follow the cluster's own h
 
 ## Integrity (sealing)
 
-- `audit_events` rows are chained per organization with HMAC-SHA256. The key is `AUDIT_CHAIN_SECRET` (`internal/audit/chain.go`).
+- `audit_events` and `unified_audit_events` rows are chained per organization with HMAC-SHA256, one chain per table. The key is `AUDIT_CHAIN_SECRET` (`internal/audit/chain.go`).
 - A sealer runs every `AUDIT_CHAIN_INTERVAL` (default 60s) and skips rows younger than 30 seconds. A row is covered only after it is sealed.
-- `GET /api/v1/audit/chain/verify` checks the chain and reports sealed and unsealed counts.
+- The end of each chain is recorded, signed, in `audit_chain_heads`, where a head can only move forward. The SIEM forwarder sends the heads too (`internal/audit/chain_head.go`).
+- `GET /api/v1/audit/chain/verify` checks both chains against their heads, and against a head from the SIEM when given one. It reports sealed and unsealed counts for each.
+- What this detects with and without a SIEM is listed in `docs/docs/reference/audit.md`.
 - Without the secret the chain does not run. Production configuration validation requires it (`internal/common/config/config.go`).
-- Keep the secret away from anyone who can write the audit table (`.env.example`).
+- Keep the secret away from anyone who can write the audit tables (`.env.example`).
 - When a recording key is configured (`RECORDINGS_ENCRYPTION_KEY` or `RECORDINGS_ENCRYPTION_KEYS`), ended guacd recordings are encrypted with AES-256-GCM and their SHA-256 is stored; local remote-support recordings are encrypted as they are written. Without a key they are plaintext (`internal/access/service.go`, `guac_recording_sealer.go`). For S3, the code expects server-side encryption to be set on the storage (`internal/common/config/config.go`).
 
 ## Redaction
@@ -82,7 +84,7 @@ Audit details can contain user names, email addresses and IP addresses. Treat au
 
 | Item | Behavior | Source |
 |---|---|---|
-| SIEM forwarder | Off unless `AUDIT_SIEM_ENABLED=true`. Sends `audit_events` only, as syslog (RFC 5424), CEF or Splunk HEC. At-least-once, with a stored cursor | `internal/audit/siem_forwarder.go` |
+| SIEM forwarder | Off unless `AUDIT_SIEM_ENABLED=true`. Sends `audit_events` and `unified_audit_events`, as syslog (RFC 5424), CEF or Splunk HEC. At-least-once, with a delivery mark on each row. Also sends signed chain heads. Only HEC carries the event's JSON details | `internal/audit/siem_forwarder.go` |
 | Transport | `AUDIT_SIEM_TLS=true` for syslog and CEF; HEC uses the URL's scheme. Set TLS for anything that leaves the host | `.env.example` |
 | Stream and webhooks | Audit events can be streamed over WebSocket or delivered to webhook subscriptions | `internal/audit/stream.go` |
 
@@ -95,8 +97,8 @@ Audit details can contain user names, email addresses and IP addresses. Treat au
 ## Not covered
 
 - No log collector in the Helm chart.
-- No hash chain on `unified_audit_events`, `admin_audit_log`, service logs, nginx logs, the Elasticsearch copy or audit archives.
-- The SIEM forwarder does not send unified audit events, the admin audit log or service logs.
+- No hash chain on `admin_audit_log`, service logs, nginx logs, the Elasticsearch copy or audit archives.
+- The SIEM forwarder does not send the admin audit log or service logs.
 - No automatic retention for audit tables.
 - No single redaction step for audit event details.
 - Query-string redaction for other proxy configurations in the repository (APISIX, the BrowZer Guacamole proxy, other console images) is not described here.

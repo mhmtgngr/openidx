@@ -77,6 +77,9 @@ func (h *AgentAPIHandler) HandleClaimAgent(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "this device belongs to another organization", "code": "agent_other_org"})
 		return
 	}
+	if !h.requireSignatureOnceShown(c, agentID, nil) {
+		return
+	}
 	ctx := orgctx.With(c.Request.Context(), orgctx.Org{ID: agentOrg})
 	res, err := h.claimAgent(ctx, agentID, agentOrg, userID)
 	switch {

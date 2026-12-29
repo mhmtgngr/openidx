@@ -119,7 +119,7 @@ kaydetmeniz yeterli (aşağıdaki tabloya bakın).
 | Telefon kayıp / değişti | BT'ye yazın: ikinci doğrulamanızı sıfırlar ya da geçiş kodu verir. |
 | "Device connected" hiç gelmedi | Betiği yönetici PowerShell'de mi çalıştırdınız? Görev çubuğunda OpenIDX simgesi var mı? Yoksa betiği yeniden çalıştırın. |
 | My Devices'ta Offline | Bilgisayar açık ve internete bağlıysa birkaç dakika bekleyin; geçmezse BT'ye cihaz adınızı yazın. |
-| My Devices'ta **Not accepted · enroll again**, ya da görev çubuğundaki OpenIDX menüsü "device: NOT ACCEPTED" diyor | O bilgisayarda OpenIDX menüsünden **Enroll this device again**'i seçin (ya da My Devices'ta **Enroll again** düğmesi), giriş yapın ve **Open in app**'e tıklayın. Yeniden başlatma gerekmez; birkaç dakika içinde cihaz yeniden rapor verir. |
+| My Devices'ta **Not accepted · enroll again**, ya da görev çubuğundaki OpenIDX menüsü "cihaz: Kabul edilmiyor" (İngilizce Windows'ta "device: Not accepted") diyor | O bilgisayarda OpenIDX menüsünden **Bu cihazı yeniden kaydet**'i (**Enroll this device again**) seçin (ya da My Devices'ta **Enroll again** düğmesi), giriş yapın ve **Open in app**'e tıklayın. Yeniden başlatma gerekmez; birkaç dakika içinde cihaz yeniden rapor verir. |
 | Bilgisayarım My Devices'ta hiç görünmüyor | Ajan sizin yerinize kurulmuş olabilir. O bilgisayarda **Add a device → Open in app** ile sahiplenin (3. bölümün sonu). |
 | "This device is enrolled to another person" | Bilgisayar başka birine kayıtlı. BT'ye yazın; sizin olduğunu doğrulayıp kaydı taşır. |
 | Bir adrese ulaşamıyorum | VPN'i bağlayıp deneyin; çalışıyorsa adres henüz taşınmamıştır, BT'ye bildirin. |
