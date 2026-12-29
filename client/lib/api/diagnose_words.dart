@@ -120,3 +120,113 @@ const causeWords = <String, CauseWords>{
       'We could not tell what is wrong from here.',
       'On the device, open the OpenIDX tray icon and choose "Why can\'t I connect?", then give IT the support code it shows.'),
 };
+
+// The same in Turkish, the words of the tray's stageWordsTR and causeWordsTR.
+const stageWordsTr = <String, String>{
+  'network': 'Ağ',
+  'agent': 'Ajan',
+  'tunnel': 'Tünel',
+  'device_trust': 'Cihaz güveni',
+  'person': 'Kimlik',
+  'entitlement': 'Yetki',
+  'service': 'Sunucu tarafı',
+};
+
+const causeWordsTr = <String, CauseWords>{
+  'DEVICE_REVOKED': CauseWords(
+      'Bir yönetici bu cihazın erişimini kaldırmış.',
+      'Cihazın yeniden etkinleştirilmesi için BT ile görüşün.'),
+  'DEVICE_SUSPENDED': CauseWords(
+      'Bu cihaz, güvenlik gereksinimlerini süresinde karşılamadığı için askıya alındı.',
+      'OpenIDX portalında Cihazlarım altında bu cihaz için listelenen eksikleri giderin, sonra BT\'den yeniden etkinleştirmesini isteyin.'),
+  'DEVICE_PENDING': CauseWords(
+      'Bu cihaz bir yöneticinin onayını bekliyor.',
+      'Sizin yapmanız gereken bir şey yok; acilse BT\'den cihazı onaylamasını isteyin.'),
+  'NO_DEVICE': CauseWords(
+      'OpenIDX\'e kayıtlı bir cihazınız yok.',
+      '"Cihaz ekle"yi seçin ve bağlanmak istediğiniz bilgisayarda adımları izleyin.'),
+  'NOT_ENROLLED': CauseWords(
+      'Bu cihazdaki ajan henüz kaydedilmemiş.',
+      '"Cihaz ekle"yi seçin ve o cihazda adımları izleyin.'),
+  'AUTH_INVALID': CauseWords(
+      'Sunucu bu cihazın oturumunu artık kabul etmiyor.',
+      'Cihazı "Cihaz ekle" ile yeniden kaydedin.'),
+  'SERVICE_NOT_RUNNING': CauseWords(
+      'OpenIDX ajanı cihazda çalışmıyor.',
+      'Bilgisayarı yeniden başlatın ya da BT\'den OpenIDX Agent servisini başlatmasını isteyin.'),
+  'DEVICE_OFFLINE': CauseWords(
+      'Cihaz bir süredir OpenIDX ile iletişim kurmadı.',
+      'Cihazı açın, internete bağlı olduğunu ve OpenIDX ajanının çalıştığını kontrol edin, sonra yeniden denetleyin.'),
+  'NO_NETWORK': CauseWords(
+      'Cihaz hiçbir ağa bağlı değil.',
+      'Wi-Fi\'yi açın ya da ağ kablosunu takın, sonra tekrar denetleyin.'),
+  'CAPTIVE_PORTAL': CauseWords(
+      'Ağ, otel ve misafir Wi-Fi\'larında olduğu gibi önce bir web sayfasında oturum açmanızı istiyor.',
+      'Bir tarayıcı açın, gösterdiği sayfada oturum açın, sonra tekrar denetleyin.'),
+  'NO_INTERNET': CauseWords(
+      'Cihaz bir ağa bağlı, ama bu ağın internet bağlantısı yok.',
+      'Başka bir ağ deneyin (örneğin telefon hotspot\'u) ya da modemi yeniden başlatın. Aynı ağdaki başkalarında da sorun varsa ağı yöneten kişiye bildirin.'),
+  'CLOCK_SKEW': CauseWords(
+      'Cihazın saati beş dakikadan fazla yanlış.',
+      'Sistem ayarlarından otomatik tarih ve saati açın.'),
+  'DNS_FAIL': CauseWords(
+      'Cihaz bulunduğu ağda OpenIDX sunucusunu bulamıyor.',
+      'Cihazın internete bağlı olduğunu kontrol edin; başka siteler açılıyorsa başka bir ağ deneyin ve BT\'ye bildirin.'),
+  'TLS_INTERCEPTED': CauseWords(
+      'Ağ güvenli bağlantının arasına giriyor ya da önce oturum açmanızı istiyor.',
+      'Cihazda bir tarayıcı açıp varsa Wi-Fi giriş sayfasını tamamlayın. Şirket ağındaysanız BT\'ye TLS denetimini sorun.'),
+  'PROXY_BLOCK': CauseWords(
+      'Ağdaki vekil sunucu (proxy) kullanıcı adı ve parola istiyor.',
+      'OpenIDX ajanının kullanacağı proxy ayarlarını BT\'den isteyin.'),
+  'NETWORK_BLOCKED': CauseWords(
+      'Cihazın bulunduğu ağ OpenIDX\'e ulaşmasına izin vermiyor.',
+      'Başka bir ağ deneyin, örneğin telefon hotspot\'u. Orada çalışıyorsa hangi ağın engellediğini BT\'ye bildirin.'),
+  'SERVER_ERROR': CauseWords(
+      'OpenIDX\'in kendisi hata veriyor.',
+      'Cihazınızda bir sorun yok. Birkaç dakika bekleyip tekrar deneyin.'),
+  'DNS_INTERCEPTED': CauseWords(
+      'Cihazdaki başka bir yazılım (genellikle bir VPN istemcisi) güvenli tünele giden DNS sorularını kendisi cevaplıyor.',
+      'Adresle açılan uygulamalar çalışmaya devam eder. Adlar için BT\'den VPN istemcisinin DNS zorlamasında tünelin DNS aralığı (100.64.0.0/10) için istisna tanımlamasını isteyin.'),
+  'IDENTITY_EXPIRED': CauseWords(
+      'Cihazın ağ kimliği yok ya da süresi dolmuş.',
+      'Cihazı "Cihaz ekle" ile yeniden kaydedin.'),
+  'TUNNEL_NOT_INSTALLED': CauseWords(
+      'Güvenli tünel bileşeni cihazda kurulu değil.',
+      'OpenIDX ajanını yeniden kurun ya da BT\'den tam kurulum paketini isteyin.'),
+  'TUNNEL_DOWN': CauseWords(
+      'Cihazdaki güvenli tünel çalışmıyor.',
+      'Bilgisayarı yeniden başlatın. Yine çalışmazsa BT\'ye bu iletiyle birlikte bildirin.'),
+  'AGENT_OUTDATED': CauseWords(
+      'Cihazdaki OpenIDX ajanı güncel değil.',
+      'Cihazı açık ve çevrimiçi bırakın; kendini günceller. Bir günden uzun sürerse BT\'ye bildirin.'),
+  'POSTURE_FAIL': CauseWords(
+      'Cihaz güvenlik gereksinimlerini karşılamıyor.',
+      'OpenIDX portalında Cihazlarım altında bu cihaz için listelenen eksikleri giderin; düzelince erişim geri gelir.'),
+  'NOT_ASSIGNED': CauseWords(
+      'Bu uygulama için size erişim verilmemiş.',
+      'Erişim isteyin ya da yöneticinize veya BT\'ye sorun.'),
+  'STEPUP_REQUIRED': CauseWords(
+      'Bu uygulama kimliğinizi yeniden doğrulamanızı istiyor.',
+      'Yeniden oturum açıp ek doğrulama adımını tamamlayın.'),
+  'APPROVAL_REQUIRED': CauseWords(
+      'Bu bağlantı her oturumdan önce onay istiyor.',
+      'Erişim isteyin; onaylayan kabul edince oturum başlayabilir.'),
+  'MODERATOR_REQUIRED': CauseWords(
+      'Bu oturuma bir gözetmenin katılması gerekiyor.',
+      'Oturumu başlatıp bekleyin; gözetmen katılınca açılır.'),
+  'SERVICE_NO_TERMINATOR': CauseWords(
+      'Uygulamaya şu anda OpenIDX ağından ulaşılamıyor.',
+      'Sizin tarafınızda bir sorun yok. Hangi uygulamanın açılmadığını BT\'ye bildirin.'),
+  'POLICY_GAP': CauseWords(
+      'Ağ kuralları cihazınızın bu uygulamaya ulaşmasına henüz izin vermiyor.',
+      'Sizin tarafınızda bir sorun yok. Hangi uygulamanın açılmadığını BT\'ye bildirin.'),
+  'TARGET_PORT_CLOSED': CauseWords(
+      'Sunucu şu an bu tür bağlantıyı kabul etmiyor.',
+      'BT\'ye bildirin: o sunucudaki uzak erişim hizmeti kapalı ya da sunucunun kendi güvenlik duvarı engelliyor.'),
+  'CREDENTIAL_MISSING': CauseWords(
+      'Bu bağlantı için oturum açma bilgisi tanımlı değil.',
+      'BT\'ye bildirin; bu bağlantının kullanacağı hesabı onlar ekler.'),
+  'UNKNOWN': CauseWords(
+      'Sorunun ne olduğunu buradan anlayamadık.',
+      'Cihazda OpenIDX tepsi simgesini açıp "Neden bağlanamıyorum?"u seçin, sonra gösterdiği destek kodunu BT\'ye verin.'),
+};

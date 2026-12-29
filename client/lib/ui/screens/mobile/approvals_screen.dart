@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../api/governance.dart';
+import '../../../l10n/strings.dart';
 import '../../../mobile/push_listening.dart';
 import '../../../state/api_providers.dart';
 import '../qr_scan_screen.dart';
@@ -15,15 +16,16 @@ class ApprovalsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final approvals = ref.watch(myApprovalsProvider);
+    final l10n = Strings.of(context);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Approvals'),
+        title: Text(l10n.t(Msg.approvals)),
         actions: [
           const _NotificationsButton(),
           IconButton(
             icon: const Icon(Icons.qr_code_scanner),
-            tooltip: 'Scan to sign in',
+            tooltip: l10n.t(Msg.scanToSignIn),
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const QrScanScreen()),
             ),
@@ -32,12 +34,13 @@ class ApprovalsScreen extends ConsumerWidget {
       ),
       body: Column(children: [
         const PushListeningBanner(),
-        Expanded(child: _list(ref, approvals)),
+        Expanded(child: _list(ref, approvals, l10n)),
       ]),
     );
   }
 
-  Widget _list(WidgetRef ref, AsyncValue<List<ApprovalItem>> approvals) {
+  Widget _list(WidgetRef ref, AsyncValue<List<ApprovalItem>> approvals,
+      Strings l10n) {
     return RefreshIndicator(
       onRefresh: () async => ref.invalidate(myApprovalsProvider),
       child: approvals.when(
@@ -49,9 +52,9 @@ class ApprovalsScreen extends ConsumerWidget {
         data: (items) {
           if (items.isEmpty) {
             return ListView(
-              children: const [
-                SizedBox(height: 120),
-                Center(child: Text('No pending approvals')),
+              children: [
+                const SizedBox(height: 120),
+                Center(child: Text(l10n.t(Msg.noPendingApprovals))),
               ],
             );
           }
@@ -76,7 +79,7 @@ class _NotificationsButton extends ConsumerWidget {
     final unread = ref.watch(notificationsProvider).maybeWhen(
         data: (items) => items.where((n) => !n.read).length, orElse: () => 0);
     return IconButton(
-      tooltip: 'Notifications',
+      tooltip: Strings.of(context).t(Msg.notifications),
       icon: Badge(
         isLabelVisible: unread > 0,
         label: Text('$unread'),
@@ -102,7 +105,8 @@ class _ApprovalCardState extends ConsumerState<_ApprovalCard> {
 
   Future<void> _decide(bool approve) async {
     final comment = await _promptComment(approve);
-    if (comment == null) return; // cancelled
+    if (comment == null || !mounted) return; // cancelled
+    final l10n = Strings.of(context);
     setState(() => _busy = true);
     try {
       final api = ref.read(governanceApiProvider);
@@ -115,7 +119,8 @@ class _ApprovalCardState extends ConsumerState<_ApprovalCard> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Failed: $e')));
+            .showSnackBar(SnackBar(
+            content: Text(l10n.t(Msg.failedError, {'error': e}))));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -124,25 +129,27 @@ class _ApprovalCardState extends ConsumerState<_ApprovalCard> {
 
   Future<String?> _promptComment(bool approve) {
     final controller = TextEditingController();
+    final l10n = Strings.of(context);
     return showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(approve ? 'Approve request' : 'Deny request'),
+        title: Text(
+            l10n.t(approve ? Msg.approveRequest : Msg.denyRequest)),
         content: TextField(
           controller: controller,
-          decoration: const InputDecoration(
-            labelText: 'Comment (optional)',
-            border: OutlineInputBorder(),
+          decoration: InputDecoration(
+            labelText: l10n.t(Msg.commentOptional),
+            border: const OutlineInputBorder(),
           ),
           maxLines: 3,
         ),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel')),
+              child: Text(l10n.t(Msg.cancel))),
           FilledButton(
             onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: Text(approve ? 'Approve' : 'Deny'),
+            child: Text(l10n.t(approve ? Msg.approve : Msg.deny)),
           ),
         ],
       ),
@@ -152,6 +159,7 @@ class _ApprovalCardState extends ConsumerState<_ApprovalCard> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
+    final l10n = Strings.of(context);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -161,7 +169,10 @@ class _ApprovalCardState extends ConsumerState<_ApprovalCard> {
             Row(
               children: [
                 Expanded(
-                  child: Text(item.title,
+                  child: Text(
+                      item.title.isEmpty
+                          ? l10n.t(Msg.accessRequest)
+                          : item.title,
                       style: const TextStyle(
                           fontSize: 16, fontWeight: FontWeight.w600)),
                 ),
@@ -169,8 +180,10 @@ class _ApprovalCardState extends ConsumerState<_ApprovalCard> {
               ],
             ),
             const SizedBox(height: 8),
-            if (item.requester.isNotEmpty) Text('Requester: ${item.requester}'),
-            if (item.resource.isNotEmpty) Text('Resource: ${item.resource}'),
+            if (item.requester.isNotEmpty)
+              Text(l10n.t(Msg.requester, {'name': item.requester})),
+            if (item.resource.isNotEmpty)
+              Text(l10n.t(Msg.resource, {'name': item.resource})),
             if (item.reason.isNotEmpty) ...[
               const SizedBox(height: 4),
               Text('“${item.reason}”',
@@ -182,11 +195,11 @@ class _ApprovalCardState extends ConsumerState<_ApprovalCard> {
               children: [
                 TextButton(
                     onPressed: _busy ? null : () => _decide(false),
-                    child: const Text('Deny')),
+                    child: Text(l10n.t(Msg.deny))),
                 const SizedBox(width: 8),
                 FilledButton(
                     onPressed: _busy ? null : () => _decide(true),
-                    child: const Text('Approve')),
+                    child: Text(l10n.t(Msg.approve))),
               ],
             ),
           ],
@@ -209,7 +222,8 @@ class _RiskChip extends StatelessWidget {
       _ => scheme.primary,
     };
     return Chip(
-      label: Text(level, style: TextStyle(color: color, fontSize: 12)),
+      label: Text(Strings.of(context).value(level),
+          style: TextStyle(color: color, fontSize: 12)),
       side: BorderSide(color: color),
       visualDensity: VisualDensity.compact,
     );
@@ -234,7 +248,7 @@ class _Retry extends StatelessWidget {
           child: FilledButton.icon(
             onPressed: onRetry,
             icon: const Icon(Icons.refresh),
-            label: const Text('Retry'),
+            label: Text(Strings.of(context).t(Msg.retry)),
           ),
         ),
       ],

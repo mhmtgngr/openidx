@@ -16,7 +16,9 @@ box**: no endpoint needs to reach github.com.
    release's `latest.json` and MSI, verifies the signature against the pinned
    `release-publisher.cer` (and `release-publisher-next.cer` when set) and the
    MSI against the signed sha256, and installs them into
-   `<AGENT_DOWNLOADS_DIR>/agent/<channel>/`.
+   `<AGENT_DOWNLOADS_DIR>/agent/<channel>/`, with the release's `SHA256SUMS`,
+   `.sig` and `.pem`. The access service serves those beside the MSI for
+   `Install-OpenIDXAgent.ps1`, which installs nothing without them.
 3. The access service serves `GET /downloads/agent/<channel>/latest.json` with
    `url` rewritten to `https://<box>/downloads/agent/<channel>/<msi>` and
    **re-signed** with `AGENT_MANIFEST_SIGNING_KEY` (the same publisher key, so

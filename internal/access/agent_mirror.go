@@ -2,8 +2,8 @@ package access
 
 // Box update mirror. Windows agents fetch updates only from the OpenIDX box,
 // never from github.com: scripts/agent-mirror.sh copies an agent-v* release's
-// MSI and latest.json into <downloads>/agent/<channel>/, and this file serves
-// them at /downloads/agent/<channel>/latest.json and /downloads/agent/<channel>/<msi>.
+// MSI, latest.json and SHA256SUMS files into <downloads>/agent/<channel>/, and
+// this file serves them under /downloads/agent/<channel>/.
 //
 // The upstream manifest names a github.com URL, and that URL is covered by its
 // signature. So the box rewrites url to itself and signs the manifest again
@@ -216,13 +216,25 @@ func (h *AgentAPIHandler) HandleAgentMirror(c *gin.Context) {
 		return
 	}
 	if name != "latest.json" {
-		if name != artifact {
+		// What is served is named here, not by the request: the artifact came
+		// from the mirror's own latest.json and was checked against
+		// downloadNameRe, and the rest are the release's checksum files, which
+		// Install-OpenIDXAgent.ps1 reads beside the MSI.
+		var file string
+		switch name {
+		case artifact:
+			file = artifact
+		case "SHA256SUMS":
+			file = "SHA256SUMS"
+		case "SHA256SUMS.sig":
+			file = "SHA256SUMS.sig"
+		case "SHA256SUMS.pem":
+			file = "SHA256SUMS.pem"
+		default:
 			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 			return
 		}
-		// artifact came from the mirror's own latest.json and was checked
-		// against downloadNameRe; serve that, not the request's string.
-		c.FileAttachment(filepath.Join(h.mirrorDir(channel), artifact), artifact)
+		c.FileAttachment(filepath.Join(h.mirrorDir(channel), file), file)
 		return
 	}
 	origin := h.boxOrigin()

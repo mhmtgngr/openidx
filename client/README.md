@@ -88,6 +88,17 @@ Driven by live `/status` in `lib/ui/app.dart`:
 A system-tray icon (`lib/ui/tray.dart`) provides Open / Sign in-out / Quit and
 close-to-tray behaviour.
 
+An `openidx://enroll` link or QR code shows the server it names and sends nothing
+until the person agrees. A link whose server is not a plain `http(s)` address in
+ASCII, without a `name@` before the host, is refused.
+
+### Language
+
+Turkish on a Turkish system, English otherwise. Every text the app words itself
+is in `lib/l10n/strings.dart`, in both languages; add to both
+(`client/test/strings_test.dart` fails otherwise). Text from the server or the engine is
+shown as it arrives.
+
 ## Engine control contract
 
 Transport as above. Routes (JSON in/out):

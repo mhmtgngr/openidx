@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/strings.dart';
 import '../mobile/app_lock.dart';
 import 'screens/mobile/approvals_screen.dart';
 import 'screens/mobile/authenticator_screen.dart';
@@ -37,29 +38,30 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = Strings.of(context);
     return AppLockGate(
       child: Scaffold(
         body: IndexedStack(index: _index, children: _tabs),
         bottomNavigationBar: NavigationBar(
           selectedIndex: _index,
           onDestinationSelected: (i) => setState(() => _index = i),
-          destinations: const [
+          destinations: [
             NavigationDestination(
-                icon: Icon(Icons.pin_outlined),
-                selectedIcon: Icon(Icons.pin),
-                label: 'Codes'),
+                icon: const Icon(Icons.pin_outlined),
+                selectedIcon: const Icon(Icons.pin),
+                label: l10n.t(Msg.codes)),
             NavigationDestination(
-                icon: Icon(Icons.approval_outlined),
-                selectedIcon: Icon(Icons.approval),
-                label: 'Approvals'),
+                icon: const Icon(Icons.approval_outlined),
+                selectedIcon: const Icon(Icons.approval),
+                label: l10n.t(Msg.approvals)),
             NavigationDestination(
-                icon: Icon(Icons.vpn_key_outlined),
-                selectedIcon: Icon(Icons.vpn_key),
-                label: 'Access'),
+                icon: const Icon(Icons.vpn_key_outlined),
+                selectedIcon: const Icon(Icons.vpn_key),
+                label: l10n.t(Msg.access)),
             NavigationDestination(
-                icon: Icon(Icons.settings_outlined),
-                selectedIcon: Icon(Icons.settings),
-                label: 'Settings'),
+                icon: const Icon(Icons.settings_outlined),
+                selectedIcon: const Icon(Icons.settings),
+                label: l10n.t(Msg.settings)),
           ],
         ),
       ),

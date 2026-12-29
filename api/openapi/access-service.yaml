@@ -11674,8 +11674,9 @@ paths:
       description: >-
         The box's mirror of an agent update channel. latest.json is the
         mirrored release manifest with its url pointing at this box, re-signed
-        with AGENT_MANIFEST_SIGNING_KEY; any other file is the MSI that
-        manifest names. Public, like /downloads/{file}.
+        with AGENT_MANIFEST_SIGNING_KEY. The only other files served are the MSI
+        that manifest names and the release's SHA256SUMS, SHA256SUMS.sig and
+        SHA256SUMS.pem. Public, like /downloads/{file}.
       operationId: agentUpdateMirror
       x-openidx-handler: internal/access.(*Service).handleAgentMirror
       responses:

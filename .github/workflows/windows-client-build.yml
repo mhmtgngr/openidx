@@ -18,18 +18,27 @@ name: Agent Build & Release
 # the only thing checking the four agree. Filtering on agent/** alone would have
 # left it blind exactly where the defect lives -- editing the Swift plugin would
 # not have run the census that exists to check the Swift plugin.
+# api/agent-v1* is there because the agent's contract test and the MSI journey
+# read those messages, and strings.dart because the agent checks that the app uses
+# its words for the device states.
 on:
   push:
     branches: [main]
     paths:
       - 'agent/**'
       - 'client/plugins/openidx_engine/**'
+      - 'client/lib/l10n/strings.dart'
+      - 'api/agent-v1.yaml'
+      - 'api/agent-v1/**'
       - '.github/workflows/windows-client-build.yml'
     tags: ['agent-v*']
   pull_request:
     paths:
       - 'agent/**'
       - 'client/plugins/openidx_engine/**'
+      - 'client/lib/l10n/strings.dart'
+      - 'api/agent-v1.yaml'
+      - 'api/agent-v1/**'
       - '.github/workflows/windows-client-build.yml'
   workflow_dispatch:
     inputs:
@@ -318,6 +327,9 @@ jobs:
       - name: Install WiX
         shell: pwsh
         run: dotnet tool install --global wix --version 5.0.2; wix extension add -g WixToolset.Util.wixext/5.0.2
+      - name: The installers refuse what SHA256SUMS does not vouch for
+        shell: pwsh
+        run: ./agent/scripts/Test-ReleaseChecksums.ps1
       - name: install, upgrade, uninstall
         shell: pwsh
         run: |
@@ -589,6 +601,7 @@ jobs:
     needs: [smoke-crosscompile, linux-packages]
     permissions:
       contents: write # create the release + upload assets on a tag
+      id-token: write # keyless cosign: SHA256SUMS and provenance, releases only
     # Only a release signs: a pushed agent-v* tag, or a dispatch with
     # release=true. It runs in the release-signing environment, whose required
     # reviewer approves it and which should hold the two secrets
@@ -1307,6 +1320,69 @@ jobs:
           name: openidx-agent-linux-packages
           path: dist/pkg
 
+      # SHA256SUMS lists every installer and script of this release, by the name
+      # it is downloaded under; install.sh and the PowerShell installers refuse
+      # a package it does not list. latest.json is left out: it carries its own
+      # signature and agent-channel-refresh.yml signs it again.
+      - name: Checksum the release assets
+        if: steps.ver.outputs.release == 'true'
+        shell: bash
+        env:
+          AGENT_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          cp "dist/OpenIDX-$AGENT_VERSION.msi" dist/OpenIDX.msi
+          tr -d '\r' < agent/packaging/install.sh > dist/install.sh
+          # GitHub renames "~" (nfpm's pre-release separator) in an asset name to ".".
+          for f in dist/pkg/*~*; do
+            [ -e "$f" ] || continue
+            mv "$f" "${f//\~/.}"
+          done
+          (
+            cd dist
+            sha256sum "OpenIDX-$AGENT_VERSION.msi" OpenIDX.msi install.sh \
+              Install-OpenIDXAgent.ps1 Uninstall-OpenIDXAgent.ps1
+            cd pkg
+            sha256sum *.deb *.rpm
+          ) | sed 's/ \*/  /' > dist/SHA256SUMS
+          cat dist/SHA256SUMS
+
+      - name: Install cosign
+        if: steps.ver.outputs.release == 'true'
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      # As in release.yml: one keyless signature over SHA256SUMS, whose
+      # certificate names this workflow. Then SLSA provenance for each file the
+      # list names: what it is, the commit it was built from and the run.
+      - name: Sign the checksums and attest provenance (keyless)
+        if: steps.ver.outputs.release == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cosign sign-blob --yes \
+            --output-signature dist/SHA256SUMS.sig \
+            --output-certificate dist/SHA256SUMS.pem \
+            dist/SHA256SUMS
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          jq -n --arg repo "$repo" --arg ref "$GITHUB_REF" --arg sha "$GITHUB_SHA" \
+                --arg run "$repo/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
+                --arg wf "$repo/.github/workflows/windows-client-build.yml" '{
+            buildDefinition: {
+              buildType: $wf,
+              externalParameters: {ref: $ref},
+              resolvedDependencies: [{uri: ("git+" + $repo + "@" + $ref), digest: {gitCommit: $sha}}]
+            },
+            runDetails: {builder: {id: ($wf + "@" + $ref)}, metadata: {invocationId: $run}}
+          }' > "$RUNNER_TEMP/provenance.json"
+          mkdir -p dist/provenance
+          while read -r _ name; do
+            file="dist/$name"
+            [ -f "$file" ] || file="dist/pkg/$name"
+            cosign attest-blob --yes --type slsaprovenance1 \
+              --predicate "$RUNNER_TEMP/provenance.json" \
+              --bundle "dist/provenance/$name.sigstore.json" "$file" >/dev/null
+          done < dist/SHA256SUMS
+
       # make_latest: false, because GitHub's "latest" belongs to the server
       # line: the server's own install docs pull from releases/latest. On a
       # dispatch the action creates the tag at this commit.
@@ -1323,8 +1399,13 @@ jobs:
             dist/latest.json
             dist/Install-OpenIDXAgent.ps1
             dist/Uninstall-OpenIDXAgent.ps1
+            dist/install.sh
             dist/pkg/*.deb
             dist/pkg/*.rpm
+            dist/SHA256SUMS
+            dist/SHA256SUMS.sig
+            dist/SHA256SUMS.pem
+            dist/provenance/*.sigstore.json
           fail_on_unmatched_files: true
 
       # The release channel. agent-latest is one release that never moves; its
@@ -1350,7 +1431,6 @@ jobs:
             AGENT_CHANNEL=agent-beta
             AGENT_CHANNEL_MANIFEST="https://github.com/$GH_REPO/releases/download/agent-beta/latest.json"
           fi
-          cp "dist/OpenIDX-$AGENT_VERSION.msi" dist/OpenIDX.msi
           if ! gh release view "$AGENT_CHANNEL" >/dev/null 2>&1; then
             gh release create "$AGENT_CHANNEL" --target "$GITHUB_SHA" --latest=false \
               --title "OpenIDX Agent (latest)" \
@@ -1358,7 +1438,8 @@ jobs:
           fi
           gh release upload "$AGENT_CHANNEL" --clobber \
             dist/latest.json dist/OpenIDX.msi dist/Install-OpenIDXAgent.ps1 \
-            dist/Uninstall-OpenIDXAgent.ps1
+            dist/Uninstall-OpenIDXAgent.ps1 dist/install.sh \
+            dist/SHA256SUMS dist/SHA256SUMS.sig dist/SHA256SUMS.pem
           gh release edit "$AGENT_CHANNEL" \
             --notes "The agent release channel, now serving $AGENT_TAG. Its assets are those of the newest agent-v* release, replaced by each one: agents poll latest.json here, and the install script downloads OpenIDX.msi from here. Do not delete it."
           # Read back what agents will read, so a channel that does not serve

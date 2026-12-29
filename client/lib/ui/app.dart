@@ -1,8 +1,10 @@
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/strings.dart';
 import '../mobile/ntfy_inbox.dart';
 import '../mobile/oauth_login_handler.dart';
 import '../mobile/push_setup.dart';
@@ -36,6 +38,8 @@ class OpenIdxApp extends ConsumerWidget {
     return MaterialApp(
       title: 'OpenIDX',
       debugShowCheckedModeBanner: false,
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: Strings.supportedLocales,
       theme: _lightTheme,
       darkTheme: _darkTheme,
       themeMode: ThemeMode.system,
@@ -77,18 +81,18 @@ class _Splash extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
+    return Scaffold(
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
+            const SizedBox(
               width: 36,
               height: 36,
               child: CircularProgressIndicator(),
             ),
-            SizedBox(height: 16),
-            Text('Connecting to OpenIDX agent…'),
+            const SizedBox(height: 16),
+            Text(Strings.of(context).t(Msg.connectingToAgent)),
           ],
         ),
       ),
@@ -103,6 +107,7 @@ class _EngineError extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = Strings.of(context);
     return Scaffold(
       body: Center(
         child: Padding(
@@ -112,9 +117,9 @@ class _EngineError extends ConsumerWidget {
             children: [
               const Icon(Icons.cloud_off, size: 48),
               const SizedBox(height: 12),
-              const Text(
-                'Cannot reach the OpenIDX agent',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+              Text(
+                l10n.t(Msg.agentUnreachable),
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 8),
               Text(
@@ -126,7 +131,7 @@ class _EngineError extends ConsumerWidget {
               FilledButton.icon(
                 onPressed: () => ref.invalidate(statusProvider),
                 icon: const Icon(Icons.refresh),
-                label: const Text('Retry'),
+                label: Text(l10n.t(Msg.retry)),
               ),
             ],
           ),

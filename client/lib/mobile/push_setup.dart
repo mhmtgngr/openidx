@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_client.dart';
+import '../l10n/strings.dart';
 import '../state/api_providers.dart';
 import '../state/providers.dart';
 
@@ -118,35 +119,36 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
     });
     final outcome = await registerThisPhone(ref, password: _password.text);
     if (!mounted) return;
+    final l10n = Strings.of(context);
     switch (outcome) {
       case PushSetupOutcome.registered:
         Navigator.of(context).pop();
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('This phone now approves your sign-ins.')),
+          SnackBar(content: Text(l10n.t(Msg.phoneApproves))),
         );
         return;
       case PushSetupOutcome.wrongPassword:
-        _problem = 'That password is not right.';
+        _problem = l10n.t(Msg.wrongPassword);
       case PushSetupOutcome.locked:
-        _problem = 'Too many attempts. Try again later.';
+        _problem = l10n.t(Msg.tooManyAttempts);
       case PushSetupOutcome.needsPassword:
-        _problem = 'Enter your password.';
+        _problem = l10n.t(Msg.enterPassword);
       case PushSetupOutcome.failed:
-        _problem = 'The phone could not be registered. Try again.';
+        _problem = l10n.t(Msg.registerFailed);
     }
     setState(() => _busy = false);
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = Strings.of(context);
     return AlertDialog(
-      title: const Text('Approve sign-ins with this phone'),
+      title: Text(l10n.t(Msg.approveWithPhone)),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Your account already has a second factor. Enter your '
-              'password to add this phone as another one.'),
+          Text(l10n.t(Msg.secondFactorHelp)),
           const SizedBox(height: 12),
           TextField(
             controller: _password,
@@ -154,7 +156,8 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
             autocorrect: false,
             enableSuggestions: false,
             autofocus: true,
-            decoration: InputDecoration(labelText: 'Password', errorText: _problem),
+            decoration: InputDecoration(
+                labelText: l10n.t(Msg.password), errorText: _problem),
             onSubmitted: (_) => _busy ? null : _submit(),
           ),
         ],
@@ -162,11 +165,11 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: const Text('Not now'),
+          child: Text(l10n.t(Msg.notNow)),
         ),
         FilledButton(
           onPressed: _busy ? null : _submit,
-          child: const Text('Use this phone'),
+          child: Text(l10n.t(Msg.useThisPhone)),
         ),
       ],
     );

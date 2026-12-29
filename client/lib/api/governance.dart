@@ -69,7 +69,7 @@ class ApprovalItem {
 
   factory ApprovalItem.fromJson(Map<String, dynamic> j) => ApprovalItem(
         id: (j['id'] ?? j['request_id'] ?? '') as String,
-        title: (j['title'] ?? j['name'] ?? 'Access request') as String,
+        title: (j['title'] ?? j['name'] ?? '') as String,
         requester: (j['requester'] ?? j['requester_name'] ?? '') as String,
         resource: (j['resource'] ?? j['resource_name'] ?? '') as String,
         reason: (j['reason'] ?? j['justification'] ?? '') as String,
@@ -94,7 +94,7 @@ class AccessRequest {
 
   factory AccessRequest.fromJson(Map<String, dynamic> j) => AccessRequest(
         id: (j['id'] ?? j['request_id'] ?? '') as String,
-        title: (j['title'] ?? j['name'] ?? 'Access request') as String,
+        title: (j['title'] ?? j['name'] ?? '') as String,
         status: (j['status'] ?? 'pending') as String,
         resource: (j['resource'] ?? j['resource_name'] ?? '') as String,
         requestedAt: (j['requested_at'] ?? j['created_at'] ?? '') as String,

@@ -6,10 +6,14 @@
 .DESCRIPTION
   Reads the agent release manifest (latest.json: version, url, sha256),
   downloads the MSI it names, refuses it unless its SHA-256 matches the
-  manifest AND its Authenticode signature is valid, then installs it silently
-  and enrolls the device with a reusable fleet token. The MSI seals the token
+  manifest and the release's SHA256SUMS (beside the MSI) AND its Authenticode
+  signature is valid, then installs it silently and enrolls the device with a reusable fleet token. The MSI seals the token
   (KEEP_ENROLL_TOKEN=1), so a device installed before its network is up
   finishes enrolling on its own (1m, 5m, 15m, then hourly).
+
+  When cosign is installed, SHA256SUMS must also carry the release's signature
+  (SHA256SUMS.sig and .pem); -UnsignedChecksums skips that for an MSI you
+  built and checksummed yourself.
 
   Idempotent: an agent already at the manifest's version is left alone, an
   older one is upgraded in place.
@@ -51,6 +55,9 @@ param(
   # for a self-signed publisher; a public OV/EV signature needs nothing.
   [Parameter(ParameterSetName = 'Install')]
   [string]$TrustCert     = "",
+  # Do not check the signature of SHA256SUMS, even with cosign installed.
+  [Parameter(ParameterSetName = 'Install')]
+  [switch]$UnsignedChecksums,
   [Parameter(ParameterSetName = 'Detect', Mandatory = $true)]
   [switch]$Detect,
   [Parameter(ParameterSetName = 'Uninstall', Mandatory = $true)]
@@ -65,6 +72,52 @@ function Get-InstalledVersion {
   $v = Get-ItemProperty -Path $RegKey -Name Version -ErrorAction SilentlyContinue
   if ($v) { return [string]$v.Version }
   return $null
+}
+
+# Throws unless the release's SHA256SUMS, beside $Url, lists the file named in
+# $Url with the SHA-256 of $File and, when cosign is installed, SHA256SUMS
+# carries the signature of this repository's agent release workflow.
+function Assert-ReleaseChecksum {
+  param([string]$File, [string]$Url, [hashtable]$Web, [switch]$UnsignedChecksums)
+  $name = $Url -replace '^.*/', ''
+  $sums = ($Url -replace '/[^/]*$', '') + '/SHA256SUMS'
+  $dir = Join-Path ([IO.Path]::GetTempPath()) ('openidx-sums-' + [guid]::NewGuid())
+  New-Item -ItemType Directory -Path $dir | Out-Null
+  try {
+    $local = Join-Path $dir 'SHA256SUMS'
+    try { Invoke-WebRequest -Uri $sums -OutFile $local @Web }
+    catch { throw "Cannot fetch $sums; put the agent release's SHA256SUMS* beside its installer." }
+    if ($UnsignedChecksums) {
+      Write-Warning "-UnsignedChecksums: the signature of SHA256SUMS is not checked."
+    } elseif (Get-Command cosign -ErrorAction SilentlyContinue) {
+      foreach ($ext in 'sig', 'pem') {
+        try { Invoke-WebRequest -Uri "$sums.$ext" -OutFile "$local.$ext" @Web }
+        catch { throw "cosign is installed and $sums.$ext cannot be fetched." }
+      }
+      $signer = '^https://github\.com/mhmtgngr/openidx/\.github/workflows/windows-client-build\.yml@refs/(heads/main|tags/agent-v.*)$'
+      # cosign reports success on stderr, which 'Stop' would turn into an error.
+      $ErrorActionPreference = 'Continue'
+      & cosign verify-blob --certificate "$local.pem" --signature "$local.sig" `
+        --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' `
+        --certificate-identity-regexp $signer $local 2>&1 | Out-Host
+      $rc = $LASTEXITCODE
+      $ErrorActionPreference = 'Stop'
+      if ($rc -ne 0) { throw "The signature of SHA256SUMS does not verify." }
+      Write-Host "    Release signature verified."
+    } else {
+      Write-Host "    cosign is not installed: the signature of SHA256SUMS is not checked."
+    }
+    $listed = $null
+    foreach ($line in Get-Content -Path $local) {
+      $m = [regex]::Match($line, '^([0-9A-Fa-f]{64}) [ *](.+)$')
+      if ($m.Success -and $m.Groups[2].Value -ceq $name) { $listed = $m.Groups[1].Value; break }
+    }
+    if (-not $listed) { throw "SHA256SUMS does not list $name." }
+    $got = (Get-FileHash -Path $File -Algorithm SHA256).Hash
+    if ($got -ne $listed) { throw "$name does not match SHA256SUMS (got $got, listed $listed)." }
+  } finally {
+    Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+  }
 }
 
 # --- Detect --------------------------------------------------------------
@@ -137,6 +190,12 @@ try {
   if ($got -ne ([string]$m.sha256).ToUpperInvariant()) {
     Remove-Item $msi -Force
     throw "SHA-256 $got does not match the manifest ($($m.sha256)); deleted the download."
+  }
+  try {
+    Assert-ReleaseChecksum -File $msi -Url ([string]$m.url) -Web $web -UnsignedChecksums:$UnsignedChecksums
+  } catch {
+    Remove-Item $msi -Force
+    throw
   }
   $sig = Get-AuthenticodeSignature -FilePath $msi
   if ($sig.Status -ne 'Valid' -or -not $sig.SignerCertificate) {

@@ -106,6 +106,48 @@ stage
 sed -i '/^    environment: .*release-signing/d' "$(WF)"
 expect red "a release runs outside the release-signing environment"
 
+stage
+sed -i 's#> dist/SHA256SUMS$#> dist/sums.txt#' "$(WF)"
+expect red "the release writes no SHA256SUMS"
+
+stage
+sed -i 's/cosign sign-blob --yes/echo skip/' "$(WF)"
+expect red "SHA256SUMS is not signed"
+
+stage
+sed -i 's/cosign attest-blob --yes/echo skip/' "$(WF)"
+expect red "no provenance"
+
+stage
+sed -i '/^      id-token: write/d' "$(WF)"
+expect red "no id-token permission"
+
+stage
+sed -i '/^            dist\/SHA256SUMS.sig$/d' "$(WF)"
+expect red "the signature is not published on the release"
+
+stage
+sed -i 's# dist/SHA256SUMS.pem$##' "$(WF)"
+expect red "the channel gets no certificate"
+
+stage
+sed -i '/^            dist\/provenance\//d' "$(WF)"
+expect red "the provenance is not published"
+
+stage
+sed -i 's/cosign verify-blob/true/' "$T/agent/packaging/install.sh"
+expect red "install.sh checks no signature"
+
+stage
+sed -i 's/\[ "$got" = "$listed" \] ||/true ||/' "$T/agent/packaging/install.sh"
+expect red "install.sh ignores SHA256SUMS"
+
+for s in Install-OpenIDXAgent.ps1 trust-and-install-openidx-agent.ps1; do
+  stage
+  sed -i '/^ *Assert-ReleaseChecksum -File \$msi /d' "$T/agent/scripts/$s"
+  expect red "$s ignores SHA256SUMS"
+done
+
 # --manifest mode
 mexpect() { # mexpect <ok|red> <name> <json> [version]
   local want="$1" name="$2" rc

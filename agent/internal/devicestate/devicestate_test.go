@@ -2,6 +2,7 @@ package devicestate
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -93,28 +94,35 @@ func TestFromService(t *testing.T) {
 	}
 }
 
-// The companion app is another language and cannot import this package: its
-// banner titles must still contain the word for each state it names. "Not
+// The companion app is another language and cannot import this package. Its
+// catalogue must hold the word for each state under that state's banner title:
+// within a sentence in English, the word itself in Turkish. In English "Not
 // accepted" is left out; the app says "needs to be enrolled again".
 func TestTheAppBannerUsesTheSameWords(t *testing.T) {
-	src, err := os.ReadFile("../../../client/lib/ui/widgets/device_state_banner.dart")
+	src, err := os.ReadFile("../../../client/lib/l10n/strings.dart")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var titles []string
-	for _, line := range strings.Split(string(src), "\n") {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "title: '"); ok {
-			titles = append(titles, strings.ToLower(strings.TrimSuffix(rest, "',")))
-		}
+	// Each title is worded twice: the English table comes first.
+	titles := map[string][]string{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*Msg\.(\w+): '([^']*)',`).FindAllStringSubmatch(string(src), -1) {
+		titles[m[1]] = append(titles[m[1]], m[2])
 	}
-	for _, s := range []State{NotEnrolled, Pending, Enrolled, Trusted, Revoked, Suspended, Unknown} {
-		word := strings.ToLower(s.In("en").Word)
-		found := false
-		for _, title := range titles {
-			found = found || strings.Contains(title, word)
+	for s, key := range map[State]string{
+		NotEnrolled: "bannerNotEnrolledTitle", Pending: "bannerPendingTitle", Enrolled: "enrolled",
+		Trusted: "bannerTrustedTitle", Revoked: "bannerRevokedTitle", Suspended: "bannerSuspendedTitle",
+		CredentialInvalid: "bannerCredentialTitle", Unknown: "bannerUnknownTitle",
+	} {
+		words := titles[key]
+		if len(words) != 2 {
+			t.Errorf("%s: found %q, want an English and a Turkish title", key, words)
+			continue
 		}
-		if !found {
-			t.Errorf("no banner title says %q: %q", word, titles)
+		if en := s.In("en").Word; s != CredentialInvalid && !strings.Contains(strings.ToLower(words[0]), strings.ToLower(en)) {
+			t.Errorf("%s: the English title %q does not say %q", key, words[0], en)
+		}
+		if tr := s.In("tr").Word; words[1] != tr {
+			t.Errorf("%s: the Turkish title is %q, want %q", key, words[1], tr)
 		}
 	}
 }

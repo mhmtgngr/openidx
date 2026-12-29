@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/strings.dart';
+
 /// Whether sign-in approvals can reach this phone right now. NtfyInbox sets
 /// it; the Approvals tab shows it, because an empty list looks the same
 /// whether nothing is waiting or nothing can arrive.
@@ -27,23 +29,19 @@ class PushListeningBanner extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final text = switch (ref.watch(pushListeningProvider)) {
-      PushListening.notConfigured =>
-        'Your organization has not set up push notifications. Sign-in '
-            'requests will not appear here; use a code from the Codes tab.',
-      PushListening.unreachable =>
-        'Cannot reach the push service, so new sign-in requests may not '
-            'appear. Still trying.',
+    final why = switch (ref.watch(pushListeningProvider)) {
+      PushListening.notConfigured => Msg.pushNotConfigured,
+      PushListening.unreachable => Msg.pushUnreachable,
       PushListening.starting || PushListening.listening => null,
     };
-    if (text == null) return const SizedBox.shrink();
+    if (why == null) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     return Material(
       color: scheme.secondaryContainer,
       child: ListTile(
         leading: Icon(Icons.notifications_off_outlined,
             color: scheme.onSecondaryContainer),
-        title: Text(text,
+        title: Text(Strings.of(context).t(why),
             style:
                 TextStyle(fontSize: 13, color: scheme.onSecondaryContainer)),
       ),

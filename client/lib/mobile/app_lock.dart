@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
 
+import '../l10n/strings.dart';
+
 /// Biometric app-lock state.
 ///
 /// This is an authenticator app, so being locked out of it is worse than the
@@ -193,7 +195,7 @@ class AppLockController extends StateNotifier<AppLockState> {
     }
     try {
       final ok = await _auth.authenticate(
-        localizedReason: 'Unlock OpenIDX',
+        localizedReason: Strings.system().t(Msg.unlockReason),
         options: const AuthenticationOptions(
           biometricOnly: false,
           stickyAuth: true,
@@ -317,6 +319,7 @@ class _LockOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = Strings.of(context);
     return Positioned.fill(
       child: Material(
         color: Theme.of(context).colorScheme.surface,
@@ -326,21 +329,19 @@ class _LockOverlay extends StatelessWidget {
             children: [
               const Icon(Icons.lock_outline, size: 56),
               const SizedBox(height: 16),
-              const Text('OpenIDX is locked',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+              Text(l10n.t(Msg.lockedTitle),
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
               const SizedBox(height: 16),
               FilledButton.icon(
                 onPressed: onUnlock,
                 icon: const Icon(Icons.fingerprint),
-                label: const Text('Unlock'),
+                label: Text(l10n.t(Msg.unlock)),
               ),
               if (stuck)
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(32, 16, 32, 0),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(32, 16, 32, 0),
                   child: Text(
-                    'Unlock with your fingerprint, face or screen lock. If '
-                    'this phone has none, set one up in its settings and try '
-                    'again.',
+                    l10n.t(Msg.lockStuck),
                     textAlign: TextAlign.center,
                   ),
                 ),
@@ -348,7 +349,7 @@ class _LockOverlay extends StatelessWidget {
                 const SizedBox(height: 8),
                 TextButton(
                   onPressed: onBypass,
-                  child: const Text("Can't unlock? Continue"),
+                  child: Text(l10n.t(Msg.cantUnlock)),
                 ),
               ],
             ],

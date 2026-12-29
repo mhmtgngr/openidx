@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../l10n/strings.dart';
+
 /// Wires up the system tray icon + menu and "close-to-tray" behaviour.
 ///
 /// Menu: Open · Sign in/out · Quit. The sign-in/out item is a no-op hook here
@@ -46,16 +48,18 @@ class TrayController with TrayListener, WindowListener {
       : 'assets/tray/icon.png';
 
   Future<void> _rebuildMenu() async {
+    // No widget tree here: the menu follows the operating system's language.
+    final l10n = Strings.system();
     final menu = Menu(
       items: [
-        MenuItem(key: 'open', label: 'Open OpenIDX'),
+        MenuItem(key: 'open', label: l10n.t(Msg.trayOpen)),
         MenuItem.separator(),
         MenuItem(
           key: 'auth',
-          label: _signedIn ? 'Sign out' : 'Sign in',
+          label: l10n.t(_signedIn ? Msg.signOut : Msg.signIn),
         ),
         MenuItem.separator(),
-        MenuItem(key: 'quit', label: 'Quit'),
+        MenuItem(key: 'quit', label: l10n.t(Msg.quit)),
       ],
     );
     await trayManager.setContextMenu(menu);

@@ -237,8 +237,8 @@ groups:
 
   # The metric is written by deployments/scripts/pg-backup.sh to the
   # node-exporter textfile collector. Backups run every 6 hours, the data-loss
-  # target, so 7h is one run that did not happen. The Compose backup-scheduler
-  # writes no metric, so this cannot fire for its backups.
+  # target, so 7h is one run that did not happen. In the Compose production
+  # stack admin-api reports the age of the newest backup-scheduler dump.
   - name: openidx-backups
     rules:
       - alert: OpenIDXBackupStale
@@ -249,7 +249,7 @@ groups:
         annotations:
           runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxbackupstale"
           summary: "No successful {{ $labels.kind }} database backup in over 7h"
-          description: "The last successful {{ $labels.kind }} backup was {{ $value | humanizeDuration }} ago. Check `journalctl --user -u oidx-pg-backup.service` and, for kind=offbox, last-offbox.json in the backup directory (deployments/scripts/README.md)."
+          description: "The last successful {{ $labels.kind }} backup was {{ $value | humanizeDuration }} ago. On Compose check `docker logs openidx-backup-scheduler`; on a systemd install check `journalctl --user -u oidx-pg-backup.service` and, for kind=offbox, last-offbox.json in the backup directory (deployments/scripts/README.md)."
 
   - name: openidx-tunnel
     rules:

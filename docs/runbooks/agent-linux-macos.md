@@ -34,6 +34,45 @@ rpm (dnf/yum/zypper) or pkg (macOS), falls back to the bare binary, and refuses
 any download whose sha256 differs from the manifest. With `--pubkey` it also
 verifies the manifest signature (needs `openssl`).
 
+It also refuses a download that `/downloads/SHA256SUMS` does not list with the
+same sha256, or when the server has no such file. When `cosign` is installed,
+`SHA256SUMS.sig` and `SHA256SUMS.pem` must sit beside it and verify as the
+signature of this repository's agent release workflow. Put them in the
+downloads directory with the packages:
+
+```sh
+gh release download agent-vX.Y.Z --dir "$AGENT_DOWNLOADS_DIR" --clobber \
+  --pattern '*.deb' --pattern '*.rpm' --pattern 'OpenIDX-*.msi' \
+  --pattern install.sh --pattern 'SHA256SUMS*'
+```
+
+The release publishes no macOS pkg and no bare binary. For packages you built
+yourself, write your own file (`sha256sum openidx-agent-* *.pkg > SHA256SUMS`);
+there is no release signature for it, so on a machine with `cosign` pass
+`--unsigned-checksums`. Releases from before `SHA256SUMS` was published need the
+same.
+
+## Verifying a release by hand
+
+```sh
+cosign verify-blob \
+  --certificate SHA256SUMS.pem --signature SHA256SUMS.sig \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/mhmtgngr/openidx/\.github/workflows/windows-client-build\.yml@refs/(heads/main|tags/agent-v.*)$' \
+  SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+Each listed file also has SLSA provenance, `<name>.sigstore.json`, naming the
+commit and the run that built it:
+
+```sh
+cosign verify-blob-attestation --type slsaprovenance1 --bundle <name>.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/mhmtgngr/openidx/\.github/workflows/windows-client-build\.yml@' \
+  <name>
+```
+
 ### Signed downloads manifest
 
 Set `AGENT_MANIFEST_SIGNING_KEY` on the access service to the PEM RSA private

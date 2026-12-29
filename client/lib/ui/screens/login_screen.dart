@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../l10n/strings.dart';
 import '../../state/providers.dart';
 
 /// Shown when the device is enrolled but no user is signed in.
@@ -88,7 +89,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.login),
-                    label: const Text('Sign in with OpenIDX'),
+                    label: Text(Strings.of(context).t(Msg.signInWith)),
                   ),
                 ),
                 if (_error != null) ...[

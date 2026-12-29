@@ -6,7 +6,8 @@
 # checks the manifest's signature against the pinned release publisher
 # (agent/internal/updater/release-publisher.cer, and -next.cer when present)
 # and the MSI against the signed sha256, then installs both into
-# $DEST/agent/<channel>/. The access service serves them at
+# $DEST/agent/<channel>/, with the release's SHA256SUMS, its signature and
+# certificate, which Install-OpenIDXAgent.ps1 reads beside the MSI. The access service serves them at
 # /downloads/agent/<channel>/latest.json, re-signed with the box URL
 # (internal/access/agent_mirror.go). docs/runbooks/agent-updates.md.
 #
@@ -78,9 +79,26 @@ got=$(sha256sum "$work/$msi" | cut -d' ' -f1)
 [ "$got" = "$msha" ] || die "$msi sha256 $got does not match the signed $msha"
 say "sha256 verified"
 
+sums=""
+if curl -fsSL --proto '=https,file' -o "$work/SHA256SUMS" "$GH_BASE/$TAG/SHA256SUMS"; then
+  listed=$(awk -v n="$msi" '{ f = $2; sub(/^\*/, "", f); if (f == n) { print tolower($1); exit } }' "$work/SHA256SUMS")
+  [ "$listed" = "$msha" ] || die "SHA256SUMS does not list $msi with the signed sha256"
+  for f in SHA256SUMS.sig SHA256SUMS.pem; do
+    curl -fsSL --proto '=https,file' -o "$work/$f" "$GH_BASE/$TAG/$f" || die "$TAG has SHA256SUMS but no $f"
+  done
+  sums="SHA256SUMS SHA256SUMS.sig SHA256SUMS.pem"
+else
+  say "WARNING: $TAG publishes no SHA256SUMS; Install-OpenIDXAgent.ps1 will not install from this mirror"
+fi
+
 out="$DEST/agent/$CHANNEL"
 mkdir -p "$out"
 install -m 0644 "$work/$msi" "$out/$msi.tmp" && mv -f "$out/$msi.tmp" "$out/$msi"
+# A release without checksums must not be left beside an older one's.
+rm -f -- "$out/SHA256SUMS" "$out/SHA256SUMS.sig" "$out/SHA256SUMS.pem"
+for f in $sums; do
+  install -m 0644 "$work/$f" "$out/$f.tmp" && mv -f "$out/$f.tmp" "$out/$f"
+done
 # latest.json last, so the served manifest never names an MSI not yet there.
 install -m 0644 "$work/latest.json" "$out/latest.json.tmp" && mv -f "$out/latest.json.tmp" "$out/latest.json"
 # Older MSIs are kept for rollback (pin + re-mirror); prune beyond the newest 3.

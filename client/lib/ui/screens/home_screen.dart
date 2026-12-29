@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../engine/models.dart';
+import '../../l10n/strings.dart';
 import '../../state/providers.dart';
 import '../widgets/device_state_banner.dart';
 import 'my_access_screen.dart';
@@ -18,13 +19,14 @@ class HomeScreen extends ConsumerWidget {
     final status = ref.watch(currentStatusProvider);
     final postureAsync = ref.watch(postureProvider);
     final deviceStateAsync = ref.watch(deviceStateProvider);
+    final l10n = Strings.of(context);
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('OpenIDX'),
         actions: [
           IconButton(
-            tooltip: 'Refresh',
+            tooltip: l10n.t(Msg.refresh),
             icon: const Icon(Icons.refresh),
             onPressed: () {
               ref.invalidate(statusProvider);
@@ -33,7 +35,7 @@ class HomeScreen extends ConsumerWidget {
             },
           ),
           IconButton(
-            tooltip: 'Settings',
+            tooltip: l10n.t(Msg.settings),
             icon: const Icon(Icons.settings_outlined),
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
@@ -60,8 +62,8 @@ class HomeScreen extends ConsumerWidget {
           Card(
             child: ListTile(
               leading: const Icon(Icons.grid_view),
-              title: const Text('My Access'),
-              subtitle: const Text('Apps, network resources and privileged connections'),
+              title: Text(l10n.t(Msg.myAccess)),
+              subtitle: Text(l10n.t(Msg.myAccessSubtitle)),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => const MyAccessScreen()),
@@ -76,9 +78,8 @@ class HomeScreen extends ConsumerWidget {
           Card(
             child: ListTile(
               leading: const Icon(Icons.fingerprint),
-              title: const Text('Set up Windows Hello sign-in'),
-              subtitle: const Text(
-                  'Sign in with fingerprint / PIN / face — no phone needed'),
+              title: Text(l10n.t(Msg.helloTitle)),
+              subtitle: Text(l10n.t(Msg.helloSubtitle)),
               trailing: const Icon(Icons.open_in_new),
               onTap: status.serverUrl.isEmpty
                   ? null
@@ -105,6 +106,7 @@ class _StatusCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = Strings.of(context);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -116,23 +118,25 @@ class _StatusCard extends StatelessWidget {
                 const Icon(Icons.verified_user_outlined),
                 const SizedBox(width: 8),
                 Text(
-                  'Device status',
+                  l10n.t(Msg.deviceStatus),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ],
             ),
             const Divider(height: 24),
-            _kv(context, 'User', status.userEmail.isNotEmpty
+            _kv(context, l10n.t(Msg.user), status.userEmail.isNotEmpty
                 ? status.userEmail
                 : status.userSub),
-            _kv(context, 'Server', status.serverUrl),
-            _kv(context, 'Enrolled', status.enrolled ? 'Yes' : 'No'),
-            _kv(context, 'Ziti', status.zitiEnrolled ? 'Connected' : 'Off'),
+            _kv(context, l10n.t(Msg.server), status.serverUrl),
+            _kv(context, l10n.t(Msg.enrolled),
+                l10n.t(status.enrolled ? Msg.yes : Msg.no)),
+            _kv(context, 'Ziti',
+                l10n.t(status.zitiEnrolled ? Msg.connected : Msg.off)),
             if (status.tokenExpired)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  'Session expired — sign in again.',
+                  l10n.t(Msg.sessionExpired),
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
@@ -168,6 +172,7 @@ class _PostureCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = Strings.of(context);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -176,7 +181,8 @@ class _PostureCard extends StatelessWidget {
             height: 48,
             child: Center(child: CircularProgressIndicator()),
           ),
-          error: (e, _) => Text('Posture unavailable: $e'),
+          error: (e, _) =>
+              Text(l10n.t(Msg.postureUnavailable, {'error': e})),
           data: (posture) {
             // Three headline states, not two. "Not compliant" and "we could
             // not look" are different sentences, and until v1.34.0 the second
@@ -197,11 +203,11 @@ class _PostureCard extends StatelessWidget {
                 : posture.compliant
                     ? Icons.check_circle_outline
                     : Icons.error_outline;
-            final headline = unmeasured
-                ? 'Cannot be checked on this device'
+            final headline = l10n.t(unmeasured
+                ? Msg.cannotBeChecked
                 : posture.compliant
-                    ? 'Compliant'
-                    : 'Not compliant';
+                    ? Msg.compliant
+                    : Msg.notCompliant);
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -222,12 +228,11 @@ class _PostureCard extends StatelessWidget {
                   const SizedBox(height: 6),
                   Text(
                     posture.assessable
-                        ? '${posture.unsupported} of ${posture.checks.length} checks have no '
-                            'implementation for this platform, so this app cannot say whether '
-                            'the device is healthy. A managed device reports its posture through '
-                            'the device agent instead.'
-                        : 'This app cannot examine this device. A managed device reports its '
-                            'posture through the device agent instead.',
+                        ? l10n.t(Msg.postureSomeUnchecked, {
+                            'n': posture.unsupported,
+                            'total': posture.checks.length,
+                          })
+                        : l10n.t(Msg.postureCannotExamine),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -236,13 +241,13 @@ class _PostureCard extends StatelessWidget {
                   spacing: 12,
                   runSpacing: 8,
                   children: [
-                    _chip(context, 'Passed', posture.passed, Colors.green),
-                    _chip(context, 'Failed', posture.failed,
+                    _chip(context, l10n.t(Msg.passed), posture.passed, Colors.green),
+                    _chip(context, l10n.t(Msg.failed), posture.failed,
                         Theme.of(context).colorScheme.error),
-                    _chip(context, 'Warned', posture.warned, Colors.orange),
-                    _chip(context, 'Errored', posture.errored, Colors.grey),
+                    _chip(context, l10n.t(Msg.warned), posture.warned, Colors.orange),
+                    _chip(context, l10n.t(Msg.errored), posture.errored, Colors.grey),
                     if (posture.unsupported > 0)
-                      _chip(context, 'Not checked', posture.unsupported,
+                      _chip(context, l10n.t(Msg.notChecked), posture.unsupported,
                           Colors.orange),
                   ],
                 ),
@@ -258,11 +263,11 @@ class _PostureCard extends StatelessWidget {
                       ),
                       title: Text(c.type),
                       subtitle: c.unsupported
-                          ? const Text('Not available on this platform')
+                          ? Text(l10n.t(Msg.notOnPlatform))
                           : c.message.isEmpty
                               ? null
                               : Text(c.message),
-                      trailing: Text(c.severity),
+                      trailing: Text(l10n.value(c.severity)),
                     ),
                   ),
                 ],

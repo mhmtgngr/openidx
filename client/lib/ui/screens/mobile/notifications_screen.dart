@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../api/notifications.dart';
+import '../../../l10n/strings.dart';
 import '../../../state/api_providers.dart';
 
 /// Notification inbox: list with unread markers and a mark-all-read action.
@@ -12,25 +13,27 @@ class NotificationsScreen extends ConsumerWidget {
   Future<void> _mark(
       BuildContext context, WidgetRef ref, Future<void> Function() call) async {
     final messenger = ScaffoldMessenger.of(context);
+    final l10n = Strings.of(context);
     try {
       await call();
       ref.invalidate(notificationsProvider);
     } on Object catch (e) {
-      messenger.showSnackBar(
-          SnackBar(content: Text('Could not mark as read: $e')));
+      messenger.showSnackBar(SnackBar(
+          content: Text(l10n.t(Msg.markReadFailed, {'error': e}))));
     }
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notifications = ref.watch(notificationsProvider);
+    final l10n = Strings.of(context);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Notifications'),
+        title: Text(l10n.t(Msg.notifications)),
         actions: [
           IconButton(
-            tooltip: 'Mark all read',
+            tooltip: l10n.t(Msg.markAllRead),
             icon: const Icon(Icons.mark_email_read_outlined),
             onPressed: () => _mark(
                 context, ref, ref.read(notificationsApiProvider).markAllRead),
@@ -43,13 +46,14 @@ class NotificationsScreen extends ConsumerWidget {
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => ListView(children: [
             const SizedBox(height: 120),
-            Center(child: Text('Could not load notifications: $e')),
+            Center(
+                child: Text(l10n.t(Msg.notificationsFailed, {'error': e}))),
           ]),
           data: (items) {
             if (items.isEmpty) {
-              return ListView(children: const [
-                SizedBox(height: 120),
-                Center(child: Text('You’re all caught up')),
+              return ListView(children: [
+                const SizedBox(height: 120),
+                Center(child: Text(l10n.t(Msg.allCaughtUp))),
               ]);
             }
             return ListView.separated(
