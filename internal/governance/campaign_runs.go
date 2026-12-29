@@ -133,6 +133,40 @@ func (s *Service) assignItemReviewers(ctx context.Context, orgID, reviewID, stra
 	return err
 }
 
+// notifyCampaignReviewers tells each person a run's review gives something to
+// decide how many items wait for them: an item's own reviewer, and the review's
+// reviewerID for the items without one. A vendor access review that names
+// no reviewer tells its sponsors itself. Best-effort: the review stands whether or not they are told.
+func (s *Service) notifyCampaignReviewers(ctx context.Context, orgID, reviewID, reviewName, reviewerID string) {
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT COALESCE(reviewer_id::text, $3), count(*) FROM review_items
+		 WHERE review_id = $1 AND org_id = $2
+		 GROUP BY 1`, reviewID, orgID, reviewerID)
+	if err != nil {
+		s.logger.Warn("campaign run: listing the reviewers to tell failed", zap.Error(err))
+		return
+	}
+	waiting := map[string]int{}
+	var id string
+	var n int
+	if _, err := pgx.ForEachRow(rows, []any{&id, &n}, func() error {
+		waiting[id] = n
+		return nil
+	}); err != nil {
+		s.logger.Warn("campaign run: listing the reviewers to tell failed", zap.Error(err))
+		return
+	}
+	notif := notifications.NewService(s.db, s.logger)
+	for id, n := range waiting {
+		if err := notif.CreateMultiChannelNotification(ctx, id, orgID, notifications.TypeApprovalPending,
+			"An access review waits for you",
+			fmt.Sprintf("Decide %d item(s) of the review %s.", n, reviewName),
+			"/reviews/"+reviewID, map[string]interface{}{"review_id": reviewID}); err != nil {
+			s.logger.Warn("campaign run: telling a reviewer failed", zap.String("user_id", logsafe.Clean(id)), zap.Error(err))
+		}
+	}
+}
+
 // checkCampaignDeadlines ends the campaign runs past their deadline and grace
 // period, each under its own organization. With auto_revoke, what nobody decided is revoked, and a
 // run is closed only once every such revocation has committed, so a failed one

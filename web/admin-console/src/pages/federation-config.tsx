@@ -26,6 +26,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '../components/ui/alert-dialog'
 import { api } from '../lib/api'
+import { listAllApplications } from '../lib/applications'
 import { QueryError } from '../components/query-error'
 import { useToast } from '../hooks/use-toast'
 
@@ -663,8 +664,7 @@ function ClaimsMappingTab() {
 
   const { data: appsData } = useQuery({
     queryKey: ['applications-list'],
-    queryFn: () =>
-      api.get<SimpleApplication[]>('/api/v1/applications'),
+    queryFn: () => listAllApplications<SimpleApplication>(),
   })
 
   const applications = appsData || []

@@ -532,7 +532,7 @@ type Config struct {
 	PAMRequireZTNA string `mapstructure:"pam_require_ztna"`
 
 	// PAMSSHRequireHostKey refuses a clientless SSH session to a PAM entry that
-	// pins no host key (settings.ssh_host_key). Default false, which keeps the
+	// pins no host key (settings.ssh_host_key or host-key). Default false, which keeps the
 	// existing behaviour: the hop is unpinned, and both the log and the
 	// pam.ws_connect audit event record that it was.
 	//

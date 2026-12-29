@@ -99,10 +99,11 @@ func (s *Service) networkGuardReady(c *gin.Context) bool {
 }
 
 func (s *Service) networkSyncStatus(name string) string {
-	if s.zitiReconciler == nil {
+	rec := s.reconciler()
+	if rec == nil {
 		return ""
 	}
-	return s.zitiReconciler.StatusSnapshot()[name]
+	return rec.StatusSnapshot()[name]
 }
 
 // loadNetworkTarget reads one application's target. ok is false when the

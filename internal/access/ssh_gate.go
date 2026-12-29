@@ -207,6 +207,11 @@ func (s *Service) closeDirectSSHConnections(ctx context.Context, broker *Guacamo
 // authorized_keys line: ssh_host_key, or the known_hosts line in host-key that
 // guacd takes on a session without the gate. Empty when it pins none.
 func pamSSHPin(settings map[string]interface{}) (string, error) {
+	for _, key := range []string{"ssh_host_key", "host-key"} {
+		if _, text := settings[key].(string); !text && settings[key] != nil {
+			return "", fmt.Errorf("entry's %s setting is not text", key)
+		}
+	}
 	if pin := pamEntrySSHHostKey(settings); pin != "" {
 		return pin, nil
 	}
@@ -214,9 +219,14 @@ func pamSSHPin(settings map[string]interface{}) (string, error) {
 	if strings.TrimSpace(line) == "" {
 		return "", nil
 	}
-	_, _, key, _, _, err := ssh.ParseKnownHosts([]byte(line))
+	marker, _, key, _, _, err := ssh.ParseKnownHosts([]byte(line))
 	if err != nil {
 		return "", fmt.Errorf("entry pins an unparsable ssh host key: %w", err)
+	}
+	// @revoked names a key to refuse and @cert-authority a signer; neither is
+	// the key the target presents.
+	if marker != "" {
+		return "", fmt.Errorf("entry's host-key line is marked @%s, which pins no host key", marker)
 	}
 	return string(ssh.MarshalAuthorizedKey(key)), nil
 }

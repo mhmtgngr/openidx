@@ -669,20 +669,28 @@ func (s *Service) SubmitReviewDecision(ctx context.Context, reviewID, itemID str
 	}
 	defer tx.Rollback(ctx)
 
-	vendorReview, err := checkVendorDecision(ctx, tx, org.ID, reviewID, decision)
+	vendorReview, err := checkReviewDecision(ctx, tx, org.ID, reviewID, decision)
 	if err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE review_items
 		SET decision = $2, comments = $3, decided_by = $4, decided_at = $5
-		WHERE id = $1 AND review_id = $7 AND org_id = $6 AND NOT ($8 AND decision = 'revoked')
+		WHERE id = $1 AND review_id = $7 AND org_id = $6
+		  AND NOT (decision = 'revoked' AND ($8 OR decided_by IS NULL))
 	`, itemID, decision, comments, decidedBy, now, org.ID, reviewID, vendorReview)
 	if err != nil {
 		return err
 	}
-	if vendorReview && tag.RowsAffected() == 0 {
-		return errVendorItemRevoked
+	if tag.RowsAffected() == 0 {
+		if vendorReview {
+			return errItemRevoked
+		}
+		if gone, err := revokedByDeadline(ctx, tx, org.ID, reviewID, itemID); err != nil {
+			return err
+		} else if gone {
+			return errItemRevoked
+		}
 	}
 
 	// Only enforce when a matching item was actually updated.
@@ -1535,7 +1543,7 @@ func (s *Service) BatchSubmitDecisions(ctx context.Context, reviewID string, ite
 	}
 	defer tx.Rollback(ctx)
 
-	vendorReview, err := checkVendorDecision(ctx, tx, org.ID, reviewID, decision)
+	vendorReview, err := checkReviewDecision(ctx, tx, org.ID, reviewID, decision)
 	if err != nil {
 		return err
 	}
@@ -1547,13 +1555,21 @@ func (s *Service) BatchSubmitDecisions(ctx context.Context, reviewID string, ite
 		tag, err := tx.Exec(ctx, `
 			UPDATE review_items
 			SET decision = $2, comments = $3, decided_by = $4, decided_at = $5
-			WHERE id = $1 AND review_id = $6 AND org_id = $7 AND NOT ($8 AND decision = 'revoked')
+			WHERE id = $1 AND review_id = $6 AND org_id = $7
+			  AND NOT (decision = 'revoked' AND ($8 OR decided_by IS NULL))
 		`, itemID, decision, comments, decidedBy, now, reviewID, org.ID, vendorReview)
 		if err != nil {
 			return err
 		}
-		if vendorReview && tag.RowsAffected() == 0 {
-			return errVendorItemRevoked
+		if tag.RowsAffected() == 0 {
+			if vendorReview {
+				return errItemRevoked
+			}
+			if gone, err := revokedByDeadline(ctx, tx, org.ID, reviewID, itemID); err != nil {
+				return err
+			} else if gone {
+				return errItemRevoked
+			}
 		}
 		if decision == ReviewDecisionRevoked && tag.RowsAffected() > 0 {
 			uids, err := s.revokeItem(ctx, tx, reviewID, itemID, org.ID, decidedBy)
@@ -2724,6 +2740,11 @@ func (s *Service) RunCampaign(ctx context.Context, campaignID string) (*Campaign
 	`, campaignID, now, nextRunAt, now, org.ID)
 	if err != nil {
 		s.logger.Error("Failed to update campaign run timestamps", zap.Error(err))
+	}
+	// Without a named reviewer it is a vendor access review, whose sponsors were
+	// told as it started.
+	if reviewerID != "" {
+		s.notifyCampaignReviewers(ctx, org.ID, review.ID, review.Name, reviewerID)
 	}
 
 	return run, nil

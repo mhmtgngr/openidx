@@ -155,6 +155,35 @@ describe('CertificationCampaignsPage', () => {
     )
   })
 
+  it('creates a specific-user campaign only with a user picked, and sends who', async () => {
+    vi.mocked(api.get).mockImplementation(((url: string) =>
+      Promise.resolve(url.startsWith('/api/v1/identity/users')
+        ? [
+            { id: 'u-1', userName: 'deniz', enabled: true },
+            { id: 'u-2', userName: 'vendor.tech', userType: 'external', enabled: true },
+            { id: 'u-3', userName: 'gone', enabled: false },
+          ]
+        : [])) as typeof api.get)
+    const user = userEvent.setup()
+    render(<CertificationCampaignsPage />, { wrapper: createWrapper() })
+    await screen.findByText('Q1 User Access Review')
+    await user.click(screen.getByRole('button', { name: /create campaign/i }))
+    await user.type(screen.getByPlaceholderText('Q1 2026 Access Certification'), 'One reviewer')
+    const submit = () => screen.getByPlaceholderText('Q1 2026 Access Certification').closest('form')!.querySelector('button[type="submit"]') as HTMLButtonElement
+    await user.click(screen.getByRole('combobox', { name: /reviewer strategy/i }))
+    await user.click(await screen.findByRole('option', { name: 'Specific User' }))
+    expect(submit()).toBeDisabled()
+    await user.click(await screen.findByRole('combobox', { name: 'Reviewer' }))
+    expect(screen.queryByRole('option', { name: 'vendor.tech' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'gone' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('option', { name: 'deniz' }))
+    await user.click(submit())
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/v1/governance/campaigns',
+      expect.objectContaining({ reviewer_strategy: 'specific_user', reviewer_id: 'u-1' }),
+    )
+  })
+
   it('renders an empty state when no campaigns exist', async () => {
     vi.mocked(api.getWithHeaders).mockResolvedValue({ data: [], headers: {} })
     render(<CertificationCampaignsPage />, { wrapper: createWrapper() })

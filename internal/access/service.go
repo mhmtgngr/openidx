@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -200,7 +201,9 @@ type Service struct {
 	oauthJWKSURL         string
 	idpCipher            *secretcrypt.Cipher // decrypts identity_providers.client_secret at rest
 	zitiProvider         *ZitiProvider
-	zitiReconciler       *ZitiReconciler
+	zitiReconciler       atomic.Pointer[ZitiReconciler]
+	reconcilerStart      sync.Mutex
+	startReconciler      func() *ZitiReconciler
 	guacamoleClient      *GuacamoleClient // "direct" PAM broker (guacd dials targets directly)
 	guacamoleZitiClient  *GuacamoleClient // dedicated OpenZiti PAM broker (guacd + ziti-tunnel)
 	featureManager       *FeatureManager
@@ -332,12 +335,15 @@ func (s *Service) SetFeatureManager(fm *FeatureManager) {
 
 // SetZitiReconciler wires the Ziti reconciler so mutation handlers can request
 // a converge after changing desired state. No-op safe when nil.
-func (s *Service) SetZitiReconciler(r *ZitiReconciler) { s.zitiReconciler = r }
+func (s *Service) SetZitiReconciler(r *ZitiReconciler) { s.zitiReconciler.Store(r) }
+
+// reconciler is the running reconciler, or nil.
+func (s *Service) reconciler() *ZitiReconciler { return s.zitiReconciler.Load() }
 
 // enqueueReconcile asks the reconciler to converge, if one is running.
 func (s *Service) enqueueReconcile() {
-	if s.zitiReconciler != nil {
-		s.zitiReconciler.Enqueue()
+	if r := s.reconciler(); r != nil {
+		r.Enqueue()
 	}
 }
 

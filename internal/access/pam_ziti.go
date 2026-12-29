@@ -224,6 +224,42 @@ func (s *Service) provisionEntryZitiService(ctx context.Context, zm *ZitiManager
 	return nil
 }
 
+// pointOverlayAtEntry points an overlay entry's service at the address its row
+// holds, inside tx, which keeps the row locked: whoever changes the address
+// writes the controller last while holding the row, so the two cannot differ. An
+// entry that is not on the overlay is left alone.
+func (s *Service) pointOverlayAtEntry(ctx context.Context, tx pgx.Tx, orgID, entryID string) error {
+	var service, host string
+	var port int
+	err := tx.QueryRow(ctx, `
+		SELECT COALESCE(ziti_service_name,''), COALESCE(hostname,''), COALESCE(port,0)
+		  FROM pam_entries WHERE id = $1 AND org_id = $2 AND reach_mode = 'ziti' FOR NO KEY UPDATE`,
+		entryID, orgID).Scan(&service, &host, &port)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	zm := s.ziti()
+	if zm == nil {
+		return errPamOverlayDown
+	}
+	return zm.retargetHostService(ctx, service, host, port)
+}
+
+// restoreOverlayTarget is pointOverlayAtEntry after a change that was not saved.
+// It finishes for a caller that has gone.
+func (s *Service) restoreOverlayTarget(ctx context.Context, orgID, entryID string) error {
+	ctx = context.WithoutCancel(ctx)
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	return s.pointOverlayAtEntry(ctx, tx, orgID, entryID)
+}
+
 // pamZitiServiceID looks up an existing service's ziti id by exact name via the
 // name-filter endpoint (pagination-safe, unlike GetServiceByName). Returns ""
 // when absent.
@@ -392,10 +428,12 @@ func (s *Service) handlePamEnableZiti(c *gin.Context) {
 	tag, err := s.db.Pool.Exec(ctx, `
 		UPDATE pam_entries
 		   SET reach_mode = 'ziti', ziti_service_name = $1, ziti_intercept_port = $2, updated_at = NOW()
-		 WHERE id = $3 AND org_id = $4`, serviceName, port2, entryID, org.ID)
+		 WHERE id = $3 AND org_id = $4
+		   AND COALESCE(hostname,'') = $5 AND COALESCE(port,0) = $6`, serviceName, port2, entryID, org.ID, hostname, port)
 	if err != nil || tag.RowsAffected() == 0 {
-		// DB write failed after provisioning — tear the service back down so we
-		// don't leak an unreferenced overlay service.
+		// DB write failed after provisioning, or the entry's address changed
+		// while it ran — tear the service back down so we don't leak an
+		// unreferenced overlay service.
 		_ = zm.TeardownZitiServiceByName(ctx, serviceName)
 		s.logger.Error("handlePamEnableZiti: db update failed", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to enable Ziti reach"})

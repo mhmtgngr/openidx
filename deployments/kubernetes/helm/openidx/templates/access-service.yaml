@@ -112,6 +112,8 @@ spec:
                   key: GUACAMOLE_ADMIN_PASSWORD
             - name: GUACAMOLE_ZITI_URL
               value: "http://{{ include "openidx.fullname" . }}-pam-guacamole-ziti:8080/guacamole"
+            - name: GUACAMOLE_ZITI_PUBLIC_URL
+              value: {{ .Values.pamBroker.zitiPublicUrl | quote }}
             - name: GUACAMOLE_ZITI_ADMIN_USER
               value: "guacadmin"
             - name: GUACAMOLE_ZITI_ADMIN_PASSWORD

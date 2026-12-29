@@ -348,6 +348,14 @@ func (f *externalPamFixture) exec(q string, args ...interface{}) {
 	}
 }
 
+// interceptPort gives an entry moved onto the overlay the broker port that
+// enabling Ziti reach gives it; one it already has stays.
+func (f *externalPamFixture) interceptPort(entryID string) {
+	f.t.Helper()
+	f.exec(`UPDATE pam_entries SET ziti_intercept_port = COALESCE(ziti_intercept_port,
+		(SELECT COALESCE(MAX(ziti_intercept_port), 13999) + 1 FROM pam_entries)) WHERE id = $1`, entryID)
+}
+
 // entry creates a session entry and grants view, connect and reveal on it to
 // the operator and the external user.
 func (f *externalPamFixture) entry(name, entryType, reach string, port int, settings string) string {
@@ -356,6 +364,9 @@ func (f *externalPamFixture) entry(name, entryType, reach string, port int, sett
 			require_approval, record_session, allow_reveal, break_glass_enabled, settings)
 		VALUES ($1, $2, $3, $4, $5, 'deploy', $6, false, false, true, true, $7::jsonb) RETURNING id::text`,
 		f.org, name+"-"+f.suffix, entryType, name+".example.test", port, reach, settings)
+	if reach == "ziti" {
+		f.interceptPort(id)
+	}
 	for _, u := range []string{f.operator, f.external} {
 		f.exec(`INSERT INTO pam_entry_grants (org_id, entry_id, principal_type, principal_id, actions)
 			VALUES ($1, $2, 'user', $3, '{view,connect,reveal}')`, f.org, id, u)
@@ -605,6 +616,7 @@ func TestAnExternalUsersSessionRunsUnderTheEnforcedControls(t *testing.T) {
 	t.Run("no administrator bypass applies to an external user", func(t *testing.T) {
 		nogrant := f.scalar(`INSERT INTO pam_entries (org_id, name, entry_type, hostname, port, reach_mode)
 			VALUES ($1, $2, 'ssh', 'nogrant.example.test', 22, 'ziti') RETURNING id::text`, f.org, "nogrant-"+f.suffix)
+		f.interceptPort(nogrant)
 		if code, body := connect(f.external, nogrant, "admin"); code != http.StatusForbidden || body["error"] != "not permitted" {
 			t.Errorf("an external user whose token claims admin, on an entry they hold no grant on: %d %v, want 403 not permitted", code, body)
 		}

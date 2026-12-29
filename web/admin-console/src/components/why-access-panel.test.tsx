@@ -55,7 +55,7 @@ describe('WhyAccessPanel', () => {
   it('loads the applications to pick from and asks nothing until one is chosen', async () => {
     wrap(<WhyAccessPanel userId="u-1" />)
     expect(await screen.findByTestId('why-app-picker')).toBeInTheDocument()
-    expect(api.get).toHaveBeenCalledWith('/api/v1/applications')
+    expect(api.get).toHaveBeenCalledWith('/api/v1/applications?limit=100&offset=0')
     expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('/decisions/explain'))
     expect(screen.getByText(/pick an application/i)).toBeInTheDocument()
   })

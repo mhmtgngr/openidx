@@ -1161,15 +1161,18 @@ func (s *Service) handlePamUpdateEntry(c *gin.Context) {
 
 	// The stored entry_type is immutable (it decides the vault secret type and
 	// launch behaviour); reject mismatches instead of silently converting.
-	var currentType, currentSecretID string
+	var currentType, currentSecretID, curHost, reachMode, zitiService string
+	var curPort int
 	var curPolicy pamSessionPolicy
 	err = s.db.Pool.QueryRow(ctx,
 		`SELECT entry_type, COALESCE(vault_secret_id::text,''),
-		        rdp_cert_mode, rdp_cert_fingerprints, allow_copy, allow_paste, allow_file_transfer
+		        rdp_cert_mode, rdp_cert_fingerprints, allow_copy, allow_paste, allow_file_transfer,
+		        COALESCE(hostname,''), COALESCE(port,0), reach_mode, COALESCE(ziti_service_name,'')
 		   FROM pam_entries WHERE id = $1 AND org_id = $2`,
 		entryID, org.ID).Scan(&currentType, &currentSecretID,
 		&curPolicy.RDPCertMode, &curPolicy.RDPCertFingerprints,
-		&curPolicy.AllowCopy, &curPolicy.AllowPaste, &curPolicy.AllowFileTransfer)
+		&curPolicy.AllowCopy, &curPolicy.AllowPaste, &curPolicy.AllowFileTransfer,
+		&curHost, &curPort, &reachMode, &zitiService)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "entry not found"})
@@ -1204,6 +1207,41 @@ func (s *Service) handlePamUpdateEntry(c *gin.Context) {
 		return
 	}
 
+	// An entry on the overlay is reached where its service's host.v1 config
+	// says, not where the row does. A new address goes to the controller first,
+	// before anything is written here, and again with the row below. If the save
+	// fails, the service is put back to what the row says.
+	saved := false
+	port := pamDefaultPort(req.EntryType, req.Port)
+	moved := reachMode == "ziti" && (req.Hostname != curHost || port != curPort)
+	if moved {
+		if req.Hostname == "" || port == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "an entry on the OpenZiti overlay needs a hostname and port"})
+			return
+		}
+		zm := s.ziti()
+		if zm == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "OpenZiti is not connected, so the entry's target cannot be changed",
+				"code": "ziti_unavailable"})
+			return
+		}
+		defer func() {
+			if saved {
+				return
+			}
+			if err := s.restoreOverlayTarget(ctx, org.ID, entryID); err != nil {
+				s.logger.Warn("handlePamUpdateEntry: could not put the overlay target back",
+					zap.String("entry_id", logsafe.Clean(entryID)), zap.Error(err))
+			}
+		}()
+		if err := zm.retargetHostService(ctx, zitiService, req.Hostname, port); err != nil {
+			s.logger.Error("handlePamUpdateEntry: could not change the overlay target",
+				zap.String("entry_id", logsafe.Clean(entryID)), zap.Error(err))
+			c.JSON(http.StatusBadGateway, gin.H{"error": "the OpenZiti controller could not be updated, so the entry is unchanged"})
+			return
+		}
+	}
+
 	// Secret rotation-by-hand: new version on an existing secret, or first
 	// version when the entry had none.
 	vaultSecretID := currentSecretID
@@ -1236,7 +1274,18 @@ func (s *Service) handlePamUpdateEntry(c *gin.Context) {
 		req.Tags = []string{}
 	}
 
-	tag, err := s.db.Pool.Exec(ctx, `
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		s.logger.Error("handlePamUpdateEntry: begin failed", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update entry"})
+		return
+	}
+	// Runs before the overlay target is put back, which locks the row again.
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	// The address decided on above must still be the row's: an entry moved, or
+	// put on or taken off the overlay, by someone else meanwhile is not saved.
+	tag, err := tx.Exec(ctx, `
 		UPDATE pam_entries
 		   SET folder_id = NULLIF($1,'')::uuid, name = $2, description = NULLIF($3,''), tags = $4,
 		       hostname = NULLIF($5,''), port = NULLIF($6,0), username = NULLIF($7,''),
@@ -1249,9 +1298,10 @@ func (s *Service) handlePamUpdateEntry(c *gin.Context) {
 		       rdp_cert_mode = $24, rdp_cert_fingerprints = $25,
 		       allow_copy = $26, allow_paste = $27, allow_file_transfer = $28,
 		       updated_at = NOW()
-		 WHERE id = $16 AND org_id = $17`,
+		 WHERE id = $16 AND org_id = $17 AND reach_mode = $29
+		   AND (reach_mode <> 'ziti' OR (COALESCE(hostname,'') = $30 AND COALESCE(port,0) = $31))`,
 		req.FolderID, req.Name, req.Description, req.Tags,
-		req.Hostname, pamDefaultPort(req.EntryType, req.Port), req.Username,
+		req.Hostname, port, req.Username,
 		req.Domain, req.URL, settingsJSON,
 		vaultSecretID, req.CredentialEntryID,
 		req.AllowReveal, req.RequireApproval, req.RecordSession,
@@ -1260,16 +1310,29 @@ func (s *Service) handlePamUpdateEntry(c *gin.Context) {
 		// Left out, the requirement stays; an entry that opens no session
 		// cannot keep one.
 		req.RequireModerator, typeInfo.Protocol != "",
-		policy.RDPCertMode, policy.RDPCertFingerprints, policy.AllowCopy, policy.AllowPaste, policy.AllowFileTransfer)
+		policy.RDPCertMode, policy.RDPCertFingerprints, policy.AllowCopy, policy.AllowPaste, policy.AllowFileTransfer,
+		reachMode, curHost, curPort)
 	if err != nil {
 		s.logger.Error("handlePamUpdateEntry: update failed", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update entry"})
 		return
 	}
 	if tag.RowsAffected() == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "entry not found"})
+		c.JSON(http.StatusConflict, gin.H{"error": "the entry was changed or removed meanwhile; load it again"})
 		return
 	}
+	if moved {
+		err = s.pointOverlayAtEntry(ctx, tx, org.ID, entryID)
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		s.logger.Error("handlePamUpdateEntry: save failed", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update entry"})
+		return
+	}
+	saved = true
 
 	s.logAuditEvent(c, "pam.entry_updated", entryID, "pam_entry", map[string]interface{}{
 		"name": req.Name, "secret_rotated": req.Secret != "",

@@ -110,6 +110,28 @@ describe('ReviewDetailPage', () => {
     expect(screen.getByText('1/2')).toBeInTheDocument()
   })
 
+  it('offers a decision on a review in progress, and none on one that is over', async () => {
+    const open = [{ id: 'it-1', user_id: 'user-0001', resource_name: 'admin role', resource_type: 'role', decision: 'pending' }]
+    const show = (status: string) => {
+      vi.mocked(api.get).mockImplementation(((url: string) =>
+        Promise.resolve(url.includes('/items') ? open : { ...pendingReview, status })) as typeof api.get)
+      return render(<ReviewDetailPage />, { wrapper: createWrapper() })
+    }
+    const page = show('in_progress')
+    const row = (await screen.findByText('admin role')).closest('tr')!
+    expect(row.querySelectorAll('button')).toHaveLength(3)
+    screen.getAllByRole('checkbox').forEach((box) => expect(box).toBeEnabled())
+    page.unmount()
+
+    for (const status of ['completed', 'expired', 'canceled']) {
+      const over = show(status)
+      const closed = (await screen.findByText('admin role')).closest('tr')!
+      expect(closed.querySelectorAll('button')).toHaveLength(0)
+      screen.getAllByRole('checkbox').forEach((box) => expect(box).toBeDisabled())
+      over.unmount()
+    }
+  })
+
   it('renders the "Review not found" fallback when the review query is empty', async () => {
     // Resolve a defined-but-null payload (a successful "no such review"),
     // not undefined — react-query treats an undefined resolve as an error,

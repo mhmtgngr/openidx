@@ -104,6 +104,13 @@ func TestSubmitReviewDecision_ActuallyRevokes(t *testing.T) {
 		return d
 	}
 
+	// A decision is taken only by a review in progress.
+	if _, err := db.Pool.Exec(ctx,
+		`INSERT INTO access_reviews (id, org_id, type, status) VALUES ($1, $2, 'user_access', 'in_progress')`,
+		reviewID, orgID); err != nil {
+		t.Fatalf("seed review: %v", err)
+	}
+
 	seedItem := func(itemID, resourceType, resourceID string) {
 		if _, err := db.Pool.Exec(ctx, `TRUNCATE review_items, user_roles, group_memberships`); err != nil {
 			t.Fatalf("truncate: %v", err)

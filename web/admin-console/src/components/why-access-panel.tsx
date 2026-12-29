@@ -11,6 +11,7 @@ import { Switch } from './ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table'
 import { QueryError } from './query-error'
 import { api } from '../lib/api'
+import { listAllApplications } from '../lib/applications'
 
 // "Why can this person reach that?" — GET /api/v1/access/decisions/explain
 // answers with the decision every enforcement point takes for this user on
@@ -53,15 +54,6 @@ interface AppOption {
   name: string
 }
 
-const asArray = <T,>(v: unknown): T[] =>
-  Array.isArray(v)
-    ? (v as T[])
-    : Array.isArray((v as { data?: unknown })?.data)
-      ? ((v as { data: T[] }).data)
-      : Array.isArray((v as { items?: unknown })?.items)
-        ? ((v as { items: T[] }).items)
-        : []
-
 export function WhyAccessPanel({ userId, initialAppId = '' }: { userId: string; initialAppId?: string }) {
   const { t } = useTranslation()
   const [appId, setAppId] = useState(initialAppId)
@@ -80,7 +72,7 @@ export function WhyAccessPanel({ userId, initialAppId = '' }: { userId: string; 
 
   const apps = useQuery({
     queryKey: ['apps-for-explain'],
-    queryFn: async () => asArray<AppOption>(await api.get<unknown>('/api/v1/applications')),
+    queryFn: () => listAllApplications<AppOption>(),
   })
   const explain = useQuery({
     queryKey: ['access-explain', userId, appId, situation],

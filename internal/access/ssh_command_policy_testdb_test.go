@@ -495,6 +495,7 @@ func TestALaunchThatCannotBeEnforcedIsRefused(t *testing.T) {
 	f.broker.mu.Unlock()
 
 	f.exec(`UPDATE pam_entries SET reach_mode = 'ziti' WHERE id = $1`, ruled)
+	f.interceptPort(ruled)
 	refused("an overlay entry with no gate address for that broker")
 	f.exec(`UPDATE pam_entries SET reach_mode = 'direct', settings = '{}' WHERE id = $1`, ruled)
 	refused("no pinned host key where one is required")

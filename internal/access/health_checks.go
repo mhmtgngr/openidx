@@ -59,8 +59,37 @@ func presenceFinding(checkID, domain string, count int) Finding {
 	return f
 }
 
+// provisionedZitiServiceNames is every service name the database says is in
+// use: a ziti-enabled route's, a PAM entry's, one an administrator created on
+// the Ziti services page and one an MCP server dials. Only that page writes a
+// description in ziti_services; every other row there records a route's service,
+// can outlive the route, and so claims nothing by itself.
+// The install's own services are reservedZitiServiceName's. A kind added to the
+// platform must be in one of the two, or the Doctor offers to tear it down.
+func (s *Service) provisionedZitiServiceNames(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.Pool.Query(ctx,
+		//orgscope:ignore Relations & Integrity Doctor: ziti-service orphan scan across the whole install (all orgs by design)
+		`SELECT ziti_service_name FROM proxy_routes WHERE ziti_enabled AND ziti_service_name <> ''
+		 UNION SELECT ziti_service_name FROM pam_entries WHERE ziti_service_name <> ''
+		 UNION SELECT name FROM ziti_services WHERE description IS NOT NULL
+		 UNION SELECT ziti_service FROM mcp_servers WHERE ziti_service <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	names := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		names[n] = true
+	}
+	return names, rows.Err()
+}
+
 // orphanOpenidxServices returns controller service names that we own (openidx-*)
-// but that no desired route claims. Non-openidx services are left alone.
+// but that nothing desired claims. Non-openidx services are left alone.
 func orphanOpenidxServices(controller []string, desired map[string]bool) []string {
 	var out []string
 	for _, n := range controller {
@@ -149,25 +178,16 @@ func registerChecks(s *Service) []Check {
 			},
 			fix: func(ctx context.Context, f Finding) error { s.enqueueReconcile(); return nil }},
 
-		// orphan Ziti controller services (openidx-* with no route) — RISKY: teardown.
+		// orphan Ziti controller services (openidx-* nothing owns) — RISKY: teardown.
 		&fnCheck{id: "ziti-orphan", domain: "ziti",
 			detect: func(ctx context.Context) ([]Finding, error) {
 				zm := s.ziti()
 				if zm == nil {
 					return []Finding{{CheckID: "ziti-orphan", Domain: "ziti", Status: "ok"}}, nil
 				}
-				rows, _ := s.db.Pool.Query(ctx,
-					//orgscope:ignore Relations & Integrity Doctor: ziti-service orphan scan across the whole install (all orgs by design)
-					`SELECT ziti_service_name FROM proxy_routes WHERE ziti_enabled AND ziti_service_name <> ''`)
-				desired := map[string]bool{}
-				if rows != nil {
-					for rows.Next() {
-						var n string
-						if rows.Scan(&n) == nil {
-							desired[n] = true
-						}
-					}
-					rows.Close()
+				desired, err := s.provisionedZitiServiceNames(ctx)
+				if err != nil {
+					return nil, err
 				}
 				ents, err := zm.listEdgeEntities(ctx, "services")
 				if err != nil {
@@ -180,7 +200,7 @@ func registerChecks(s *Service) []Check {
 				var out []Finding
 				for _, n := range orphanOpenidxServices(names, desired) {
 					out = append(out, Finding{CheckID: "ziti-orphan", Domain: "ziti", Severity: "warn",
-						Status: "orphan", Safe: false, Subject: n, Detail: "controller service with no owning route", Action: "tear down service"})
+						Status: "orphan", Safe: false, Subject: n, Detail: "controller service nothing on this platform owns", Action: "tear down service"})
 				}
 				if len(out) == 0 {
 					out = append(out, Finding{CheckID: "ziti-orphan", Domain: "ziti", Status: "ok"})

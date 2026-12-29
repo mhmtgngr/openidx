@@ -3992,6 +3992,8 @@ const tr: typeof en = {
         strategyRoleBased: 'Rol tabanlı',
         strategySponsor: 'Her kimliğin sponsoru',
         reviewerRole: 'İnceleyici rol adı',
+        reviewer: 'İnceleyici',
+        reviewerSearch: 'Kullanıcı ara',
         duration: 'Süre (gün)',
         autoRevoke: 'İncelenmemiş öğeleri otomatik kaldır',
         gracePeriod: 'Ek süre:',

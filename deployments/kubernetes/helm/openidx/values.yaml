@@ -594,6 +594,10 @@ pamBroker:
   # One broker account per user. Guacamole launches of an entry with SSH
   # command rules need it and are refused without it.
   perUserIdentities: false
+  # Where a browser opens a session on the OpenZiti broker, for example
+  # https://broker.example.test/guacamole. Empty leaves the broker's in-cluster
+  # address in the connect link.
+  zitiPublicUrl: ""
   guacd:
     image: guacamole/guacd:1.6.0
     resources:

@@ -4001,6 +4001,8 @@ const en = {
         strategyRoleBased: 'Role-based',
         strategySponsor: "Each identity's sponsor",
         reviewerRole: 'Reviewer role name',
+        reviewer: 'Reviewer',
+        reviewerSearch: 'Search users',
         duration: 'Duration (days)',
         autoRevoke: 'Auto-revoke unreviewed items',
         gracePeriod: 'Grace period:',

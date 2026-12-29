@@ -235,6 +235,10 @@ services:
       # Dedicated OpenZiti broker.
       - GUACAMOLE_ZITI_URL=http://pam-guacamole-ziti:8080/guacamole
       - GUACAMOLE_ZITI_ADMIN_USER=guacadmin
+      # Where a browser opens a session on the OpenZiti broker, for example
+      # https://broker.example.test/guacamole. Empty leaves GUACAMOLE_ZITI_URL
+      # in the connect link, which only this network resolves.
+      - GUACAMOLE_ZITI_PUBLIC_URL=${GUACAMOLE_ZITI_PUBLIC_URL:-}
       # The SSH command-rule gate as the OpenZiti broker's guacd reaches it.
       - PAM_SSH_GATE_ZITI_ADVERTISED_ADDR=access-service:2222
       - GUACAMOLE_ZITI_ADMIN_PASSWORD=${GUACAMOLE_ZITI_ADMIN_PASSWORD:?GUACAMOLE_ZITI_ADMIN_PASSWORD required - run scripts/generate-secrets.sh}

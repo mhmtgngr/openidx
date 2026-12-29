@@ -43,39 +43,55 @@ const ReviewTypeVendorAccess ReviewType = "vendor_access"
 // identity's sponsor. It means nothing for another type of review.
 const reviewerStrategySponsor = "sponsor"
 
-// decisionRefusal is a decision a vendor access review does not take: its
-// review is over, or the item is revoked and what it named is gone.
+// decisionRefusal is a decision a review does not take: the review is not
+// open, the item's revocation is final, or a vendor access review does not know
+// the value.
 type decisionRefusal string
 
 func (e decisionRefusal) Error() string { return string(e) }
 
 const (
-	errVendorReviewClosed  = decisionRefusal("this review no longer takes decisions")
-	errVendorItemRevoked   = decisionRefusal("a revoked item is final: grant the access again instead")
+	errReviewClosed        = decisionRefusal("this review no longer takes decisions")
+	errItemRevoked         = decisionRefusal("a revoked item is final: grant the access again instead")
 	errVendorDecisionValue = decisionRefusal("the decision must be approved, revoked or flagged")
 )
 
-// checkVendorDecision reports whether the review is a vendor access review,
-// and refuses it a decision it does not take. The review row stays locked, so
-// it is not closed while the decision is written.
-func checkVendorDecision(ctx context.Context, tx pgx.Tx, orgID, reviewID string, decision ReviewDecision) (bool, error) {
-	var status string
-	err := tx.QueryRow(ctx, `SELECT status FROM access_reviews WHERE id = $1 AND org_id = $2 AND type = $3 FOR SHARE`,
-		reviewID, orgID, string(ReviewTypeVendorAccess)).Scan(&status)
+// checkReviewDecision refuses a decision on a review that is not in progress,
+// and on a vendor access review a value it does not take; it reports whether
+// the review is one. The review row stays locked, so neither an administrator
+// nor the deadline sweep closes it while the decision is written.
+func checkReviewDecision(ctx context.Context, tx pgx.Tx, orgID, reviewID string, decision ReviewDecision) (bool, error) {
+	var status, reviewType string
+	err := tx.QueryRow(ctx, `SELECT status, type FROM access_reviews WHERE id = $1 AND org_id = $2 FOR SHARE`,
+		reviewID, orgID).Scan(&status, &reviewType)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return false, errReviewClosed
 	}
 	if err != nil {
 		return false, fmt.Errorf("load review %s for a decision: %w", reviewID, err)
 	}
+	vendor := ReviewType(reviewType) == ReviewTypeVendorAccess
 	if ReviewStatus(status) != ReviewStatusInProgress {
-		return true, errVendorReviewClosed
+		return vendor, errReviewClosed
+	}
+	if !vendor {
+		return false, nil
 	}
 	switch decision {
 	case ReviewDecisionApproved, ReviewDecisionRevoked, ReviewDecisionFlagged:
 		return true, nil
 	}
 	return true, errVendorDecisionValue
+}
+
+// revokedByDeadline reports whether the deadline sweep revoked the item: the
+// access is gone, so no later decision may say otherwise.
+func revokedByDeadline(ctx context.Context, tx pgx.Tx, orgID, reviewID, itemID string) (bool, error) {
+	var gone bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM review_items
+		WHERE id = $1 AND review_id = $2 AND org_id = $3 AND decision = 'revoked' AND decided_by IS NULL)`,
+		itemID, reviewID, orgID).Scan(&gone)
+	return gone, err
 }
 
 // itemReviewedBy is true when parameter param is the reviewer of review_items

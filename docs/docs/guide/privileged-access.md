@@ -59,7 +59,8 @@ for the lack of one.
    instead.
 5. **Pin the SSH host key.** An entry's `settings.ssh_host_key` takes one
    `authorized_keys` line (the same shape the SSH rotator's connector config
-   uses). When it is set, the clientless SSH relay **enforces** it: a
+   uses). The `known_hosts` line in `settings.host-key` pins a key too, when
+   `ssh_host_key` is not set. When either is set, the clientless SSH relay **enforces** it: a
    different host key fails the connection, and a stored key that cannot be
    parsed fails it too — never a quiet fall back to accepting anything.
    When it is not set the hop is unpinned, and both the service log and the

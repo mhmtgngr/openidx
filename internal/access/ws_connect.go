@@ -233,7 +233,13 @@ func (s *Service) handlePamWSConnect(c *gin.Context) {
 
 	// Build the SSH client config from the injected credential before the
 	// upgrade, so a credential failure is a clean HTTP error (not a socket).
-	pinnedHostKey := pamEntrySSHHostKey(entry.Settings)
+	pinnedHostKey, pinErr := pamSSHPin(entry.Settings)
+	if pinErr != nil {
+		s.logger.Warn("ws-connect: refused, the entry's pinned ssh host key cannot be read",
+			logsafe.String("entry_id", entryID), zap.Error(pinErr))
+		c.JSON(http.StatusForbidden, gin.H{"error": "this entry's pinned SSH host key cannot be read"})
+		return
+	}
 	if pinnedHostKey == "" {
 		if s.config != nil && s.config.PAMSSHRequireHostKey {
 			s.logger.Warn("ws-connect: refused, entry pins no ssh host key and PAM_SSH_REQUIRE_HOST_KEY is on",

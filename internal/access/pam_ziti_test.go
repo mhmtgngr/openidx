@@ -36,12 +36,12 @@ func TestPamLaunchEntryDialTarget(t *testing.T) {
 	t.Parallel()
 
 	direct := pamLaunchEntry{Hostname: "dc01.corp", Port: 3389, ReachMode: "direct"}
-	if h, p := direct.dialTarget(); h != "dc01.corp" || p != 3389 {
+	if h, p, ok := direct.dialTarget(); !ok || h != "dc01.corp" || p != 3389 {
 		t.Fatalf("direct dialTarget = %s:%d, want dc01.corp:3389", h, p)
 	}
 
 	ziti := pamLaunchEntry{Hostname: "dc01.corp", Port: 3389, ReachMode: "ziti", ZitiInterceptPort: 14007}
-	if h, p := ziti.dialTarget(); h != pamZitiInterceptHost || p != 14007 {
+	if h, p, ok := ziti.dialTarget(); !ok || h != pamZitiInterceptHost || p != 14007 {
 		t.Fatalf("ziti dialTarget = %s:%d, want %s:14007 — target must NOT be dialed directly", h, p, pamZitiInterceptHost)
 	}
 	// The intercept host must be non-loopback: ziti-edge-tunnel (TUN mode) cannot
@@ -50,11 +50,11 @@ func TestPamLaunchEntryDialTarget(t *testing.T) {
 		t.Fatalf("pamZitiInterceptHost = %s is loopback; TUN-mode tunnel cannot intercept it", pamZitiInterceptHost)
 	}
 
-	// A ziti entry with no assigned intercept port must fall back to the real
-	// target rather than dial the intercept host with port 0.
+	// A ziti entry with no assigned intercept port has no address to give: the
+	// real target would be dialed around the overlay.
 	broken := pamLaunchEntry{Hostname: "dc01.corp", Port: 3389, ReachMode: "ziti", ZitiInterceptPort: 0}
-	if h, p := broken.dialTarget(); h != "dc01.corp" || p != 3389 {
-		t.Fatalf("ziti-without-port dialTarget = %s:%d, want fallback dc01.corp:3389", h, p)
+	if h, p, ok := broken.dialTarget(); ok || h != "" || p != 0 {
+		t.Fatalf("ziti-without-port dialTarget = %s:%d ok=%v, want refused", h, p, ok)
 	}
 }
 

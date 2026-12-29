@@ -227,6 +227,8 @@ export function ReviewDetailPage() {
   }
 
   const pendingItems = items?.filter(item => item.decision === 'pending') || []
+  // The service takes a decision only on a review in progress.
+  const decidable = review?.status === 'in_progress'
   const reviewedCount = items?.filter(item => item.decision !== 'pending').length || 0
   const totalItems = items?.length || 0
   const progress = totalItems > 0 ? Math.round((reviewedCount / totalItems) * 100) : 0
@@ -403,7 +405,7 @@ export function ReviewDetailPage() {
                         type="checkbox"
                         checked={selectedItems.length === pendingItems.length && pendingItems.length > 0}
                         onChange={handleSelectAll}
-                        disabled={pendingItems.length === 0}
+                        disabled={!decidable || pendingItems.length === 0}
                         className="h-4 w-4"
                       />
                     </TableHead>
@@ -422,7 +424,7 @@ export function ReviewDetailPage() {
                           type="checkbox"
                           checked={selectedItems.includes(item.id)}
                           onChange={() => handleSelectItem(item.id)}
-                          disabled={item.decision !== 'pending'}
+                          disabled={!decidable || item.decision !== 'pending'}
                           className="h-4 w-4"
                         />
                       </TableCell>
@@ -449,7 +451,7 @@ export function ReviewDetailPage() {
                         </span>
                       </TableCell>
                       <TableCell className="p-3 text-right">
-                        {item.decision === 'pending' ? (
+                        {decidable && item.decision === 'pending' ? (
                           <div className="flex justify-end gap-1">
                             <Button
                               variant="ghost"

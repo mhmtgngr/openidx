@@ -14,6 +14,7 @@ import { TableSkeleton } from './ui/skeleton'
 import { QueryError } from './query-error'
 import { ConfirmAction } from './confirm-action'
 import { api } from '../lib/api'
+import { listAllApplications } from '../lib/applications'
 import { SponsorPicker, apiErrorText, useVendors, type VendorOrg } from '../lib/external-access'
 import { useToast } from '../hooks/use-toast'
 
@@ -216,8 +217,8 @@ function useTargetOptions(type: EngagementTargetType) {
     queryKey: ['engagement-target-options', type],
     queryFn: async (): Promise<Option[]> => {
       if (type === 'application') {
-        const res = await api.getWithHeaders<Array<{ id: string; name: string }>>('/api/v1/applications')
-        return Array.isArray(res.data) ? res.data.map((a) => ({ id: a.id, name: a.name })) : []
+        const apps = await listAllApplications<{ id: string; name: string }>()
+        return apps.map((a) => ({ id: a.id, name: a.name }))
       }
       if (type === 'pam_entry') {
         return ((await api.pam.listEntries()).entries ?? []).map((e: { id: string; name: string }) => ({ id: e.id, name: e.name }))

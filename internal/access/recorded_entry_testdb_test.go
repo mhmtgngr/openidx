@@ -31,6 +31,7 @@ func TestARecordedEntryOpensOnlyWhereSomethingRecords(t *testing.T) {
 			t.Fatalf("create %s: %d %v", name, code, body)
 		}
 		f.exec(`UPDATE pam_entries SET reach_mode = 'ziti' WHERE id = $1`, id)
+		f.interceptPort(id)
 		f.exec(`INSERT INTO pam_entry_grants (org_id, entry_id, principal_type, principal_id, actions)
 			VALUES ($1, $2, 'user', $3, '{view,connect}')`, f.org, id, f.operator)
 		return id

@@ -16,6 +16,7 @@ import { LoadingSpinner } from '../components/ui/loading-spinner'
 import { QueryError } from '../components/query-error'
 import { ConfirmAction } from '../components/confirm-action'
 import { api } from '../lib/api'
+import { listAllApplications } from '../lib/applications'
 import { useAuth } from '../lib/auth'
 import { useToast } from '../hooks/use-toast'
 
@@ -247,7 +248,7 @@ export default function MFAManagement() {
   })
   const { data: appData } = useQuery({
     queryKey: ['mfa-policy-applications'],
-    queryFn: () => api.get<unknown>('/api/v1/applications'),
+    queryFn: () => listAllApplications<unknown>(),
     enabled: policyDialogOpen,
     staleTime: 60_000,
   })

@@ -24,6 +24,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"go.uber.org/zap"
 )
 
 // errRouteNotBrokered is returned when a route has no brokered connection in
@@ -41,9 +42,26 @@ var errRouteNotBrokered = errors.New("no Guacamole connection found for this rou
 // orgID is a parameter, not a context read, and is on both the connection
 // row and the route: the connect handler's whole tenant isolation is that a
 // route id from another organization resolves nothing here.
-func (s *Service) syncRouteEntry(ctx context.Context, orgID, routeID string) (string, error) {
-	var id string
-	err := s.db.Pool.QueryRow(ctx, `
+//
+// An entry on the overlay whose address this changes takes its OpenZiti service
+// along; when the controller cannot be updated the entry stays as it was.
+func (s *Service) syncRouteEntry(ctx context.Context, orgID, routeID string) (id string, err error) {
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	// was stays empty for an entry that is not on the overlay.
+	var was, now, overlayID string
+	err = tx.QueryRow(ctx, `
+		SELECT id::text, COALESCE(hostname,'') || ' ' || COALESCE(port,0)::text FROM pam_entries
+		 WHERE proxy_route_id = $1 AND org_id = $2 AND reach_mode = 'ziti' FOR NO KEY UPDATE`,
+		routeID, orgID).Scan(&overlayID, &was)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	err = tx.QueryRow(ctx, `
 		INSERT INTO pam_entries (org_id, proxy_route_id, name, entry_type, description, hostname, port, username,
 		                         vault_secret_id, guacamole_connection_id, require_approval, record_session, reach_mode)
 		SELECT gc.org_id, gc.route_id, pr.name, gc.protocol,
@@ -66,11 +84,31 @@ func (s *Service) syncRouteEntry(ctx context.Context, orgID, routeID string) (st
 		   record_session          = EXCLUDED.record_session,
 		   updated_at              = NOW()
 		 WHERE pam_entries.org_id = $2
-		RETURNING id::text`, routeID, orgID).Scan(&id)
+		RETURNING id::text, COALESCE(hostname,'') || ' ' || COALESCE(port,0)::text`, routeID, orgID).Scan(&id, &now)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", errRouteNotBrokered
 	}
-	return id, err
+	if err != nil {
+		return "", err
+	}
+	moved := overlayID != "" && now != was
+	if moved {
+		err = s.pointOverlayAtEntry(ctx, tx, orgID, id)
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		if moved {
+			if rerr := s.restoreOverlayTarget(ctx, orgID, id); rerr != nil {
+				s.logger.Warn("syncRouteEntry: could not put the overlay target back",
+					zap.String("entry_id", id), zap.Error(rerr))
+			}
+		}
+		return "", err
+	}
+	return id, nil
 }
 
 // routeConnection is what the route handlers still need from the connection
