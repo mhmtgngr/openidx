@@ -289,7 +289,14 @@ var redirectSignatureAlgorithms = map[string]x509.SignatureAlgorithm{
 func verifyRedirectBindingSignature(rawQuery, messageParam string, cert *x509.Certificate, allowSHA1 bool) error {
 	raw := map[string]string{}
 	for _, part := range strings.Split(rawQuery, "&") {
-		key, value, _ := strings.Cut(part, "=")
+		rawKey, value, _ := strings.Cut(part, "=")
+		// Matched as the handler reads them, decoded: a name spelled with
+		// escapes is the same parameter, and must not be a second one the
+		// signature does not cover.
+		key, err := url.QueryUnescape(rawKey)
+		if err != nil {
+			continue
+		}
 		switch key {
 		case messageParam, "RelayState", "SigAlg", "Signature":
 			if _, dup := raw[key]; dup {

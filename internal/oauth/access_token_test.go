@@ -60,7 +60,7 @@ func serveBearerIn(t *testing.T, h gin.HandlerFunc, method, path, bearer, orgID 
 // Every endpoint of this service that acts for a bearer's subject refuses an ID
 // token, which verifies against the same key: userinfo (OIDC Core §5.3 takes
 // an access token), sign-out-everywhere, the session policy read, social
-// account linking, the SAML IdP's bearer sign-in and token exchange. Each is
+// account linking and token exchange. Each is
 // refused before anything is looked up, which is why no database is needed.
 func TestTheServicesOwnBearerEndpointsRefuseAnIDToken(t *testing.T) {
 	svc, pk, cleanup := newTestServiceWithRedis(t)
@@ -89,10 +89,7 @@ func TestTheServicesOwnBearerEndpointsRefuseAnIDToken(t *testing.T) {
 	c.Request.Header.Set("Authorization", "Bearer "+idToken)
 	assert.Empty(t, svc.bearerUserID(c), "social account linking resolved a user from an ID token")
 
-	_, err := svc.extractSAMLUserFromToken(context.Background(), idToken)
-	assert.True(t, errors.Is(err, middleware.ErrNotAccessToken), "SAML IdP bearer sign-in: err = %v", err)
-
-	_, err = svc.validateExchangeToken(context.Background(), idToken)
+	_, err := svc.validateExchangeToken(context.Background(), idToken)
 	assert.True(t, errors.Is(err, middleware.ErrNotAccessToken), "token exchange: err = %v", err)
 }
 
@@ -173,10 +170,7 @@ func TestTheServicesOwnBearerEndpointsAreBoundToTheTokensOrganization(t *testing
 		c.Request.Header.Set("Authorization", "Bearer "+tc.token)
 		assert.Empty(t, svc.bearerUserID(c), "%s: social account linking resolved a user", tc.name)
 
-		_, err := svc.extractSAMLUserFromToken(ctx, tc.token)
-		assert.Error(t, err, "%s: SAML IdP bearer sign-in", tc.name)
-
-		_, err = svc.validateExchangeToken(ctx, tc.token)
+		_, err := svc.validateExchangeToken(ctx, tc.token)
 		assert.Error(t, err, "%s: token exchange", tc.name)
 	}
 
@@ -228,7 +222,7 @@ func TestIntrospectionReportsAnotherOrganizationsTokenInactive(t *testing.T) {
 // A third-party application's access token -- valid, of the request's
 // organization, and without the API-access claim -- is refused by this
 // service's account endpoints: sign-out everywhere, the session policy read,
-// social account linking and the SAML IdP's bearer sign-in. The endpoints
+// social account linking. The endpoints
 // every relying party calls keep accepting it: the check UserInfo makes, and
 // introspection by the client it was issued to.
 func TestTheServicesAccountEndpointsRefuseATokenWithoutAPIAccess(t *testing.T) {
@@ -262,10 +256,7 @@ func TestTheServicesAccountEndpointsRefuseATokenWithoutAPIAccess(t *testing.T) {
 	c.Request.Header.Set("Authorization", "Bearer "+thirdParty)
 	assert.Empty(t, svc.bearerUserID(c), "social account linking resolved a user from a third-party application's token")
 
-	_, err := svc.extractSAMLUserFromToken(ctx, thirdParty)
-	assert.True(t, errors.Is(err, middleware.ErrNoAPIAccess), "SAML IdP bearer sign-in: err = %v", err)
-
-	_, err = svc.parseAccessToken(ctx, thirdParty)
+	_, err := svc.parseAccessToken(ctx, thirdParty)
 	assert.NoError(t, err, "the check UserInfo makes refused a relying party's own access token")
 	w := postFormAsClient(t, svc.handleIntrospect, url.Values{"token": {thirdParty}}, "rp-client")
 	require.Equal(t, http.StatusOK, w.Code)

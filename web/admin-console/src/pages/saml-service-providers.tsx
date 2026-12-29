@@ -81,7 +81,7 @@ export function SAMLServiceProvidersPage() {
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ['saml-service-providers', search],
     queryFn: () =>
-      api.get<{ service_providers: SAMLServiceProvider[] }>(
+      api.get<{ service_providers: SAMLServiceProvider[]; sign_on_enabled?: boolean }>(
         `/api/v1/saml/service-providers?search=${encodeURIComponent(search)}`
       ),
   })
@@ -216,6 +216,12 @@ export function SAMLServiceProvidersPage() {
           </Button>
         </div>
       </div>
+
+      {data && (
+        <p role="status" className="rounded-md border border-border p-3 text-sm">
+          {data.sign_on_enabled ? t('pages.samlProviders.signOnOn') : t('pages.samlProviders.signOnOff')}
+        </p>
+      )}
 
       <div className="flex items-center gap-4">
         <div className="relative flex-1 max-w-sm">

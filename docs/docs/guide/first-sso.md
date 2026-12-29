@@ -2,7 +2,7 @@
 
 You connect one application to OpenIDX so that people sign in with their OpenIDX account. Then you require a second factor.
 
-Use the OIDC variant. Read [the SAML variant](#saml-variant) before you plan on SAML, because SAML sign-on cannot be completed from a browser today.
+Use the OIDC steps if your application supports OpenID Connect. If it supports only SAML, follow [the SAML variant](#saml-variant).
 
 ## What you need
 
@@ -35,20 +35,25 @@ Use a private browser window for each check.
 
 ## SAML variant
 
-You can register a SAML service provider and give it OpenIDX's metadata. People cannot sign in through it from a browser:
+The example service provider has the entity ID `https://app.example.test/saml/metadata` and the ACS URL `https://app.example.test/saml/acs`. Use the values your application shows.
 
-- Sign-on that starts at the service provider is refused with `saml_sp_initiated_unsupported`.
-- Sign-on that starts at OpenIDX is off unless the OAuth service has `SAML_IDP_ENABLED=true`. The lite install does not pass this setting to the service.
-- Even with it on, the endpoint needs an API token or an `openidx_session` cookie. Signing in to OpenIDX does not set that cookie.
+### Steps (SAML)
 
-For an application that offers only SAML today, put it behind the access proxy instead. See [your first web application](first-web-application.md). The application then still needs its own sign-in, or must trust the proxy's headers.
+1. Turn SAML sign-on on. It is off by default. For the lite install, add `SAML_IDP_ENABLED=true` to `.env` and run `./scripts/lite-up.sh` again. Helm: set `config.samlIdpEnabled=true`.
+2. Sign in to the console as `admin`. Go to **Resources & Access > Applications > SAML Providers**. The page says that SAML sign-on is on.
+3. Click **Download IdP Metadata** and load the file into the service provider. The same file is at `/saml/idp/metadata`.
+4. Click **Add Service Provider**. Fill in **Name**, **Entity ID** and **ACS URL (Assertion Consumer Service)** from the service provider. Add its signing certificate if it signs requests, and its logout URL if it has one. Click **Create**.
+5. Limit who may sign in. Go to **Resources & Access > Applications** and find the application with the provider's name. In its row menu, click **Manage Access**, assign the group `app-users`, then tick **Require assignment to sign in**.
+6. Require a second factor as in steps 7 to 12 above.
 
-To prepare the registration anyway:
+### Verify it worked
 
-1. Go to **Resources & Access > Applications > SAML Providers**. Click **Download IdP Metadata** and load the file into the service provider. The same file is at `/saml/idp/metadata`.
-2. Click **Add Service Provider**. Fill in **Name**, **Entity ID** and **ACS URL (Assertion Consumer Service)** from the service provider. Click **Create**.
+Use a private browser window for each check.
 
-[SAML](../guides/SAML.md) lists what the identity provider sends and its limits.
+- **Allowed:** start the sign-in at the application. You arrive at the OpenIDX sign-in page, enter the password and the code as `alice`, and return to the application signed in as `alice`.
+- **Refused:** do the same as `bob`. OpenIDX refuses with "You are not assigned to this application." and the application does not sign him in.
+
+If the application reports that it cannot read the response, check that it has the current IdP metadata. [SAML](../guides/SAML.md) lists what the identity provider accepts and its limits.
 
 ## What to do next
 

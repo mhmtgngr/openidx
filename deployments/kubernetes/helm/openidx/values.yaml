@@ -194,6 +194,8 @@ config:
 
   # Accept SAML messages signed with SHA-1 (SAML_ALLOW_SHA1).
   samlAllowSha1: false
+  # SAML sign-on to registered service providers (SAML_IDP_ENABLED).
+  samlIdpEnabled: false
   # Bot gate at the login door (task 1.4). Per-account failure counter across
   # every source address; after loginFailChallengeAfter failures in
   # loginFailWindowSeconds the next attempt answers challenge_required.

@@ -2015,5 +2015,12 @@ func allMigrations() []*Migration {
 			UpSQL:       vendorWebJournalUp,
 			DownSQL:     vendorWebJournalDown,
 		},
+		{
+			Version:     285,
+			Name:        "saml_sign_on",
+			Description: "Give every registered SAML service provider the application row its sign-on rules are read from (client_id saml:<id>, protocol saml, nobody assigned, no OAuth client), and record on saml_sessions which sign-in an assertion was issued from, so that a logout from the service provider ends it.",
+			UpSQL:       samlSignOnUp,
+			DownSQL:     samlSignOnDown,
+		},
 	}
 }

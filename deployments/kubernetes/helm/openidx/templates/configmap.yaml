@@ -137,6 +137,7 @@ data:
   OIDX_OUTBOUND_ALLOWLIST: {{ .Values.config.outboundAllowlist | default "" | quote }}
   PASSWORD_BREACH_CHECK: {{ .Values.config.passwordBreachCheck | quote }}
   SAML_ALLOW_SHA1: {{ .Values.config.samlAllowSha1 | quote }}
+  SAML_IDP_ENABLED: {{ .Values.config.samlIdpEnabled | default false | quote }}
   GEOIP_SERVICE_URL: {{ .Values.config.geoipServiceUrl | default "" | quote }}
   # How the tenant scope reaches Postgres (global-scale plan task 2.1):
   #   session (default) — stamped on the pooled connection at checkout.

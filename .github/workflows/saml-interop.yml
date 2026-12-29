@@ -14,12 +14,13 @@ name: SAML interop
 #
 # For each service provider, in two profiles (signed assertion in a signed
 # Response; encrypted assertion in a signed Response), the suite in
-# test/interop/saml runs SP-initiated SSO with signed AuthnRequests,
-# IdP-initiated SSO, SP-initiated Single Logout and IdP-initiated Single
-# Logout. It then posts forged Responses -- unsigned, signed by an untrusted
-# key, for another audience, expired and (SimpleSAMLphp) replayed -- and
-# requires each service provider to refuse them, which is what makes the
-# accepted sign-ons mean something. docs/SAML.md lists the profiles.
+# test/interop/saml runs SP-initiated SSO with signed AuthnRequests, signing in
+# at the IdP with a password, and IdP-initiated SSO; against SimpleSAMLphp also
+# IdP-initiated Single Logout and a refused request. It then posts forged
+# Responses -- unsigned, signed by an untrusted key, for another audience,
+# expired and (SimpleSAMLphp) replayed -- and requires each service provider to
+# refuse them, which is what makes the accepted sign-ons mean something.
+# docs/SAML.md lists the profiles.
 #
 # The IdP runs as the real oauth-service binary on the runner, as in ci.yml's
 # smoke job. The service providers run in containers on the host network, so
@@ -119,7 +120,7 @@ jobs:
       BROWZER_ENABLED: "false"
       CONTINUOUS_VERIFY_ENABLED: "false"
       OPENIDX_ENABLE_RATE_LIMIT: "false"
-      # IdP-initiated sign-on is off by default (B4.3); the suite exercises it.
+      # SAML sign-on is off by default; the suite exercises it.
       SAML_IDP_ENABLED: "true"
       # The service providers run on this machine, and a logout request does not
       # go to loopback unless the operator names the host.

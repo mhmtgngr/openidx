@@ -595,11 +595,10 @@ type Config struct {
 	// code is issued. False restores the 403. MFA_INLINE_ENROLLMENT.
 	MFAInlineEnrollment bool `mapstructure:"mfa_inline_enrollment"`
 
-	// SAMLIdPEnabled turns on IdP-initiated SAML sign-on
-	// (GET /saml/idp/sso/unsolicited). Off by default: the assertion is issued
-	// from the browser session with no MFA policy, assignment gate or device
-	// gate in front of it. SP-initiated sign-on is refused whatever this says
-	// (saml_sp_initiated_unsupported). SAML_IDP_ENABLED.
+	// SAMLIdPEnabled turns on SAML sign-on to registered service providers,
+	// SP-initiated (/saml/idp/sso) and IdP-initiated
+	// (/saml/idp/sso/unsolicited). Off by default, so an upgrade turns nothing
+	// on. SAML_IDP_ENABLED.
 	SAMLIdPEnabled bool `mapstructure:"saml_idp_enabled"`
 
 	// BotGate is the tri-state BOT_GATE (off|observe|enforce) for the login

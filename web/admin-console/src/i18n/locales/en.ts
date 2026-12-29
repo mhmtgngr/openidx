@@ -2958,6 +2958,7 @@ const en = {
         hintWeb: 'Server-side web applications (confidential client)',
         hintNative: 'Mobile or desktop applications (public client with PKCE)',
         hintService: 'Backend services using client credentials',
+        samlElsewhere: 'SAML applications are registered under SAML Providers, not here.',
         redirectsLabel: 'Redirect URIs * (one per line)',
         redirectsHint: 'Valid OAuth 2.0 redirect URIs for your application',
         backChannelLogoutLabel: 'Back-channel logout URI (optional)',
@@ -2988,6 +2989,7 @@ const en = {
         update: 'Update Application',
       },
       ssoDialog: {
+        samlNote: 'This is a SAML application: of these settings only consent applies to it. Who may sign in is set under Manage Access.',
         title: 'SSO Settings - {{name}}',
         enabled: 'SSO Enabled',
         refreshTokens: 'Use Refresh Tokens',
@@ -3433,6 +3435,8 @@ const en = {
     },
     samlProviders: {
       title: 'SAML Service Providers',
+      signOnOn: 'SAML sign-on is on. Who may sign in to a provider is set on its application, under Applications.',
+      signOnOff: 'SAML sign-on is off on this server: no provider on this page can sign anyone in. An operator turns it on with SAML_IDP_ENABLED=true.',
       resourceName: 'SAML service providers',
       subtitle: 'Manage SAML 2.0 service provider registrations for SSO',
       downloadMetadata: 'Download IdP Metadata',

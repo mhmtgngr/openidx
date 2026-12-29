@@ -125,6 +125,9 @@ type SAMLServiceProviderListResponse struct {
 	Total     int64                 `json:"total"`
 	Page      int                   `json:"page"`
 	PageSize  int                   `json:"page_size"`
+	// SignOnEnabled is SAML_IDP_ENABLED: with it off, no service provider on
+	// this list can sign anyone in, and the console says so.
+	SignOnEnabled bool `json:"sign_on_enabled"`
 }
 
 // handleListSAMLServiceProviders lists all registered SPs with pagination
@@ -203,6 +206,7 @@ func (s *Service) handleListSAMLServiceProviders(c *gin.Context) {
 		Total:            total,
 		Page:             page,
 		PageSize:         pageSize,
+		SignOnEnabled:    s.samlSignOnEnabled(),
 	})
 }
 
@@ -612,7 +616,13 @@ func (s *Service) createSAMLServiceProvider(ctx context.Context, req *CreateSAML
 		return nil, err
 	}
 
+	// One statement: the service provider and the application its sign-on
+	// rules are read from (saml_sso.go) exist together or not at all.
 	_, err = s.db.Pool.Exec(ctx, `
+		WITH application AS (
+			INSERT INTO applications (id, client_id, name, description, type, protocol, base_url, redirect_uris, enabled, org_id)
+			VALUES (gen_random_uuid(), $19, $3, $4, 'web', 'saml', '', '{}', true, $2)
+		)
 		INSERT INTO saml_service_providers (
 			id, org_id, name, description, entity_id, acs_url, slo_url, metadata_url,
 			certificate, name_id_format, attribute_mappings, want_assertions_signed,
@@ -622,7 +632,7 @@ func (s *Service) createSAMLServiceProvider(ctx context.Context, req *CreateSAML
 	`, id, org.ID, req.Name, req.Description, req.EntityID, req.ACSURL, req.SLOURL,
 		req.MetadataURL, req.Certificate, req.NameIDFormat, attrMappingsJSON,
 		req.WantAssertionsSigned, req.EncryptionEnabled, nullIfBlank(req.EncryptionCertificate),
-		req.RequireSignedAuthnRequests, enabled, now, now)
+		req.RequireSignedAuthnRequests, enabled, now, now, samlClientID(id))
 
 	if err != nil {
 		return nil, err
@@ -788,6 +798,16 @@ func (s *Service) updateSAMLServiceProvider(ctx context.Context, id string, req 
 	if err != nil {
 		return nil, err
 	}
+	// The application keeps the provider's name. An application an
+	// administrator deleted is not created again here: that would give it back
+	// without the sign-in rules the deleted one had.
+	if req.Name != nil {
+		if _, err := s.db.Pool.Exec(ctx,
+			"UPDATE applications SET name = $1, updated_at = NOW() WHERE client_id = $2 AND org_id = $3",
+			sp.Name, samlClientID(sp.ID), updOrg.ID); err != nil {
+			return nil, err
+		}
+	}
 
 	sp.UpdatedAt = now
 	return sp, nil
@@ -834,6 +854,10 @@ func (s *Service) deleteSAMLServiceProvider(ctx context.Context, id string) erro
 	}
 	if result.RowsAffected() == 0 {
 		return ErrSPNotFound
+	}
+	if _, err := s.db.Pool.Exec(ctx,
+		"DELETE FROM applications WHERE client_id = $1 AND org_id = $2", samlClientID(id), org.ID); err != nil {
+		return fmt.Errorf("delete the service provider's application: %w", err)
 	}
 	return nil
 }

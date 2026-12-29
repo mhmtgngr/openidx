@@ -12,6 +12,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"html/template"
 	"io"
 	"net/http"
 	"net/url"
@@ -174,6 +175,10 @@ func (s *Service) handleIdPSLO(c *gin.Context) {
 	sessionToken, err := c.Cookie("openidx_session")
 	if err == nil && sessionToken != "" {
 		s.handleIdPInitiatedSLO(c, sessionToken, c.Query("sp_entity_id"))
+		return
+	}
+	if token, err := c.Cookie(s.ssoCookieName()); err == nil && token != "" {
+		s.handleBrowserSessionSLO(c, token)
 		return
 	}
 
@@ -450,6 +455,93 @@ func (s *Service) handleIdPInitiatedSLO(c *gin.Context, sessionToken string, tar
 	s.showLogoutConfirmationPage(c, len(sessions))
 }
 
+// samlLogoutConfirmPage asks before a logout: any site can send a browser to
+// this address, and the browser brings its session cookie.
+var samlLogoutConfirmPage = template.Must(template.New("samlLogout").Parse(`<!DOCTYPE html>
+<html lang="{{.Text.Lang}}"><head><meta charset="utf-8"><title>{{.Text.Title}}</title></head><body><main>
+<h1>{{.Text.Question}}</h1>
+<form method="post" action="slo{{if .SP}}?sp_entity_id={{.SP}}{{end}}"><button type="submit">{{.Text.Confirm}}</button></form>
+</main></body></html>`))
+
+// handleBrowserSessionSLO is IdP-initiated logout for the sign-in the browser
+// holds. A GET asks; the confirming POST from this origin ends the session and
+// tells the service providers.
+func (s *Service) handleBrowserSessionSLO(c *gin.Context, token string) {
+	ctx := c.Request.Context()
+	sess, usable, err := s.resolveBrowserSession(ctx, token)
+	if err != nil {
+		writeServerOrUnavailable(c, err)
+		return
+	}
+	if !usable {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid session"})
+		return
+	}
+	target := c.Query("sp_entity_id")
+	if c.Request.Method != http.MethodPost {
+		c.Header("Cache-Control", "no-store")
+		c.Header("Content-Security-Policy", logoutPageCSP)
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("Content-Type", "text/html; charset=utf-8")
+		c.Status(http.StatusOK)
+		_ = samlLogoutConfirmPage.Execute(c.Writer, map[string]interface{}{"Text": logoutText(c), "SP": target})
+		return
+	}
+	if site := c.GetHeader("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Confirm the logout on this page"})
+		return
+	}
+	sessions, err := s.getSAMLSessionsForUser(ctx, sess.UserID)
+	if err != nil {
+		s.logger.Error("Failed to get SAML sessions", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get sessions"})
+		return
+	}
+	if err := s.revokeSessionWithRedis(ctx, sess.ID); err != nil {
+		s.logger.Error("IdP-initiated logout could not end the session", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to end session"})
+		return
+	}
+	s.redis.Client.Del(ctx, ssoRedisPrefix+token)
+	s.clearBrowserSessionCookie(c)
+	if target != "" {
+		sessions = filterSessionsBySP(sessions, target)
+	}
+	s.sendLogoutToSPs(c, sessions)
+	s.forgetSAMLSessions(ctx, sessions)
+	s.showLogoutConfirmationPage(c, len(sessions))
+}
+
+// endSignInsBehind ends the sign-ins a user's assertions for spEntityID were
+// issued from, so that the next sign-on asks the person to sign in.
+func (s *Service) endSignInsBehind(ctx context.Context, userID, spEntityID, orgID string) error {
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT DISTINCT idp_session_id::text FROM saml_sessions
+		 WHERE user_id = $1 AND sp_entity_id = $2 AND org_id = $3 AND idp_session_id IS NOT NULL`,
+		userID, spEntityID, orgID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := s.revokeSessionWithRedis(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // forgetSAMLSessions deletes the records of SAML sessions that have ended.
 // Best-effort: a record left behind costs one LogoutRequest to an SP that no
 // longer knows the session, never a live session.
@@ -478,6 +570,11 @@ func (s *Service) performUserLogout(ctx context.Context, userID, spEntityID stri
 	_, err = s.db.Pool.Exec(ctx, "DELETE FROM user_sessions WHERE user_id = $1 AND org_id = $2", userID, org.ID)
 	if err != nil {
 		return fmt.Errorf("failed to delete user sessions: %w", err)
+	}
+
+	// Before the records that name them go.
+	if err := s.endSignInsBehind(ctx, userID, spEntityID, org.ID); err != nil {
+		return fmt.Errorf("failed to end the sign-in behind the SAML session: %w", err)
 	}
 
 	// Delete SAML sessions for this SP
@@ -814,7 +911,7 @@ func (s *Service) showLogoutConfirmationPage(c *gin.Context, spCount int) {
 }
 
 // recordSAMLSession records a SAML session after successful SSO
-func (s *Service) recordSAMLSession(ctx context.Context, userID, spID, spEntityID, sessionIndex, nameID, nameIDFormat string) error {
+func (s *Service) recordSAMLSession(ctx context.Context, userID, spID, spEntityID, sessionIndex, nameID, nameIDFormat, idpSessionID string) error {
 	// Set expiry to 8 hours
 	expiresAt := time.Now().Add(8 * time.Hour)
 
@@ -822,11 +919,11 @@ func (s *Service) recordSAMLSession(ctx context.Context, userID, spID, spEntityI
 	// the v144 WITH CHECK cannot refuse a legitimate write -- which would lose
 	// the record SLO needs to log this user out of this SP later.
 	_, err := s.db.Pool.Exec(ctx, `
-		INSERT INTO saml_sessions (id, org_id, user_id, sp_id, sp_entity_id, session_index, name_id, name_id_format, created_at, expires_at)
-		VALUES ($1, (SELECT org_id FROM users WHERE id = $2), $2, $3, $4, $5, $6, $7, NOW(), $8)
+		INSERT INTO saml_sessions (id, org_id, user_id, sp_id, sp_entity_id, session_index, name_id, name_id_format, created_at, expires_at, idp_session_id)
+		VALUES ($1, (SELECT org_id FROM users WHERE id = $2), $2, $3, $4, $5, $6, $7, NOW(), $8, $9)
 		ON CONFLICT (user_id, sp_entity_id, session_index) DO UPDATE SET
 			expires_at = EXCLUDED.expires_at
-	`, uuid.New().String(), userID, spID, spEntityID, sessionIndex, nameID, nameIDFormat, expiresAt)
+	`, uuid.New().String(), userID, spID, spEntityID, sessionIndex, nameID, nameIDFormat, expiresAt, nullIfBlank(idpSessionID))
 
 	return err
 }

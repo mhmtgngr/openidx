@@ -26,9 +26,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/openidx/openidx/internal/signingkeys"
 )
@@ -139,9 +139,12 @@ func (h *idp) exec(sql string, args ...interface{}) {
 	}
 }
 
-// user is a directory user with an IdP session.
+// userPassword is what every seeded user signs in with.
+const userPassword = "Interop-Passw0rd-not-a-secret!"
+
+// user is a directory user who can sign in at the IdP.
 type user struct {
-	id, email, first, last string
+	id, username, email, first, last string
 }
 
 func (h *idp) seedUser(local, first, last string) user {
@@ -154,37 +157,48 @@ func (h *idp) seedUser(local, first, last string) user {
 		RETURNING id::text`, defaultOrg, "interop."+local, u.email, first, last).Scan(&u.id); err != nil {
 		h.t.Fatalf("seed user: %v", err)
 	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(userPassword), bcrypt.DefaultCost)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.exec(`UPDATE users SET password_hash = $2, password_changed_at = NOW(), password_must_change = false
+	         WHERE id = $1`, u.id, string(hash))
+	u.username = "interop." + local
 	return u
 }
 
-// session signs the user in at the IdP: the openidx_session cookie a login
-// would leave behind. The login page is not what this suite tests.
-func (h *idp) session(u user) string {
+// signedInBrowser is a browser of this user: when the IdP sends it to the
+// sign-in page, it signs in with the password, as a person would, and keeps
+// the session cookie the IdP sets.
+func (h *idp) signedInBrowser(u user, stopAt ...string) *browser {
 	h.t.Helper()
-	token := "interop-" + uuid.NewString()
-	h.exec(`INSERT INTO user_sessions (user_id, session_token, expires_at, org_id)
-	        VALUES ($1, $2, NOW() + interval '1 hour', $3)`, u.id, token, defaultOrg)
-	return token
+	// Earlier sign-ins of the suite must not count against a session limit.
+	h.exec(`DELETE FROM sessions WHERE user_id = $1`, u.id)
+	b := newBrowser(h.t, stopAt...)
+	b.loginAt, b.username, b.password = h.env.idpURL, u.username, userPassword
+	return b
 }
 
-func (h *idp) sessionAlive(token string) bool {
+// sessionBehindSAML is the IdP session the user's last assertion came from.
+func (h *idp) sessionBehindSAML(u user) string {
+	h.t.Helper()
+	var id string
+	if err := h.pool.QueryRow(context.Background(), `
+		SELECT idp_session_id::text FROM saml_sessions WHERE user_id = $1
+		 ORDER BY created_at DESC LIMIT 1`, u.id).Scan(&id); err != nil {
+		h.t.Fatalf("no SAML session for %s: %v", u.email, err)
+	}
+	return id
+}
+
+func (h *idp) sessionAlive(id string) bool {
 	h.t.Helper()
 	var n int
 	if err := h.pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM user_sessions WHERE session_token = $1`, token).Scan(&n); err != nil {
+		`SELECT count(*) FROM sessions WHERE id = $1 AND NOT COALESCE(revoked, false)`, id).Scan(&n); err != nil {
 		h.t.Fatal(err)
 	}
 	return n > 0
-}
-
-// signedInBrowser is a browser that holds the user's IdP session cookie.
-func (h *idp) signedInBrowser(u user, stopAt ...string) (*browser, string) {
-	h.t.Helper()
-	token := h.session(u)
-	b := newBrowser(h.t, stopAt...)
-	idpHost := strings.TrimPrefix(strings.TrimPrefix(h.env.idpURL, "http://"), "https://")
-	b.extraCookies[idpHost] = "openidx_session=" + token
-	return b, token
 }
 
 // spMetadata is what the IdP needs from a service provider's metadata.
@@ -253,11 +267,18 @@ func (h *idp) registerSP(name string, md spMetadata, encrypt bool) {
 	if md.encryptCert != "" && md.encryptCert != md.signingCert {
 		enc = md.encryptCert
 	}
+	// With its application, which carries the sign-on rules, as the management
+	// API writes the two.
+	h.exec(`DELETE FROM applications WHERE client_id IN
+	          (SELECT 'saml:' || id::text FROM saml_service_providers WHERE entity_id = $1)`, md.entityID)
 	h.exec(`DELETE FROM saml_service_providers WHERE entity_id = $1`, md.entityID)
-	h.exec(`INSERT INTO saml_service_providers
+	h.exec(`WITH sp AS (INSERT INTO saml_service_providers
 	          (org_id, name, entity_id, acs_url, slo_url, certificate, encryption_certificate,
 	           name_id_format, enabled, want_assertions_signed, encryption_enabled, require_signed_authn_requests)
-	        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, true, $9, $10)`,
+	        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, true, $9, $10)
+	        RETURNING id, name, org_id)
+	        INSERT INTO applications (client_id, name, type, protocol, redirect_uris, enabled, org_id)
+	        SELECT 'saml:' || id::text, name, 'web', 'saml', '{}', true, org_id FROM sp`,
 		defaultOrg, name, md.entityID, md.acs, md.slo, md.signingCert, enc,
 		"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress", encrypt, md.authnRequestsSigned)
 }

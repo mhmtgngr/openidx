@@ -11,7 +11,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
 	"strings"
@@ -19,9 +18,8 @@ import (
 
 	"github.com/beevik/etree"
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
-	"github.com/openidx/openidx/internal/common/middleware"
+	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/metrics"
 	"go.uber.org/zap"
@@ -76,6 +74,11 @@ type AuthnRequest struct {
 	RequestedAuthnContext       *RequestedAuthnContext `xml:"RequestedAuthnContext,omitempty"`
 	ForceAuthn                  bool                   `xml:"ForceAuthn,attr,omitempty"`
 	IsPassive                   bool                   `xml:"IsPassive,attr,omitempty"`
+	// Subject, when present, asks about one particular person.
+	Subject    *struct{} `xml:"Subject,omitempty"`
+	Conditions *struct {
+		NotOnOrAfter string `xml:"NotOnOrAfter,attr"`
+	} `xml:"Conditions,omitempty"`
 }
 
 // NameIDPolicy specifies the NameID format requested by the SP
@@ -102,6 +105,9 @@ type SAMLUser struct {
 	Roles        []string
 	SessionIndex string
 	AuthnInstant time.Time
+	// AuthnContextClass is how the person signed in, as the assertion says
+	// it. Empty means PasswordProtectedTransport.
+	AuthnContextClass string
 }
 
 // SAMLResponseBuilder constructs SAML Response assertions
@@ -117,6 +123,7 @@ type SAMLResponseBuilder struct {
 	notBefore     time.Time
 	notOnOrAfter  time.Time
 	authnInstant  time.Time
+	authnContext  string
 	sessionIndex  string
 	nameID        string
 	nameIDFormat  string
@@ -147,6 +154,7 @@ func (s *Service) NewSAMLResponseBuilder() *SAMLResponseBuilder {
 		notOnOrAfter: now.Add(5 * time.Minute),  // Short validity window
 		authnInstant: now,
 		sessionIndex: "_" + uuid.New().String(),
+		authnContext: samlClassPPT,
 		nameIDFormat: NameIDFormatEmail,
 		// Both signatures, always. The assertion signature is what a service
 		// provider that asks for signed assertions checks; the Response
@@ -270,7 +278,7 @@ func (b *SAMLResponseBuilder) Build() (string, error) {
 				AuthnInstant: b.authnInstant.Format(time.RFC3339),
 				SessionIndex: b.sessionIndex,
 				AuthnContext: IdPAuthnContext{
-					AuthnContextClassRef: "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
+					AuthnContextClassRef: b.authnContext,
 				},
 			},
 			AttributeStatement: attrStatement,
@@ -355,49 +363,59 @@ func (b *SAMLResponseBuilder) buildAttributeStatement() IdPAttributeStatement {
 	}
 }
 
-// handleIdPSSO processes SP-initiated SSO requests
-// This is the main SAML IdP SSO endpoint
+// handleIdPSSO receives an AuthnRequest (HTTP-Redirect or HTTP-POST). It
+// checks the request, keeps it, and sends the browser on to sign in
+// (saml_sso.go). Every input here is the caller's.
 func (s *Service) handleIdPSSO(c *gin.Context) {
 	ctx := c.Request.Context()
 	msg, err := readSAMLInbound(c, "SAMLRequest")
 	if errors.Is(err, errSAMLMessageMissing) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Missing SAMLRequest parameter"})
+		s.samlRefuse(c, http.StatusBadRequest, "Missing SAMLRequest parameter")
 		return
 	}
 	var authnReq *AuthnRequest
 	if err == nil {
 		authnReq, err = parseAuthnRequestXML(msg.xml)
 	}
+	if err == nil && !plainText(authnReq.Issuer, samlMaxEntityID) {
+		err = fmt.Errorf("%w: the Issuer is too long or not plain text", ErrInvalidAuthnRequest)
+	}
+	if err == nil && (msg.root.Tag != "AuthnRequest" || msg.root.NamespaceURI() != SAMLProtocolNamespace) {
+		err = fmt.Errorf("%w: not a SAML 2.0 AuthnRequest", ErrInvalidAuthnRequest)
+	}
 	if err != nil {
-		s.logger.Error("Failed to decode AuthnRequest", zap.Error(err))
+		s.logger.Warn("Failed to decode AuthnRequest", zap.Error(err))
 		s.logAuditEvent(ctx, "authentication", "saml_idp", "sso", "failure",
 			"", c.ClientIP(), "", "service_provider", map[string]interface{}{"reason": "invalid_authn_request"})
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid SAMLRequest", "details": err.Error()})
+		s.samlRefuse(c, http.StatusBadRequest, "Invalid SAMLRequest")
 		return
 	}
 	s.logger.Info("Received SAML AuthnRequest",
-		zap.String("request_id", authnReq.ID),
-		zap.String("issuer", authnReq.Issuer),
-		zap.String("acs_url", authnReq.AssertionConsumerServiceURL),
+		zap.String("request_id", logsafe.Clean(authnReq.ID)),
+		zap.String("issuer", logsafe.Clean(authnReq.Issuer)),
+		zap.String("acs_url", logsafe.Clean(authnReq.AssertionConsumerServiceURL)),
 	)
 
-	// Look up the Service Provider
-	sp, err := s.getSAMLServiceProviderByEntityID(ctx, authnReq.Issuer)
-	if err != nil {
-		s.logger.Error("Unknown service provider",
-			zap.String("entity_id", authnReq.Issuer),
-			zap.Error(err),
-		)
+	refuse := func(status int, entityID, reason, message string) {
 		s.logAuditEvent(ctx, "authentication", "saml_idp", "sso", "failure",
-			"", c.ClientIP(), authnReq.Issuer, "service_provider", map[string]interface{}{"reason": "unknown_service_provider", "entity_id": authnReq.Issuer})
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Unknown service provider"})
-		return
+			"", c.ClientIP(), entityID, "service_provider", map[string]interface{}{"reason": reason, "sp_entity_id": entityID})
+		s.samlRefuse(c, status, message)
 	}
 
+	// Look up the Service Provider. The first lookup spans organizations; the
+	// second holds it to the organization this request is for, so that one
+	// organization's people are never asserted to another's provider.
+	found, err := s.getSAMLServiceProviderByEntityID(ctx, authnReq.Issuer)
+	var sp *SAMLServiceProvider
+	if err == nil {
+		sp, err = s.getSAMLServiceProviderByID(ctx, found.ID)
+	}
+	if err != nil {
+		refuse(http.StatusBadRequest, authnReq.Issuer, "unknown_service_provider", "Unknown service provider")
+		return
+	}
 	if !sp.Enabled {
-		s.logAuditEvent(ctx, "authentication", "saml_idp", "sso", "failure",
-			"", c.ClientIP(), sp.EntityID, "service_provider", map[string]interface{}{"reason": "sp_disabled", "sp_entity_id": sp.EntityID})
-		c.JSON(http.StatusForbidden, gin.H{"error": "Service provider is disabled"})
+		refuse(http.StatusForbidden, sp.EntityID, "sp_disabled", "Service provider is disabled")
 		return
 	}
 
@@ -409,51 +427,117 @@ func (s *Service) handleIdPSSO(c *gin.Context) {
 	if verr != nil {
 		s.logger.Warn("AuthnRequest signature verification failed",
 			zap.String("sp_entity_id", sp.EntityID), zap.Error(verr))
-		s.logAuditEvent(ctx, "authentication", "saml_idp", "sso", "failure",
-			"", c.ClientIP(), sp.EntityID, "service_provider", map[string]interface{}{"reason": "authn_request_signature_invalid", "sp_entity_id": sp.EntityID})
-		c.JSON(http.StatusBadRequest, gin.H{"error": "AuthnRequest signature verification failed"})
+		refuse(http.StatusBadRequest, sp.EntityID, "authn_request_signature_invalid", "AuthnRequest signature verification failed")
 		return
 	}
 	// An SP registered as signing its requests (AuthnRequestsSigned in its
 	// metadata, or set by an administrator) must sign every one. An unsigned
 	// request in its name is exactly what a forged one looks like.
 	if sp.RequireSignedAuthnRequests && signed != messageSigned {
-		s.logger.Warn("Unsigned AuthnRequest from a service provider that must sign",
-			zap.String("sp_entity_id", sp.EntityID))
-		s.logAuditEvent(ctx, "authentication", "saml_idp", "sso", "failure",
-			"", c.ClientIP(), sp.EntityID, "service_provider", map[string]interface{}{"reason": "authn_request_unsigned", "sp_entity_id": sp.EntityID})
-		c.JSON(http.StatusBadRequest, gin.H{"error": "AuthnRequest must be signed"})
+		refuse(http.StatusBadRequest, sp.EntityID, "authn_request_unsigned", "AuthnRequest must be signed")
 		return
 	}
 
-	// Verify ACS URL matches what's registered
+	// The Response goes to the registered ACS URL and nowhere else; a request
+	// that names another one is refused.
 	if authnReq.AssertionConsumerServiceURL != "" && authnReq.AssertionConsumerServiceURL != sp.ACSURL {
-		s.logger.Warn("ACS URL mismatch",
-			zap.String("request_acs", authnReq.AssertionConsumerServiceURL),
-			zap.String("registered_acs", sp.ACSURL),
-		)
-		s.logAuditEvent(ctx, "authentication", "saml_idp", "sso", "failure",
-			"", c.ClientIP(), sp.EntityID, "service_provider", map[string]interface{}{"reason": "acs_url_mismatch", "sp_entity_id": sp.EntityID, "requested_acs": authnReq.AssertionConsumerServiceURL})
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid ACS URL"})
+		refuse(http.StatusBadRequest, sp.EntityID, "acs_url_mismatch", "Invalid ACS URL")
 		return
 	}
 
-	// SP-initiated sign-on is not offered. The request is validated above,
-	// so a forged or malformed one is still answered as such, and a genuine
-	// one is then refused: this path sent an unauthenticated browser to
-	// /login?saml_sso_session=, which nothing reads, and an authenticated one
-	// straight to an assertion with no MFA policy, assignment gate or device
-	// gate applied. Applications use OIDC (docs/docs/guides/SAML.md).
-	s.logAuditEvent(ctx, "authentication", "saml_idp", "sso", "failure",
-		"", c.ClientIP(), sp.EntityID, "service_provider", map[string]interface{}{"reason": errSAMLSPInitiatedUnsupported, "sp_entity_id": sp.EntityID})
-	c.JSON(http.StatusForbidden, gin.H{
-		"error":             errSAMLSPInitiatedUnsupported,
-		"error_description": "SP-initiated SAML sign-on is not supported. Connect this application with OpenID Connect.",
-	})
+	if !s.samlSignOnEnabled() {
+		refuse(http.StatusNotFound, sp.EntityID, "saml_idp_disabled", "saml_idp_disabled")
+		return
+	}
+
+	// A signed message says where it was sent (SAML Bindings 3.4.5.2 and
+	// 3.5.5.2), so one signed for another IdP cannot be passed on to this one.
+	if (authnReq.Destination == "" && signed == messageSigned) ||
+		(authnReq.Destination != "" && !s.isOwnSSOEndpoint(c, authnReq.Destination)) {
+		refuse(http.StatusBadRequest, sp.EntityID, "authn_request_wrong_destination", "AuthnRequest is addressed to another endpoint")
+		return
+	}
+	var notOnOrAfter string
+	if authnReq.Conditions != nil {
+		notOnOrAfter = authnReq.Conditions.NotOnOrAfter
+	}
+	if ferr := checkAuthnRequestFreshness(authnReq.IssueInstant, notOnOrAfter, time.Now()); ferr != nil {
+		refuse(http.StatusBadRequest, sp.EntityID, "authn_request_expired", "AuthnRequest has expired or is not yet valid")
+		return
+	}
+	if !plainText(authnReq.ID, samlMaxRequestID) || strings.ContainsAny(authnReq.ID, " <>&\"'") {
+		refuse(http.StatusBadRequest, sp.EntityID, "invalid_authn_request", "Invalid SAMLRequest")
+		return
+	}
+	if !plainText(msg.relayState, samlMaxRelayState) {
+		refuse(http.StatusBadRequest, sp.EntityID, "relay_state_invalid", "RelayState is too long or not plain text")
+		return
+	}
+	// Last of the refusals that get a page, so a request refused above does
+	// not use up its ID.
+	if rerr := s.claimAuthnRequestID(ctx, sp.ID, authnReq.ID); rerr != nil {
+		if errors.Is(rerr, errSAMLMessageReplayed) {
+			refuse(http.StatusBadRequest, sp.EntityID, "authn_request_replayed", "AuthnRequest has already been used")
+			return
+		}
+		s.logger.Error("Could not record the AuthnRequest ID; refusing rather than accept a possible replay", zap.Error(rerr))
+		refuse(http.StatusServiceUnavailable, sp.EntityID, "replay_store_unavailable", "Sign-on is temporarily unavailable")
+		return
+	}
+
+	// From here the request is genuine enough to answer: a refusal goes to
+	// the provider as a SAML status.
+	pending := &samlPendingSignOn{
+		SPID: sp.ID, EntityID: sp.EntityID,
+		RequestID: authnReq.ID, RelayState: msg.relayState,
+		ForceAuthn: authnReq.ForceAuthn, IsPassive: authnReq.IsPassive,
+	}
+	if authnReq.NameIDPolicy != nil {
+		pending.NameIDFormat = authnReq.NameIDPolicy.Format
+	}
+	unknownContext := false
+	if rac := authnReq.RequestedAuthnContext; rac != nil {
+		// One that names no class asks for something else (a declaration),
+		// which is not the same as asking for nothing. The list is kept until
+		// the person has signed in, so it is bounded.
+		n := len(rac.AuthnContextClassRefs)
+		unknownContext = n == 0 || n > samlMaxContextClasses || !plainText(rac.Comparison, samlMaxRequestID)
+		for _, class := range rac.AuthnContextClassRefs {
+			class = strings.TrimSpace(class)
+			unknownContext = unknownContext || !plainText(class, samlMaxRequestID)
+			pending.Classes = append(pending.Classes, class)
+		}
+		pending.Comparison = rac.Comparison
+	}
+	deny := func(reason, status, detail string) {
+		s.denySAMLSignOn(c, sp, pending, "", reason, status, detail)
+	}
+	switch {
+	case authnReq.ProtocolBinding != "" && authnReq.ProtocolBinding != SAMLBindingHTTPPost:
+		deny("unsupported_binding", samlStatusRequester, samlStatusUnsupportedBinding)
+	case authnReq.Subject != nil:
+		// The provider asks about a particular person. Answering with
+		// whoever signs in would not be an answer to that.
+		deny("subject_not_supported", samlStatusRequester, samlStatusRequestUnsupported)
+	case unknownContext:
+		deny("authn_context_unsupported", samlStatusResponder, samlStatusNoAuthnContext)
+	case !knownNameIDFormat(pending.NameIDFormat):
+		deny("name_id_format_unsupported", samlStatusRequester, samlStatusInvalidNameIDPolicy)
+	case authnReq.ForceAuthn && authnReq.IsPassive:
+		// Sign in again, without showing anything: not possible.
+		deny("no_passive", samlStatusResponder, samlStatusNoPassive)
+	default:
+		s.startSAMLSignOn(c, pending)
+	}
 }
 
-// errSAMLSPInitiatedUnsupported is the answer to every valid AuthnRequest.
-const errSAMLSPInitiatedUnsupported = "saml_sp_initiated_unsupported"
+func knownNameIDFormat(format string) bool {
+	switch format {
+	case "", NameIDFormatEmail, NameIDFormatPersistent, NameIDFormatTransient, NameIDFormatUnspecified:
+		return true
+	}
+	return false
+}
 
 // handleIdPInitiatedSSO is IdP-initiated ("unsolicited") single sign-on:
 //
@@ -463,116 +547,45 @@ const errSAMLSPInitiatedUnsupported = "saml_sp_initiated_unsupported"
 // carries no InResponseTo, which is how a service provider tells an
 // unsolicited response from a solicited one. It goes to the ACS URL registered
 // for the service provider and nowhere else, and RelayState is passed through
-// for the service provider to interpret, as SAML Bindings 3.4.3 says.
+// for the service provider to interpret, as SAML Bindings 3.4.3 says. The
+// sign-in is the one an AuthnRequest gets.
 func (s *Service) handleIdPInitiatedSSO(c *gin.Context) {
 	ctx := c.Request.Context()
-	// Off unless SAML_IDP_ENABLED: an IdP-initiated assertion is issued
-	// from the browser session alone, with no MFA policy, assignment gate or
-	// device gate in front of it.
-	if s.config == nil || !s.config.SAMLIdPEnabled {
+	if !s.samlSignOnEnabled() {
 		c.JSON(http.StatusNotFound, gin.H{
 			"error":             "saml_idp_disabled",
-			"error_description": "IdP-initiated SAML sign-on is turned off (SAML_IDP_ENABLED).",
+			"error_description": "SAML sign-on is turned off (SAML_IDP_ENABLED).",
 		})
 		return
 	}
 	entityID := c.Query("sp_entity_id")
 	if entityID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Missing sp_entity_id parameter"})
+		s.samlRefuse(c, http.StatusBadRequest, "Missing sp_entity_id parameter")
 		return
 	}
-	sp, err := s.getSAMLServiceProviderByEntityID(ctx, entityID)
+	found, err := s.getSAMLServiceProviderByEntityID(ctx, entityID)
+	var sp *SAMLServiceProvider
+	if err == nil {
+		sp, err = s.getSAMLServiceProviderByID(ctx, found.ID)
+	}
 	if err != nil {
 		s.logAuditEvent(ctx, "authentication", "saml_idp", "sso_unsolicited", "failure",
 			"", c.ClientIP(), entityID, "service_provider", map[string]interface{}{"reason": "unknown_service_provider", "entity_id": entityID})
-		c.JSON(http.StatusNotFound, gin.H{"error": "Unknown service provider"})
+		s.samlRefuse(c, http.StatusNotFound, "Unknown service provider")
 		return
 	}
 	if !sp.Enabled {
 		s.logAuditEvent(ctx, "authentication", "saml_idp", "sso_unsolicited", "failure",
 			"", c.ClientIP(), sp.EntityID, "service_provider", map[string]interface{}{"reason": "sp_disabled", "sp_entity_id": sp.EntityID})
-		c.JSON(http.StatusForbidden, gin.H{"error": "Service provider is disabled"})
+		s.samlRefuse(c, http.StatusForbidden, "Service provider is disabled")
 		return
 	}
-	// An empty ID is what makes the Response unsolicited: InResponseTo is
-	// omitted from the Response and from SubjectConfirmationData alike.
-	s.completeSAMLSSO(c, sp, &AuthnRequest{Issuer: sp.EntityID}, c.Query("RelayState"))
-}
-
-// completeSAMLSSO issues the Response for an authenticated user, or sends an
-// unauthenticated one to the login page. Both SSO entry points end here, so
-// the two cannot drift in how a user is authenticated, what the assertion
-// carries, or how the session is recorded for Single Logout.
-func (s *Service) completeSAMLSSO(c *gin.Context, sp *SAMLServiceProvider, authnReq *AuthnRequest, relayState string) {
-	ctx := c.Request.Context()
-	action := "sso"
-	if authnReq.ID == "" {
-		action = "sso_unsolicited"
-	}
-
-	// Check user authentication
-	user, err := s.authenticateIdPUser(c)
-	if err != nil {
-		// User not authenticated - store request context and redirect to login
-		ssoSession := generateRandomToken(32)
-		ssoData := map[string]interface{}{
-			"sp_id":          sp.ID,
-			"entity_id":      sp.EntityID,
-			"request_id":     authnReq.ID,
-			"acs_url":        sp.ACSURL,
-			"relay_state":    relayState,
-			"name_id_format": getNameIDFormat(authnReq.NameIDPolicy),
-		}
-		ssoDataJSON, _ := json.Marshal(ssoData)
-
-		s.redis.Client.Set(ctx,
-			"saml_idp_sso:"+ssoSession,
-			string(ssoDataJSON),
-			10*time.Minute,
-		)
-
-		baseURL := s.getBaseURL(c)
-		loginURL := fmt.Sprintf("%s/login?saml_sso_session=%s", baseURL, ssoSession)
-		c.Redirect(http.StatusFound, loginURL)
+	relayState := c.Query("RelayState")
+	if !plainText(relayState, samlMaxRelayState) {
+		s.samlRefuse(c, http.StatusBadRequest, "RelayState is too long or not plain text")
 		return
 	}
-
-	// Generate a SessionIndex for this SSO and attach it to the assertion so
-	// SP-initiated SLO can correlate logout back to this session.
-	sessionIndex := "_" + strings.ReplaceAll(uuid.New().String(), "-", "")
-	user.SessionIndex = sessionIndex
-
-	// Generate SAML Response
-	samlResponse, nameID, nameIDFormat, err := s.buildSAMLResponseForUser(user, sp, authnReq)
-	if err != nil {
-		s.logger.Error("Failed to build SAML Response", zap.Error(err))
-		s.logAuditEvent(ctx, "authentication", "saml_idp", action, "failure",
-			user.ID, c.ClientIP(), sp.EntityID, "service_provider", map[string]interface{}{"reason": "response_build_failed", "sp_entity_id": sp.EntityID})
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to build SAML Response"})
-		return
-	}
-
-	// Record the SAML session so SP-initiated SLO can locate it by SessionIndex
-	// (and NameID-based lookup). Failure here degrades SLO but must not fail SSO.
-	if err := s.recordSAMLSession(ctx, user.ID, sp.ID, sp.EntityID, sessionIndex, nameID, nameIDFormat); err != nil {
-		s.logger.Warn("Failed to record SAML session for SLO",
-			zap.String("user_id", user.ID),
-			zap.String("sp_entity_id", sp.EntityID),
-			zap.Error(err))
-	}
-
-	clientIP := c.ClientIP()
-	s.logAuditEvent(c.Request.Context(), "authentication", "saml_idp", action, "success",
-		user.ID, clientIP, sp.EntityID, "service_provider",
-		map[string]interface{}{
-			"sp_entity_id":  sp.EntityID,
-			"sp_name":       sp.Name,
-			"request_id":    authnReq.ID,
-			"session_index": sessionIndex,
-		})
-
-	// Send response to SP via auto-submit form
-	s.sendSAMLResponseToSP(c, sp.ACSURL, samlResponse, relayState)
+	s.startSAMLSignOn(c, &samlPendingSignOn{SPID: sp.ID, EntityID: sp.EntityID, RelayState: relayState})
 }
 
 // parseAuthnRequestXML parses and validates a decoded SAML AuthnRequest.
@@ -596,162 +609,6 @@ func parseAuthnRequestXML(decoded []byte) (*AuthnRequest, error) {
 	}
 
 	return &req, nil
-}
-
-// authenticateIdPUser checks if the user is authenticated and returns user info
-func (s *Service) authenticateIdPUser(c *gin.Context) (*SAMLUser, error) {
-	// Check Authorization header for Bearer token
-	authHeader := c.GetHeader("Authorization")
-	if strings.HasPrefix(authHeader, "Bearer ") {
-		tokenStr := strings.TrimPrefix(authHeader, "Bearer ")
-		return s.extractSAMLUserFromToken(c.Request.Context(), tokenStr)
-	}
-
-	// Check for session cookie
-	sessionCookie, err := c.Cookie("openidx_session")
-	if err == nil && sessionCookie != "" {
-		return s.extractSAMLUserFromSession(c.Request.Context(), sessionCookie)
-	}
-
-	return nil, fmt.Errorf("user not authenticated")
-}
-
-// extractSAMLUserFromToken extracts SAML user info from a JWT token
-func (s *Service) extractSAMLUserFromToken(reqCtx context.Context, tokenStr string) (*SAMLUser, error) {
-	token, err := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
-		// Support both RSA and Ed25519 signing methods
-		switch t.Method.(type) {
-		case *jwt.SigningMethodRSA:
-			if s.activePublicKey() == nil {
-				return nil, fmt.Errorf("RSA public key not configured")
-			}
-			return s.activePublicKey(), nil
-		case *jwt.SigningMethodEd25519:
-			// Ed25519 not yet supported - use RSA only
-			return nil, fmt.Errorf("Ed25519 not supported, use RS256")
-		default:
-			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
-		}
-	})
-	if err != nil {
-		return nil, fmt.Errorf("invalid token: %w", err)
-	}
-	if !token.Valid {
-		return nil, fmt.Errorf("token is not valid")
-	}
-
-	claims, ok := token.Claims.(jwt.MapClaims)
-	if !ok {
-		return nil, fmt.Errorf("invalid token claims")
-	}
-
-	// The bearer has to be an access token. An ID token verifies against the
-	// same key, but it is given to every relying party the user signs in to,
-	// and must not be enough to sign the user in to a service provider here.
-	if !middleware.IsAccessToken(token.Header, claims) {
-		return nil, fmt.Errorf("invalid token: %w", middleware.ErrNotAccessToken)
-	}
-	// And one minted in this organization: the assertion is issued to this
-	// organization's service provider about a user of this organization.
-	if _, err := tokenOrgForRequest(reqCtx, claims); err != nil {
-		return nil, fmt.Errorf("invalid token: %w", err)
-	}
-	// Signing a user in to a service provider is OpenIDX acting for them, so
-	// the token must be one of an application allowed to call OpenIDX's own
-	// APIs, not any relying party's.
-	if !middleware.HasAPIAccess(claims) {
-		return nil, fmt.Errorf("invalid token: %w", middleware.ErrNoAPIAccess)
-	}
-
-	userID, _ := claims["sub"].(string)
-	email, _ := claims["email"].(string)
-	name, _ := claims["name"].(string)
-
-	if userID == "" {
-		return nil, fmt.Errorf("missing sub claim")
-	}
-
-	org, err := orgctx.From(reqCtx)
-	if err != nil {
-		return nil, err
-	}
-
-	// Fetch additional user details with timeout. Derive from the request
-	// context so the org carried on it survives into the scoped queries.
-	var firstName, lastName string
-	ctx, cancel := context.WithTimeout(reqCtx, 5*time.Second)
-	defer cancel()
-	_ = s.db.Pool.QueryRow(ctx,
-		"SELECT COALESCE(first_name, ''), COALESCE(last_name, '') FROM users WHERE id = $1 AND org_id = $2",
-		userID, org.ID).Scan(&firstName, &lastName)
-
-	if firstName == "" && lastName == "" && name != "" {
-		// Try to parse name into first/last
-		parts := strings.SplitN(name, " ", 2)
-		if len(parts) > 0 {
-			firstName = parts[0]
-		}
-		if len(parts) > 1 {
-			lastName = parts[1]
-		}
-	}
-
-	groups := s.getUserGroups(ctx, userID)
-	roles := s.getUserRoles(ctx, userID)
-
-	return &SAMLUser{
-		ID:           userID,
-		Email:        email,
-		FirstName:    firstName,
-		LastName:     lastName,
-		DisplayName:  name,
-		Groups:       groups,
-		Roles:        roles,
-		AuthnInstant: time.Now(),
-	}, nil
-}
-
-// extractSAMLUserFromSession extracts SAML user info from a session cookie
-func (s *Service) extractSAMLUserFromSession(ctx context.Context, sessionID string) (*SAMLUser, error) {
-	org, err := orgctx.From(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	var userID string
-	err = s.db.Pool.QueryRow(ctx,
-		"SELECT user_id FROM user_sessions WHERE session_token = $1 AND org_id = $2 AND expires_at > NOW()",
-		sessionID, org.ID).Scan(&userID)
-	if err != nil {
-		return nil, fmt.Errorf("invalid session: %w", err)
-	}
-
-	var email, firstName, lastName string
-	err = s.db.Pool.QueryRow(ctx,
-		"SELECT COALESCE(email, ''), COALESCE(first_name, ''), COALESCE(last_name, '') FROM users WHERE id = $1 AND org_id = $2",
-		userID, org.ID).Scan(&email, &firstName, &lastName)
-	if err != nil {
-		return nil, fmt.Errorf("user not found: %w", err)
-	}
-
-	displayName := firstName
-	if lastName != "" {
-		displayName += " " + lastName
-	}
-
-	groups := s.getUserGroups(ctx, userID)
-	roles := s.getUserRoles(ctx, userID)
-
-	return &SAMLUser{
-		ID:           userID,
-		Email:        email,
-		FirstName:    firstName,
-		LastName:     lastName,
-		DisplayName:  displayName,
-		Groups:       groups,
-		Roles:        roles,
-		AuthnInstant: time.Now(),
-	}, nil
 }
 
 // getUserRoles fetches the names of the roles a user holds now: a role whose
@@ -842,6 +699,12 @@ func (s *Service) buildSAMLResponseForUser(user *SAMLUser, sp *SAMLServiceProvid
 	builder.SetAttributes(attributes)
 	if user.SessionIndex != "" {
 		builder.SetSessionIndex(user.SessionIndex)
+	}
+	if !user.AuthnInstant.IsZero() {
+		builder.authnInstant = user.AuthnInstant.UTC()
+	}
+	if user.AuthnContextClass != "" {
+		builder.authnContext = user.AuthnContextClass
 	}
 	if sp.EncryptionEnabled {
 		// Fail closed: an SP that asked for encrypted assertions must never
@@ -937,46 +800,6 @@ func generateTransientID() string {
 		panic("saml: transient NameID requires crypto/rand: " + err.Error())
 	}
 	return base64.RawURLEncoding.EncodeToString(b)
-}
-
-// sendSAMLResponseToSP sends the SAML Response to the SP's ACS endpoint
-func (s *Service) sendSAMLResponseToSP(c *gin.Context, acsURL, samlResponse, relayState string) {
-	encodedResponse := base64.StdEncoding.EncodeToString([]byte(samlResponse))
-
-	// Build HTML page with auto-submit form
-	htmlContent := `<!DOCTYPE html>
-<html>
-<head>
-	<title>SAML SSO</title>
-	<style>
-		body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; background: #f5f5f5; }
-		.container { text-align: center; padding: 2rem; background: white; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
-		h2 { margin: 0 0 1rem 0; color: #333; }
-		p { color: #666; margin-bottom: 1.5rem; }
-		.progress { width: 200px; height: 4px; background: #e0e0e0; border-radius: 2px; margin: 0 auto; overflow: hidden; }
-		.progress-bar { height: 100%%; background: #4285f4; animation: progress 1.5s ease-in-out; }
-		@keyframes progress { from { width: 0; } to { width: 100%%; } }
-	</style>
-</head>
-<body onload="document.forms[0].submit()">
-	<div class="container">
-		<h2>Signing you in...</h2>
-		<p>You are being redirected to the service provider.</p>
-		<div class="progress"><div class="progress-bar"></div></div>
-		<noscript>
-			<p>JavaScript is required. Please click the button below to continue.</p>
-		</noscript>
-	</div>
-	<form method="POST" action="` + html.EscapeString(acsURL) + `" style="display:none">
-		<input type="hidden" name="SAMLResponse" value="` + html.EscapeString(encodedResponse) + `" />
-		<input type="hidden" name="RelayState" value="` + html.EscapeString(relayState) + `" />
-		<noscript><input type="submit" value="Continue" /></noscript>
-	</form>
-</body>
-</html>`
-
-	c.Header("Content-Type", "text/html; charset=utf-8")
-	c.String(http.StatusOK, htmlContent)
 }
 
 // generateRandomToken generates a cryptographically random token
@@ -1339,6 +1162,10 @@ func (s *Service) RegisterSAMLIdPRoutes(router *gin.Engine, mgmtAuth gin.Handler
 		// Single Sign-On endpoint - receives AuthnRequest from SPs
 		idp.GET("/sso", s.handleIdPSSO)
 		idp.POST("/sso", s.handleIdPSSO)
+		// The browser steps of a sign-on: answered from the session or sent
+		// to sign in, and back from signing in (saml_sso.go).
+		idp.GET("/sso/continue", s.handleIdPSSOContinue)
+		idp.GET("/sso/resume", s.handleIdPSSOResume)
 
 		// IdP-initiated (unsolicited) Single Sign-On to a registered SP
 		idp.GET("/sso/unsolicited", s.handleIdPInitiatedSSO)

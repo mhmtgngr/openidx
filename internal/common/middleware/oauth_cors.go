@@ -82,6 +82,14 @@ func OAuthCORSWithConsole(consoleOrigin string, protocolWildcard bool, allowedOr
 			CORS(origin)(c)
 			return
 		}
+		// A SAML message arrives as a form another site's page posts: a
+		// navigation, which CORS does not govern, carrying that site's Origin.
+		// Nothing is granted to a script (no Access-Control header), and the
+		// message is judged by its signature and content, not by its origin.
+		if p := c.Request.URL.Path; c.Request.Method == http.MethodPost && (p == "/saml/idp/sso" || p == "/saml/idp/slo") {
+			c.Next()
+			return
+		}
 		if protocolWildcard && IsOAuthProtocolPath(c.Request.URL.Path) {
 			c.Header("Access-Control-Allow-Origin", "*")
 			c.Header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")

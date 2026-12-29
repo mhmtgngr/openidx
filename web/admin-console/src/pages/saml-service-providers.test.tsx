@@ -57,6 +57,19 @@ describe('SAMLServiceProvidersPage', () => {
     })
   })
 
+  it('says sign-on is off unless the server says it is on', async () => {
+    render(<SAMLServiceProvidersPage />, { wrapper: createWrapper() })
+    expect(await screen.findByText(/no provider on this page can sign anyone in/i)).toBeInTheDocument()
+    expect(screen.queryByText(/saml sign-on is on\./i)).not.toBeInTheDocument()
+  })
+
+  it('says sign-on is on when the server says so', async () => {
+    vi.mocked(api.get).mockResolvedValue({ service_providers: [slackSP], sign_on_enabled: true })
+    render(<SAMLServiceProvidersPage />, { wrapper: createWrapper() })
+    expect(await screen.findByText(/saml sign-on is on\./i)).toBeInTheDocument()
+    expect(screen.queryByText(/no provider on this page/i)).not.toBeInTheDocument()
+  })
+
   it('renders the heading + subtitle + Add SP / Download metadata buttons', async () => {
     render(<SAMLServiceProvidersPage />, { wrapper: createWrapper() })
 
