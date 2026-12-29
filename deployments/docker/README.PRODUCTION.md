@@ -87,7 +87,7 @@ SMTP_FROM=noreply@example.com
 
 ### Access controls
 
-Every access control is enforced from the start. `.env` lists them under
+Every access control but the OPA policy below is enforced from the start. `.env` lists them under
 "Access controls". To try one without its effect, set it to `observe` and set
 `ENFORCEMENT_OBSERVE_UNTIL` to a date: past that date the services refuse to
 start until it is enforced again.
@@ -97,15 +97,18 @@ created under **Proxy Routes** is governed by the roles and groups on the route
 instead: with both empty, everyone who can sign in reaches it.
 
 A second check by policy (OPA, `opa/policies`) of who may call the
-administration, governance and provisioning APIs is off by default. To turn it
-on, add these to `.env` and run `./scripts/prod-up.sh`:
+administration, governance and provisioning APIs observes on a new install: it
+logs `OPA would deny request (observe)` and refuses nothing. Read those lines,
+then set `OPA_AUTHZ_MODE=enforce` in `.env` and run `./scripts/prod-up.sh`.
+Enforcing, those APIs refuse everyone within seconds of OPA going down.
+
+An install made before this default has neither name in its `.env` and does not
+ask OPA. To turn it on there, add:
 
 ```bash
 ENABLE_OPA_AUTHZ=true
-OPA_AUTHZ_MODE=observe   # logs what it would refuse; then set enforce
+OPA_AUTHZ_MODE=observe
 ```
-
-Enforcing, those APIs refuse everyone within seconds of OPA going down.
 
 ### Request limits
 

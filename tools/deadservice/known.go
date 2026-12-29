@@ -65,14 +65,11 @@ var knownDead = map[string]string{
 	// DeviceFingerprinter: canvas/WebGL/audio fingerprint capture with a
 	// fingerprint store, whose configuration comments describe browser-side
 	// collection no console page performs. The live device signal is the posture
-	// agent and device_trust. TrustLevel and IsPrivateIP came out with it, into
-	// trust_level.go and ip.go, because the risk scorer uses both.
+	// agent and device_trust.
 	//
-	// RiskAssessment stays -- CalculateRiskScore returns it and the service acts
-	// on its Score and Recommendation. What left the register with it were its
-	// three methods, GetSignalSummary, ToJSON and GetHighRiskSignals: a
-	// reporting surface no caller anywhere used, whose only exercise was three
-	// tests written against it.
+	// The weighted Scorer, its RiskAssessment and the service methods that only
+	// it or nothing called have left too. The score that is acted on at login is
+	// risk.Service.CalculateRiskScore.
 
 	// ---- metrics -----------------------------------------------------------
 

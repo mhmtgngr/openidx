@@ -1,17 +1,16 @@
 package opa
 
 import (
-	"hash/fnv"
-	"sort"
-	"strconv"
-	"strings"
+	"crypto/sha256"
+	"encoding/json"
+	"slices"
 	"sync"
 	"time"
 )
 
 // decisionCache is a small, TTL-bounded in-process cache of OPA allow/deny
-// decisions, keyed on the authorization input (subject + roles/groups + tenant +
-// resource + method + path). It keeps the same authorization decision from
+// decisions, keyed on the authorization input (subject + roles/groups/delegations +
+// tenant + resource + method + path). It keeps the same authorization decision from
 // re-hitting OPA on every request in a burst, which removes OPA from the hot
 // path for the common case while a short TTL keeps decisions fresh enough that a
 // policy or role change takes effect within seconds.
@@ -68,34 +67,14 @@ func (dc *decisionCache) put(key string, d Decision) {
 	dc.entries[key] = cacheEntry{decision: d, expires: time.Now().Add(dc.ttl)}
 }
 
-// cacheKey builds a stable key for an authorization input. Roles and groups are
-// sorted so ordering doesn't fragment the cache.
+// cacheKey builds a stable key for an authorization input: a digest of all of it,
+// so that no two inputs share a decision. The lists are sorted so ordering
+// doesn't fragment the cache.
 func cacheKey(in Input) string {
-	roles := append([]string(nil), in.User.Roles...)
-	sort.Strings(roles)
-	groups := append([]string(nil), in.User.Groups...)
-	sort.Strings(groups)
-
-	var b strings.Builder
-	b.WriteString(in.User.ID)
-	b.WriteByte('|')
-	b.WriteString(strconv.FormatBool(in.User.Authenticated))
-	b.WriteByte('|')
-	b.WriteString(in.User.TenantID)
-	b.WriteByte('|')
-	b.WriteString(strings.Join(roles, ","))
-	b.WriteByte('|')
-	b.WriteString(strings.Join(groups, ","))
-	b.WriteByte('|')
-	b.WriteString(in.Resource.Type)
-	b.WriteByte('|')
-	b.WriteString(in.Resource.Route)
-	b.WriteByte('|')
-	b.WriteString(in.Method)
-	b.WriteByte('|')
-	b.WriteString(in.Path)
-
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(b.String()))
-	return strconv.FormatUint(h.Sum64(), 16)
+	for _, list := range []*[]string{&in.User.Roles, &in.User.Groups, &in.User.DelegatedPermissions} {
+		*list = slices.Sorted(slices.Values(*list))
+	}
+	b, _ := json.Marshal(in) // strings and booleans only
+	sum := sha256.Sum256(b)
+	return string(sum[:])
 }

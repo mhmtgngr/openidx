@@ -1391,3 +1391,30 @@ func BenchmarkInputMarshal(b *testing.B) {
 		}
 	}
 }
+
+// Two callers share a cached decision only when OPA would be asked the same
+// question about both.
+func TestCacheKeyTellsInputsApart(t *testing.T) {
+	base := Input{
+		User:     UserContext{ID: "u-1", Roles: []string{"a", "b"}, DelegatedPermissions: []string{"x:read", "y:read"}, Authenticated: true},
+		Resource: ResourceContext{Type: "user", Route: "/users/:id"},
+		Method:   http.MethodGet, Path: "/users/1",
+	}
+	same := base
+	same.User.Roles = []string{"b", "a"}
+	same.User.DelegatedPermissions = []string{"y:read", "x:read"}
+	assert.Equal(t, cacheKey(base), cacheKey(same), "order does not matter")
+	assert.Equal(t, []string{"b", "a"}, same.User.Roles, "the caller's own list is left alone")
+
+	for name, change := range map[string]func(*Input){
+		"no delegation":      func(in *Input) { in.User.DelegatedPermissions = nil },
+		"another delegation": func(in *Input) { in.User.DelegatedPermissions = []string{"x:read"} },
+		"one joined role":    func(in *Input) { in.User.Roles = []string{"a,b"} },
+		"a machine":          func(in *Input) { in.User.Machine = true },
+		"another path":       func(in *Input) { in.Path = "/users/2" },
+	} {
+		other := base
+		change(&other)
+		assert.NotEqual(t, cacheKey(base), cacheKey(other), name)
+	}
+}

@@ -117,7 +117,13 @@ ELASTICSEARCH_URL=http://localhost:9200
 # ----- API gateway (APISIX) -----
 APISIX_ADMIN_KEY=${APISIX_ADMIN_KEY}
 
-# ----- OPA -----
+# ----- OPA (fresh-install default, #980) -----
+# The policy is asked about every call to the administration, governance and
+# provisioning APIs, and what it would refuse is logged; nothing is refused.
+# Set enforce yourself once those log lines read right. The lite install runs no
+# OPA and does not read these.
+ENABLE_OPA_AUTHZ=true
+OPA_AUTHZ_MODE=observe
 OPA_URL=http://localhost:8281
 
 # ----- Security -----

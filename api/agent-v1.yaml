@@ -177,18 +177,23 @@ paths:
     post:
       summary: Get a one-time enrolment ticket for the overlay
       description: >-
-        For a client that joins the overlay itself. The bearer is an access
-        token with the agent.enroll scope or an enrolment token. The body is
-        empty.
+        For a client that joins the overlay itself. It sends an access token
+        with the agent.enroll scope as the bearer, with no body, or an
+        enrolment token in the body.
       security:
         - userToken: []
-        - enrolmentToken: []
+        - {}
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OverlayTicketRequest' }
       responses:
         '200':
           description: The ticket
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OverlayTicket' }
+        '401': { $ref: '#/components/responses/Refused' }
         '403': { $ref: '#/components/responses/Refused' }
 components:
   securitySchemes:
@@ -233,6 +238,7 @@ components:
       properties:
         error: { type: string }
         code: { type: string }
+        error_description: { type: string, x-go-agent-ignores: true, description: 'Sent by /enroll with insufficient_scope' }
     EnrollRequest:
       type: object
       properties:
@@ -445,6 +451,11 @@ components:
       properties:
         type: { type: string }
         payload: {}
+    OverlayTicketRequest:
+      type: object
+      properties:
+        enrollment_token: { type: string, x-go-agent-ignores: true }
+        passkey: { type: object, x-go-agent-ignores: true, description: Read only to refuse it; not supported yet }
     OverlayTicket:
       type: object
       required: [ziti_enrollment_jwt, identity_name]

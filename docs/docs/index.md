@@ -51,7 +51,7 @@ network plane:
 | Service | Port | Responsibility |
 |---------|------|----------------|
 | Identity Service | 8001 | Users, groups, sessions, MFA, federation, passwordless |
-| Governance Service | 8002 | Access reviews, ABAC policies, certifications (OPA authorization is optional and off by default) |
+| Governance Service | 8002 | Access reviews, ABAC policies, certifications (OPA authorization observes on a fresh install; enforcing is optional) |
 | Provisioning Service | 8003 | SCIM 2.0, provisioning rules |
 | Audit Service | 8004 | Unified audit events, streaming, compliance reports |
 | Admin API | 8005 | Aggregated admin surface behind the console |

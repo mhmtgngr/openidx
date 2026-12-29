@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
+	"github.com/openidx/openidx/internal/common/opa"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/common/testsupport"
 	"github.com/openidx/openidx/internal/migrations"
@@ -129,6 +131,71 @@ func TestResolveDelegations_TenantIsolation(t *testing.T) {
 			"the only scoping there is, and it merges straight into the set RequirePermission "+
 			"decides on: %q would be granted in an organization that never delegated it",
 			inB, perm)
+	}
+}
+
+// What OPA is told of a delegation is the acting organization's, and OPA's
+// answer is what counts. The stub grants exactly the delegated permission.
+func TestOPAIsToldOnlyTheActingOrganizationsDelegations(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	pool := delegationTestPool(t)
+	orgA, orgB, delegate, perm := seedDelegationFixture(t, pool, "opa")
+	var told []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Input opa.Input `json:"input"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		told = body.Input.User.DelegatedPermissions
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": opa.Decision{Allow: slices.Contains(told, perm)}})
+	}))
+	defer srv.Close()
+	// One client, so its decision cache sees every caller below.
+	client := opa.NewClient(srv.URL, zap.NewNop())
+
+	const nobody = "00000000-0000-0000-0000-0000000000c3"
+	call := func(orgID, userID string, roles []string) int {
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			if orgID != "" {
+				c.Request = c.Request.WithContext(orgctx.With(c.Request.Context(), orgctx.Org{ID: orgID}))
+			}
+			c.Set("user_id", userID)
+			if roles != nil {
+				c.Set("roles", roles)
+			}
+		}, DelegatedPermissions(pool), OPAAuthz(client, zap.NewNop(), false))
+		r.GET("/x", func(c *gin.Context) { c.Status(http.StatusOK) })
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x", nil))
+		return w.Code
+	}
+
+	user := []string{"user"}
+	if got := call(orgA, delegate, user); got != http.StatusOK {
+		t.Fatalf("the delegate in their own organization answered %d; OPA was told %v, want [%s]", got, told, perm)
+	}
+	for name, got := range map[string]int{
+		"the delegate acting in another organization": call(orgB, delegate, user),
+		"the delegate with no organization resolved":  call("", delegate, user),
+		"the delegate's key, which carries no roles":  call(orgA, delegate, nil),
+		"another user of the organization":            call(orgA, nobody, user),
+		"a caller that is no user":                    call(orgA, "", user),
+		"a service, whose id is no uuid":              call(orgA, "svc:internal", user),
+	} {
+		if got != http.StatusForbidden {
+			t.Errorf("%s answered %d, want 403", name, got)
+		}
+	}
+
+	ctx := orgctx.WithBypassRLS(context.Background())
+	for _, ended := range []string{"enabled = false", "enabled = true, expires_at = NOW() - INTERVAL '1 hour'"} {
+		if _, err := pool.Exec(ctx, `UPDATE admin_delegations SET `+ended+` WHERE delegate_id = $1::uuid`, delegate); err != nil {
+			t.Fatal(err)
+		}
+		if got := call(orgA, delegate, user); got != http.StatusForbidden {
+			t.Errorf("a delegation set to %s still counts: %d", ended, got)
+		}
 	}
 }
 

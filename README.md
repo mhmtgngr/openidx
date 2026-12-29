@@ -105,7 +105,7 @@ checked against the code, the tests and the docs on `main` on 2026-09-24.
 | Roles (RBAC) and delegation to the whole organization | Beta | A role opens an admin route to a member and to no one else, tested both ways. A delegation grants its permissions across its own organization only; tested. | [display = enforcement][dee], [`delegation_tenant_isolation_test.go`](internal/common/middleware/delegation_tenant_isolation_test.go) |
 | Application assignment as a grant | Beta | Enforced at `/oauth/authorize`, the access proxy and the Ziti dial on a fresh install, tested both ways. An existing install keeps its setting until the operator changes it. | [display = enforcement][dee], [configuration][cfg-gates] |
 | ABAC | Beta | Tested in all three modes. A fresh install runs it in `observe`, and the operator turns on `enforce` ([#956]). | [display = enforcement][dee], [configuration][cfg-gates] |
-| OPA authorization | Experimental | Off by default. The policy parses and its tests pass, but it has no rules yet for the end-user request pages, API keys, internal service calls or delegated permissions, and no observe mode. | [#980] |
+| OPA authorization | Beta | A fresh install runs it in `observe`, and the operator turns on `enforce`; an existing install keeps its setting. The lite install runs no OPA. CI signs in to a Compose and a Kubernetes install where it enforces, as an administrator and as a person with no role; API keys and delegated permissions are covered by unit tests only. | [configuration][cfg-opa], [`prod-smoke.sh`](scripts/prod-smoke.sh) |
 | Delegation scopes narrower than the organization | Experimental | Not enforced, so the API refuses new ones. A delegation made before [#956] with such a scope still applies to the whole organization. | [`delegation_scope_test.go`](internal/admin/delegation_scope_test.go) |
 | Lifecycle policies and workflows | Experimental | Each runs only when an administrator starts it. The schedule and the scheduled and webhook triggers that the console offers are stored, and nothing acts on them. | [`deprovisioning.go`](internal/admin/deprovisioning.go) |
 
@@ -144,7 +144,7 @@ checked against the code, the tests and the docs on `main` on 2026-09-24.
 | Multi-tenancy | Beta (GA candidate) | FORCE row-level security on every tenant table, tested in CI with a role that cannot bypass it. The bypass is a setting the application's role can change ([#964]). | [SECURITY-TENANCY.md](docs/SECURITY-TENANCY.md), [#964] |
 | Audit trail and SIEM forwarding | Beta | Each tenant's events are HMAC-chained, and an edited or deleted row breaks the chain; tested. Elasticsearch search is optional. | [`audit_chain_test.go`](test/integration/audit_chain_test.go) |
 | Compliance reports: SOC 2, ISO 27001, GDPR | Beta | Computed from the product's own data, tested against the migrated schema. They are evidence for an audit, not a certification. | [COMPLIANCE-CONTROL-MAPPING.md](docs/COMPLIANCE-CONTROL-MAPPING.md) |
-| API keys and service accounts | Beta | Keys are stored as hashes, expire and can be revoked; tested. With OPA authorization on, a key is refused ([#980]). | [`apikeys_test.go`](internal/apikeys/apikeys_test.go) |
+| API keys and service accounts | Beta | Keys are stored as hashes, expire and can be revoked; tested. With OPA enforcing, a key reaches the routes open to every signed-in user, as it does without OPA. | [`apikeys_test.go`](internal/apikeys/apikeys_test.go) |
 | Rate limiting and the API gateway | Beta | Per-route limits in the services and at the APISIX edge; tested. | [configuration][cfg-rate] |
 | Service TLS and mTLS | Beta | A service asks for client certificates once it is given a CA; tested. The production Compose and Helm installs turn inter-service TLS on with certificates they make. | [`tlsutil_test.go`](internal/common/tlsutil/tlsutil_test.go) |
 | Admin console and end-user portal | Beta | English and Turkish. Unit tests run in CI, and 12 of the 50 browser specs run against a live stack. The access token is kept in memory and the refresh token in an `HttpOnly` cookie ([#965]). Every nginx configuration that serves the console sends a Content-Security-Policy that refuses inline script. | [`e2e/suite.txt`](web/admin-console/e2e/suite.txt), [#965] |
@@ -166,6 +166,7 @@ checked against the code, the tests and the docs on `main` on 2026-09-24.
 [dee]: docs/evidence/display-equals-enforcement.md
 [ops]: docs/evidence/operational.md
 [cfg-gates]: docs/docs/deployment/configuration.md#enforcement-gates
+[cfg-opa]: docs/docs/deployment/configuration.md#opa
 [cfg-rate]: docs/docs/deployment/configuration.md#rate-limiting
 [pam]: docs/docs/guide/privileged-access.md
 [opguide-10]: docs/docs/deployment/operator-guide.md#10-observability-and-the-alerts-that-matter
@@ -180,7 +181,6 @@ checked against the code, the tests and the docs on `main` on 2026-09-24.
 [#964]: https://github.com/mhmtgngr/openidx/issues/964
 [#965]: https://github.com/mhmtgngr/openidx/issues/965
 [#966]: https://github.com/mhmtgngr/openidx/issues/966
-[#980]: https://github.com/mhmtgngr/openidx/issues/980
 
 ## Quick Start
 
@@ -281,8 +281,8 @@ shows a complete file.
 
 The chart runs database migrations itself (a post-install/pre-upgrade
 hook Job) and deploys OPA with the policy it ships. The services consult
-OPA only when OPA authorization is turned on, which is off by default
-([#980](https://github.com/mhmtgngr/openidx/issues/980)). Read
+OPA on a fresh install and only log what its policy would refuse; an upgrade
+keeps its setting (`config.opaAuthz`). Read
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) before using it. To install
 from source instead, run `helm dependency update` first for the bundled
 PostgreSQL/Redis/Elasticsearch:
@@ -313,7 +313,7 @@ helm install openidx ./deployments/kubernetes/helm/openidx \
                             │                                   │
               ┌─────────────▼─────────────┐        ┌────────────▼───────────┐
               │     Policy: RBAC • ABAC   │        │   OpenZiti overlay     │
-              │    OPA: off by default    │        │  controller + router   │
+              │   OPA: observes by default│        │  controller + router   │
               └─────────────┬─────────────┘        │  BrowZer · dark services│
                             │                       └────────────────────────┘
 ┌─────────────────────────────────────────────────────────────────┐

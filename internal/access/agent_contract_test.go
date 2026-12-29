@@ -2,6 +2,7 @@ package access
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -28,6 +29,13 @@ type contractSchema struct {
 }
 
 type agentContract map[string]contractSchema
+
+// contractReporter is where a check says what differs: the test itself, or
+// the record the rename tests read.
+type contractReporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+}
 
 func loadAgentContract(t *testing.T) agentContract {
 	t.Helper()
@@ -56,7 +64,7 @@ func (s contractSchema) target() string {
 
 // checkType compares a struct's JSON fields with the named schema, both ways,
 // and follows the fields that refer to another schema.
-func (c agentContract) checkType(t *testing.T, name string, typ reflect.Type) {
+func (c agentContract) checkType(t contractReporter, name string, typ reflect.Type) {
 	t.Helper()
 	for typ.Kind() == reflect.Pointer || typ.Kind() == reflect.Slice {
 		typ = typ.Elem()
@@ -99,7 +107,7 @@ func (c agentContract) checkType(t *testing.T, name string, typ reflect.Type) {
 
 // checkMessage checks a JSON object against the named schema: no field the
 // schema lacks, and every required one present.
-func (c agentContract) checkMessage(t *testing.T, name string, raw []byte) {
+func (c agentContract) checkMessage(t contractReporter, name string, raw []byte) {
 	t.Helper()
 	var list []json.RawMessage
 	if json.Unmarshal(raw, &list) == nil {
@@ -160,8 +168,11 @@ func TestAgentContractServerTypes(t *testing.T) {
 		"EnrollRequest":  enrollRequest{},
 		"ConfigResponse": agentConfigResponse{},
 		"ReportRequest":  agentReport{},
-		"ConsentRequest": consentDecisionRequest{},
-		"CommandResult":  agentCommandResultRequest{},
+		// /agent/device-key and /enroll.
+		"DeviceKey":            deviceKeyRequest{},
+		"OverlayTicketRequest": darkEnrollRequest{},
+		"ConsentRequest":       consentDecisionRequest{},
+		"CommandResult":        agentCommandResultRequest{},
 	} {
 		c.checkType(t, name, reflect.TypeOf(v))
 	}
@@ -187,5 +198,88 @@ func TestAgentContractMessages(t *testing.T) {
 	}
 	if len(files) != len(agentContractMessages) {
 		t.Errorf("%d messages, want %d", len(files), len(agentContractMessages))
+	}
+}
+
+// contractFindings records what a check reported.
+type contractFindings []string
+
+func (f *contractFindings) Helper() {}
+
+func (f *contractFindings) Errorf(format string, args ...any) {
+	*f = append(*f, fmt.Sprintf(format, args...))
+}
+
+func (f contractFindings) mention(word string) bool {
+	return strings.Contains(strings.Join(f, "\n"), `"`+word+`"`)
+}
+
+// renamedField is typ with one field's JSON name changed, as an edit to the
+// Go side alone would leave it.
+func renamedField(t *testing.T, typ reflect.Type, from, to string) reflect.Type {
+	t.Helper()
+	var fields []reflect.StructField
+	found := false
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		if tag, _, _ := strings.Cut(f.Tag.Get("json"), ","); tag == from {
+			f.Tag, found = reflect.StructTag(`json:"`+to+`"`), true
+		}
+		fields = append(fields, f)
+	}
+	if !found {
+		t.Fatalf("%v has no field %q", typ, from)
+	}
+	return reflect.StructOf(fields)
+}
+
+// The checks above go red when one side alone renames a field: the schema,
+// the Go type or a message.
+func TestAgentContractCatchesARename(t *testing.T) {
+	check := func(c agentContract, typ reflect.Type) (found contractFindings) {
+		c.checkType(&found, "EnrollRequest", typ)
+		return found
+	}
+	typ := reflect.TypeOf(enrollRequest{})
+	if got := check(loadAgentContract(t), typ); len(got) != 0 {
+		t.Fatalf("unchanged, the check reports %v", got)
+	}
+
+	renamed := loadAgentContract(t)
+	props := renamed["EnrollRequest"].Properties
+	props["host_name"] = props["hostname"]
+	delete(props, "hostname")
+	if got := check(renamed, typ); !got.mention("hostname") || !got.mention("host_name") {
+		t.Errorf("renamed in the schema only: %v", got)
+	}
+
+	got := check(loadAgentContract(t), renamedField(t, typ, "hostname", "host_name"))
+	if !got.mention("hostname") || !got.mention("host_name") {
+		t.Errorf("renamed in the Go type only: %v", got)
+	}
+
+	// A field of a schema the type only refers to.
+	nested := loadAgentContract(t)
+	props = nested["DeviceKey"].Properties
+	props["key"] = props["public_key"]
+	delete(props, "public_key")
+	if got := check(nested, typ); !got.mention("key") || !got.mention("public_key") {
+		t.Errorf("renamed in a nested schema: %v", got)
+	}
+
+	message := func(raw []byte) (found contractFindings) {
+		loadAgentContract(t).checkMessage(&found, "EnrollResponse", raw)
+		return found
+	}
+	raw := readContractMessage(t, "enroll-response")
+	if got := message(raw); len(got) != 0 {
+		t.Fatalf("unchanged, the check reports %v", got)
+	}
+	got = message([]byte(strings.Replace(string(raw), `"auth_token"`, `"token"`, 1)))
+	if !got.mention("auth_token") || !got.mention("token") {
+		t.Errorf("renamed in a message: %v", got)
 	}
 }

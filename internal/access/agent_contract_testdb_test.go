@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/config"
@@ -131,6 +132,25 @@ func TestAgentContractLifecycle(t *testing.T) {
 		t.Fatalf("enrolled as %+v", enrolled)
 	}
 	agentID, credential = enrolled.AgentID, enrolled.AuthToken
+
+	// Register a key, as a device that enrolled without one does: once, then
+	// the same one again.
+	if _, err := db.Pool.Exec(octx, `UPDATE enrolled_agents SET device_public_key = NULL
+		WHERE agent_id = $1 AND org_id = $2`, agentID, orgID); err != nil {
+		t.Fatal(err)
+	}
+	deviceKey, _ := json.Marshal(enrol["device_key"])
+	contract.checkMessage(t, "DeviceKey", deviceKey)
+	for _, want := range []int{http.StatusCreated, http.StatusOK} {
+		w = call(http.MethodPost, "/agent/device-key", deviceKey)
+		if w.Code != want {
+			t.Fatalf("device key: %d %s, want %d", w.Code, w.Body, want)
+		}
+		contract.checkMessage(t, "DeviceKeyResponse", w.Body.Bytes())
+		if want == http.StatusCreated {
+			checkEveryProperty(t, contract, "DeviceKeyResponse", w.Body.Bytes())
+		}
+	}
 
 	// Configure.
 	w = call(http.MethodGet, "/agent/config", nil)
@@ -272,4 +292,118 @@ func TestAgentContractLifecycle(t *testing.T) {
 	if covered != 8 {
 		t.Errorf("checked %d device routes, want 8", covered)
 	}
+}
+
+// checkEveryProperty is the other direction of checkMessage, for an answer the
+// server builds without a type: every field the schema names is in it.
+func checkEveryProperty(t *testing.T, c agentContract, name string, raw []byte) {
+	t.Helper()
+	var msg map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		t.Fatalf("%s: %v in %s", name, err, raw)
+	}
+	for prop := range c[name].Properties {
+		if _, ok := msg[prop]; !ok {
+			t.Errorf("%s has %q, which the server did not send: %s", name, prop, raw)
+		}
+	}
+}
+
+// POST /api/v1/access/enroll, the real handler: an enrolment token in the body
+// or a session with the agent.enroll scope gets a ticket; a token nobody
+// issued and a session without the scope get the contract's refusal.
+func TestAgentContractOverlayTicket(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, cleanup := setupTestDB(t)
+	if db == nil {
+		t.Skip("no test database")
+	}
+	t.Cleanup(cleanup)
+	ctx := context.Background()
+	if err := migrations.NewMigrator(db.Pool.Raw(), zap.NewNop()).MigrateTo(ctx, -1); err != nil {
+		t.Fatalf("migrate to latest: %v", err)
+	}
+	contract := loadAgentContract(t)
+
+	var orgID string
+	userID := bearerSubject // the user of the session tokens below
+	if err := db.Pool.QueryRow(ctx,
+		`INSERT INTO organizations (name, slug) VALUES ('ticket-org', 'ticket-org') RETURNING id::text`).Scan(&orgID); err != nil {
+		t.Fatalf("seed organization: %v", err)
+	}
+	octx := orgctx.With(ctx, orgctx.Org{ID: orgID})
+	if _, err := db.Pool.Exec(octx, `INSERT INTO users (id, org_id, username, email, enabled)
+		VALUES ($1, $2, 'ticket-user', 'ticket-user@example.test', true)`, userID, orgID); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	// A pending ticket already on file, so no controller is asked for one.
+	ticket, err := jwt.NewWithClaims(jwt.SigningMethodHS256,
+		jwt.MapClaims{"exp": time.Now().Add(10 * time.Minute).Unix()}).SignedString([]byte("test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, seed := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO agent_enrollment_tokens (token_hash, description, created_by, expires_at, reusable, revoked, org_id)
+		  VALUES ($1, 'test', $2, NOW() + interval '1 hour', true, false, $3)`, []any{sha256Hex("ticket-token"), userID, orgID}},
+		{`INSERT INTO ziti_identities (ziti_id, name, identity_type, user_id, enrollment_jwt, org_id)
+		  VALUES ('zid-ticket', 'ticket-user', 'User', $1, $2, $3)`, []any{userID, ticket, orgID}},
+	} {
+		if _, err := db.Pool.Exec(octx, seed.sql, seed.args...); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+
+	s := &Service{db: db, logger: zap.NewNop(), config: &config.Config{}, oauthJWKSURL: bearerJWKS(t)}
+	s.SetZitiManager(&ZitiManager{db: db, logger: zap.NewNop(), cfg: s.config})
+	router := gin.New()
+	router.POST("/api/v1/access/enroll", func(c *gin.Context) {
+		c.Request = c.Request.WithContext(orgctx.With(c.Request.Context(), orgctx.Org{ID: orgID}))
+		s.handleEnroll(c)
+	})
+	post := func(token string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]string{"enrollment_token": token})
+		contract.checkMessage(t, "OverlayTicketRequest", body)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/access/enroll", bytes.NewReader(body)))
+		return w
+	}
+
+	w := post("ticket-token")
+	if w.Code != http.StatusOK {
+		t.Fatalf("enroll: %d %s", w.Code, w.Body)
+	}
+	contract.checkMessage(t, "OverlayTicket", w.Body.Bytes())
+	checkEveryProperty(t, contract, "OverlayTicket", w.Body.Bytes())
+	if !strings.Contains(w.Body.String(), ticket) {
+		t.Errorf("enroll answered %s, want the ticket on file", w.Body)
+	}
+
+	w = post("never-issued")
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("an unknown token: %d %s, want 401", w.Code, w.Body)
+	}
+	contract.checkMessage(t, "Error", w.Body.Bytes())
+
+	// A session sends no body.
+	session := func(scope string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/access/enroll", nil)
+		req.Header.Set("Authorization", "Bearer "+scopedBearer(t, orgID, scope))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	w = session("openid " + enrollScope)
+	if w.Code != http.StatusOK {
+		t.Fatalf("enroll with a session: %d %s", w.Code, w.Body)
+	}
+	contract.checkMessage(t, "OverlayTicket", w.Body.Bytes())
+
+	w = session("openid")
+	if w.Code != http.StatusForbidden {
+		t.Errorf("a session without the scope: %d %s, want 403", w.Code, w.Body)
+	}
+	contract.checkMessage(t, "Error", w.Body.Bytes())
 }

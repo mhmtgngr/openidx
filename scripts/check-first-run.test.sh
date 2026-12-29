@@ -126,6 +126,15 @@ grep -qx 'ACCESS_ASSIGNMENT_ENFORCE=true' "$TMP/a.env" \
   || fail "7: the generated .env does not enforce application assignment"
 grep -qx 'ABAC_ENFORCE=observe' "$TMP/a.env" \
   || fail "7: the generated .env does not put ABAC in observe"
+# #980: OPA is asked and refuses nothing, in both generated files; a compose
+# fallback of anything but false would change an install that upgrades.
+for f in "$TMP/a.env" deployments/docker/.env.production; do
+  grep -qx 'ENABLE_OPA_AUTHZ=true' "$f" && grep -qx 'OPA_AUTHZ_MODE=observe' "$f" \
+    || fail "7: $f does not put OPA in observe"
+done
+if grep -h 'ENABLE_OPA_AUTHZ=' deployments/docker/docker-compose*.yml | grep -vF '${ENABLE_OPA_AUTHZ:-false}'; then
+  fail "7: a compose file turns OPA on for an install whose .env does not"
+fi
 
 # --- 8. the lite install's required variables are all generated -------------
 # The README's quick start is now scripts/lite-up.sh and the lite compose file;

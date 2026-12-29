@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
 // v1.7.0 org-scoping contract: risk-service methods that touch a tenant-scoped
-// table (known_devices, login_history, security_alerts, stepup_challenges,
-// audit_events, sessions, mfa_totp, users) read the org from context and refuse
+// table (known_devices, login_history, security_alerts, audit_events,
+// sessions, users) read the org from context and refuse
 // to run without one. The guard fires before any DB access, so these hold with a
 // nil pool. Risk evaluation and the admin alert views run behind the resolver, so
 // the request always carries an org; the only deliberately cross-org paths are the
@@ -47,32 +46,6 @@ func TestRisk_requireOrgContext(t *testing.T) {
 		_, err := s.GetRiskStats(ctx)
 		assertNoOrg(t, err)
 	})
-	t.Run("CreateStepUpChallenge", func(t *testing.T) {
-		_, err := s.CreateStepUpChallenge(ctx, "u-1", "sess-1", "reason")
-		assertNoOrg(t, err)
-	})
-	t.Run("CompleteStepUpChallenge", func(t *testing.T) {
-		assertNoOrg(t, s.CompleteStepUpChallenge(ctx, "c-1", "u-1"))
-	})
-	t.Run("UpdateUserRiskBaseline", func(t *testing.T) {
-		assertNoOrg(t, s.UpdateUserRiskBaseline(ctx, "u-1"))
-	})
-	t.Run("CalculateEnhancedRiskScore", func(t *testing.T) {
-		_, err := s.CalculateEnhancedRiskScore(ctx, "u-1", "1.2.3.4", "US", "ua", 10)
-		assertNoOrg(t, err)
-	})
-	t.Run("DetectCredentialStuffing", func(t *testing.T) {
-		_, err := s.DetectCredentialStuffing(ctx, "1.2.3.4", 10*time.Minute)
-		assertNoOrg(t, err)
-	})
-	t.Run("GetUserLoginPatterns", func(t *testing.T) {
-		_, err := s.GetUserLoginPatterns(ctx, "u-1")
-		assertNoOrg(t, err)
-	})
-	t.Run("GetRiskTimeline", func(t *testing.T) {
-		_, err := s.GetRiskTimeline(ctx, 30)
-		assertNoOrg(t, err)
-	})
 	t.Run("CreateSecurityAlert", func(t *testing.T) {
 		assertNoOrg(t, s.CreateSecurityAlert(ctx, &SecurityAlert{}))
 	})
@@ -89,12 +62,6 @@ func TestRisk_requireOrgContext(t *testing.T) {
 	})
 	t.Run("RemediateAccountLock", func(t *testing.T) {
 		assertNoOrg(t, s.RemediateAccountLock(ctx, "u-1"))
-	})
-	t.Run("RemediateRevokeSessions", func(t *testing.T) {
-		assertNoOrg(t, s.RemediateRevokeSessions(ctx, "u-1"))
-	})
-	t.Run("RemediateRequireReauth", func(t *testing.T) {
-		assertNoOrg(t, s.RemediateRequireReauth(ctx, "u-1"))
 	})
 }
 

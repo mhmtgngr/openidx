@@ -38,6 +38,9 @@ type UserContext struct {
 	// Machine is true for a credential that stands for no user: an access
 	// token an application got for itself, or a service account's API key.
 	Machine bool `json:"machine,omitempty"`
+	// DelegatedPermissions is what was delegated to the user in the
+	// organization the request acts in, as "resource:action".
+	DelegatedPermissions []string `json:"delegated_permissions,omitempty"`
 }
 
 // ResourceContext describes the resource being accessed.

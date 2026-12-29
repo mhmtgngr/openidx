@@ -47,7 +47,8 @@ while everything else is down. The chart can pin each plane to its own
 Postgres role with its own query budget (§7), and split identity into two
 Deployments so shedding ADMIN buys something.
 
-Around them: OPA (consulted only when `ENABLE_OPA_AUTHZ=true`; off by default, see
+Around them: OPA (consulted only when `ENABLE_OPA_AUTHZ=true`; a fresh install
+observes and an upgraded one keeps its setting, see
 [Configuration](configuration.md#opa)),
 PostgreSQL, Redis (three roles, §7), Elasticsearch or OpenSearch for audit
 search, and optionally the OpenZiti fabric (controller, routers, BrowZer)

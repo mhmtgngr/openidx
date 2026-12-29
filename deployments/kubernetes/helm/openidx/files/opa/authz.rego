@@ -228,6 +228,33 @@ signed_in_routes := {
     }
 }
 
+# ─── Delegated permissions ───────────────────────────────────────
+# What an administrator delegated to this caller in the organization the request
+# acts in, as "resource:action". OPAAuthz never sends another organization's.
+#
+# A row names a route that its service guards with RequirePermission, and that
+# same permission. The service then runs its own checks, whatever OPA said, so
+# a row here can only stop OPA from refusing a delegation the service honours.
+# governance-service's checks step aside for this policy, and it reads no
+# delegation: a row for one of its routes would hand a delegate what it keeps
+# for administrators. TestThePolicyDelegatesOnlyWhatTheServicesDo
+# (internal/common/middleware) fails when a row and its service disagree.
+allow if {
+    input.user.authenticated
+    permission := delegated_routes[input.method][input.resource.route]
+    permission in input.user.delegated_permissions
+}
+
+delegated_routes := {
+    "PUT": {
+        "/api/v1/selfheal/mode": "selfheal:manage"
+    },
+    "POST": {
+        "/api/v1/selfheal/kill-switch": "selfheal:manage",
+        "/api/v1/selfheal/sweep": "selfheal:manage"
+    }
+}
+
 # ─── SCIM ───────────────────────────────────────────────────────
 # An upstream identity provider calls the SCIM server with a machine
 # credential: a token issued to an application, for no user. Administrators have

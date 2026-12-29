@@ -72,7 +72,7 @@ secrets:
   encryptionKey: $(openssl rand -hex 16)
 config:
   oauthIssuer: https://$HOST
-  # Off by default, on here: these journeys are what shows that the policy lets
+  # A fresh install only observes; enforced here: these journeys are what shows that the policy lets
   # people work and refuses what it should (#980).
   opaAuthz: enforce
   trustedProxies: $(kubectl get nodes -o jsonpath='{.items[0].spec.podCIDR}')

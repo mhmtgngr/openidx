@@ -5,8 +5,8 @@ import type { PamConnectResult } from './api'
  *
  * There are two launchers — the Connections page and the Quick links section —
  * and they used to disagree about the same URL. The Connections page opens a
- * chrome-less `/pam-session` wrapper and hands the connect URL off through a
- * single-use localStorage entry, for two reasons it states in its own comment:
+ * chrome-less `/pam-session` wrapper and hands the connect URL off to it
+ * out-of-band, for two reasons it states in its own comment:
  * the URL carries a bearer token, so it must not reach the address bar or
  * browser history; and on failure the user must see OpenIDX messaging rather
  * than Guacamole's home/connection-manager. Quick links called
@@ -14,11 +14,30 @@ import type { PamConnectResult } from './api'
  *
  * Nothing about a quick link makes those reasons weaker — it is the same token
  * and the same broker — so both now come through here.
+ *
+ * The handoff never touches web storage. The session window asks the window
+ * that opened it (`postMessage`), and the opener answers once, only to the
+ * window it opened, only on the console's own origin, and only for a short
+ * while. The URL is otherwise held in memory.
  */
 
-const HANDOFF_PREFIX = 'pam-session:'
+/** What the opener tells the session window. */
+export interface PamHandoff {
+  url: string
+  title?: string
+  overlay?: boolean
+  watermark?: string
+}
 
-/** An unguessable key for the single-use handoff entry. */
+const READY = 'pam-session:ready'
+const HANDOFF = 'pam-session:handoff'
+
+/** How long the opener keeps a handoff for a window that has not asked yet. */
+export const OFFER_TIMEOUT_MS = 60_000
+/** How long the session window waits for the opener's answer. */
+export const REPLY_TIMEOUT_MS = 5_000
+
+/** An unguessable key for one launch. */
 function randomHandoffKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID()
@@ -44,16 +63,73 @@ export function openPamSessionWindow(res: PamConnectResult, title: string): bool
   if (!url) return false
 
   const key = randomHandoffKey()
-  try {
-    localStorage.setItem(
-      HANDOFF_PREFIX + key,
-      JSON.stringify({ url, title, overlay: res.reach_mode === 'ziti', watermark: res.watermark?.text }),
-    )
-  } catch {
-    // Private mode / quota. The window will find no handoff and show its
-    // "expired" card, which is the right outcome: better than opening the raw
-    // token-bearing URL as a fallback.
+  const win = window.open('/pam-session?k=' + key, '_blank')
+  // A blocked popup returns no window, and then there is nobody to tell.
+  // The window cannot ask before this listens: its messages are queued behind
+  // the current task.
+  if (win) {
+    offerHandoff(win, key, {
+      url,
+      title,
+      overlay: res.reach_mode === 'ziti',
+      watermark: res.watermark?.text,
+    })
   }
-  window.open('/pam-session?k=' + key, '_blank')
   return true
+}
+
+/** Answer the first matching request from `win`, then forget the handoff. */
+function offerHandoff(win: Window, key: string, handoff: PamHandoff) {
+  const origin = window.location.origin
+  const stop = () => {
+    window.clearTimeout(timer)
+    window.removeEventListener('message', onMessage)
+  }
+  const onMessage = (event: MessageEvent) => {
+    if (event.source !== win || event.origin !== origin) return
+    if (event.data?.type !== READY || event.data.key !== key) return
+    stop()
+    win.postMessage({ type: HANDOFF, key, handoff }, origin)
+  }
+  const timer = window.setTimeout(stop, OFFER_TIMEOUT_MS)
+  window.addEventListener('message', onMessage)
+}
+
+const requests = new Map<string, Promise<PamHandoff | null>>()
+
+/**
+ * Called in the session window: ask the opener for the handoff of `key`.
+ * Resolves to null when there is no opener or it does not answer — the console
+ * tab was closed or reloaded, or this key was already used. Repeated calls in
+ * one document share one request, because the opener answers only once.
+ */
+export function requestPamHandoff(key: string): Promise<PamHandoff | null> {
+  let request = requests.get(key)
+  if (!request) {
+    request = askOpener(key)
+    requests.set(key, request)
+  }
+  return request
+}
+
+function askOpener(key: string): Promise<PamHandoff | null> {
+  const opener = window.opener as Window | null
+  if (!key || !opener) return Promise.resolve(null)
+  const origin = window.location.origin
+  return new Promise((resolve) => {
+    const finish = (result: PamHandoff | null) => {
+      window.clearTimeout(timer)
+      window.removeEventListener('message', onMessage)
+      resolve(result)
+    }
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== opener || event.origin !== origin) return
+      if (event.data?.type !== HANDOFF || event.data.key !== key) return
+      const handoff = event.data.handoff as PamHandoff | undefined
+      finish(typeof handoff?.url === 'string' && handoff.url ? handoff : null)
+    }
+    const timer = window.setTimeout(() => finish(null), REPLY_TIMEOUT_MS)
+    window.addEventListener('message', onMessage)
+    opener.postMessage({ type: READY, key }, origin)
+  })
 }

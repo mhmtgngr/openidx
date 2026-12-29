@@ -7,8 +7,8 @@
 # bearer URL. Handing it to window.open puts that token in the address bar and
 # in browser history, and points the user at Guacamole's own chrome when the
 # session fails. The Connections page knew this and opened a chrome-less
-# /pam-session wrapper instead, handing the URL off through a single-use
-# localStorage entry. Quick links — the END-USER launcher — called
+# /pam-session wrapper instead, handing the URL off out-of-band. Quick links
+# — the END-USER launcher — called
 # window.open(url) directly. Same token, same broker, opposite decision, and
 # nothing failed: the second launcher was written later, by reading the API
 # rather than the first launcher.

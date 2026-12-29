@@ -42,7 +42,7 @@ graph TB
         PG[(PostgreSQL<br/>FORCE row-level security)]
         RD[(Redis)]
         ES[(Elasticsearch<br/>optional)]
-        OPA[OPA<br/>off by default]
+        OPA[OPA<br/>observes by default]
     end
 
     AdminUI --> APISIX
@@ -54,7 +54,7 @@ graph TB
     IS & GS & PS & AS & AA & OS & GW & AC --> PG
     IS & OS & AC --> RD
     AS --> ES
-    GS & AA --> OPA
+    GS & PS & AA --> OPA
     AC --> ZC
     AC --> GD
     GD --> ZR
@@ -65,7 +65,7 @@ graph TB
 | Service | Port | Responsibility |
 |---|---|---|
 | **Identity** | 8001 | Users, groups, roles, sessions, MFA (TOTP, WebAuthn/passkeys, push; an inventory of OATH hardware tokens that sign-in does not accept yet), federation with external identity providers (Experimental), passwordless, account lifecycle & deprovisioning |
-| **Governance** | 8002 | Access reviews & certification campaigns, ABAC policies (evaluated by `internal/abac` at the token endpoint and the access proxy), SoD (fail-closed), risk/time-bound assignments, approval workflows. OPA authorization is optional and off by default |
+| **Governance** | 8002 | Access reviews & certification campaigns, ABAC policies (evaluated by `internal/abac` at the token endpoint and the access proxy), SoD (fail-closed), risk/time-bound assignments, approval workflows. OPA authorization observes on a fresh install; enforcing is optional |
 | **Provisioning** | 8003 | SCIM 2.0 users & groups, provisioning rules, directory sync (LDAP / AD; Azure AD is Experimental) |
 | **Audit** | 8004 | Unified audit events, sealed into a per-tenant HMAC hash chain and checkable at `GET /api/v1/audit/chain/verify` (needs `AUDIT_CHAIN_SECRET`); real-time streaming, Elasticsearch indexing, SOC 2 / ISO 27001 / GDPR reports, SIEM forwarding |
 | **Admin API** | 8005 | Aggregated admin surface behind the console: dashboards, settings, applications, API keys, webhooks, notifications |

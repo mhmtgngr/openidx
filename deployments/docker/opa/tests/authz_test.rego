@@ -173,6 +173,51 @@ test_the_reviewer_rule_reads_the_route_not_the_path if {
 	not authz.allow with input as on_route(["user"], "POST", "/api/v1/governance/reviews/v-1/items/i-1/decision", "/api/v1/governance/policies")
 }
 
+# A delegation, as OPAAuthz sends it: the caller's in the request's own
+# organization, or nothing.
+delegate(permissions, method, route) := {
+	"user": {"id": "u-1", "roles": ["user"], "authenticated": true, "delegated_permissions": permissions},
+	"method": method,
+	"path": route,
+	"resource": {"type": "mode", "route": route},
+}
+
+test_a_delegated_permission_opens_the_routes_that_ask_for_it if {
+	authz.allow with input as delegate(["selfheal:manage"], "PUT", "/api/v1/selfheal/mode")
+	authz.allow with input as delegate(["users:read", "selfheal:manage"], "POST", "/api/v1/selfheal/sweep")
+}
+
+test_another_permission_or_none_opens_nothing if {
+	not authz.allow with input as delegate(["selfheal:read"], "PUT", "/api/v1/selfheal/mode")
+	not authz.allow with input as delegate([], "PUT", "/api/v1/selfheal/mode")
+	not authz.allow with input as on_route(["user"], "PUT", "/api/v1/selfheal/mode", "/api/v1/selfheal/mode")
+}
+
+test_a_delegated_permission_opens_no_other_route_or_method if {
+	not authz.allow with input as delegate(["selfheal:manage"], "GET", "/api/v1/selfheal/mode")
+	not authz.allow with input as delegate(["selfheal:manage"], "GET", "/api/v1/selfheal/status")
+	not authz.allow with input as delegate(["policies:write", "policy:write"], "POST", "/api/v1/governance/policies")
+	not authz.allow with input as delegate(["applications:write"], "POST", "/api/v1/applications")
+}
+
+test_a_delegation_needs_an_authenticated_caller if {
+	not authz.allow with input as {
+		"user": {"id": "", "roles": [], "authenticated": false, "delegated_permissions": ["selfheal:manage"]},
+		"method": "PUT",
+		"path": "/api/v1/selfheal/mode",
+		"resource": {"type": "mode", "route": "/api/v1/selfheal/mode"},
+	}
+}
+
+test_a_duty_conflict_overrides_a_delegation if {
+	not authz.final_allow with input as {
+		"user": {"id": "u-1", "roles": ["approver", "requester"], "authenticated": true, "delegated_permissions": ["selfheal:manage"]},
+		"method": "PUT",
+		"path": "/api/v1/selfheal/mode",
+		"resource": {"type": "mode", "route": "/api/v1/selfheal/mode"},
+	}
+}
+
 # The services decode deny as a list. count() works on an object too, so the
 # tests above would pass with one.
 test_deny_is_a_set_the_services_can_read if {

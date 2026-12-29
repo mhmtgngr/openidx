@@ -10,6 +10,7 @@ import (
 	"github.com/openidx/openidx/internal/common/opa"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
+	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
 // OPAAuthz returns a Gin middleware that enforces OPA authorization decisions.
@@ -39,6 +40,36 @@ func OPAObserve(client *opa.Client, logger *zap.Logger) gin.HandlerFunc {
 	return opaAuthz(client, logger, false, true)
 }
 
+// delegatedPermissionsKey is where DelegatedPermissions leaves what OPA is told.
+const delegatedPermissionsKey = "delegated_permissions"
+
+// DelegatedPermissions resolves what was delegated to the caller, for OPAAuthz
+// and OPAObserve. Mount it before them and after both the authentication and the
+// TenantResolver: it reads the delegations of the organization the request acts
+// in, and with no organization it reads none rather than another's. Like
+// PermissionResolver it gives nothing to a caller without roles, which is what a
+// personal access token is.
+//
+// It is not PermissionResolver's own set. admin-api mounts that one ahead of the
+// TenantResolver, and the other two services do not mount it.
+func DelegatedPermissions(db permissionQuerier) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		rolesRaw, _ := c.Get("roles")
+		roles, _ := rolesRaw.([]string)
+		org, err := orgctx.From(ctx)
+		if userID := c.GetString("user_id"); err == nil && org.ID != "" && userID != "" && len(roles) > 0 {
+			var delegated []string
+			// Bypass for the reason PermissionResolver gives; org_id is in the query.
+			for _, p := range resolveDelegations(orgctx.WithBypassRLS(ctx), db, userID, org.ID) {
+				delegated = append(delegated, p.Resource+":"+p.Action)
+			}
+			c.Set(delegatedPermissionsKey, delegated)
+		}
+		c.Next()
+	}
+}
+
 func opaAuthz(client *opa.Client, logger *zap.Logger, devMode, observe bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// The authentication middleware sets user_id for every token it
@@ -59,6 +90,9 @@ func opaAuthz(client *opa.Client, logger *zap.Logger, devMode, observe bool) gin
 		groupsRaw, _ := c.Get("groups")
 		groups, _ := groupsRaw.([]string)
 
+		delegatedRaw, _ := c.Get(delegatedPermissionsKey)
+		delegated, _ := delegatedRaw.([]string)
+
 		tenantID, _ := c.Get("tenant_id")
 		tid, _ := tenantID.(string)
 
@@ -68,12 +102,13 @@ func opaAuthz(client *opa.Client, logger *zap.Logger, devMode, observe bool) gin
 
 		input := opa.Input{
 			User: opa.UserContext{
-				ID:            uid,
-				Roles:         roles,
-				Groups:        groups,
-				TenantID:      tid,
-				Authenticated: signedIn,
-				Machine:       signedIn && uid == "",
+				ID:                   uid,
+				Roles:                roles,
+				Groups:               groups,
+				TenantID:             tid,
+				Authenticated:        signedIn,
+				Machine:              signedIn && uid == "",
+				DelegatedPermissions: delegated,
 			},
 			Resource: opa.ResourceContext{
 				Type:  resourceType,
