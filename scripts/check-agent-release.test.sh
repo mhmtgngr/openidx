@@ -23,6 +23,7 @@ trap 'rm -rf "$TMP"' EXIT
 stage() { # a pristine copy of what the guard reads
   T="$TMP/repo"; rm -rf "$T"; mkdir -p "$T/.github/workflows"
   cp "$ROOT/.github/workflows/windows-client-build.yml" "$T/.github/workflows/"
+  cp "$ROOT/.github/workflows/agent-channel-refresh.yml" "$T/.github/workflows/"
   cp -r "$ROOT/agent" "$T/agent"
 }
 WF() { echo "$T/.github/workflows/windows-client-build.yml"; }
@@ -148,12 +149,33 @@ for s in Install-OpenIDXAgent.ps1 trust-and-install-openidx-agent.ps1; do
   expect red "$s ignores SHA256SUMS"
 done
 
+stage
+sed -i 's#bash scripts/linux-agent-manifests.sh #echo #' "$(WF)"
+expect red "no manifests for the Linux packages"
+
+stage
+sed -i '/^            dist\/latest-linux-\*\.json$/d' "$(WF)"
+expect red "the release does not publish the Linux manifests"
+
+stage
+sed -i 's#^            dist/latest-linux-\*\.json \\$#            \\#' "$(WF)"
+expect red "the channel gets no Linux manifests"
+
+stage
+sed -i 's/latest\.json | latest-linux-\*\.json)/latest.json)/' "$T/.github/workflows/agent-channel-refresh.yml"
+expect red "the refresh leaves the Linux manifests to expire"
+
+stage
+sed -i 's/UPDATE_MANIFEST_URL="$UPDATE_MANIFEST_URL"/X=1/' "$(WF)"
+expect red "the Linux builds carry no channel"
+
 # --manifest mode
 mexpect() { # mexpect <ok|red> <name> <json> [version]
   local want="$1" name="$2" rc
-  printf '%s' "$3" >"$TMP/latest.json"
-  if [ -n "${4:-}" ]; then bash "$GUARD" --manifest "$TMP/latest.json" --version "$4" >/dev/null 2>&1; rc=$?
-  else bash "$GUARD" --manifest "$TMP/latest.json" >/dev/null 2>&1; rc=$?; fi
+  local f="$TMP/${MNAME:-latest.json}"
+  printf '%s' "$3" >"$f"
+  if [ -n "${4:-}" ]; then bash "$GUARD" --manifest "$f" --version "$4" >/dev/null 2>&1; rc=$?
+  else bash "$GUARD" --manifest "$f" >/dev/null 2>&1; rc=$?; fi
   if { [ "$want" = ok ] && [ $rc -eq 0 ]; } || { [ "$want" = red ] && [ $rc -ne 0 ]; }; then
     echo "  ok   $name"; pass=$((pass+1))
   else echo "  FAIL $name (rc=$rc)"; fail=$((fail+1)); fi
@@ -173,6 +195,13 @@ mexpect red "no signature" "${GOOD/\"c2ln\"/\"\"}"
 mexpect red "no signature over the expiry" "${GOOD/c2lnMg==/}"
 mexpect red "no expiry" "${GOOD/2999-01-01T00:00:00Z/}"
 mexpect red "an expiry in the past" "${GOOD/2999/2020}"
+
+DEB="${GOOD/OpenIDX-1.2.3.msi/openidx-agent_1.2.3_amd64.deb}"
+MNAME=latest-linux-amd64-deb.json mexpect ok  "a Linux manifest naming its package" "$DEB" 1.2.3
+MNAME=latest-linux-arm64-deb.json mexpect red "a Linux manifest naming another architecture" "$DEB" 1.2.3
+MNAME=latest-linux-amd64-rpm.json mexpect red "a Linux manifest naming another format" "$DEB" 1.2.3
+MNAME=latest-linux-amd64-deb.json mexpect red "a Linux manifest naming the MSI" "$GOOD" 1.2.3
+mexpect red "latest.json naming a Linux package" "$DEB" 1.2.3
 
 echo "check-agent-release.test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

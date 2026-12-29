@@ -170,7 +170,7 @@ func (h *AgentAPIHandler) recordAgentVersion(ctx context.Context, agentID, versi
 	var stateJSON []byte
 	if res != nil {
 		switch res.State {
-		case "ok", "failed", "applying", "held":
+		case "ok", "failed", "applying", "held", "available":
 		default:
 			res = nil
 		}
@@ -193,7 +193,12 @@ func (h *AgentAPIHandler) recordAgentVersion(ctx context.Context, agentID, versi
 	if _, err := h.db.Pool.Exec(ctx, `
 		UPDATE enrolled_agents
 		   SET agent_version = COALESCE(NULLIF($1, ''), agent_version),
-		       update_state  = COALESCE($2::jsonb, update_state)
+		       update_state  = CASE
+		           WHEN $2::jsonb IS NOT NULL THEN $2::jsonb
+		           -- The available release is the one that now runs: another
+		           -- process installed it, so no result says so.
+		           WHEN update_state->>'state' = 'available' AND update_state->>'version' = $1 THEN NULL
+		           ELSE update_state END
 		 WHERE agent_id = $3 AND org_id = $4`,
 		version, stateJSON, agentID, orgIDFrom(ctx)); err != nil {
 		h.logger.Warn("failed to record the agent version",

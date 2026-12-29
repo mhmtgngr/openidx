@@ -30,6 +30,9 @@ OUT_DIR    := dist
 # binary cannot be hashed or the pin is not in the result -- a package carrying
 # the tunneler is never built unpinned. Unset = no pin (a development build).
 ZITI_TUNNEL_DIR ?=
+# UPDATE_MANIFEST_URL, set on a release, is the update channel the Linux builds
+# record at enrolment (updater.DefaultManifestURL). Empty = none.
+UPDATE_MANIFEST_URL ?=
 PIN_VAR    := $(MODULE)/internal/tunnel.PinnedBinarySHA256
 
 .PHONY: build test clean build-all build-screenshare package-linux
@@ -68,7 +71,7 @@ build-all: clean
 			echo "linux/$$arch: pinning the bundled tunneler to $$pin"; \
 		fi; \
 		GOOS=linux GOARCH=$$arch go build \
-			-ldflags "$(LDFLAGS) -X '$(PIN_VAR)=$$pin'" \
+			-ldflags "$(LDFLAGS) -X '$(PIN_VAR)=$$pin' -X '$(MODULE)/internal/updater.DefaultManifestURL=$(UPDATE_MANIFEST_URL)'" \
 			-o $(OUT_DIR)/$(BINARY)-linux-$$arch $(CMD_PKG); \
 		if [ -n "$$pin" ]; then \
 			go version -m $(OUT_DIR)/$(BINARY)-linux-$$arch | grep -q "$(PIN_VAR)=$$pin" || \

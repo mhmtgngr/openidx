@@ -1,9 +1,10 @@
 package access
 
-// Box update mirror. Windows agents fetch updates only from the OpenIDX box,
-// never from github.com: scripts/agent-mirror.sh copies an agent-v* release's
-// MSI, latest.json and SHA256SUMS files into <downloads>/agent/<channel>/, and
-// this file serves them under /downloads/agent/<channel>/.
+// Box update mirror. Agents fetch updates from the OpenIDX box, never from
+// github.com: scripts/agent-mirror.sh copies an agent-v* release's MSI and
+// Linux packages, their manifests and SHA256SUMS files into
+// <downloads>/agent/<channel>/, and this file serves them under
+// /downloads/agent/<channel>/.
 //
 // The upstream manifest names a github.com URL, and that URL is covered by its
 // signature. So the box rewrites url to itself and signs the manifest again
@@ -145,25 +146,35 @@ func (h *AgentAPIHandler) boxOrigin() string {
 	return ""
 }
 
-// readMirrorManifest loads the mirrored upstream latest.json for channel, and
-// requires the artifact it names to be in the mirror.
-func (h *AgentAPIHandler) readMirrorManifest(channel string) (*mirrorManifest, string, error) {
+// mirrorManifests are the manifests a channel serves: latest.json names the
+// MSI, the others the Linux packages (agent/internal/updater/platform.go).
+var mirrorManifests = []string{
+	"latest.json",
+	"latest-linux-amd64-deb.json",
+	"latest-linux-amd64-rpm.json",
+	"latest-linux-arm64-deb.json",
+	"latest-linux-arm64-rpm.json",
+}
+
+// readMirrorManifest loads the mirrored upstream manifest file for channel,
+// and requires the artifact it names to be in the mirror.
+func (h *AgentAPIHandler) readMirrorManifest(channel, file string) (*mirrorManifest, string, error) {
 	dir := h.mirrorDir(channel)
-	raw, err := os.ReadFile(filepath.Join(dir, "latest.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, file))
 	if err != nil {
 		return nil, "", err
 	}
 	var m mirrorManifest
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, "", fmt.Errorf("mirrored latest.json: %w", err)
+		return nil, "", fmt.Errorf("mirrored %s: %w", file, err)
 	}
 	u, err := url.Parse(m.URL)
 	if err != nil {
-		return nil, "", fmt.Errorf("mirrored latest.json url: %w", err)
+		return nil, "", fmt.Errorf("mirrored %s url: %w", file, err)
 	}
 	name := pathBase(u.Path)
 	if !downloadNameRe.MatchString(name) || name == "latest.json" {
-		return nil, "", fmt.Errorf("mirrored latest.json names an unusable artifact %q", name)
+		return nil, "", fmt.Errorf("mirrored %s names an unusable artifact %q", file, name)
 	}
 	if fi, err := os.Stat(filepath.Join(dir, name)); err != nil || fi.IsDir() {
 		return nil, "", fmt.Errorf("mirrored artifact %s is missing", name)
@@ -188,7 +199,7 @@ func (h *AgentAPIHandler) mirrorManifestURL(channel string) string {
 	if key, err := manifestSigningKey(); err != nil || key == nil {
 		return ""
 	}
-	if _, _, err := h.readMirrorManifest(channel); err != nil {
+	if _, _, err := h.readMirrorManifest(channel, "latest.json"); err != nil {
 		return ""
 	}
 	return origin + "/downloads/agent/" + channel + "/latest.json"
@@ -207,7 +218,8 @@ func (h *AgentAPIHandler) HandleAgentMirror(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid file name"})
 		return
 	}
-	m, artifact, err := h.readMirrorManifest(channel)
+	// The channel is mirrored when its latest.json is usable.
+	_, msi, err := h.readMirrorManifest(channel, "latest.json")
 	if err != nil {
 		if !os.IsNotExist(err) {
 			h.logger.Warn("agent update mirror unusable", zap.String("channel", channel), zap.Error(err))
@@ -215,26 +227,46 @@ func (h *AgentAPIHandler) HandleAgentMirror(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "channel not mirrored"})
 		return
 	}
-	if name != "latest.json" {
-		// What is served is named here, not by the request: the artifact came
-		// from the mirror's own latest.json and was checked against
-		// downloadNameRe, and the rest are the release's checksum files, which
-		// Install-OpenIDXAgent.ps1 reads beside the MSI.
-		var file string
-		switch name {
-		case artifact:
-			file = artifact
-		case "SHA256SUMS":
-			file = "SHA256SUMS"
-		case "SHA256SUMS.sig":
-			file = "SHA256SUMS.sig"
-		case "SHA256SUMS.pem":
-			file = "SHA256SUMS.pem"
-		default:
-			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-			return
+	// What is served is named here, not by the request: a manifest from the
+	// fixed list, the artifact one of the mirror's manifests names (checked
+	// against downloadNameRe), or the release's checksum files, which
+	// Install-OpenIDXAgent.ps1 reads beside the MSI.
+	manifest, file := "", ""
+	switch name {
+	case msi:
+		file = msi
+	case "SHA256SUMS":
+		file = "SHA256SUMS"
+	case "SHA256SUMS.sig":
+		file = "SHA256SUMS.sig"
+	case "SHA256SUMS.pem":
+		file = "SHA256SUMS.pem"
+	default:
+		for _, known := range mirrorManifests {
+			if name == known {
+				manifest = known
+				break
+			}
+			if _, artifact, aerr := h.readMirrorManifest(channel, known); aerr == nil && name == artifact {
+				file = artifact
+				break
+			}
 		}
+	}
+	if file != "" {
 		c.FileAttachment(filepath.Join(h.mirrorDir(channel), file), file)
+		return
+	}
+	if manifest == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+		return
+	}
+	m, artifact, err := h.readMirrorManifest(channel, manifest)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			h.logger.Warn("agent update mirror unusable", zap.String("channel", channel), zap.Error(err))
+		}
+		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 		return
 	}
 	origin := h.boxOrigin()

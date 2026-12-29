@@ -24,7 +24,7 @@ type Target struct {
 
 // Result is the outcome of one update check, reported to the server.
 type Result struct {
-	State   string `json:"state"` // ok | failed | applying | held
+	State   string `json:"state"` // ok | failed | applying | held | available
 	Version string `json:"version,omitempty"`
 	Error   string `json:"error,omitempty"`
 	At      string `json:"at,omitempty"`
@@ -137,6 +137,11 @@ func CheckTarget(ctx context.Context, t *Target, fallbackURL, current string, tr
 	if d == Stay {
 		return Result{State: "ok", Version: current, At: now}
 	}
+	if needsRootFn(m.URL) {
+		return Result{State: "available", Version: m.Version, At: now, Error: fmt.Sprintf(
+			"%s is available, and installing a package takes root: run 'sudo openidx-agent update --apply' "+
+				"(the package's update timer runs it every 6 hours)", m.Version)}
+	}
 	if err := installManifest(ctx, m, d == Downgrade); err != nil {
 		return Result{State: "failed", Version: m.Version, Error: err.Error(), At: now}
 	}
@@ -172,3 +177,6 @@ func installManifest(ctx context.Context, m *Manifest, downgrade bool) error {
 
 // applyDowngradeFn is applyDowngrade, swapped in tests.
 var applyDowngradeFn = applyDowngrade
+
+// needsRootFn is needsRoot, swapped in tests.
+var needsRootFn = needsRoot

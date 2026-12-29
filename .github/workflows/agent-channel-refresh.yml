@@ -46,14 +46,18 @@ jobs:
           base64 -d <<<"$PFX" >"$work/cert.pfx"
           openssl pkcs12 -in "$work/cert.pfx" -nocerts -nodes -passin env:PFX_PASSWORD -out "$work/key.pem" 2>/dev/null ||
             openssl pkcs12 -legacy -in "$work/cert.pfx" -nocerts -nodes -passin env:PFX_PASSWORD -out "$work/key.pem"
+          # latest.json names the MSI, latest-linux-*.json the Linux packages.
           for channel in agent-latest agent-beta; do
             if ! gh release view "$channel" --json assets --jq '.assets[].name' >"$work/assets" 2>/dev/null ||
                ! grep -qx latest.json "$work/assets"; then
               echo "::notice::$channel publishes no latest.json"
               continue
             fi
-            gh release download "$channel" --pattern latest.json --dir "$work" --clobber
-            bash scripts/refresh-agent-manifest.sh "$work/latest.json" "$work/key.pem" agent/packaging/openidx-codesign.cer 90
-            bash scripts/check-agent-release.sh --manifest "$work/latest.json"
-            gh release upload "$channel" --clobber "$work/latest.json"
+            while read -r name; do
+              case "$name" in latest.json | latest-linux-*.json) ;; *) continue ;; esac
+              gh release download "$channel" --pattern "$name" --dir "$work" --clobber </dev/null
+              bash scripts/refresh-agent-manifest.sh "$work/$name" "$work/key.pem" agent/packaging/openidx-codesign.cer 90
+              bash scripts/check-agent-release.sh --manifest "$work/$name"
+              gh release upload "$channel" --clobber "$work/$name" </dev/null
+            done <"$work/assets"
           done

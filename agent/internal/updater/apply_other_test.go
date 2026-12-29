@@ -5,6 +5,8 @@ package updater
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -94,5 +96,30 @@ func TestAtomicReplaceExecutable_MissingSource(t *testing.T) {
 	got, _ := os.ReadFile(dst)
 	if string(got) != "OLD" {
 		t.Errorf("dst mutated on failure: %q", got)
+	}
+}
+
+// Nobody answers dpkg's question about an edited agent.env, and an unanswered
+// one leaves the package half configured.
+func TestADebIsInstalledWithoutAsking(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("dpkg is Linux's")
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "args")
+	script := "#!/bin/sh\necho \"$@\" >" + log + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "dpkg"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir) // no sudo either, so dpkg runs directly for any user
+	if err := apply("/tmp/openidx-agent_1.2.3_amd64.deb"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "--force-confdef --force-confold -i /tmp/openidx-agent_1.2.3_amd64.deb"; strings.TrimSpace(string(got)) != want {
+		t.Errorf("dpkg %s, want %s", got, want)
 	}
 }

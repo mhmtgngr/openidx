@@ -767,6 +767,11 @@ function VersionCell({ agent }: { agent: AgentRecord }) {
       {state === 'applying' && (
         <Badge variant="outline">{t('pages.agentFleet.updateApplying', { version: agent.update_state?.version || '' })}</Badge>
       )}
+      {state === 'available' && (
+        <Badge variant="outline" title={agent.update_state?.error || ''}>
+          {t('pages.agentFleet.updateAvailable', { version: agent.update_state?.version || '' })}
+        </Badge>
+      )}
       {state === 'held' && <Badge variant="outline">{t('pages.agentFleet.updateHeld')}</Badge>}
     </div>
   )

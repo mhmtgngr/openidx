@@ -76,7 +76,7 @@ func (h *AgentAPIHandler) rolloutInput(ctx context.Context, orgID string) (rollo
 	case settings.PinVersion != "":
 		in.Target, source = settings.PinVersion, "pin"
 	default:
-		if m, _, err := h.readMirrorManifest(settings.Channel); err == nil && m.Version != "" {
+		if m, _, err := h.readMirrorManifest(settings.Channel, "latest.json"); err == nil && m.Version != "" {
 			in.Target, source = m.Version, "channel"
 		}
 	}

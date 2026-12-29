@@ -9278,6 +9278,7 @@ const en = {
       updateFailed: 'Update to {{version}} failed',
       updateApplying: 'Updating to {{version}}',
       updateHeld: 'Updates paused',
+      updateAvailable: '{{version}} available',
       updates: {
         heading: 'Updates',
         intro: 'Which agent release the fleet runs. A pin holds every device on one version (and takes newer ones back to it); the rollout share decides how much of the fleet a new release reaches first; pause stops every device where it is.',

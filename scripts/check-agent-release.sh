@@ -36,13 +36,18 @@
 #   g. install/upgrade/uninstall smoke jobs (msi-smoke, nfpm-smoke on
 #      debian:bookworm and rockylinux:9) still gate the packages.
 #
+#   j. a release signs a manifest for each Linux package and publishes them on
+#      the release and on the channel, the monthly refresh signs those again,
+#      and the Linux builds of a release carry the channel URL.
+#
 # Usage: check-agent-release.sh [--enforce]   (non-zero on a finding either way)
 #        check-agent-release.sh --manifest latest.json [--version X.Y.Z]
 #          validates a published, versioned latest.json: semver version (equal
 #          to --version when given), an https URL under releases/download/
 #          agent-v<version>/ naming OpenIDX-<version>.msi, a 64-hex sha256 and
 #          a non-empty base64 signature, plus an expiry in the future and the
-#          signature_v2 that covers it.
+#          signature_v2 that covers it. A file named
+#          latest-linux-<goarch>-<deb|rpm>.json must name that package instead.
 #
 # OPENIDX_REPO_ROOT overrides the repository root (used by the .test.sh).
 set -euo pipefail
@@ -52,7 +57,8 @@ if [ "${1:-}" = "--manifest" ]; then
   [ "${3:-}" = "--version" ] || want=""
   [ -f "$mf" ] || { echo "check-agent-release: no manifest at '$mf'" >&2; exit 1; }
   bad=0
-  m() { echo "check-agent-release: latest.json: $1" >&2; bad=1; }
+  base="$(basename "$mf")"
+  m() { echo "check-agent-release: $base: $1" >&2; bad=1; }
   # PowerShell writes UTF-8 with a BOM; strip it before parsing.
   json="$(sed '1s/^\xEF\xBB\xBF//' "$mf")"
   field() { python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get(sys.argv[1],""))' "$1" <<<"$json" 2>/dev/null || true; }
@@ -62,14 +68,21 @@ if [ "${1:-}" = "--manifest" ]; then
   # X.Y.Z, or a pre-release X.Y.Z-beta.N that feeds the agent-beta channel.
   [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]] || m "version '$v' is not X.Y.Z or X.Y.Z-pre"
   [ -z "$want" ] || [ "$v" = "$want" ] || m "version is $v, release is $want"
-  [[ "$u" =~ ^https://[^/]+/.+/releases/download/agent-v${v//./\\.}/OpenIDX-${v//./\\.}\.msi$ ]] ||
-    m "url '$u' is not the versioned agent-v$v/OpenIDX-$v.msi asset (never releases/latest)"
+  asset="OpenIDX-${v//./\\.}\.msi" what="OpenIDX-$v.msi"
+  case "$base" in
+  latest-linux-amd64-deb.json) asset='openidx-agent[A-Za-z0-9._-]+_amd64\.deb' what='amd64 .deb' ;;
+  latest-linux-arm64-deb.json) asset='openidx-agent[A-Za-z0-9._-]+_arm64\.deb' what='arm64 .deb' ;;
+  latest-linux-amd64-rpm.json) asset='openidx-agent[A-Za-z0-9._-]+\.x86_64\.rpm' what='x86_64 .rpm' ;;
+  latest-linux-arm64-rpm.json) asset='openidx-agent[A-Za-z0-9._-]+\.aarch64\.rpm' what='aarch64 .rpm' ;;
+  esac
+  [[ "$u" =~ ^https://[^/]+/.+/releases/download/agent-v${v//./\\.}/${asset}$ ]] ||
+    m "url '$u' is not the versioned agent-v$v/$what asset (never releases/latest)"
   [[ "$h" =~ ^[0-9a-f]{64}$ ]] || m "sha256 '$h' is not 64 lowercase hex"
   { [ -n "$sg" ] && base64 -d >/dev/null 2>&1 <<<"$sg"; } || m "signature is missing or not base64"
   { [ -n "$s2" ] && base64 -d >/dev/null 2>&1 <<<"$s2"; } || m "signature_v2 is missing or not base64; agents refuse the manifest"
   { [[ "$ex" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] && [[ "$ex" > "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]]; } ||
     m "expires '$ex' is not a future UTC time"
-  [ "$bad" -eq 0 ] && echo "check-agent-release: latest.json ok ($v)"
+  [ "$bad" -eq 0 ] && echo "check-agent-release: $base ok ($v)"
   exit "$bad"
 fi
 
@@ -153,6 +166,18 @@ for s in Install-OpenIDXAgent.ps1 trust-and-install-openidx-agent.ps1; do
   grep -qE '^ +Assert-ReleaseChecksum -File \$msi ' "$ROOT/agent/scripts/$s" 2>/dev/null ||
     finding "$s no longer checks its download against SHA256SUMS"
 done
+
+# j. The Linux packages have manifests of their own.
+grep -qF 'bash scripts/linux-agent-manifests.sh ' <<<"$body" ||
+  finding "the release writes no manifest for the Linux packages, so no Linux agent learns of it"
+grep -qE '^ +dist/latest-linux-\*\.json$' <<<"$release_files" ||
+  finding "the release does not publish dist/latest-linux-*.json"
+grep -qE '(^| )dist/latest-linux-\*\.json( |$)' <<<"$channel" ||
+  finding "the agent channel is not given dist/latest-linux-*.json"
+grep -qF 'latest.json | latest-linux-*.json) ;;' "$ROOT/.github/workflows/agent-channel-refresh.yml" 2>/dev/null ||
+  finding "the monthly refresh does not sign the Linux manifests again, so they expire"
+grep -qF 'UPDATE_MANIFEST_URL="$UPDATE_MANIFEST_URL"' <<<"$body" ||
+  finding "the Linux builds are not given the channel URL, so a packaged agent knows of no release"
 
 # Only a release reads the signing key, in the release-signing environment.
 gate="(startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release))"

@@ -454,7 +454,7 @@ components:
       type: object
       required: [state]
       properties:
-        state: { type: string, description: 'ok, failed, applying or held' }
+        state: { type: string, description: 'ok, failed, applying, held or available (a release this process may not install)' }
         version: { type: string }
         error: { type: string }
         at: { type: string }

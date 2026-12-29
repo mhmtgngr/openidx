@@ -9,4 +9,7 @@ Wants=network-online.target
 Type=oneshot
 EnvironmentFile=-/etc/openidx-agent/agent.env
 ExecStart=/usr/local/bin/openidx-agent update --apply --config-dir /var/lib/openidx-agent
+# The download is installed as root, so it does not go through /tmp.
+CacheDirectory=openidx-agent-updates
+Environment=TMPDIR=/var/cache/openidx-agent-updates
 SyslogIdentifier=openidx-agent-update

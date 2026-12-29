@@ -85,8 +85,8 @@ func TestAnArtifactChangedAfterDownloadIsNotInstalled(t *testing.T) {
 
 // TestADownloadDirectoryWritableByOthersIsRefused: a pre-existing directory
 // that others can write is made private again (owner) rather than refused;
-// what is refused is one whose mode the chmod cannot fix, which on Unix does
-// not arise for the owner. This pins the mode after privateDir.
+// what is refused is one somebody else owns (below). This pins the mode after
+// privateDir.
 func TestADownloadDirectoryWritableByOthersIsMadePrivate(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	dir := filepath.Join(os.TempDir(), "openidx-updates")
@@ -100,5 +100,33 @@ func TestADownloadDirectoryWritableByOthersIsMadePrivate(t *testing.T) {
 	info, _ := os.Stat(got)
 	if info.Mode().Perm() != 0o700 {
 		t.Fatalf("mode %04o after privateDir, want 0700", info.Mode().Perm())
+	}
+}
+
+// The mode does not protect a directory somebody else owns, nor one a link
+// leads to: its owner can swap the verified download before it is installed.
+func TestADownloadDirectorySomebodyElsePreparedIsRefused(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	dir := filepath.Join(os.TempDir(), "openidx-updates")
+	if err := os.Symlink(t.TempDir(), dir); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := privateDir(); err == nil {
+		t.Errorf("a symbolic link was accepted: %s", got)
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("only root can make a directory another account owns")
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(dir, 65534, 65534); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := privateDir(); err == nil {
+		t.Errorf("another account's directory was accepted: %s", got)
 	}
 }
