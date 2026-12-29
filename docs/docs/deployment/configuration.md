@@ -425,14 +425,14 @@ neither has a switch, so there is nothing to turn off by accident.
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
 | `AUDIT_SIEM_ENABLED` | bool | `false` | Forward audit events to a SIEM. |
-| `AUDIT_SIEM_ENDPOINT` | string | - | Syslog or HTTP endpoint. |
-| `AUDIT_SIEM_FORMAT` | string | `json` | Wire format. |
-| `AUDIT_SIEM_TOKEN` | string | - | Bearer for an HTTP collector. |
-| `AUDIT_SIEM_TLS` | bool | `false` | Connect with TLS. |
+| `AUDIT_SIEM_ENDPOINT` | string | - | `host:port` for `syslog` and `cef`; the collector URL for `hec`. |
+| `AUDIT_SIEM_FORMAT` | string | `syslog` | Wire format: `syslog`, `cef` or `hec` (Splunk HEC). |
+| `AUDIT_SIEM_TOKEN` | string | - | Splunk HEC token (`hec` only). |
+| `AUDIT_SIEM_TLS` | bool | `false` | TLS for `syslog` and `cef`; `hec` follows the URL's scheme. |
 | `AUDIT_SIEM_INSECURE_SKIP_VERIFY` | bool | `false` | Never in production. |
-| `AUDIT_SIEM_BATCH_SIZE` | int | `100` | Events per batch. |
-| `AUDIT_SIEM_POLL_SECONDS` | int | `10` | How often the forwarder sweeps. |
-| `AUDIT_SIEM_HOSTNAME` | string | - | Hostname stamped on forwarded events. |
+| `AUDIT_SIEM_BATCH_SIZE` | int | `200` | Events per batch. |
+| `AUDIT_SIEM_POLL_SECONDS` | int | `5` | How often the forwarder sweeps. |
+| `AUDIT_SIEM_HOSTNAME` | string | the OS hostname | Hostname stamped on forwarded events. |
 | `AUDIT_EDGE_ADDR` | string | - | A second audit-service listener (for example `:8014`) serving every route except event ingestion, which answers 404 there. For an edge that cannot refuse `POST /api/v1/audit/events` while passing the `GET`: the Helm chart routes the audit prefix of its Ingress here. Empty: one listener. |
 
 Retention and archival are configured in the admin console under Audit →
@@ -443,6 +443,7 @@ Archival, not here: they are per organization.
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
 | `BACKUP_DIR` | path | - | Where `cmd/backup` writes dumps. |
+| `BACKUP_WATCH_DIR` | path | - | admin-api only: a directory of `openidx_backup_*.sql.gz` dumps whose newest one it reports on `/metrics` for `OpenIDXBackupStale`. The Compose production stack sets it. |
 | `BACKUP_RETENTION_COUNT` | int | `7` | How many dumps to keep. |
 | `BACKUP_ENCRYPTION_KEY` | string | - | Encrypts the dump at rest. |
 | `BACKUP_S3_BUCKET` / `BACKUP_S3_ENDPOINT` / `BACKUP_S3_REGION` / `BACKUP_S3_ACCESS_KEY` / `BACKUP_S3_SECRET_KEY` | string | - | Object storage for off-host copies. |
@@ -532,11 +533,15 @@ TAG=agent-v1.2.0
 mkdir -p /var/lib/openidx/downloads
 gh release download "$TAG" --repo <owner>/<repo> \
   --pattern 'OpenIDX-*.msi' --pattern '*.deb' --pattern '*.rpm' \
+  --pattern install.sh --pattern 'SHA256SUMS*' --clobber \
   --dir /var/lib/openidx/downloads
 
 # Point access-service at it.
 export AGENT_DOWNLOADS_DIR=/var/lib/openidx/downloads
 ```
+
+The agent's install scripts install only what the release's `SHA256SUMS`, in the
+same directory, lists with a matching SHA-256.
 
 Several installers for one platform may sit side by side (an older release
 left behind, an MSI and an EXE, a deb and an rpm). The manifest advertises one:

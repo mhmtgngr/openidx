@@ -7,7 +7,12 @@
 # Reads the server's /downloads/agent-manifest.json, prefers the native
 # package (deb on dpkg systems, rpm on rpm systems, pkg on macOS) and falls
 # back to the bare binary. Every download is checked against the manifest's
-# sha256 before it is installed. When --pubkey (or OPENIDX_MANIFEST_PUBKEY)
+# sha256 and against the release's SHA256SUMS, which the server serves beside
+# it (/downloads/SHA256SUMS), before it is installed; without that file, or
+# without the package in it, nothing is installed. When cosign is present,
+# SHA256SUMS must also carry the release's signature (SHA256SUMS.sig and
+# SHA256SUMS.pem); --unsigned-checksums skips that for packages you built and
+# checksummed yourself. When --pubkey (or OPENIDX_MANIFEST_PUBKEY)
 # names the release publisher's PEM public key and openssl is present, the
 # manifest's X-OpenIDX-Manifest-Signature is verified first.
 # POSIX sh; no bashisms.
@@ -18,6 +23,11 @@ CODE=""
 DEST="${OPENIDX_DEST:-/usr/local/bin/openidx-agent}"
 PUBKEY="${OPENIDX_MANIFEST_PUBKEY:-}"
 FORMAT="${OPENIDX_FORMAT:-auto}"
+UNSIGNED_SUMS=""
+# Who signs an agent release: this repository's release workflow, on main or on
+# an agent-v* tag, with GitHub's identity (keyless cosign).
+SIGNER='^https://github\.com/mhmtgngr/openidx/\.github/workflows/windows-client-build\.yml@refs/(heads/main|tags/agent-v.*)$'
+ISSUER=https://token.actions.githubusercontent.com
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -26,6 +36,7 @@ while [ $# -gt 0 ]; do
 	--dest) DEST="$2"; shift 2 ;;
 	--pubkey) PUBKEY="$2"; shift 2 ;;
 	--format) FORMAT="$2"; shift 2 ;; # auto|deb|rpm|pkg|bin
+	--unsigned-checksums) UNSIGNED_SUMS=1; shift ;;
 	*) echo "unknown argument: $1" >&2; exit 2 ;;
 	esac
 done
@@ -109,6 +120,9 @@ fi
 sha=$(json_field "$key" sha256)
 name=$(json_field "$key" filename)
 [ -n "$url" ] && [ -n "$sha" ] || { echo "error: the server publishes no $key artifact with a sha256" >&2; exit 1; }
+case "$name" in
+"" | .* | */*) echo "error: the server named an unusable file: '$name'" >&2; exit 1 ;;
+esac
 
 echo "Downloading $SERVER$url ..."
 curl -fsSL "$SERVER$url" -o "$work/$name"
@@ -116,6 +130,33 @@ if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$work/$name" | aw
 else got=$(shasum -a 256 "$work/$name" | awk '{print $1}'); fi
 [ "$got" = "$sha" ] || { echo "error: sha256 mismatch for $name (got $got, manifest $sha)" >&2; exit 1; }
 echo "sha256 verified."
+
+# --- the release's checksums ----------------------------------------------
+sums="$SERVER${url%/*}/SHA256SUMS"
+mkdir "$work/release"
+curl -fsSL "$sums" -o "$work/release/SHA256SUMS" ||
+	{ echo "error: cannot fetch $sums; put the agent release's SHA256SUMS* beside its packages" >&2; exit 1; }
+if [ -n "$UNSIGNED_SUMS" ]; then
+	echo "warning: --unsigned-checksums: the signature of SHA256SUMS is not checked." >&2
+elif command -v cosign >/dev/null 2>&1; then
+	for f in sig pem; do
+		curl -fsSL "$sums.$f" -o "$work/release/SHA256SUMS.$f" ||
+			{ echo "error: cosign is installed and $sums.$f cannot be fetched" >&2; exit 1; }
+	done
+	cosign verify-blob \
+		--certificate "$work/release/SHA256SUMS.pem" --signature "$work/release/SHA256SUMS.sig" \
+		--certificate-oidc-issuer "$ISSUER" --certificate-identity-regexp "$SIGNER" \
+		"$work/release/SHA256SUMS" ||
+		{ echo "error: the signature of SHA256SUMS does not verify" >&2; exit 1; }
+	echo "Release signature verified."
+else
+	echo "cosign is not installed: the signature of SHA256SUMS is not checked."
+fi
+# Lines are "<hex>  <name>", or "<hex> *<name>" from a binary-mode sha256sum.
+listed=$(awk -v n="$name" '{ f = $2; sub(/^\*/, "", f); sub(/\r$/, "", f); if (f == n) { print tolower($1); exit } }' "$work/release/SHA256SUMS")
+[ -n "$listed" ] || { echo "error: SHA256SUMS does not list $name" >&2; exit 1; }
+[ "$got" = "$listed" ] || { echo "error: $name does not match SHA256SUMS (got $got, listed $listed)" >&2; exit 1; }
+echo "SHA256SUMS verified."
 
 # --- install --------------------------------------------------------------
 case "$FORMAT" in

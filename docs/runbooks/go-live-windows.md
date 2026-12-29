@@ -33,7 +33,8 @@ agent.
    fresh enrolment JWT carries the public names. Done once; verify from a
    device that has no hosts entries.
 1. Installers are served: place the MSI from the agent release (check its
-   SHA-256 against the release's `latest.json`) in `AGENT_DOWNLOADS_DIR` (on
+   SHA-256 against the release's `latest.json`), with the release's
+   `SHA256SUMS*` files, in `AGENT_DOWNLOADS_DIR` (on
    the reference box `~/oidx-runtime/downloads`; the access service gets the
    variable from a systemd drop-in, since `run-access.sh` builds its own
    environment; see `deployments/apisix-edge/README.md`).
@@ -52,11 +53,14 @@ agent.
      powershell -ExecutionPolicy Bypass -File .\trust-and-install-openidx-agent.ps1 -Server https://<host>
      ```
 
+     The release's `SHA256SUMS`, `SHA256SUMS.sig` and `SHA256SUMS.pem` must be
+     in `AGENT_DOWNLOADS_DIR` with the MSI.
+
      It trusts the embedded certificate (pinned by SHA-256; it refuses one
      that is not CA:FALSE and code-signing only) in LocalMachine Root and
      TrustedPublisher, downloads the MSI the server's manifest names, refuses
-     it unless the SHA-256 matches and the Authenticode signature is valid and
-     made by that certificate, and installs it. `-Token` also enrolls;
+     it unless the SHA-256 matches the manifest and `SHA256SUMS` and the
+     Authenticode signature is valid and made by that certificate, and installs it. `-Token` also enrolls;
      `-TrustOnly` and `-RemoveTrust` do only the certificate.
 
    For a managed fleet use `Install-OpenIDXAgent.ps1` from the agent release

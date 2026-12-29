@@ -28,6 +28,10 @@
 #      reusable token stamped from a repository variable: anyone who downloaded
 #      the script could enrol a machine into the organization.
 #
+#   i. a release publishes SHA256SUMS, its cosign signature and provenance, on
+#      the release and on the channel, and install.sh and the PowerShell
+#      installers still check a download against them.
+#
 #   h. only a release reads the signing key, in the release-signing environment.
 #   g. install/upgrade/uninstall smoke jobs (msi-smoke, nfpm-smoke on
 #      debian:bookworm and rockylinux:9) still gate the packages.
@@ -124,6 +128,31 @@ grep -qF 'updater.DefaultManifestURL=$AGENT_STAMP_MANIFEST' <<<"$body" ||
   finding "release builds are not stamped with the channel, so a device enrolled from the console's link never updates"
 grep -qF 'DefaultManifestURL=$AGENT_STAMP_MANIFEST' <<<"$(grep -A3 'CHANNEL_ARG=(' "$wf" || true)" ||
   finding "the release MSI does not default UPDATE_MANIFEST_URL to the channel"
+
+# i. Checksums, their signature and provenance; and the installers read them.
+grep -qF '> dist/SHA256SUMS' <<<"$body" ||
+  finding "the release writes no SHA256SUMS, so the installers refuse every package of it"
+grep -qF 'cosign sign-blob --yes' <<<"$body" ||
+  finding "SHA256SUMS is not signed"
+grep -qF 'cosign attest-blob --yes --type slsaprovenance1' <<<"$body" ||
+  finding "the release attests no provenance"
+grep -qE '^      id-token: write' <<<"$body" ||
+  finding "the release job has no id-token permission, so keyless signing fails"
+release_files="$(awk '/^      - name: Publish release$/{f=1;next} f&&/^      - name:/{exit} f' <<<"$body")"
+channel="$(awk '/gh release upload "\$AGENT_CHANNEL" --clobber/{f=1;print;next} f&&/^[[:space:]]+dist\//{print;next} f{exit}' <<<"$body")"
+for a in SHA256SUMS SHA256SUMS.sig SHA256SUMS.pem install.sh; do
+  grep -qE "^ +dist/${a//./\\.}$" <<<"$release_files" || finding "the release does not publish dist/$a"
+  grep -qE "(^| )dist/${a//./\\.}( |$)" <<<"$channel" || finding "the agent channel is not given dist/$a"
+done
+grep -qE '^ +dist/provenance/\*\.sigstore\.json$' <<<"$release_files" ||
+  finding "the release does not publish the provenance bundles"
+grep -qF 'cosign verify-blob' "$ROOT/agent/packaging/install.sh" 2>/dev/null &&
+  grep -qF '[ "$got" = "$listed" ] ||' "$ROOT/agent/packaging/install.sh" ||
+  finding "install.sh no longer checks its download against SHA256SUMS and its signature"
+for s in Install-OpenIDXAgent.ps1 trust-and-install-openidx-agent.ps1; do
+  grep -qE '^ +Assert-ReleaseChecksum -File \$msi ' "$ROOT/agent/scripts/$s" 2>/dev/null ||
+    finding "$s no longer checks its download against SHA256SUMS"
+done
 
 # Only a release reads the signing key, in the release-signing environment.
 gate="(startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release))"

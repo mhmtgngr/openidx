@@ -319,6 +319,8 @@ jobs:
         run: bash scripts/check-agent-release.test.sh
       - name: The agent is releasable by dispatch, and agents poll its release channel
         run: bash scripts/check-agent-release.sh --enforce
+      - name: install.sh refuses what SHA256SUMS does not vouch for
+        run: bash agent/packaging/install.test.sh
       - name: Verify the trust-script guard can go red
         run: bash scripts/check-trust-script.test.sh
       - name: The hand-install trust script pins the certificate the agent is signed with

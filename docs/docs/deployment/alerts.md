@@ -164,8 +164,9 @@ No backup has succeeded for `backup.staleAfterHours` (7 by default, one missed
 run of the 6-hour schedule). As
 [OpenIDXBackupFailing](#openidxbackupfailing); also check that the schedule is
 not suspended. On a systemd install:
-`journalctl --user -u oidx-pg-backup.service`. The Compose install's
-`backup-scheduler` publishes no metric, so this does not watch its backups.
+`journalctl --user -u oidx-pg-backup.service`. On the Compose production stack,
+`docker logs openidx-backup-scheduler`: admin-api reports the age of its newest
+dump (its own start time when there is none).
 
 ## Database replica and pooler
 

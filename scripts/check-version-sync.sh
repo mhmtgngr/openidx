@@ -64,6 +64,22 @@ for f in "$ROOT"/api/openapi/*.yaml; do
   same "$f" "$(sed -n 's/^  version:[[:space:]]*\(.*\)$/\1/p' "$f" | head -1)"
 done
 
+# The Flutter SDK: the two mobile workflows build the same app, so the one that
+# releases it uses the SDK the pull request was built with. Each names it once,
+# in env FLUTTER_VERSION, and every flutter-version reads that.
+flutter=""
+for f in "$ROOT/.github/workflows/client-mobile-build.yml" "$ROOT/.github/workflows/client-mobile-release.yml"; do
+  got=$(sed -n 's/^ *FLUTTER_VERSION:[[:space:]]*"\{0,1\}\([0-9][0-9A-Za-z.+-]*\).*/\1/p' "$f" 2>/dev/null | sort -u)
+  if [ -z "$got" ]; then report "$f declares no FLUTTER_VERSION"; continue; fi
+  if grep -E '^ *flutter-version:' "$f" | grep -qvF '${{ env.FLUTTER_VERSION }}'; then
+    report "$f sets a flutter-version other than env.FLUTTER_VERSION"
+  fi
+  if [ -z "$flutter" ]; then flutter="$got"
+  elif [ "$got" != "$flutter" ]; then
+    report "$f has FLUTTER_VERSION '${got//$'\n'/ }', client-mobile-build.yml has '${flutter//$'\n'/ }'"
+  fi
+done
+
 echo "version-sync: $offenders offender(s) across $checked declared version(s) (VERSION=$WANT)"
 if [ "$ENFORCE" = 1 ] && [ "$offenders" -gt 0 ]; then exit 1; fi
 exit 0

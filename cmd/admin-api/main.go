@@ -5,10 +5,12 @@ package main
 import (
 	"context"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 	"go.uber.org/zap"
 
@@ -253,6 +255,10 @@ func main() {
 
 	// Metrics endpoint
 	router.GET("/metrics", metrics.Handler())
+	// The Compose install mounts its backup-scheduler's directory here, read-only.
+	if dir := os.Getenv("BACKUP_WATCH_DIR"); dir != "" {
+		prometheus.MustRegister(metrics.NewBackupFreshnessGauge(dir, time.Now()))
+	}
 
 	// Initialize health service with database and Redis checks
 	healthService := newhealth.NewHealthService(log)

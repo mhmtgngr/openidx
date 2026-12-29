@@ -23,7 +23,11 @@ fresh() {
   rm -rf "$WORK/tree"
   mkdir -p "$WORK/tree/web/admin-console" \
            "$WORK/tree/deployments/kubernetes/helm/openidx" \
-           "$WORK/tree/client" "$WORK/tree/api/openapi"
+           "$WORK/tree/client" "$WORK/tree/api/openapi" "$WORK/tree/.github/workflows"
+  for w in build release; do
+    printf 'env:\n  FLUTTER_VERSION: "3.1.0" # x\njobs:\n          flutter-version: ${{ env.FLUTTER_VERSION }}\n' \
+      > "$WORK/tree/.github/workflows/client-mobile-$w.yml"
+  done
   echo "9.9.9" > "$WORK/tree/VERSION"
   printf '{\n  "name": "x",\n  "version": "9.9.9",\n}\n' > "$WORK/tree/web/admin-console/package.json"
   printf 'version: 0.2.0\nappVersion: "9.9.9"\n' > "$WORK/tree/deployments/kubernetes/helm/openidx/Chart.yaml"
@@ -54,6 +58,16 @@ expect 0 "the chart's own version is not compared to the app's"
 # A build number is allowed to differ from the semver part.
 fresh; sed -i 's/^version: 9.9.9+99900/version: 9.9.9+12345/' "$WORK/tree/client/pubspec.yaml"
 expect 0 "the Flutter build number is not part of the comparison"
+
+W="$WORK/tree/.github/workflows"
+fresh; sed -i 's/"3.1.0"/"3.2.0"/' "$W/client-mobile-release.yml"
+expect 1 "mobile workflows on different Flutter versions are caught"
+
+fresh; sed -i '/FLUTTER_VERSION: "/d' "$W/client-mobile-build.yml"
+expect 1 "a mobile workflow without FLUTTER_VERSION is caught"
+
+fresh; sed -i 's/flutter-version: .*/flutter-version: 3.2.0/' "$W/client-mobile-build.yml"
+expect 1 "a step that sets its own Flutter version is caught"
 
 fresh; rm "$WORK/tree/VERSION"
 expect 1 "a missing VERSION file is itself the offence"

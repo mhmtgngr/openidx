@@ -130,3 +130,57 @@ func TestAgentMirrorScriptRefusesATamperedMSI(t *testing.T) {
 		t.Fatal("latest.json installed")
 	}
 }
+
+// publishSums adds the release's checksum files, listing the MSI as msi.
+func (fr fakeRelease) publishSums(t *testing.T, tag, name string, msi []byte) {
+	t.Helper()
+	sum := sha256.Sum256(msi)
+	for file, body := range map[string]string{
+		"SHA256SUMS":     hex.EncodeToString(sum[:]) + "  " + name + "\n",
+		"SHA256SUMS.sig": "sig\n",
+		"SHA256SUMS.pem": "pem\n",
+	} {
+		if err := os.WriteFile(filepath.Join(fr.base, tag, file), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAgentMirrorScriptCarriesTheReleaseChecksums(t *testing.T) {
+	fr := newFakeRelease(t, "agent-v2.0.0", "2.0.0", []byte("the msi"), nil, "")
+	fr.publishSums(t, "agent-v2.0.0", "OpenIDX-2.0.0.msi", []byte("the msi"))
+	dest := t.TempDir()
+	if out, err := runMirrorScript(t, fr, dest, "agent-v2.0.0"); err != nil {
+		t.Fatalf("mirror failed: %v\n%s", err, out)
+	}
+	h := &AgentAPIHandler{logger: zap.NewNop(), zm: &ZitiManager{cfg: &config.Config{AgentDownloadsDir: dest}}}
+	for _, f := range []string{"SHA256SUMS", "SHA256SUMS.sig", "SHA256SUMS.pem"} {
+		if w := serveMirror(h, "stable", f); w.Code != http.StatusOK || w.Body.Len() == 0 {
+			t.Fatalf("%s served %d: %s", f, w.Code, w.Body)
+		}
+	}
+	if w := serveMirror(h, "stable", "SHA256SUMS.bak"); w.Code != http.StatusNotFound {
+		t.Fatalf("an unlisted name served %d", w.Code)
+	}
+
+	// The next release has none: the older ones must not stay beside it.
+	next := newFakeRelease(t, "agent-v2.0.1", "2.0.1", []byte("next msi"), nil, "")
+	if out, err := runMirrorScript(t, next, dest, "agent-v2.0.1"); err != nil {
+		t.Fatalf("mirror failed: %v\n%s", err, out)
+	}
+	if w := serveMirror(h, "stable", "SHA256SUMS"); w.Code != http.StatusNotFound {
+		t.Fatalf("stale SHA256SUMS served %d", w.Code)
+	}
+}
+
+func TestAgentMirrorScriptRefusesChecksumsForAnotherMSI(t *testing.T) {
+	fr := newFakeRelease(t, "agent-v2.0.0", "2.0.0", []byte("the msi"), nil, "")
+	fr.publishSums(t, "agent-v2.0.0", "OpenIDX-2.0.0.msi", []byte("a different msi"))
+	dest := t.TempDir()
+	if out, err := runMirrorScript(t, fr, dest, "agent-v2.0.0"); err == nil {
+		t.Fatalf("mirrored although SHA256SUMS names another MSI:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "agent")); err == nil {
+		t.Fatal("something was installed")
+	}
+}

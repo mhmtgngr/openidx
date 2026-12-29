@@ -638,6 +638,7 @@ services:
     restart: always
     environment:
       - APP_ENV=production
+      - BACKUP_WATCH_DIR=/backups
       # What every service must have before it starts in production
       # (ValidateProduction, internal/common/config).
       - TLS_ENABLED=true
@@ -703,6 +704,9 @@ services:
       - TRACING_ENABLED=${TRACING_ENABLED:-false}
     volumes:
       - internal_tls:/internal-tls:ro
+      # Names and times only: the dumps are readable by root alone. For the
+      # backup age on /metrics.
+      - ${POSTGRES_BACKUP_PATH:-./backups/postgres}:/backups:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "--ca-certificate=/internal-tls/trust/ca.crt", "https://localhost:8005/health"]
       interval: 10s
