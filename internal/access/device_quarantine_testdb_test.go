@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -43,6 +44,25 @@ func TestKillSwitchQuarantineHoldsUntilReinstated(t *testing.T) {
 	zm.db = c.h.db
 	ctx := orgctx.With(c.ctx, orgctx.Org{ID: c.orgID})
 	s := &Service{db: c.h.db, logger: c.h.logger}
+	c.h.zm = zm
+
+	// What the device carries before: its own markers and its user's.
+	if err := exec(`WITH g AS (INSERT INTO groups (org_id, name) VALUES ($1::uuid, 'q-ops') RETURNING id)
+		INSERT INTO group_memberships (user_id, group_id, org_id) SELECT $2::uuid, g.id, $1::uuid FROM g`, c.orgID, c.admin); err != nil {
+		t.Fatal(err)
+	}
+	if err := zm.SyncDeviceIdentity(ctx, mine.AgentID); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	before := attrs["zid-q"]
+	delete(attrs, "zid-q")
+	mu.Unlock()
+	for _, want := range []string{"q-ops", "enrolled-users", "user-" + c.admin} {
+		if !slices.Contains(before, want) {
+			t.Fatalf("before the quarantine the device carries %v, want %q", before, want)
+		}
+	}
 	status := func(id string) (st string, held bool) {
 		query([]any{&st, &held}, `SELECT status, quarantined_at IS NOT NULL FROM enrolled_agents WHERE agent_id = $1`, id)
 		return
@@ -75,8 +95,8 @@ func TestKillSwitchQuarantineHoldsUntilReinstated(t *testing.T) {
 	if !patched {
 		t.Fatal("the poller did not sync the quarantined device")
 	}
-	for _, a := range got {
-		if a == "users" || strings.HasPrefix(a, "group-") || strings.Contains(a, "trusted") {
+	for _, a := range []string{"q-ops", "enrolled-users", "device-trusted"} {
+		if slices.Contains(got, a) {
 			t.Errorf("a quarantined device keeps %q", a)
 		}
 	}
@@ -103,6 +123,12 @@ func TestKillSwitchQuarantineHoldsUntilReinstated(t *testing.T) {
 	}
 	if st, held := status(mine.AgentID); st != "active" || held {
 		t.Errorf("after reinstating: %q, held %v", st, held)
+	}
+	mu.Lock()
+	restored := attrs["zid-q"]
+	mu.Unlock()
+	if !slices.Equal(restored, before) {
+		t.Errorf("reinstating patched %v back, want %v", restored, before)
 	}
 	if code := c.config(mine); code != http.StatusOK {
 		t.Errorf("the device's own credential answers %d after the quarantine, want 200", code)

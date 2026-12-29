@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -40,6 +41,14 @@ type contractSchema struct {
 
 type contract map[string]contractSchema
 
+// reporter is where a check says what differs: the test itself, or the record
+// TestContractCatchesARename reads.
+type reporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+	Fatalf(format string, args ...any)
+}
+
 func loadContract(t *testing.T) contract {
 	t.Helper()
 	raw, err := os.ReadFile(contractFile)
@@ -67,7 +76,7 @@ func (s contractSchema) target() string {
 
 // checkType compares a struct's JSON fields with the named schema, both ways,
 // and follows the fields that refer to another schema.
-func (c contract) checkType(t *testing.T, name string, typ reflect.Type) {
+func (c contract) checkType(t reporter, name string, typ reflect.Type) {
 	t.Helper()
 	for typ.Kind() == reflect.Pointer || typ.Kind() == reflect.Slice {
 		typ = typ.Elem()
@@ -113,7 +122,7 @@ func (c contract) checkType(t *testing.T, name string, typ reflect.Type) {
 // checkSent compares a request body the agent really sent with the named
 // schema: every field is known, and every one not marked optional for this
 // machine is there.
-func (c contract) checkSent(t *testing.T, name string, raw []byte, optional ...string) {
+func (c contract) checkSent(t reporter, name string, raw []byte, optional ...string) {
 	t.Helper()
 	var msg map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &msg); err != nil {
@@ -283,5 +292,57 @@ func TestContractConfig(t *testing.T) {
 	}
 	if !reflect.DeepEqual(answer.OrgNetworkPolicy, &policy) {
 		t.Errorf("the report's answer carries %+v, want %+v", answer.OrgNetworkPolicy, policy)
+	}
+}
+
+// findings records what a check reported.
+type findings []string
+
+func (f *findings) Helper() {}
+
+func (f *findings) Errorf(format string, args ...any) {
+	*f = append(*f, fmt.Sprintf(format, args...))
+}
+
+func (f *findings) Fatalf(format string, args ...any) { f.Errorf(format, args...) }
+
+func (f findings) mention(word string) bool {
+	return strings.Contains(strings.Join(f, "\n"), `"`+word+`"`)
+}
+
+// The checks above go red when a field has another name in the schema than in
+// the agent.
+func TestContractCatchesARename(t *testing.T) {
+	renamed := func(schema, from, to string) contract {
+		c := loadContract(t)
+		props := c[schema].Properties
+		if _, ok := props[from]; !ok {
+			t.Fatalf("%s has no %q", schema, from)
+		}
+		props[to] = props[from]
+		delete(props, from)
+		return c
+	}
+
+	typed := func(c contract) (found findings) {
+		c.checkType(&found, "EnrollResponse", reflect.TypeOf(transport.EnrollResponse{}))
+		return found
+	}
+	if got := typed(loadContract(t)); len(got) != 0 {
+		t.Fatalf("unchanged, the check reports %v", got)
+	}
+	if got := typed(renamed("EnrollResponse", "auth_token", "token")); !got.mention("auth_token") || !got.mention("token") {
+		t.Errorf("a renamed response field: %v", got)
+	}
+
+	sent := func(c contract) (found findings) {
+		c.checkSent(&found, "ConsentRequest", []byte(`{"decision":"grant"}`))
+		return found
+	}
+	if got := sent(loadContract(t)); len(got) != 0 {
+		t.Fatalf("unchanged, the check reports %v", got)
+	}
+	if got := sent(renamed("ConsentRequest", "decision", "answer")); !got.mention("decision") || !got.mention("answer") {
+		t.Errorf("a renamed request field: %v", got)
 	}
 }

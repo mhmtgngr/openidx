@@ -1467,7 +1467,8 @@ jobs:
         run: |
           set -euo pipefail
           out=$(go test ./internal/access/ -run '^TestAgentContract' -count=1 -v 2>&1) || { echo "$out"; exit 1; }
-          for want in TestAgentContractServerTypes TestAgentContractMessages TestAgentContractLifecycle; do
+          for want in TestAgentContractServerTypes TestAgentContractMessages TestAgentContractLifecycle \
+              TestAgentContractOverlayTicket TestAgentContractCatchesARename; do
             grep -q -- "--- PASS: $want " <<<"$out" \
               || { echo "::error::$want did not run and pass — it was renamed, removed, or skipped"; exit 1; }
           done
