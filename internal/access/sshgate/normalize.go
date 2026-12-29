@@ -3,6 +3,7 @@ package sshgate
 import (
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // command is one simple command of a line, in the readings rules are asked
@@ -156,6 +157,9 @@ func (l *lexer) ansiC() {
 				l.pos++
 			}
 			if n, err := strconv.ParseUint(string(l.in[start:l.pos]), base, 32); err == nil {
+				if n > unicode.MaxRune {
+					n = unicode.ReplacementChar
+				}
 				l.addRune(rune(n))
 			}
 		}

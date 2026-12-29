@@ -21,7 +21,7 @@ func denyRules(t *testing.T, action Action) *Policy {
 func TestCommandsThatAreCaught(t *testing.T) {
 	p := denyRules(t, ActionBlock)
 	for _, line := range []string{
-		"rm -rf /", "  rm   -rf   / ", `r''m -rf /`, `"rm" -rf /`, `r\m -rf /`, `\rm -rf /`, `$'\x72\x6d' -rf /`,
+		"rm -rf /", "  rm   -rf   / ", `r''m -rf /`, `"rm" -rf /`, `r\m -rf /`, `\rm -rf /`, `$'\x72\x6d' -rf /`, `echo $'\UFFFFFFFF'; rm -rf /`,
 		`rm "-rf" '/'`, "/bin/rm -rf /", "sudo rm -rf /", "sudo -u root rm -rf /", "sudo -E -- rm -rf /",
 		"doas rm -rf /", "env X=1 rm -rf /", "env -i PATH=/bin rm -rf /", "env -S 'rm -rf /'", "nohup rm -rf / &",
 		"time rm -rf /", "command rm -rf /", "exec rm -rf /", "nice -n 5 rm -rf /", "timeout -s KILL 5 rm -rf /",

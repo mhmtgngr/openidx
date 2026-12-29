@@ -827,7 +827,7 @@ func (s *Service) launchPamSession(
 		}
 		if err := s.closeDirectSSHConnections(ctx, broker, entry, guacUser); err != nil {
 			s.logger.Error("launchPamSession: could not close the entry's direct broker connection",
-				zap.String("entry_id", logsafe.Clean(entry.ID)), zap.Error(err))
+				logsafe.String("entry_id", entry.ID), logsafe.String("error", err.Error()))
 			return nil, gateRefused("the entry's direct broker connection could not be closed")
 		}
 	}
