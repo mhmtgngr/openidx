@@ -332,7 +332,7 @@ effect. Otherwise the migration changes nothing and says so in a notice.
 | Any install that ran migration 231 before it had the role, such as one upgraded from the v1.42.0 chart or earlier | Yes, until the clause is removed once by hand |
 | A database you run yourself | No, if the role existed and the owner had `BYPASSRLS` when migration 231 ran; otherwise as the row above |
 
-"The bypass role" in [the enforce runbook](runbooks/enforce-rollout.md) has the
+"The bypass role" in [the enforce runbook](https://github.com/mhmtgngr/openidx/blob/main/docs/runbooks/enforce-rollout.md) has the
 commands. To see where an install stands, run this as the owner; `0` means the
 clause is gone:
 
