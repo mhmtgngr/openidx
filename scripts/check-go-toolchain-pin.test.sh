@@ -156,6 +156,14 @@ run_case "a SHA-pinned v5 is a finding too" 1 'jobs:
         with:
           go-version-file: go.mod'
 
+run_case "a SHA-pinned v5 with a major-only comment is a finding" 1 'jobs:
+  test:
+    steps:
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod'
+
 run_case "a SHA-pinned v6 passes" 0 'jobs:
   test:
     steps:

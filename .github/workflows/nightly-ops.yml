@@ -1,0 +1,99 @@
+name: Nightly Operations Checks
+
+# The scripts and the pipeline one deployment is operated with. They ship in the
+# repository but in no artifact, so they are checked every night and do not gate
+# a pull request (#967). Run it by hand on a branch that changes them:
+#   gh workflow run nightly-ops.yml --ref <branch>
+
+on:
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The self-heal loop is the ONLY thing allowed to restart box services on its
+  # own, so its collectors, ledger dedup, and (most importantly) the remediator
+  # safety envelope must stay green. Every check-*.sh here is paired with a
+  # hermetic *.test.sh that injects fake probes/actions -- no live box needed --
+  # so a regression in the mode-gate/kill-switch/anti-flap/dry-run guards fails
+  # CI before it can ever touch a running service.
+  selfheal:
+    name: Self-heal loop tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Run selfheal unit tests
+        run: |
+          for t in scripts/selfheal/*.test.sh scripts/lib/*.test.sh; do
+            echo "== $t =="; bash "$t"
+          done
+
+  # The fault matrix used to run only on a developer's machine, which is the
+  # same defect the prose checker had: a gate nobody runs cannot fail, so the
+  # pipeline's error handling could rot silently. It needs no Ziti, no network
+  # and no secrets -- it drives the REAL pipeline step (extracted from the
+  # Azure YAML) against a local fake origin -- so it belongs in CI.
+  fault-matrix:
+    name: Pipeline reacts correctly to every failure
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install PyYAML
+        # The step is extracted from the pipeline YAML rather than copied, so
+        # a drift between what CI tests and what Azure runs is impossible.
+        run: python3 -m pip install --quiet pyyaml
+      - name: Run the fault matrix
+        # Fails if ANY case fails: wrong exit code or wrong diagnosis. The
+        # message matters as much as the code -- blaming the wrong layer sends
+        # the on-call to another team.
+        run: |
+          out="$(bash deployments/ci/faulttest/run-fault-matrix.sh 2>&1)"
+          echo "$out"
+          res="$(echo "$out" | grep -o 'FAULT_MATRIX=[0-9]*/[0-9]*' | tail -1)"
+          pass="${res#FAULT_MATRIX=}"; tot="${pass#*/}"; pass="${pass%/*}"
+          # An empty matrix must not pass: 0/0 is not evidence.
+          if [ -z "$tot" ] || [ "$tot" -lt 1 ] || [ "$pass" != "$tot" ]; then
+            echo "::error::fault matrix failed: ${res:-no result}"; exit 1
+          fi
+
+  # Every fix in this area was reverted at least once by a well-meaning edit
+  # elsewhere, and the scoreboard that proves they still hold was a script on
+  # one developer's machine. That is the SAME defect as the prose checker and
+  # the fault matrix above: a gate nobody runs cannot fail. So it runs here.
+  #
+  # It re-runs the fault matrix, which the job above also runs. That overlap is
+  # deliberate: the matrix job proves the ratio, this one proves the ratio is
+  # still being MEASURED alongside the other ten guarantees. Dropping either
+  # would let a regression through in the gap between them.
+  field-fix-scoreboard:
+    name: Field fixes still hold
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install PyYAML
+        run: python3 -m pip install --quiet pyyaml
+      - name: Run the scoreboard
+        # Any metric off target fails the build. The script prints WHICH one,
+        # so the failure names the regression instead of a bare exit code --
+        # the same rule the pipeline steps themselves now follow.
+        run: |
+          out="$(bash scripts/field-fix-score.sh 2>&1)"
+          echo "$out"
+          res="$(echo "$out" | grep -o 'SCORE=[0-9]*/[0-9]*' | tail -1)"
+          got="${res#SCORE=}"; tot="${got#*/}"; got="${got%/*}"
+          # 0/0 is not evidence: an empty scoreboard must not pass.
+          if [ -z "$tot" ] || [ "$tot" -lt 1 ] || [ "$got" != "$tot" ]; then
+            echo "::error::field-fix scoreboard failed: ${res:-no result}"
+            echo "$out" | grep EKSIK || true
+            exit 1
+          fi

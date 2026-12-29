@@ -83,6 +83,11 @@ Because the hand-off then ran on the branch, the v1.40.0 images were built from
 that later merge, and their `VERSION` build argument was a commit sha. On the tag,
 the images are built from exactly the released commit, as on a pushed tag.
 
+A run that is not on the tag of the version it is given stamps nothing: it fails
+in `release-tag`. The job signs and re-tags the images the tag's own build
+pushed (`:from-vX.Y.Z`), one for each leg of the build matrix
+(`scripts/image-services.sh`).
+
 The names are the same on both paths, because one job creates them all: the
 `release-tag` job of `docker.yml`, from `scripts/release-tags.sh`, in both
 spellings (`2.0.0` and `v2.0.0`).

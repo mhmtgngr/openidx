@@ -41,7 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # The check diffs the PR against its base, so the base commit must
           # be present; a shallow checkout would make it silently scan nothing.
@@ -80,7 +80,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify the checker itself works
         # Mutation test: it must go red on the real defect and stay green on
         # working code (an early version flagged `rm -rf build dist`, and a
@@ -116,7 +116,7 @@ jobs:
     if: github.event_name == 'pull_request'
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # The base and head commits must both be present to walk the range.
           fetch-depth: 0
@@ -154,7 +154,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify the retry wrapper preserves failure
         run: bash scripts/ci-retry.test.sh
       - name: Verify the drift guard works
@@ -259,7 +259,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # The runner that lets a contributor run this job's guards -- and the
       # other jobs' -- before pushing rather than after. Its own cases run here
       # because a runner that reports "all guards pass" having found none is a
@@ -276,6 +276,10 @@ jobs:
         run: bash scripts/check-codeowners.test.sh
       - name: CODEOWNERS must name owners that can review
         run: bash scripts/check-codeowners.sh
+      - name: Verify the action-pin guard can go red
+        run: bash scripts/check-actions-pinned.test.sh
+      - name: Every action is used at a commit, not a tag
+        run: bash scripts/check-actions-pinned.sh
       - name: Verify the required-checks guard can go red
         run: bash scripts/check-required-checks.test.sh
       - name: Every CI job must be required or declared informational
@@ -369,7 +373,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Run the README quick start and check compose resolves
         run: bash scripts/check-first-run.test.sh
 
@@ -417,8 +421,8 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -1114,7 +1118,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Guard self-tests (must go red on a real regression)
         run: |
           bash scripts/check-query-error-coverage.test.sh
@@ -1138,26 +1142,6 @@ jobs:
           bash scripts/check-pam-launch-wrapper.sh --enforce
           bash scripts/check-console-csp.sh --enforce
 
-  # The self-heal loop is the ONLY thing allowed to restart box services on its
-  # own, so its collectors, ledger dedup, and (most importantly) the remediator
-  # safety envelope must stay green. Every check-*.sh here is paired with a
-  # hermetic *.test.sh that injects fake probes/actions -- no live box needed --
-  # so a regression in the mode-gate/kill-switch/anti-flap/dry-run guards fails
-  # CI before it can ever touch a running service.
-  selfheal:
-    name: Self-heal loop tests
-    needs: detect-changes
-    if: needs.detect-changes.outputs.ops_changed == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-      - name: Run selfheal unit tests
-        run: |
-          for t in scripts/selfheal/*.test.sh scripts/lib/*.test.sh; do
-            echo "== $t =="; bash "$t"
-          done
-
   # The policy OPA serves did not parse (#980), so ENABLE_OPA_AUTHZ=true would
   # have refused every guarded request, and nothing ever ran it. This checks
   # the policy and the chart's copy strictly, then runs the tests that hold
@@ -1172,7 +1156,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Check and test the policy
         run: |
           set -euo pipefail
@@ -1185,83 +1169,12 @@ jobs:
           opa check --strict deployments/kubernetes/helm/openidx/files/opa
           opa test -v deployments/docker/opa/policies deployments/docker/opa/tests
 
-  # The fault matrix used to run only on a developer's machine, which is the
-  # same defect the prose checker had: a gate nobody runs cannot fail, so the
-  # pipeline's error handling could rot silently. It needs no Ziti, no network
-  # and no secrets -- it drives the REAL pipeline step (extracted from the
-  # Azure YAML) against a local fake origin -- so it belongs in CI.
-  fault-matrix:
-    name: Pipeline reacts correctly to every failure
-    needs: detect-changes
-    if: needs.detect-changes.outputs.ops_changed == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install PyYAML
-        # The step is extracted from the pipeline YAML rather than copied, so
-        # a drift between what CI tests and what Azure runs is impossible.
-        run: python3 -m pip install --quiet pyyaml
-      - name: Run the fault matrix
-        # Fails if ANY case fails: wrong exit code or wrong diagnosis. The
-        # message matters as much as the code -- blaming the wrong layer sends
-        # the on-call to another team.
-        run: |
-          out="$(bash deployments/ci/faulttest/run-fault-matrix.sh 2>&1)"
-          echo "$out"
-          res="$(echo "$out" | grep -o 'FAULT_MATRIX=[0-9]*/[0-9]*' | tail -1)"
-          pass="${res#FAULT_MATRIX=}"; tot="${pass#*/}"; pass="${pass%/*}"
-          # An empty matrix must not pass: 0/0 is not evidence.
-          if [ -z "$tot" ] || [ "$tot" -lt 1 ] || [ "$pass" != "$tot" ]; then
-            echo "::error::fault matrix failed: ${res:-no result}"; exit 1
-          fi
-
-  # Every fix in this area was reverted at least once by a well-meaning edit
-  # elsewhere, and the scoreboard that proves they still hold was a script on
-  # one developer's machine. That is the SAME defect as the prose checker and
-  # the fault matrix above: a gate nobody runs cannot fail. So it runs here.
-  #
-  # It re-runs the fault matrix, which the job above also runs. That overlap is
-  # deliberate: the matrix job proves the ratio, this one proves the ratio is
-  # still being MEASURED alongside the other ten guarantees. Dropping either
-  # would let a regression through in the gap between them.
-  field-fix-scoreboard:
-    name: Field fixes still hold
-    needs: detect-changes
-    if: needs.detect-changes.outputs.ops_changed == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Install PyYAML
-        run: python3 -m pip install --quiet pyyaml
-      - name: Run the scoreboard
-        # Any metric off target fails the build. The script prints WHICH one,
-        # so the failure names the regression instead of a bare exit code --
-        # the same rule the pipeline steps themselves now follow.
-        run: |
-          out="$(bash scripts/field-fix-score.sh 2>&1)"
-          echo "$out"
-          res="$(echo "$out" | grep -o 'SCORE=[0-9]*/[0-9]*' | tail -1)"
-          got="${res#SCORE=}"; tot="${got#*/}"; got="${got%/*}"
-          # 0/0 is not evidence: an empty scoreboard must not pass.
-          if [ -z "$tot" ] || [ "$tot" -lt 1 ] || [ "$got" != "$tot" ]; then
-            echo "::error::field-fix scoreboard failed: ${res:-no result}"
-            echo "$out" | grep EKSIK || true
-            exit 1
-          fi
-
   # Conditional: Skip CI for documentation-only changes
   detect-changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       code_changed: ${{ steps.changes.outputs.code_changed }}
-      ops_changed: ${{ steps.changes.outputs.ops_changed }}
       go_changed: ${{ steps.changes.outputs.go_changed }}
       frontend_changed: ${{ steps.changes.outputs.frontend_changed }}
       lite_changed: ${{ steps.changes.outputs.lite_changed }}
@@ -1273,7 +1186,7 @@ jobs:
       # arbitrary commits, and the default shallow (depth-1) checkout
       # doesn't contain the base commit, making `git diff <base> <head>`
       # fail with exit 128 and red-X the whole pipeline on every PR.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -1296,7 +1209,6 @@ jobs:
           if [[ -z "$BASE" || "$BASE" == "$ZERO" ]] || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             echo "Diff base '$BASE' is unavailable — running full CI"
             echo "code_changed=true" >> "$GITHUB_OUTPUT"
-            echo "ops_changed=true" >> "$GITHUB_OUTPUT"
             echo "go_changed=true" >> "$GITHUB_OUTPUT"
             echo "frontend_changed=true" >> "$GITHUB_OUTPUT"
             echo "lite_changed=true" >> "$GITHUB_OUTPUT"
@@ -1318,15 +1230,6 @@ jobs:
             echo "code_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "code_changed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-          # The scripts one deployment is operated with, and the pipeline that
-          # reaches it. They ship in the repository but in no artifact, so only a
-          # change to them runs their tests.
-          if echo "$CHANGED_FILES" | grep -qE '^(deployments/ci/|scripts/(selfheal|lib)/|scripts/(field-fix-score|check-shell-prose)\.sh$|docs/ci-over-ziti-overlay\.md$|\.github/workflows/ci\.yml$)'; then
-            echo "ops_changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ops_changed=false" >> "$GITHUB_OUTPUT"
           fi
 
           # Go code changed?
@@ -1400,10 +1303,10 @@ jobs:
       APP_ENV: development
     steps:
       # The whole history: the upgrade starts from the last release's tag.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -1456,8 +1359,8 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -1499,10 +1402,10 @@ jobs:
         go-version: ['1.27']
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -1525,7 +1428,7 @@ jobs:
         run: go vet -tags=integration ./test/integration/...
 
       - name: Upload binaries
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: binaries-${{ matrix.go-version }}
           path: bin/
@@ -1690,10 +1593,10 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -1775,7 +1678,7 @@ jobs:
       # red run still yields a coverage artifact to inspect.
       - name: Upload coverage
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: coverage-${{ steps.cov.outputs.slug }}
           path: coverage_${{ steps.cov.outputs.slug }}.out
@@ -1827,10 +1730,10 @@ jobs:
           --health-retries 10
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -2078,12 +1981,12 @@ jobs:
       issues: write
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -2104,7 +2007,7 @@ jobs:
           benchstat base_bench.txt pr_bench.txt | tee benchstat_output.txt
 
       - name: Upload benchmark results
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: benchmark-results
           path: |
@@ -2114,7 +2017,7 @@ jobs:
 
       - name: Comment benchmark results on PR
         if: always()
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             const fs = require('fs');
@@ -2142,10 +2045,10 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -2179,7 +2082,7 @@ jobs:
         # toolchain in go.mod, not only with the language version: v2.13.2 cannot
         # read the export data go1.27.5 writes, and reports that as "could not
         # import time (typecheck)" on code that is fine.
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.14.0
 
@@ -2202,10 +2105,10 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -2272,10 +2175,10 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -2328,10 +2231,10 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -2382,10 +2285,10 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -2439,10 +2342,10 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -2497,10 +2400,10 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -2549,10 +2452,10 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -2605,10 +2508,10 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -2675,10 +2578,10 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -2733,10 +2636,10 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -2777,10 +2680,10 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -2806,7 +2709,7 @@ jobs:
       # resolve to the runner's cached 1.26.7, which is why this was green.
       # Each module is now scanned with the toolchain it actually pins.
       - name: Set up Go for the agent module
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         # setup-go@v6 exports GOTOOLCHAIN=local for the rest of the job, and
         # with GOTOOLCHAIN=local it reads the `go` line instead of `toolchain`
         # -- so without this, the agent would be scanned against go1.26.0's
@@ -2838,15 +2741,15 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
 
       - name: Download all coverage artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: coverage-*
           path: coverage/
@@ -2857,7 +2760,7 @@ jobs:
           find coverage -name "*.out" -type f | xargs gocovmerge > coverage.out
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v7
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7
         with:
           file: ./coverage.out
           fail_ci_if_error: false
@@ -2874,10 +2777,10 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '26'
           cache: 'npm'
@@ -2904,7 +2807,7 @@ jobs:
         run: npm test -- run --coverage
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v7
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7
         with:
           files: ./web/admin-console/coverage/lcov.info
           flags: frontend
@@ -2984,16 +2887,16 @@ jobs:
       LOG_LEVEL: warn
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '26'
           cache: npm
@@ -3112,10 +3015,10 @@ jobs:
       OPENIDX_ADMIN_PASSWORD_FILE: /tmp/lite-admin-password
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -3210,10 +3113,10 @@ jobs:
     timeout-minutes: 40
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -3268,10 +3171,10 @@ jobs:
       COMPOSE_LITE: deployments/docker/docker-compose.lite.yml
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
@@ -3460,16 +3363,16 @@ jobs:
       LOG_LEVEL: warn
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '26'
           cache: npm
@@ -3576,7 +3479,7 @@ jobs:
 
       - name: Playwright report
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: playwright-report
           path: web/admin-console/playwright-report
@@ -3613,8 +3516,6 @@ jobs:
       - deadservice
       - detect-changes
       - e2e
-      - fault-matrix
-      - field-fix-scoreboard
       - first-run
       - github-config
       - inerttests
@@ -3628,7 +3529,6 @@ jobs:
       - prod-install
       - rls-isolation
       - routereach
-      - selfheal
       - shell-prose
       - smoke
       - tablewriters

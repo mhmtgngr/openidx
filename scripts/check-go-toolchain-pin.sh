@@ -40,7 +40,7 @@ fi
 
 # Workflows that build the root module. client-mobile-* build agent/, which
 # pins a different toolchain, so they are out of scope here.
-WORKFLOWS="${CHECK_GO_TOOLCHAIN_FILES:-.github/workflows/ci.yml .github/workflows/display-equals-enforcement.yml .github/workflows/saml-interop.yml .github/workflows/oidc-conformance.yml .github/workflows/helm.yml}"
+WORKFLOWS="${CHECK_GO_TOOLCHAIN_FILES:-.github/workflows/ci.yml .github/workflows/nightly-ops.yml .github/workflows/display-equals-enforcement.yml .github/workflows/saml-interop.yml .github/workflows/oidc-conformance.yml .github/workflows/helm.yml}"
 
 FINDINGS=0
 for wf in $WORKFLOWS; do
@@ -119,7 +119,7 @@ for wf in $WORKFLOWS; do
             iscache = (step ~ /uses:[[:space:]]*actions\/cache(\/restore)?@/)
             if (isgo) {
                 gocount++
-                if (step ~ /setup-go@v[0-5]([^0-9]|$)/ || step ~ /setup-go@[0-9a-f]+[[:space:]]*#[[:space:]]*v[0-5]\./)
+                if (step ~ /setup-go@v[0-5]([^0-9]|$)/ || step ~ /setup-go@[0-9a-f]+[[:space:]]*#[[:space:]]*v[0-5]([^0-9]|$)/)
                     print stepline ": setup-go older than v6 installs the go.mod `go` line, not its `toolchain`, and the toolchain is then downloaded into the module cache"
                 if (gocount > 1 && step !~ /GOTOOLCHAIN:[[:space:]]*["\047]?auto/)
                     print stepline ": a second setup-go in job " job " runs under the GOTOOLCHAIN=local the first exported, so it reads the `go` line; give it env GOTOOLCHAIN: auto"

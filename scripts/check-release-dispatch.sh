@@ -125,6 +125,18 @@ done
 grep -q 'scripts/release-notes.sh "\$RELEASE_VERSION"' <<<"$rbody" ||
   finding "release.yml does not run scripts/release-notes.sh, so a release without notes or an upgrade page goes out"
 
+# …and what gets the names has to be what the tag built: a run on the tag, its
+#    own :from-<tag> manifests, for every image in the build matrix.
+grep -q '"\$GITHUB_REF" != "refs/tags/\$VERSION"' <<<"$dbody" ||
+  finding "docker.yml stamps a version on a run that is not on that version's tag"
+grep -q 'type=raw,value=from-\${{ github.ref_name }}' <<<"$dbody" &&
+  grep -q 'imagetools create .*\$service:from-\$VERSION"' <<<"$dbody" ||
+  finding "docker.yml does not re-tag the images the tag's own build pushed"
+if [ "$(grep -c 'services="$(scripts/image-services.sh)"' <<<"$dbody")" != 2 ] ||
+  grep -qE '^ +for service in [a-z]' <<<"$dbody"; then
+  finding "docker.yml's signing and re-tag steps do not both take their images from the build matrix (scripts/image-services.sh)"
+fi
+
 # 7. The mobile artifacts. client-mobile-release.yml attaches the APK and the
 #    IPA on a pushed tag; the dispatch path's token-created tag starts it no
 #    more than it starts docker.yml. So release.yml has to dispatch it ON the

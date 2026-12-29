@@ -113,15 +113,12 @@ this table and `ci.yml` disagree, `ci.yml` is right.
 | Every commit is signed off | `dco` | pull requests | Every commit the pull request adds has a `Signed-off-by` line |
 | No internal topology | `no-internal-topology` | every change | The changed lines add no site-specific internal addresses |
 | No prose running as shell | `shell-prose` | every change | Shell scripts run no stray prose; no document cites a missing path (`scripts/check-docs-drift.sh`); a detached database call names its tenant |
-| GitHub config is runnable | `github-config` | every change | Workflows parse, CODEOWNERS names real owners, every CI job is required or declared informational, versions match `VERSION`, and the release and OpenAPI guards hold |
+| GitHub config is runnable | `github-config` | every change | Workflows parse, every action is pinned to a commit, CODEOWNERS names real owners, every CI job is required or declared informational, versions match `VERSION`, and the release and OpenAPI guards hold |
 | Retries can still go red | `ci-resilience-guards` | every change | CI retries keep failures visible, `setup-go` installs the pinned toolchain, Windows-only tests have a job, and the mobile clients keep their secrets out of backups |
 | UI safety guards | `ui-safety-guards` | code changes | Console rules: every query shows its error, destructive actions ask for confirmation, controls are named and reachable by keyboard, and `web/admin-console/e2e/suite.txt` lists every spec |
 | The documented first run works | `first-run` | code changes | The README quick start writes the secrets compose needs, and the compose file resolves |
 | The OPA policy parses and its tests pass | `opa-policy` | code changes | `opa check --strict` on the policy and the chart's copy, then `opa test` |
 | Tenant isolation (RLS_MODE=session and local) | `rls-isolation` | code changes | Tenant isolation and other database-backed suites, against PostgreSQL as a role that cannot bypass RLS |
-| Self-heal loop tests | `selfheal` | changes to the operations scripts | The self-heal scripts' safety checks, with fake probes |
-| Pipeline reacts correctly to every failure | `fault-matrix` | changes to the operations scripts | The CI-over-overlay pipeline step handles each origin failure (`deployments/ci/faulttest`) |
-| Field fixes still hold | `field-fix-scoreboard` | changes to the operations scripts | The field-fix scoreboard (`scripts/field-fix-score.sh`) is at target |
 | Build (Go 1.27) | `build-matrix` | Go changes | The services build, and the integration tests compile |
 | Lint | `lint` | Go changes | `gofmt` and `golangci-lint` |
 | The agent and the server agree | `agent-contract` | code changes | Both sides' message types match `api/agent-v1.yaml`, and a device enrols, reports and is revoked against the real handlers |
@@ -141,6 +138,15 @@ this table and `ci.yml` disagree, `ci.yml` is right.
 | The stack answers end to end | `smoke` | Go or web changes | The services and the console, built from source, pass `make smoke-test` and the contract check |
 | The console's journeys work in a browser | `e2e` | Go or web changes | The Playwright specs marked `run` in `web/admin-console/e2e/suite.txt`, against a running stack |
 | Frontend Tests | `test-frontend` | web changes | Console lint, type check and unit tests |
+
+The checks of one deployment's operations scripts (`scripts/selfheal`,
+`scripts/lib`, `deployments/ci/faulttest`, `scripts/field-fix-score.sh`) run
+every night in `.github/workflows/nightly-ops.yml`, not on pull requests. Run it
+by hand on a branch that changes them.
+
+Every action in `.github/` is used at a commit, written
+`owner/repo@<commit> # vX` (`scripts/check-actions-pinned.sh`); Renovate moves
+the commit.
 
 Other workflows run on pull requests that touch their paths: Frontend CI,
 Documentation (`mkdocs build --strict`), Helm Chart, Docker Build, Security

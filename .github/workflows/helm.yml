@@ -80,10 +80,10 @@ jobs:
     env:
       CHART: deployments/kubernetes/helm/openidx
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Helm
-        uses: azure/setup-helm@v5
+        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5
         with:
           version: v3.14.4
 
@@ -103,7 +103,7 @@ jobs:
       # valid Kubernetes manifest carries a valid broker config. Built from the
       # module proxy -- one static binary, no container runtime, and no trust
       # anchor beyond the one Go already uses.
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: false
@@ -1587,10 +1587,10 @@ jobs:
       RELEASE: openidx
       TOOLS_IMAGE: ghcr.io/mhmtgngr/openidx/tools:ci
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Helm
-        uses: azure/setup-helm@v5
+        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5
         with:
           version: v3.14.4
 
@@ -1613,7 +1613,7 @@ jobs:
 
       - name: Create kind cluster
         id: kind
-        uses: helm/kind-action@v1
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1
         with:
           cluster_name: openidx-ci
 
@@ -1850,10 +1850,10 @@ jobs:
       # api-service client; the misdirection case moves it between cells.
       ORG: 00000000-0000-0000-0000-000000000010
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Helm
-        uses: azure/setup-helm@v5
+        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5
         with:
           version: v3.14.4
 
@@ -1865,7 +1865,7 @@ jobs:
 
       - name: Create kind cluster
         id: kind
-        uses: helm/kind-action@v1
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1
         with:
           cluster_name: openidx-cell
 
@@ -2232,12 +2232,12 @@ jobs:
     env:
       CHART: deployments/kubernetes/helm/openidx
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
       - name: Set up Helm
-        uses: azure/setup-helm@v5
+        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5
         with:
           version: v3.14.4
       - name: Add chart repos
@@ -2245,7 +2245,7 @@ jobs:
       - name: Build chart dependencies
         run: bash scripts/ci-retry.sh 3 5 -- helm dependency build "$CHART"
       - name: Create kind cluster
-        uses: helm/kind-action@v1
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1
         with:
           cluster_name: openidx-signin
       - name: Install, sign in, call every service
