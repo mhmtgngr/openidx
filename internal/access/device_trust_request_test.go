@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS device_trust_requests (
     id UUID PRIMARY KEY, user_id UUID NOT NULL, device_id UUID NOT NULL,
     device_fingerprint VARCHAR(255) NOT NULL, device_name VARCHAR(255),
     device_type VARCHAR(50), ip_address VARCHAR(64), user_agent TEXT,
-    justification TEXT, status VARCHAR(32) NOT NULL,
+    justification TEXT, status VARCHAR(32) NOT NULL, auto_expire_at TIMESTAMPTZ,
     org_id UUID NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());`
 
@@ -113,5 +113,15 @@ func TestDeviceTrustRequestIsActuallyFiled(t *testing.T) {
 	if n != 1 {
 		t.Errorf("a second attempt filed a duplicate request (%d rows); the dedup check "+
 			"must match within the tenant", n)
+	}
+	// An overdue request can no longer be approved, so it does not count.
+	if _, err := db.Pool.Exec(ctx, `UPDATE device_trust_requests SET auto_expire_at = NOW() - INTERVAL '1 minute'`); err != nil {
+		t.Fatal(err)
+	}
+	s.ensureDeviceTrustRequest(ctx, userID, ip, ua)
+	db.Pool.QueryRow(ctx,
+		`SELECT count(*) FROM device_trust_requests WHERE user_id = $1`, userID).Scan(&n)
+	if n != 2 {
+		t.Errorf("with an overdue request on file there are %d rows, want a new one beside it", n)
 	}
 }

@@ -100,7 +100,8 @@ func (s *Service) ensureDeviceTrustRequest(ctx context.Context, userID, ip, user
 	var exists int
 	if err := s.db.Pool.QueryRow(ctx,
 		`SELECT 1 FROM device_trust_requests
-		 WHERE user_id=$1 AND device_fingerprint=$2 AND status='pending' AND org_id=$3 LIMIT 1`,
+		 WHERE user_id=$1 AND device_fingerprint=$2 AND status='pending' AND org_id=$3
+		   AND (auto_expire_at IS NULL OR auto_expire_at >= NOW()) LIMIT 1`,
 		userID, fp, orgID).Scan(&exists); err == nil {
 		return // already pending
 	} else if !errors.Is(err, pgx.ErrNoRows) {

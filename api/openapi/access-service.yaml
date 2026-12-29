@@ -4844,7 +4844,7 @@ paths:
       summary: Handle revoke agent
       operationId: handleRevokeAgent
       x-openidx-handler: internal/access.(*AgentAPIHandler).HandleRevokeAgent
-      description: Revokes the device. With purge=1 deletes a retired device's row instead (fresh MFA).
+      description: Revokes the device. With purge=1 deletes a retired device's row instead (fresh MFA), once its network identity was removed.
       parameters:
         - name: purge
           in: query
@@ -4962,6 +4962,12 @@ paths:
     post:
       tags: [Agent Fleet]
       summary: Lift a revoke so the device may enrol again (fresh MFA), or a quarantine at once
+      description: >-
+        A revoked device is left pending, untrusted and holding no credential;
+        it enrols again, signing with its device key when it had one. A fresh
+        second factor is required whatever STEPUP_GATE says. 409 with code
+        reinstate_identity_not_removed while the old network identity cannot be
+        removed.
       operationId: handleReinstateAgent
       x-openidx-handler: internal/access.(*AgentAPIHandler).HandleReinstateAgent
       responses:
@@ -5196,6 +5202,7 @@ paths:
     post:
       tags: [Agent Fleet]
       summary: Retire a device and free its fingerprint (fresh MFA)
+      description: network_identity_removed is false while the controller still holds its network identity, which is removed later.
       operationId: handleRetireAgent
       x-openidx-handler: internal/access.(*AgentAPIHandler).HandleRetireAgent
       responses:
@@ -6872,6 +6879,38 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/access/my-devices/{agentId}/revoke:
+    parameters:
+      - {name: agentId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [My Access]
+      summary: Revoke one of my own devices
+      description: >-
+        The administrator's device revoke for the caller's own device: overlay
+        sessions and identity, sign-in sessions and refresh tokens, and device
+        trust. Only an administrator's reinstate lifts it. A device that is not
+        the caller's answers 404.
+      operationId: revokeMyDevice
+      x-openidx-handler: internal/access.(*Service).handleRevokeMyDevice
+      responses:
+        '200':
+          description: Revoked; the body says what was severed
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The device is retired
         '500':
           $ref: '#/components/responses/ServerError'
 

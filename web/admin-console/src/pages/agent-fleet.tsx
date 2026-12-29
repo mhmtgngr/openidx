@@ -52,6 +52,7 @@ interface AgentRecord {
   hostname?: string
   status: string
   quarantined?: boolean
+  awaiting_reenrolment?: boolean
   compliance_status: string
   compliance_score: number
   last_seen_at: string | null
@@ -123,6 +124,7 @@ export function AgentFleetPage() {
   const [tagsAgent, setTagsAgent] = useState<AgentRecord | null>(null)
   const [tagsDraft, setTagsDraft] = useState('')
   const [confirmRevoke, setConfirmRevoke] = useState<AgentRecord | null>(null)
+  const [confirmReinstate, setConfirmReinstate] = useState<AgentRecord | null>(null)
   const [qrOpen, setQrOpen] = useState(false)
   const [qrData, setQrData] = useState<QrPayloadResponse | null>(null)
   const [qrDescription, setQrDescription] = useState('')
@@ -211,6 +213,38 @@ export function AgentFleetPage() {
     },
     onError: () =>
       toast({ title: t('pages.agentFleet.toasts.quarantineLiftFailed'), variant: 'destructive' }),
+  })
+
+  // Lifting a revoke. The server asks for a fresh second factor (the api
+  // client opens the step-up dialog) and refuses while the old network
+  // identity cannot be removed.
+  const reinstateRevokedMutation = useMutation({
+    mutationFn: (agentId: string) =>
+      api.post<{ device_key_required?: boolean }>(`/api/v1/access/agents/${agentId}/reinstate`),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['agent-fleet'] })
+      toast({
+        title: t('pages.agentFleet.reinstate.done'),
+        description: t(data?.device_key_required ? 'pages.agentFleet.reinstate.doneKey' : 'pages.agentFleet.reinstate.doneNoKey'),
+      })
+    },
+    onError: (err: unknown) => {
+      const code = (err as { response?: { data?: { code?: string } } })?.response?.data?.code
+      toast({
+        title: t('pages.agentFleet.reinstate.failed'),
+        description: code === 'reinstate_identity_not_removed' ? t('pages.agentFleet.reinstate.identityKept') : undefined,
+        variant: 'destructive',
+      })
+    },
+  })
+
+  const retireMutation = useMutation({
+    mutationFn: (agentId: string) => api.post(`/api/v1/access/agents/${agentId}/retire`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['agent-fleet'] })
+      toast({ title: t('pages.agentFleet.reinstate.retired'), description: t('pages.agentFleet.reinstate.retiredDesc') })
+    },
+    onError: () => toast({ title: t('pages.agentFleet.reinstate.retireFailed'), variant: 'destructive' }),
   })
 
   const filtered = agents.filter((a) => {
@@ -393,6 +427,9 @@ export function AgentFleetPage() {
                       {agent.quarantined && (
                         <Badge variant="destructive" className="ml-1">{t('pages.agentFleet.quarantined')}</Badge>
                       )}
+                      {agent.awaiting_reenrolment && (
+                        <Badge variant="secondary" className="ml-1">{t('pages.agentFleet.awaitingReenrolment')}</Badge>
+                      )}
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap items-center gap-1">
@@ -423,7 +460,7 @@ export function AgentFleetPage() {
                           <Button variant="ghost" size="icon"><MoreHorizontal className="h-4 w-4" /></Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                          {agent.status === 'pending' && (
+                          {agent.status === 'pending' && !agent.awaiting_reenrolment && (
                             <DropdownMenuItem onSelect={() => approveMutation.mutate(agent.agent_id)}>
                               {t('pages.agentFleet.approveAgent')}
                             </DropdownMenuItem>
@@ -431,6 +468,16 @@ export function AgentFleetPage() {
                           {agent.quarantined && (
                             <DropdownMenuItem onSelect={() => reinstateMutation.mutate(agent.agent_id)}>
                               {t('pages.agentFleet.liftQuarantine')}
+                            </DropdownMenuItem>
+                          )}
+                          {agent.status === 'revoked' && (
+                            <DropdownMenuItem onSelect={() => setConfirmReinstate(agent)}>
+                              {t('pages.agentFleet.reinstate.menu')}
+                            </DropdownMenuItem>
+                          )}
+                          {agent.awaiting_reenrolment && (
+                            <DropdownMenuItem onSelect={() => setConfirmReinstate(agent)}>
+                              {t('pages.agentFleet.reinstate.retireMenu')}
                             </DropdownMenuItem>
                           )}
                           <DropdownMenuItem onSelect={() => setPostureAgent(agent)}>
@@ -692,6 +739,33 @@ export function AgentFleetPage() {
             >
               {t('pages.agentFleet.revokeDialog.confirm')}
             </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={!!confirmReinstate} onOpenChange={(open) => !open && setConfirmReinstate(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t(confirmReinstate?.awaiting_reenrolment ? 'pages.agentFleet.reinstate.retireTitle' : 'pages.agentFleet.reinstate.title')}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(confirmReinstate?.awaiting_reenrolment ? 'pages.agentFleet.reinstate.retireDesc' : 'pages.agentFleet.reinstate.desc', { agentId: confirmReinstate?.agent_id ?? '' })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => confirmReinstate && retireMutation.mutate(confirmReinstate.agent_id)}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {t('pages.agentFleet.reinstate.retire')}
+            </AlertDialogAction>
+            {confirmReinstate?.status === 'revoked' && (
+              <AlertDialogAction onClick={() => reinstateRevokedMutation.mutate(confirmReinstate.agent_id)}>
+                {t('pages.agentFleet.reinstate.confirm')}
+              </AlertDialogAction>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

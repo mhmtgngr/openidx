@@ -42,7 +42,8 @@ func TestDeviceTrustRequests_TenantIsolation(t *testing.T) {
 			device_name VARCHAR(255), device_type VARCHAR(50), ip_address VARCHAR(45), user_agent TEXT,
 			justification TEXT, status VARCHAR(20), reviewed_by UUID, reviewed_at TIMESTAMPTZ,
 			review_notes TEXT, auto_expire_at TIMESTAMPTZ, org_id UUID NOT NULL, created_at TIMESTAMPTZ DEFAULT now());
-		CREATE TABLE known_devices (user_id UUID NOT NULL, fingerprint TEXT NOT NULL, trusted BOOLEAN NOT NULL DEFAULT false, org_id UUID NOT NULL);
+		CREATE TABLE known_devices (id UUID DEFAULT gen_random_uuid(), user_id UUID NOT NULL, fingerprint TEXT NOT NULL, trusted BOOLEAN NOT NULL DEFAULT false, org_id UUID NOT NULL);
+		CREATE TABLE enrolled_agents (agent_id TEXT, device_id TEXT, status TEXT, known_device_id UUID, org_id UUID);
 		CREATE TABLE ziti_identities (user_id UUID NOT NULL, group_attrs_synced_at TIMESTAMPTZ, org_id UUID NOT NULL);
 	`); err != nil {
 		t.Fatalf("schema: %v", err)

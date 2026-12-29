@@ -44,6 +44,16 @@ type AgentAPIHandler struct {
 	// user-devices page runs (Service.executeDeviceRevoke), so a revoke from
 	// Agent Fleet cuts as much as one from the user's page.
 	revokeDevice func(ctx context.Context, orgID, agentID, zitiIdentityID, knownDeviceID string) *DeviceRevokeResult
+	// reinstateGate and zitiNow: see SetReinstateControls.
+	reinstateGate gin.HandlerFunc
+	zitiNow       func() *ZitiManager
+}
+
+// SetReinstateControls sets what lifting a revoke needs from the service: the
+// second-factor gate the route carries, whatever STEPUP_GATE says, and the
+// controller as it is connected now.
+func (h *AgentAPIHandler) SetReinstateControls(gate gin.HandlerFunc, ziti func() *ZitiManager) {
+	h.reinstateGate, h.zitiNow = gate, ziti
 }
 
 // SetDeviceRevoker wires the full device revoke into HandleRevokeAgent.
@@ -207,7 +217,11 @@ func (h *AgentAPIHandler) RegisterAgentAdminRoutes(r *gin.RouterGroup, stepUp, a
 	// operator makes with fresh MFA.
 	r.PUT("/agents/:agent_id/tags", withGate(operator, h.HandleSetAgentTags)...)
 	r.PUT("/agents/:agent_id/owner", withGate(operator, withGate(stepUp, h.HandleReassignAgentOwner)...)...)
-	r.POST("/agents/:agent_id/reinstate", withGate(operator, withGate(stepUp, h.HandleReinstateAgent)...)...)
+	reinstateGate := stepUp
+	if h.reinstateGate != nil {
+		reinstateGate = h.reinstateGate
+	}
+	r.POST("/agents/:agent_id/reinstate", withGate(operator, withGate(reinstateGate, h.HandleReinstateAgent)...)...)
 	r.POST("/agents/:agent_id/retire", withGate(operator, withGate(stepUp, h.HandleRetireAgent)...)...)
 	r.POST("/agents/:agent_id/approve", withGate(operator, h.HandleApproveAgent)...)
 	// Fleet commands (agent_commands.go); reenroll and uninstall need fresh MFA.
@@ -367,6 +381,9 @@ type ownedAgentError struct {
 	// unproven: nobody owns the device, and the request did not show it comes
 	// from the device.
 	unproven bool
+	// keyLost: the device was reinstated after a revoke and the request is not
+	// signed with the key it had.
+	keyLost bool
 }
 
 func (e ownedAgentError) Error() string {
@@ -442,7 +459,7 @@ func (h *AgentAPIHandler) issueAgentCredentials(
 		// enrolment with the same token would.
 		if fp := strings.TrimSpace(req.DeviceFingerprint); fp != "" {
 			var existingAgentID, existingDeviceID, existingStatus, existingOwner, existingKey string
-			var quarantined bool
+			var quarantined, keyHeld bool
 			// The row is found by the stable fingerprint or by the one an older
 			// agent sent for this machine (v252), the stable one first. A retired
 			// row is out of the fleet: its machine enrolling again is a new row.
@@ -452,17 +469,23 @@ func (h *AgentAPIHandler) issueAgentCredentials(
 			}
 			err := h.db.Pool.QueryRow(ctx, `
                 SELECT agent_id, device_id, status, COALESCE(enrolled_by_user_id::text, ''),
-                       COALESCE(device_public_key, ''), quarantined_at IS NOT NULL
+                       COALESCE(device_public_key, ''), quarantined_at IS NOT NULL,
+                       device_public_key IS NOT NULL AND device_key_bound_at IS NULL
                   FROM enrolled_agents
                 WHERE device_fingerprint IN ($1, $3) AND org_id = $2 AND status <> 'retired'
                 ORDER BY (device_fingerprint = $1) DESC, last_seen_at DESC NULLS LAST
                 LIMIT 1
-            `, fp, orgID, prev).Scan(&existingAgentID, &existingDeviceID, &existingStatus, &existingOwner, &existingKey, &quarantined)
+            `, fp, orgID, prev).Scan(&existingAgentID, &existingDeviceID, &existingStatus, &existingOwner, &existingKey, &quarantined, &keyHeld)
 			if err == nil && existingStatus == agentStatusRevoked {
 				return issuedAgentCredentials{}, revokedAgentError{agentID: existingAgentID}
 			}
 			if err == nil && quarantined {
 				return issuedAgentCredentials{}, revokedAgentError{agentID: existingAgentID, quarantined: true}
+			}
+			// A device reinstated after a revoke had a key: only its holder
+			// may take the row back (reinstateRevoked).
+			if err == nil && keyHeld && !req.provesKey(existingKey) {
+				return issuedAgentCredentials{}, ownedAgentError{agentID: existingAgentID, keyLost: true}
 			}
 			if err == nil && enrolledByUserID != "" && existingOwner != "" &&
 				!strings.EqualFold(existingOwner, enrolledByUserID) {
@@ -586,6 +609,18 @@ func (h *AgentAPIHandler) refuseOwnedReenrolment(c *gin.Context, orgID string, o
 	ctx := c.Request.Context()
 	if orgID != "" {
 		ctx = orgctx.With(ctx, orgctx.Org{ID: orgID})
+	}
+	if owned.keyLost {
+		detail = "reinstated device did not prove its key; re-enrolment refused " + detail
+		h.logAuditEvent("agent.enroll_denied", agentID, "denied", detail)
+		h.logAuditEventToDB(ctx, "agent.enroll_denied", agentID, "denied", detail)
+		c.JSON(http.StatusConflict, gin.H{
+			"error": "device key required",
+			"code":  codeReinstateKeyRequired,
+			"error_description": "this device was reinstated and has to enrol with the key it had; if it no longer " +
+				"has it, an administrator must retire it, and it then enrols as a new device",
+		})
+		return
 	}
 	if owned.unproven {
 		detail = "fingerprint_not_owned: the device did not prove itself; re-enrolment refused " + detail
@@ -2325,16 +2360,18 @@ func (h *AgentAPIHandler) HandleConfig(c *gin.Context) {
 
 // agentRecord holds the fields returned by HandleListAgents.
 type agentRecord struct {
-	AgentID          string     `json:"agent_id"`
-	DeviceID         string     `json:"device_id"`
-	Hostname         string     `json:"hostname"`
-	Platform         string     `json:"platform"`
-	Status           string     `json:"status"`
-	Quarantined      bool       `json:"quarantined"` // suspended by an administrator
-	ComplianceStatus string     `json:"compliance_status"`
-	ComplianceScore  float64    `json:"compliance_score"`
-	LastSeenAt       *time.Time `json:"last_seen_at"`
-	EnrolledAt       *time.Time `json:"enrolled_at"`
+	AgentID     string `json:"agent_id"`
+	DeviceID    string `json:"device_id"`
+	Hostname    string `json:"hostname"`
+	Platform    string `json:"platform"`
+	Status      string `json:"status"`
+	Quarantined bool   `json:"quarantined"` // suspended by an administrator
+	// AwaitingReenrolment: reinstated after a revoke, not enrolled again yet.
+	AwaitingReenrolment bool       `json:"awaiting_reenrolment"`
+	ComplianceStatus    string     `json:"compliance_status"`
+	ComplianceScore     float64    `json:"compliance_score"`
+	LastSeenAt          *time.Time `json:"last_seen_at"`
+	EnrolledAt          *time.Time `json:"enrolled_at"`
 	// TunnelStatus is the tunneler state the agent last reported (nil when it
 	// never reported one); TunnelLastSeen is when it last reported it up.
 	TunnelStatus   *agentTunnelStatus `json:"tunnel_status"`
@@ -2400,7 +2437,8 @@ func (h *AgentAPIHandler) HandleListAgents(c *gin.Context) {
 		       COALESCE(u.id::text, ''), COALESCE(u.username, ''),
 		       ea.auth_fail_count, ea.auth_failed_at,
 		       COALESCE(ea.agent_version, ''), ea.update_state, COALESCE(ea.tags, '{}'),
-		       ea.quarantined_at IS NOT NULL
+		       ea.quarantined_at IS NOT NULL,
+		       ea.status = 'pending' AND ea.reinstated_at IS NOT NULL
 		FROM enrolled_agents ea
 		LEFT JOIN users u ON u.id = ea.enrolled_by_user_id AND u.org_id = ea.org_id
 		WHERE ea.org_id = $1 AND ($2 OR ea.status <> 'retired')
@@ -2460,6 +2498,7 @@ func (h *AgentAPIHandler) HandleListAgents(c *gin.Context) {
 			&updateRaw,
 			&rec.Tags,
 			&rec.Quarantined,
+			&rec.AwaitingReenrolment,
 		); scanErr != nil {
 			h.logger.Warn("HandleListAgents: failed to scan row", zap.Error(scanErr))
 			continue
@@ -2713,7 +2752,7 @@ func (h *AgentAPIHandler) HandleApproveAgent(c *gin.Context) {
 			return
 		}
 		tag, err := h.db.Pool.Exec(ctx,
-			`UPDATE enrolled_agents SET status = 'active' WHERE agent_id = $1 AND org_id = $2 AND status = 'pending'`,
+			`UPDATE enrolled_agents SET status = 'active' WHERE agent_id = $1 AND org_id = $2 AND status = 'pending' AND reinstated_at IS NULL`,
 			agentID, org.ID,
 		)
 		if err != nil {
@@ -2725,7 +2764,7 @@ func (h *AgentAPIHandler) HandleApproveAgent(c *gin.Context) {
 
 		// If no rows were updated the agent either doesn't exist or is not pending.
 		if tag.RowsAffected() == 0 {
-			c.JSON(http.StatusConflict, gin.H{"error": "agent not found or not in pending state"})
+			c.JSON(http.StatusConflict, gin.H{"error": "agent not found or not awaiting approval (a reinstated device becomes active when it enrols again)"})
 			return
 		}
 

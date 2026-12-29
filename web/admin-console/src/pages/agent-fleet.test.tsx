@@ -334,4 +334,51 @@ describe('AgentFleetPage', () => {
     expect(await screen.findByText(/no android agent is published/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled()
   })
+
+  it('reinstates a revoked device only after confirming', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockImplementation(routeFleet([{ ...activeAgent, status: 'revoked' }]) as never)
+    render(<AgentFleetPage />, { wrapper: createWrapper() })
+    await screen.findByText('CMIT0601L-025')
+    await user.click(screen.getByRole('button', { name: '' }))
+    await user.click(await screen.findByText('Reinstate…'))
+    expect(api.post).not.toHaveBeenCalled()
+    await user.click(await screen.findByRole('button', { name: 'Reinstate' }))
+    expect(api.post).toHaveBeenCalledWith('/api/v1/access/agents/agt-001/reinstate')
+  })
+
+  it('does not offer approval for a device waiting to enrol again', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockImplementation(
+      routeFleet([{ ...activeAgent, status: 'pending', awaiting_reenrolment: true }]) as never,
+    )
+    render(<AgentFleetPage />, { wrapper: createWrapper() })
+    expect(await screen.findByText('awaiting re-enrolment')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '' }))
+    expect(await screen.findByText('Edit tags…')).toBeInTheDocument()
+    expect(screen.queryByText('Approve agent')).not.toBeInTheDocument()
+    expect(screen.queryByText('Reinstate…')).not.toBeInTheDocument()
+    await user.click(screen.getByText('Retire…'))
+    expect(screen.queryByRole('button', { name: 'Reinstate' })).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Retire and enrol as new' }))
+    expect(api.post).toHaveBeenCalledWith('/api/v1/access/agents/agt-001/retire')
+  })
+
+  it('lists a single-use token only while it could still be used', async () => {
+    const token = (name: string, extra: object) => ({
+      id: name, name, description: '', created_at: '2026-01-01T00:00:00Z', expires_at: '2099-01-01T00:00:00Z',
+      used_at: null, revoked: false, reusable: false, max_uses: null, uses: 0, default_tags: [], last_used_at: null, ...extra,
+    })
+    const fleet = routeFleet([activeAgent])
+    vi.mocked(api.get).mockImplementation(((url: string) =>
+      url.endsWith('/agent/tokens')
+        ? Promise.resolve([token('live-qr', {}), token('spent-qr', { used_at: '2026-01-02T00:00:00Z' }),
+            token('old-qr', { expires_at: '2020-01-01T00:00:00Z' })])
+        : (fleet as (u: string) => unknown)(url)) as never)
+    render(<AgentFleetPage />, { wrapper: createWrapper() })
+    expect(await screen.findByText('live-qr')).toBeInTheDocument()
+    expect(screen.getByText('Single use')).toBeInTheDocument()
+    expect(screen.queryByText('spent-qr')).not.toBeInTheDocument()
+    expect(screen.queryByText('old-qr')).not.toBeInTheDocument()
+  })
 })

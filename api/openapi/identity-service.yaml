@@ -4462,6 +4462,10 @@ paths:
     post:
       tags: [Self-Service Portal]
       summary: Request device trust
+      description: >-
+        Files a request administrators decide at /api/v1/identity/device-trust-requests.
+        The answer's status is pending, or approved when the organization's
+        auto-approval settings matched.
       operationId: requestDeviceTrust
       x-openidx-handler: internal/portal.(*Service).handleRequestDeviceTrust
       requestBody:
@@ -4487,8 +4491,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: Already pending or trusted, or the device's access was ended
         '500':
           $ref: '#/components/responses/ServerError'
+        '503':
+          description: Device trust requests are not available
 
   /api/v1/identity/portal/groups/available:
     get:

@@ -21,6 +21,7 @@ package access
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -348,13 +349,17 @@ func (s *Service) handleRevokeUserDevice(c *gin.Context) {
 	}
 
 	// The agent must belong to this user, in this tenant.
-	var zitiIdentityID, knownDeviceID string
+	var zitiIdentityID, knownDeviceID, status string
 	err = s.db.Pool.QueryRow(ctx,
-		`SELECT COALESCE(ziti_identity_id,''), COALESCE(known_device_id::text,'')
+		`SELECT COALESCE(ziti_identity_id,''), COALESCE(known_device_id::text,''), status
 		   FROM enrolled_agents WHERE agent_id = $1 AND enrolled_by_user_id = $2 AND org_id = $3`,
-		agentID, userID, org.ID).Scan(&zitiIdentityID, &knownDeviceID)
+		agentID, userID, org.ID).Scan(&zitiIdentityID, &knownDeviceID, &status)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "device not found for this user"})
+		return
+	}
+	if status == agentStatusRetired {
+		c.JSON(http.StatusConflict, gin.H{"error": "the device is retired; there is nothing to revoke"})
 		return
 	}
 
@@ -363,7 +368,64 @@ func (s *Service) handleRevokeUserDevice(c *gin.Context) {
 	}
 	_ = c.ShouldBindJSON(&reqBody)
 
-	res := s.executeDeviceRevoke(ctx, org.ID, agentID, zitiIdentityID, knownDeviceID)
+	res := s.severDevice(c, org.ID, userID, agentID, zitiIdentityID, knownDeviceID, reqBody.Reason)
+
+	c.JSON(http.StatusOK, res)
+}
+
+// handleRevokeMyDevice is the administrator's device revoke for one of the
+// caller's own devices: the same severance, and the same way back (only an
+// administrator's Reinstate). Another person's device is not found. No second
+// factor is asked: ending access is not the thing to interrupt.
+// POST /api/v1/access/my-devices/:agentId/revoke
+func (s *Service) handleRevokeMyDevice(c *gin.Context) {
+	ctx := c.Request.Context()
+	org, err := orgctx.From(ctx)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "organization context required"})
+		return
+	}
+	userID := c.GetString("user_id")
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
+		return
+	}
+	agentID := c.Param("agentId")
+
+	var zitiIdentityID, knownDeviceID, status string
+	err = s.db.Pool.QueryRow(ctx,
+		`SELECT COALESCE(ziti_identity_id,''), COALESCE(known_device_id::text,''), status
+		   FROM enrolled_agents WHERE agent_id = $1 AND enrolled_by_user_id = $2::uuid AND org_id = $3`,
+		agentID, userID, org.ID).Scan(&zitiIdentityID, &knownDeviceID, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "device not found"})
+		return
+	}
+	if err != nil {
+		s.logger.Error("own device revoke: read failed",
+			zap.String("agent_id", logsafe.Clean(agentID)), zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to revoke the device"})
+		return
+	}
+	// A retired device is out of the fleet; marking it revoked would bring its
+	// fingerprint back under the key.
+	if status == agentStatusRetired {
+		c.JSON(http.StatusConflict, gin.H{"error": "the device is retired; there is nothing to revoke"})
+		return
+	}
+
+	res := s.severDevice(c, org.ID, userID, agentID, zitiIdentityID, knownDeviceID, "revoked by its user")
+	if !res.AgentRevoked {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to revoke the device", "result": res})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+// severDevice revokes one user's device and records who did it and why.
+func (s *Service) severDevice(c *gin.Context, orgID, userID, agentID, zitiIdentityID, knownDeviceID, reason string) *DeviceRevokeResult {
+	ctx := c.Request.Context()
+	res := s.executeDeviceRevoke(ctx, orgID, agentID, zitiIdentityID, knownDeviceID)
 
 	// Recompute the user's #device-trusted overlay attribute right away: if
 	// this was their last trusted device, dial policies keyed on device trust
@@ -375,14 +437,12 @@ func (s *Service) handleRevokeUserDevice(c *gin.Context) {
 		}
 	}
 
-	actorID, _ := c.Get("user_id")
-	actorIDStr, _ := actorID.(string)
 	if s.auditService != nil {
 		if err := s.auditService.RecordEvent(ctx, "openidx", "device.revoked", "", userID, c.ClientIP(),
 			map[string]interface{}{
-				"actor_id":                      actorIDStr,
+				"actor_id":                      c.GetString("user_id"),
 				"agent_id":                      agentID,
-				"reason":                        reqBody.Reason,
+				"reason":                        reason,
 				"ziti_identity_deleted":         res.ZitiIdentityDeleted,
 				"ziti_edge_sessions_terminated": res.ZitiEdgeSessions,
 				"ziti_api_sessions_terminated":  res.ZitiAPISessions,
@@ -394,10 +454,9 @@ func (s *Service) handleRevokeUserDevice(c *gin.Context) {
 		}
 	}
 	s.logAuditEvent(c, "device_revoked", agentID, "enrolled_agent", map[string]interface{}{
-		"user_id": userID, "reason": reqBody.Reason,
+		"user_id": userID, "reason": reason,
 	})
-
-	c.JSON(http.StatusOK, res)
+	return res
 }
 
 // executeDeviceRevoke performs the cross-pillar device severance. Best-effort:
@@ -449,6 +508,14 @@ func (s *Service) executeDeviceRevoke(ctx context.Context, orgID, agentID, zitiI
 			warn("untrust_known_device", err)
 		} else if tag.RowsAffected() > 0 {
 			res.KnownDeviceUntrusted = true
+		}
+		// A request still waiting for the device's trust goes with it, so that
+		// approving it later does not hand the trust back.
+		if _, err := s.db.Pool.Exec(ctx,
+			`UPDATE device_trust_requests SET status = 'expired'
+			  WHERE device_id = $1 AND org_id = $2 AND status = 'pending'`,
+			knownDeviceID, orgID); err != nil {
+			warn("close_trust_requests", err)
 		}
 	}
 

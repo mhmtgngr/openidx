@@ -1890,6 +1890,8 @@ const tr: typeof en = {
         setupHint: 'Kısa bir rehberli kurulum — OpenIDX uygulamasını yükleyin ve bir kod okutun. Bunu yalnızca bir kez yaparsınız.',
       },
       agents: {
+        revoke: 'İptal et',
+        revokedBadge: 'iptal edildi',
         title: 'Doğrudan erişimli cihazlar',
         hint: 'Doğrudan ağ erişimi için kurulmuş cihazlar ve güvenlik politikanıza uyup uymadıkları.',
         linkedBadge: 'güvenilen cihaza bağlı',
@@ -1914,6 +1916,7 @@ const tr: typeof en = {
         never: 'Hiç',
       },
       badges: {
+        trustPending: 'Güven talep edildi',
         trusted: 'Güvenilen',
         untrusted: 'Güvenilmeyen',
         networkActive: 'Ağ Etkin',
@@ -1935,6 +1938,11 @@ const tr: typeof en = {
         title: 'Cihazı Yeniden Adlandır',
         save: 'Değişiklikleri Kaydet',
       },
+      revokeDialog: {
+        title: 'Bu cihaz iptal edilsin mi?',
+        description: 'Kaybolan veya değiştirilen cihaz için kullanın. Ağ erişimi biter, o cihazdaki oturumunuz kapanır ve cihaz artık güvenilir sayılmaz. Yalnızca bir yönetici geri alabilir.',
+        confirm: 'Cihazı iptal et',
+      },
       trustDialog: {
         title: 'Cihaz Güveni Talep Et',
         description: 'Güvenilen cihazlar daha az MFA istemi görür ve sıfır güven ağ erişimi kazanır. Onaylandığında bu cihaz güvenli ağ bağlantısını etkinleştirir.',
@@ -1948,6 +1956,11 @@ const tr: typeof en = {
         confirm: 'Cihazı Kaldır',
       },
       toasts: {
+        revoked: 'Cihaz iptal edildi',
+        revokedDesc: 'Erişimi sona erdi.',
+        revokedPartly: 'Her şey şu anda kesilemedi. Yöneticinize bildirin.',
+        revokeFailed: 'Cihaz iptal edilemedi.',
+        trustApproved: 'Cihaz güvenilir',
         registered: 'Cihaz kaydedildi',
         registeredDesc: 'Cihazınız başarıyla kaydedildi.',
         registerFailed: 'Cihaz kaydedilemedi.',
@@ -9072,6 +9085,8 @@ const tr: typeof en = {
         },
       },
       tokens: {
+        singleUse: 'Tek kullanımlık',
+        description: 'Açıklama (isteğe bağlı)',
         heading: 'Filo kayıt anahtarları',
         intro: 'MDM, GPO veya betiğin ajanı kurarken kullandığı yeniden kullanılabilir anahtarlar. Her biri kullanımını sayar, sınırında durur ve kaydettiği cihazları etiketler.',
         mint: 'Yeni filo anahtarı',
@@ -9105,6 +9120,7 @@ const tr: typeof en = {
         revokeFailed: 'Anahtar iptal edilemedi',
       },
       deploy: {
+        otherSystems: 'Komutlar Windows ve Linux içindir. macOS için henüz yayımlanmış paket yok; telefonları Android QR veya Cihaz ekle ile kaydedin.',
         title: 'Ajanı dağıt',
         onceWarning: 'Bu anahtar yalnızca bir kez gösterilir. Şimdi anahtarı ya da aşağıdaki komutlardan birini kopyalayın.',
         expires: 'Bitiş: {{when}}',
@@ -9264,6 +9280,25 @@ const tr: typeof en = {
       copyAgentId: 'Ajan kimliğini kopyala',
       quarantined: 'karantinada',
       liftQuarantine: 'Karantinayı kaldır',
+      awaitingReenrolment: 'yeniden kayıt bekliyor',
+      reinstate: {
+        menu: 'Yeniden kabul et…',
+        title: 'İptal edilen bu cihaz yeniden kabul edilsin mi?',
+        desc: '{{agentId}} yeni ve güvenilmeyen bir cihaz durumuna döner: yeniden kaydolması gerekir; eski güven ve uyumluluk bilgileri geri gelmez. Cihaz anahtarı olan bir cihaz bu kaydı o anahtarla imzalamalıdır. Anahtar artık yoksa (yeniden kurulum veya değişim), cihazı emekliye ayırıp yeni cihaz olarak kaydedin.',
+        confirm: 'Yeniden kabul et',
+        retire: 'Emekliye ayır ve yeni olarak kaydet',
+        retireMenu: 'Emekliye ayır…',
+        retireTitle: 'Bu cihaz emekliye ayrılsın mı?',
+        retireDesc: '{{agentId}} filodan kalıcı olarak çıkar. Cihaz anahtarı artık yoksa bunu kullanın: makine daha sonra yeni bir cihaz olarak kaydolabilir.',
+        done: 'Cihaz yeniden kabul edildi',
+        doneKey: 'Cihaz güvenilir değil. Aynı kurulumdan yeniden kaydedin; eski anahtarını kullanmalıdır. Kullanamıyorsa emekliye ayırıp yeni cihaz olarak kaydedin.',
+        doneNoKey: 'Cihaz güvenilir değil. Filo anahtarı veya Cihaz ekle ile yeniden kaydedin.',
+        failed: 'Cihaz yeniden kabul edilemedi',
+        identityKept: 'Eski ağ kimliği hâlâ denetleyicide duruyor. Denetleyici bağlandığında yeniden deneyin.',
+        retired: 'Cihaz emekliye ayrıldı',
+        retiredDesc: 'Makineyi filo anahtarı veya Cihaz ekle ile yeniden kaydedin. Yeni bir cihaz olarak görünecek.',
+        retireFailed: 'Cihaz emekliye ayrılamadı',
+      },
       revoke: 'Geri al',
       statuses: {
         active: 'etkin',

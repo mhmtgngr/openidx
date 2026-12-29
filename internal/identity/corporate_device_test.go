@@ -13,7 +13,8 @@ import (
 // device_type column isCorporateDevice filters on (pre-v75 the query errored
 // on the missing column, the error was swallowed, and the check always
 // returned false — auto_approve_corporate_devices was silently inert). The
-// check matches device_type='corporate' or a Corporate name, org-scoped.
+// check matches device_type='corporate', org-scoped. A name is not enough: people
+// name their own devices.
 func TestIsCorporateDevice(t *testing.T) {
 	db, cleanup := setupTestDB(t)
 	if db == nil {
@@ -55,7 +56,7 @@ func TestIsCorporateDevice(t *testing.T) {
 	}
 	corporate := "corporate"
 	seed("fp-typed", "MacBook Pro", &corporate, orgA)   // device_type path
-	seed("fp-named", "Corporate Laptop 042", nil, orgA) // name path, NULL device_type
+	seed("fp-named", "Corporate Laptop 042", nil, orgA) // only the name, NULL device_type
 	seed("fp-personal", "Personal Phone", nil, orgA)    // neither
 
 	s := &Service{db: db, logger: zap.NewNop()}
@@ -65,8 +66,8 @@ func TestIsCorporateDevice(t *testing.T) {
 	if !s.isCorporateDevice(ctxA, "fp-typed") {
 		t.Fatal("device_type='corporate' should be corporate in its own org")
 	}
-	if !s.isCorporateDevice(ctxA, "fp-named") {
-		t.Fatal("name LIKE %Corporate% (NULL device_type) should be corporate")
+	if s.isCorporateDevice(ctxA, "fp-named") {
+		t.Fatal("a device must not be corporate because its owner named it so")
 	}
 	if s.isCorporateDevice(ctxA, "fp-personal") {
 		t.Fatal("plain personal device must not be corporate")

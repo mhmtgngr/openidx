@@ -23,6 +23,7 @@ import (
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/common/ssfsignal"
 	"github.com/openidx/openidx/internal/externalid"
+	"github.com/openidx/openidx/internal/identity"
 	"github.com/openidx/openidx/internal/jitgrant"
 )
 
@@ -94,6 +95,8 @@ type Service struct {
 	db       *database.PostgresDB
 	logger   *zap.Logger
 	aiClient *ai.Client // optional local-LLM client for security insights
+
+	requestTrust DeviceTrustRequester // see WithDeviceTrustRequester
 
 	// showAllAppsWhenUnassigned gates the GetMyApplications fallback: when false
 	// (default, least-privilege) a user with no direct or group app assignment
@@ -781,7 +784,11 @@ func (s *Service) GetMyDevices(ctx context.Context, userID string) ([]UserDevice
 	query := `
 		SELECT id, user_id, fingerprint, COALESCE(name, 'Unknown Device') AS name,
 		       ip_address, user_agent, COALESCE(location, '') AS location,
-		       trusted, last_seen_at, created_at
+		       trusted, last_seen_at, created_at,
+		       EXISTS (SELECT 1 FROM device_trust_requests r
+		                WHERE r.org_id = known_devices.org_id AND r.user_id = known_devices.user_id
+		                  AND r.device_fingerprint = known_devices.fingerprint AND r.status = 'pending'
+		                  AND (r.auto_expire_at IS NULL OR r.auto_expire_at >= NOW())) AS trust_requested
 		FROM known_devices
 		WHERE user_id = $1
 		ORDER BY last_seen_at DESC NULLS LAST, created_at DESC
@@ -798,7 +805,7 @@ func (s *Service) GetMyDevices(ctx context.Context, userID string) ([]UserDevice
 		var d UserDevice
 		if err := rows.Scan(&d.ID, &d.UserID, &d.Fingerprint, &d.Name,
 			&d.IPAddress, &d.UserAgent, &d.Location, &d.Trusted,
-			&d.LastSeenAt, &d.CreatedAt); err != nil {
+			&d.LastSeenAt, &d.CreatedAt, &d.TrustRequested); err != nil {
 			return nil, fmt.Errorf("failed to scan device: %w", err)
 		}
 		d.DeviceType = detectDeviceType(d.UserAgent)
@@ -889,18 +896,14 @@ func (s *Service) DeleteDevice(ctx context.Context, userID, deviceID string) err
 	return nil
 }
 
-// RequestDeviceTrust creates a trust request for a device
-func (s *Service) RequestDeviceTrust(ctx context.Context, userID, deviceID, justification string) error {
-	// For now, just mark the device - in production, this would create an approval workflow
-	// Note: This is a simplified implementation. A full implementation would have:
-	// - device_trust_requests table
-	// - Approval workflow
-	// - Admin notification
-	s.logger.Info("Device trust requested",
-		zap.String("user_id", userID),
-		zap.String("device_id", deviceID),
-		zap.String("justification", justification))
-	return nil
+// DeviceTrustRequester files a user's own device-trust request in the queue
+// administrators decide (identity.Service.RequestOwnDeviceTrust).
+type DeviceTrustRequester func(ctx context.Context, userID, deviceID, justification string) (*identity.DeviceTrustRequest, error)
+
+// WithDeviceTrustRequester sets where a device-trust request goes. Without it
+// the route answers 503: a request filed nowhere is not accepted.
+func WithDeviceTrustRequester(f DeviceTrustRequester) Option {
+	return func(s *Service) { s.requestTrust = f }
 }
 
 // --- Device HTTP Handlers ---
@@ -996,12 +999,22 @@ func (s *Service) handleRequestDeviceTrust(c *gin.Context) {
 	}
 	c.ShouldBindJSON(&req)
 
-	if err := s.RequestDeviceTrust(c.Request.Context(), userID, deviceID, req.Justification); err != nil {
-		apperrors.HandleErrorWithLogger(c, apperrors.Internal("failed to request device trust", err), s.logger)
+	if s.requestTrust == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "device trust requests are not available"})
 		return
 	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "trust request submitted"})
+	request, err := s.requestTrust(c.Request.Context(), userID, deviceID, req.Justification)
+	switch {
+	case errors.Is(err, identity.ErrTrustDeviceNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, identity.ErrTrustRequestPending), errors.Is(err, identity.ErrDeviceAlreadyTrusted),
+		errors.Is(err, identity.ErrDeviceAccessEnded):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case err != nil:
+		apperrors.HandleErrorWithLogger(c, apperrors.Internal("failed to request device trust", err), s.logger)
+	default:
+		c.JSON(http.StatusOK, gin.H{"message": "trust request submitted", "status": request.Status})
+	}
 }
 
 // --- Helper Functions ---
