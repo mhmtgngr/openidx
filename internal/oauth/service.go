@@ -2044,14 +2044,7 @@ func (s *Service) handleAuthorize(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "invalid_client"})
 		return
 	}
-	validRedirect := false
-	for _, uri := range client.RedirectURIs {
-		if uri == oauthParams["redirect_uri"] {
-			validRedirect = true
-			break
-		}
-	}
-	if !validRedirect {
+	if !redirectRegistered(client, oauthParams["redirect_uri"]) {
 		c.JSON(400, gin.H{"error": "invalid_request", "error_description": "redirect_uri not registered for client"})
 		return
 	}

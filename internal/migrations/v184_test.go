@@ -80,6 +80,7 @@ func TestEveryShippedClientIsSeededByAMigration(t *testing.T) {
 	shipped := []shippedClient{
 		goAgentClient(t, "../../agent/internal/sso/sso.go", "DesktopClientID", "RedirectURI"),
 		goAgentClient(t, "../../agent/internal/sso/sso.go", "MobileClientID", "MobileRedirectURI"),
+		goAgentClient(t, "../../cmd/openidx/userclient/oauth.go", "ClientID", "RedirectURI"),
 		kotlinAgentClient(t, "../../agent-android/app/src/main/java/com/openidx/agent/enrollment/OAuthEnrollmentFlow.kt"),
 	}
 	seeded := seededClients(t)

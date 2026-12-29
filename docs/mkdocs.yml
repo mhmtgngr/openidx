@@ -189,6 +189,7 @@ nav:
           - Agent Code Signing: guides/runbooks/agent-code-signing.md
       - Users:
           - Getting Started with OpenIDX: guides/GETTING-STARTED.md
+          - Using OpenIDX from the command line: guides/CLI.md
           - OpenIDX User Guide: guides/USER_GUIDE.md
 
   - Troubleshooting: troubleshooting.md

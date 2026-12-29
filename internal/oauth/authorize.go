@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -237,7 +238,9 @@ func (h *AuthorizeHandler) validateRedirectURI(client *OAuthClient, redirectURI 
 }
 
 // redirectRegistered reports whether redirectURI is, character for character,
-// one of the addresses registered for the client.
+// one of the client's registered redirect URIs. The one exception is a public
+// client's loopback registration without a port: any port is accepted on it
+// (loopbackPortRedirect).
 func redirectRegistered(client *OAuthClient, redirectURI string) bool {
 	if client == nil || redirectURI == "" {
 		return false
@@ -246,6 +249,31 @@ func redirectRegistered(client *OAuthClient, redirectURI string) bool {
 		if registeredURI == redirectURI {
 			return true
 		}
+		if !client.isConfidential() && loopbackPortRedirect(registeredURI, redirectURI) {
+			return true
+		}
+	}
+	return false
+}
+
+// loopbackPortRedirect is RFC 8252 §7.3: a native application listens on
+// whatever port the system gives it, so a loopback IP address registered with
+// no port matches the same address and path on any port. Everything else is
+// compared as text. "localhost" and a registration that names a port match
+// exactly only.
+func loopbackPortRedirect(registered, requested string) bool {
+	for _, origin := range []string{"http://127.0.0.1", "http://[::1]"} {
+		path, ok := strings.CutPrefix(registered, origin)
+		if !ok || !strings.HasPrefix(path, "/") {
+			continue
+		}
+		rest, ok := strings.CutPrefix(requested, origin+":")
+		if !ok {
+			return false
+		}
+		port, ok := strings.CutSuffix(rest, path)
+		n, err := strconv.Atoi(port)
+		return ok && err == nil && n > 0 && n <= 65535 && strconv.Itoa(n) == port
 	}
 	return false
 }

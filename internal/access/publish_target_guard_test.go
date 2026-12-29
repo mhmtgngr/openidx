@@ -430,6 +430,9 @@ func TestATargetThatMovesToThePlatformAfterItWasSavedIsNotConnected(t *testing.T
 	if err != nil {
 		t.Fatalf("the private target was not connected: %v", err)
 	}
+	// Read to the end, so that the connection is in the pool for closeIdle to
+	// close: Close alone returns first and pools it in the background.
+	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	if got := hits.Load(); got != 1 {
 		t.Fatalf("the upstream was reached %d times, want once", got)

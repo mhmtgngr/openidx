@@ -1,14 +1,16 @@
-// Package main is the entry point for the OpenIDX developer CLI tool
-// This tool provides a unified interface for common development tasks
+// Package main is the entry point for the openidx command: the commands a
+// person uses against a server, and the developer's tasks.
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 
 	"github.com/openidx/openidx/cmd/openidx/commands"
+	"github.com/openidx/openidx/cmd/openidx/userclient"
 	"github.com/spf13/cobra"
 )
 
@@ -26,11 +28,12 @@ func main() {
 	// Create root command
 	rootCmd := &cobra.Command{
 		Use:   "openidx",
-		Short: "OpenIDX Developer CLI Tool",
+		Short: "OpenIDX command line",
 		Long: `OpenIDX is an open-source Zero Trust Access Platform (ZTAP).
 
-The developer CLI tool provides a unified interface for common development tasks
-including building, testing, running migrations, and managing the development environment.`,
+Sign in with "openidx login --server <url>" to see your applications and access
+requests and to connect over SSH. The other commands are for developers and
+operators: building, testing, migrations and the development environment.`,
 		Version: fmt.Sprintf("%s (built %s, commit %s)", Version, BuildTime, Commit),
 	}
 
@@ -41,6 +44,12 @@ including building, testing, running migrations, and managing the development en
 
 	// Add commands
 	rootCmd.AddCommand(
+		commands.NewLoginCommand(),
+		commands.NewLogoutCommand(),
+		commands.NewWhoamiCommand(),
+		commands.NewAppsCommand(),
+		commands.NewRequestsCommand(),
+		commands.NewSSHCommand(),
 		commands.NewDevCommand(),
 		commands.NewDevStopCommand(),
 		commands.NewBuildCommand(),
@@ -84,6 +93,10 @@ including building, testing, running migrations, and managing the development en
 
 	// Execute
 	if err := rootCmd.Execute(); err != nil {
+		var exit *userclient.ExitError
+		if errors.As(err, &exit) && exit.Code > 0 {
+			os.Exit(exit.Code)
+		}
 		os.Exit(1)
 	}
 }
