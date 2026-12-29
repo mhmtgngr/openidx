@@ -122,6 +122,10 @@ var publicAccessRoutes = map[string]publicRoute{
 		"a device's answer to a fleet command (B8.6); requireEnrolledAgent runs before the body is read, the body is device-signed, and only a command queued for that agent can be updated"},
 	"POST /api/v1/access/agent/diagnostics": {refusesWithoutState,
 		"a device's own diagnostic bundle; requireEnrolledAgent runs before the body is read, the body is capped at 64 KiB, device-signed and parsed strictly, and the row is filed under the credential's device whatever the bundle claims"},
+	"POST /api/v1/access/agent/tpm/challenge": {refusesWithoutState,
+		"opens a TPM attestation of the device key; requireEnrolledAgent runs before the body is read, the body is capped at 32 KiB and device-signed, and only the credential's own row is written"},
+	"POST /api/v1/access/agent/tpm/proof": {refusesWithoutState,
+		"answers that challenge; same checks, and the challenge is the device's own and used once"},
 	"POST /api/v1/access/enroll": {refusesWithoutState,
 		"the Tier-0 dark-platform door: trades a session bearer or enrollment token for a one-time Ziti enrollment JWT, and verifies it itself"},
 

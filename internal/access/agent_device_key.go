@@ -207,7 +207,8 @@ func (h *AgentAPIHandler) setAgentDeviceKey(ctx context.Context, agentID string,
 		UPDATE enrolled_agents
 		   SET device_public_key = NULLIF($3,''), device_key_kind = NULLIF($4,''),
 		       device_key_bound_at = CASE WHEN $3 = '' THEN NULL ELSE NOW() END,
-		       device_signs_requests_at = NULL
+		       device_signs_requests_at = NULL,
+		       tpm_challenge = NULL, tpm_attestation = NULL
 		 WHERE agent_id = $1 AND org_id = $2`,
 		agentID, orgIDFrom(ctx), b64, kind); err != nil {
 		h.logger.Warn("could not record the device key named at enrolment",

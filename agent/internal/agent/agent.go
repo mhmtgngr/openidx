@@ -137,6 +137,8 @@ type Agent struct {
 	signer          atomic.Pointer[deviceSigner]
 	deviceKeyFailed bool
 	lastKeyOffer    time.Time
+	// lastTPMAttest is when the device key was last attested (tpm_attest.go).
+	lastTPMAttest time.Time
 }
 
 // NewAgent loads the persisted agent config from configDir, creates a transport
@@ -546,6 +548,8 @@ func (a *Agent) RunOnce(ctx context.Context) error {
 	}
 
 	a.logger.Info("results reported", zap.Int("checks", len(results)))
+	// After a report the server accepted: its signature is known to be good.
+	a.attestDeviceKey()
 	return nil
 }
 
@@ -598,6 +602,7 @@ func (a *Agent) reloadIfReenrolled() bool {
 	overlay := a.client
 	a.overlay.Store(&overlay)
 	a.useSigner()
+	a.lastTPMAttest = time.Time{}
 	a.logger.Info("agent.json holds a new enrolment; using its credential",
 		zap.String("agent_id", cfg.AgentID))
 	return true

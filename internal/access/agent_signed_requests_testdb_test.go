@@ -162,8 +162,11 @@ func TestADeviceThatSignsItsRequestsIsHeldToIt(t *testing.T) {
 		"commands/:command_id/result":         `{"status":"done"}`,
 		"remote-support/sessions/:id/consent": `{"decision":"grant"}`,
 		"windows-apps/report":                 `{"apps":[]}`,
+		"tpm/challenge":                       `{}`,
+		"tpm/proof":                           `{}`,
 	}
-	always := map[string]bool{"report": true, "diagnostics": true, "commands/:command_id/result": true}
+	always := map[string]bool{"report": true, "diagnostics": true, "commands/:command_id/result": true,
+		"tpm/challenge": true, "tpm/proof": true}
 	routes := map[route]string{}
 	for _, r := range one.Routes() {
 		name := strings.TrimPrefix(r.Path, base)

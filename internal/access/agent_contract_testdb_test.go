@@ -266,7 +266,7 @@ func TestAgentContractLifecycle(t *testing.T) {
 			body = string(raw)
 		case "/agent/commands/:command_id/result":
 			body = `{"status":"done"}`
-		case "/agent/diagnostics":
+		case "/agent/diagnostics", "/agent/tpm/challenge", "/agent/tpm/proof":
 			body = `{}`
 		case "/agent/remote-support/sessions/:id/consent":
 			body = `{"decision":"grant"}`
@@ -289,8 +289,8 @@ func TestAgentContractLifecycle(t *testing.T) {
 			t.Errorf("%s %s for a revoked device: %d %s", r.Method, path, w.Code, w.Body)
 		}
 	}
-	if covered != 8 {
-		t.Errorf("checked %d device routes, want 8", covered)
+	if covered != 10 {
+		t.Errorf("checked %d device routes, want 10", covered)
 	}
 }
 

@@ -160,6 +160,12 @@ var agentContractMessages = map[string]string{
 	"report-request":      "ReportRequest",
 	"report-request-flat": "ReportRequest",
 	"report-response":     "ReportResponse",
+
+	"tpm-challenge-request":   "TPMChallengeRequest",
+	"tpm-unavailable-request": "TPMChallengeRequest",
+	"tpm-challenge-response":  "TPMChallengeResponse",
+	"tpm-proof-request":       "TPMProofRequest",
+	"tpm-proof-response":      "TPMProofResponse",
 }
 
 func TestAgentContractServerTypes(t *testing.T) {
@@ -173,6 +179,10 @@ func TestAgentContractServerTypes(t *testing.T) {
 		"OverlayTicketRequest": darkEnrollRequest{},
 		"ConsentRequest":       consentDecisionRequest{},
 		"CommandResult":        agentCommandResultRequest{},
+		"TPMChallengeRequest":  tpmChallengeRequest{},
+		"TPMChallengeResponse": tpmChallengeResponse{},
+		"TPMProofRequest":      tpmProofRequest{},
+		"TPMProofResponse":     tpmProofResponse{},
 	} {
 		c.checkType(t, name, reflect.TypeOf(v))
 	}

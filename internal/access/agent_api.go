@@ -165,6 +165,9 @@ func (h *AgentAPIHandler) RegisterAgentPublicRoutes(r *gin.RouterGroup) {
 	r.POST("/agent/commands/:command_id/result", h.HandleAgentCommandResult)
 	// What the device's own doctor found (agent_diagnostics.go).
 	r.POST("/agent/diagnostics", h.HandleAgentDiagnostics)
+	// TPM attestation of the device key, recorded and not enforced (agent_tpm.go).
+	r.POST("/agent/tpm/challenge", h.HandleTPMChallenge)
+	r.POST("/agent/tpm/proof", h.HandleTPMProof)
 }
 
 // RegisterAgentAdminRoutes registers endpoints that REQUIRE a valid OpenIDX
@@ -2409,6 +2412,8 @@ type agentRecord struct {
 	UpdateState  json.RawMessage `json:"update_state,omitempty"`
 	// Tags are the device's labels (v250); they target posture checks (v255).
 	Tags []string `json:"tags"`
+	// TPM is the device key attestation, observed only (agent_tpm.go).
+	TPM tpmView `json:"tpm_attestation"`
 }
 
 // HandleListAgents returns a JSON array of all enrolled agents (operator tier).
@@ -2438,7 +2443,7 @@ func (h *AgentAPIHandler) HandleListAgents(c *gin.Context) {
 		       ea.auth_fail_count, ea.auth_failed_at,
 		       COALESCE(ea.agent_version, ''), ea.update_state, COALESCE(ea.tags, '{}'),
 		       ea.quarantined_at IS NOT NULL,
-		       ea.status = 'pending' AND ea.reinstated_at IS NOT NULL
+		       ea.status = 'pending' AND ea.reinstated_at IS NOT NULL, ea.tpm_attestation
 		FROM enrolled_agents ea
 		LEFT JOIN users u ON u.id = ea.enrolled_by_user_id AND u.org_id = ea.org_id
 		WHERE ea.org_id = $1 AND ($2 OR ea.status <> 'retired')
@@ -2469,12 +2474,22 @@ func (h *AgentAPIHandler) HandleListAgents(c *gin.Context) {
 	}
 	now := time.Now()
 
+	// The TPM roots trusted now; a list that cannot read them verifies nothing.
+	bundle, rootsErr := h.ekRootsBundle(ctx, org.ID)
+	var roots ekRoots
+	if rootsErr == nil {
+		roots, rootsErr = parseEKRoots(bundle)
+	}
+	if rootsErr != nil {
+		h.logger.Warn("HandleListAgents: the TPM roots cannot be read", zap.Error(rootsErr))
+	}
+
 	agents := []agentRecord{}
 	for rows.Next() {
 		var rec agentRecord
 		var tunnelRaw []byte
 		var authFailCount int
-		var updateRaw []byte
+		var updateRaw, tpmRaw []byte
 		if scanErr := rows.Scan(
 			&rec.AgentID,
 			&rec.DeviceID,
@@ -2499,6 +2514,7 @@ func (h *AgentAPIHandler) HandleListAgents(c *gin.Context) {
 			&rec.Tags,
 			&rec.Quarantined,
 			&rec.AwaitingReenrolment,
+			&tpmRaw,
 		); scanErr != nil {
 			h.logger.Warn("HandleListAgents: failed to scan row", zap.Error(scanErr))
 			continue
@@ -2512,6 +2528,7 @@ func (h *AgentAPIHandler) HandleListAgents(c *gin.Context) {
 		if len(updateRaw) > 0 {
 			rec.UpdateState = json.RawMessage(updateRaw)
 		}
+		rec.TPM = viewTPMEvidence(tpmRaw, roots, rootsErr)
 		current := ""
 		if orgTunnel != nil {
 			current = orgTunnel.forDevice(rec.Tags).Version

@@ -235,16 +235,30 @@ func normalizeLogonName(s string) string {
 type agentSettingsView struct {
 	ClaimMode string `json:"claim_mode"`
 	agentUpdateSettings
+	// TPMEKRoots is the PEM bundle of TPM manufacturer certificates that a
+	// device's endorsement certificate is checked against (agent_tpm.go).
+	TPMEKRoots string `json:"tpm_ek_roots"`
 }
 
 // HandleGetAgentSettings is GET /agent/settings.
 func (h *AgentAPIHandler) HandleGetAgentSettings(c *gin.Context) {
 	ctx := c.Request.Context()
 	orgID := orgIDFrom(ctx)
-	c.JSON(http.StatusOK, agentSettingsView{
+	view := agentSettingsView{
 		ClaimMode:           h.claimModeFor(ctx, orgID),
 		agentUpdateSettings: h.updateSettingsFor(ctx, orgID),
-	})
+	}
+	if h.db != nil && h.db.Pool != nil {
+		roots, err := h.ekRootsBundle(ctx, orgID)
+		if err != nil {
+			// An empty answer here would be saved back as "no roots".
+			h.logger.Error("agent settings: the TPM roots cannot be read", zap.Error(err))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to read the settings"})
+			return
+		}
+		view.TPMEKRoots = roots
+	}
+	c.JSON(http.StatusOK, view)
 }
 
 // HandleUpdateAgentSettings is PUT /agent/settings. Every field is optional;
@@ -256,6 +270,7 @@ func (h *AgentAPIHandler) HandleUpdateAgentSettings(c *gin.Context) {
 		PinVersion     *string `json:"update_pin_version"`
 		RolloutPercent *int    `json:"update_rollout_percent"`
 		Paused         *bool   `json:"update_paused"`
+		TPMEKRoots     *string `json:"tpm_ek_roots"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
@@ -291,6 +306,24 @@ func (h *AgentAPIHandler) HandleUpdateAgentSettings(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": msg})
 		return
 	}
+	rootCount := 0
+	if body.TPMEKRoots != nil {
+		next.TPMEKRoots = strings.TrimSpace(*body.TPMEKRoots)
+		roots, err := parseEKRoots(next.TPMEKRoots)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "tpm_ek_roots: " + err.Error()})
+			return
+		}
+		rootCount = roots.count
+	} else {
+		bundle, err := h.ekRootsBundle(ctx, orgID)
+		if err != nil {
+			h.logger.Error("agent settings: the TPM roots cannot be read", zap.Error(err))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to read the settings"})
+			return
+		}
+		next.TPMEKRoots = bundle
+	}
 	var updatedBy interface{}
 	if u := c.GetString("user_id"); u != "" {
 		updatedBy = u
@@ -299,6 +332,16 @@ func (h *AgentAPIHandler) HandleUpdateAgentSettings(c *gin.Context) {
 		h.logger.Error("agent settings update failed", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save the settings"})
 		return
+	}
+	if body.TPMEKRoots != nil {
+		if err := h.saveEKRoots(ctx, orgID, next.TPMEKRoots); err != nil {
+			h.logger.Error("agent settings update failed", zap.Error(err))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save the settings"})
+			return
+		}
+		detail := fmt.Sprintf("tpm_ek_roots=%d", rootCount)
+		h.logAuditEvent("agent.tpm_roots_updated", "", "success", detail)
+		h.logAuditEventToDB(ctx, "agent.tpm_roots_updated", "", "success", detail)
 	}
 	detail := fmt.Sprintf("claim_mode=%s update_channel=%s pin=%s rollout=%d paused=%t",
 		next.ClaimMode, next.Channel, logsafe.Clean(next.PinVersion), next.RolloutPercent, next.Paused)
