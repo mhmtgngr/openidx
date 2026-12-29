@@ -10928,7 +10928,7 @@ const tr: typeof en = {
       defaultTitle: 'Oturum',
       expiredHeading: 'Bu oturum bağlantısının süresi dolmuş',
       expiredBody:
-        'Yeni bir oturum başlatmak için Bağlantılar konsolundan yeniden başlatın.',
+        'Yeni bir oturum başlatmak için Bağlantılar konsolundan yeniden başlatın. Oturum görünene kadar konsol sekmesini açık tutun.',
       phases: {
         active: 'bağlandı',
         loading: 'bağlanıyor',

@@ -11219,7 +11219,7 @@ const en = {
       defaultTitle: 'Session',
       expiredHeading: 'This session link has expired',
       expiredBody:
-        'Launch it again from the Connections console to start a new session.',
+        'Launch it again from the Connections console to start a new session. Keep the console tab open until the session appears.',
       phases: {
         active: 'connected',
         loading: 'connecting',

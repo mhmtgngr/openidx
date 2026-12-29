@@ -1,22 +1,27 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { openPamSessionWindow } from './pam-session-handoff'
+import {
+  openPamSessionWindow,
+  requestPamHandoff,
+  OFFER_TIMEOUT_MS,
+  REPLY_TIMEOUT_MS,
+} from './pam-session-handoff'
 import type { PamConnectResult } from './api'
+import { fakeSessionWindow, launchKey, postFrom, takeHandoff } from '../test/pam-handoff'
 
 function result(extra: Partial<PamConnectResult> = {}): PamConnectResult {
   return { launch_type: 'guacamole', connect_url: 'https://guac/x?token=t', entry_id: 'e1', ...extra }
 }
 
-function handoffFor(openArg: string) {
-  const key = new URLSearchParams(openArg.split('?')[1]).get('k')!
-  return { key, value: JSON.parse(localStorage.getItem('pam-session:' + key)!) }
-}
-
 describe('openPamSessionWindow', () => {
+  let win: ReturnType<typeof fakeSessionWindow>
+
   beforeEach(() => {
     localStorage.clear()
-    window.open = vi.fn()
+    sessionStorage.clear()
+    win = fakeSessionWindow()
+    window.open = vi.fn().mockReturnValue(win)
   })
-  afterEach(() => localStorage.clear())
+  afterEach(() => vi.useRealTimers())
 
   const opened = () => (window.open as ReturnType<typeof vi.fn>).mock.calls[0][0] as string
 
@@ -31,12 +36,44 @@ describe('openPamSessionWindow', () => {
     expect(opened()).not.toContain('guac')
   })
 
-  it('hands the URL and title off through a single-use localStorage entry', () => {
+  it('hands the URL and title to the window it opened, on its own origin', () => {
     openPamSessionWindow(result(), 'DC01')
-    expect(handoffFor(opened()).value).toMatchObject({
-      url: 'https://guac/x?token=t',
-      title: 'DC01',
-    })
+    expect(takeHandoff(win, opened())).toMatchObject({ url: 'https://guac/x?token=t', title: 'DC01' })
+    expect(win.postMessage.mock.calls[0][1]).toBe(window.location.origin)
+  })
+
+  it('writes nothing to web storage', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    openPamSessionWindow(result(), 'DC01')
+    takeHandoff(win, opened())
+    expect(setItem).not.toHaveBeenCalled()
+    expect(localStorage.length + sessionStorage.length).toBe(0)
+    setItem.mockRestore()
+  })
+
+  it('answers once: a second request for the same launch gets nothing', () => {
+    openPamSessionWindow(result(), 'DC01')
+    expect(takeHandoff(win, opened())).toBeDefined()
+    expect(takeHandoff(win, opened())).toBeUndefined()
+  })
+
+  it.each([
+    ['another window', (key: string) => postFrom(fakeSessionWindow(), { type: 'pam-session:ready', key })],
+    ['another origin', (key: string) => postFrom(win, { type: 'pam-session:ready', key }, 'https://other.example')],
+    ['another key', () => postFrom(win, { type: 'pam-session:ready', key: 'nope' })],
+    ['another message type', (key: string) => postFrom(win, { type: 'hello', key })],
+  ])('refuses a request from %s, and still answers the right one', (_name, ask) => {
+    openPamSessionWindow(result(), 'DC01')
+    ask(launchKey(opened()))
+    expect(win.postMessage).not.toHaveBeenCalled()
+    expect(takeHandoff(win, opened())).toBeDefined()
+  })
+
+  it('forgets a handoff nobody asked for in time', () => {
+    vi.useFakeTimers()
+    openPamSessionWindow(result(), 'DC01')
+    vi.advanceTimersByTime(OFFER_TIMEOUT_MS)
+    expect(takeHandoff(win, opened())).toBeUndefined()
   })
 
   it('gives each launch its own unguessable key', () => {
@@ -56,12 +93,12 @@ describe('openPamSessionWindow', () => {
     [undefined, false],
   ])('marks reach_mode=%s as overlay=%s', (reachMode, overlay) => {
     openPamSessionWindow(result(reachMode === undefined ? {} : { reach_mode: reachMode }), 'DC01')
-    expect(handoffFor(opened()).value.overlay).toBe(overlay)
+    expect(takeHandoff(win, opened())?.overlay).toBe(overlay)
   })
 
   it('falls back to `url` when the result has no connect_url', () => {
     openPamSessionWindow({ launch_type: 'url', url: 'https://site/', entry_id: 'e1' }, 'Portal')
-    expect(handoffFor(opened()).value.url).toBe('https://site/')
+    expect(takeHandoff(win, opened())?.url).toBe('https://site/')
   })
 
   it('reports there was nothing to launch rather than opening a blank window', () => {
@@ -69,26 +106,67 @@ describe('openPamSessionWindow', () => {
     expect(window.open).not.toHaveBeenCalled()
   })
 
-  // Private mode and a full quota both throw on setItem. Opening the raw URL
-  // as a fallback would put the token in history for exactly the users whose
-  // browser is configured to keep less of it; the window's "expired" card is
-  // the better outcome.
-  it('still opens the wrapper — never the raw URL — when storage throws', () => {
-    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('QuotaExceededError')
-    })
-    expect(openPamSessionWindow(result(), 'DC01')).toBe(true)
-    expect(opened()).toMatch(/^\/pam-session\?k=/)
-    expect(opened()).not.toContain('token')
-    setItem.mockRestore()
-  })
-
   it('hands the server-composed watermark to the window, and nothing when there is none', () => {
     openPamSessionWindow(result({ watermark: { text: 'ops · session 1 · now' } }), 'DC01')
-    expect(handoffFor(opened()).value.watermark).toBe('ops · session 1 · now')
-    localStorage.clear()
+    expect(takeHandoff(win, opened())?.watermark).toBe('ops · session 1 · now')
     ;(window.open as ReturnType<typeof vi.fn>).mockClear()
     openPamSessionWindow(result(), 'DC01')
-    expect(handoffFor(opened()).value.watermark).toBeUndefined()
+    expect(takeHandoff(win, opened())?.watermark).toBeUndefined()
+  })
+})
+
+describe('requestPamHandoff', () => {
+  const opener = fakeSessionWindow()
+  const setOpener = (value: unknown) =>
+    Object.defineProperty(window, 'opener', { configurable: true, writable: true, value })
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    opener.postMessage.mockClear()
+    setOpener(opener)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    setOpener(null)
+  })
+
+  const answer = (key: string, url = 'https://guac/x') => ({
+    type: 'pam-session:handoff',
+    key,
+    handoff: { url, title: 'DC01' },
+  })
+
+  it('asks the opener on its own origin, once per key, and takes the answer', async () => {
+    const first = requestPamHandoff('r1')
+    expect(requestPamHandoff('r1')).toBe(first)
+    expect(opener.postMessage).toHaveBeenCalledTimes(1)
+    expect(opener.postMessage).toHaveBeenCalledWith(
+      { type: 'pam-session:ready', key: 'r1' },
+      window.location.origin,
+    )
+    postFrom(opener, answer('r1'))
+    await expect(first).resolves.toMatchObject({ url: 'https://guac/x', title: 'DC01' })
+  })
+
+  it('ignores an answer from another window, another origin or for another key', async () => {
+    const request = requestPamHandoff('r2')
+    postFrom(fakeSessionWindow(), answer('r2', 'https://bad.example/'))
+    postFrom(opener, answer('r2', 'https://bad.example/'), 'https://other.example')
+    postFrom(opener, answer('other', 'https://bad.example/'))
+    postFrom(opener, answer('r2'))
+    await expect(request).resolves.toMatchObject({ url: 'https://guac/x' })
+  })
+
+  it('gives up when the opener does not answer', async () => {
+    const request = requestPamHandoff('r3')
+    vi.advanceTimersByTime(REPLY_TIMEOUT_MS)
+    postFrom(opener, answer('r3'))
+    await expect(request).resolves.toBeNull()
+  })
+
+  it('gives up at once when the opener is gone', async () => {
+    setOpener(null)
+    await expect(requestPamHandoff('r4')).resolves.toBeNull()
+    expect(opener.postMessage).not.toHaveBeenCalled()
   })
 })

@@ -6,7 +6,20 @@ import (
 	"time"
 )
 
-// RiskLevel is defined in scorer.go to avoid duplication
+// RiskLevel represents the categorization of risk scores
+type RiskLevel string
+
+const (
+	RiskLevelLow      RiskLevel = "low"
+	RiskLevelMedium   RiskLevel = "medium"
+	RiskLevelHigh     RiskLevel = "high"
+	RiskLevelCritical RiskLevel = "critical"
+)
+
+// String returns the string representation of the RiskLevel
+func (r RiskLevel) String() string {
+	return string(r)
+}
 
 // AuthAction represents the authentication action to take
 type AuthAction string

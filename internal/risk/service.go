@@ -169,38 +169,6 @@ func (s *Service) IsDeviceTrusted(ctx context.Context, userID, fingerprint strin
 	return trusted
 }
 
-// GetDeviceTrustLevel returns the trust level for a device fingerprint
-func (s *Service) GetDeviceTrustLevel(ctx context.Context, userID, fingerprint string) TrustLevel {
-	org, err := orgctx.From(ctx)
-	if err != nil {
-		return TrustLevelUnknown
-	}
-	var seenCount int
-	err = s.db.Pool.QueryRow(ctx,
-		`SELECT COALESCE(seen_count, 0) FROM known_devices WHERE user_id = $1 AND fingerprint = $2 AND org_id = $3`,
-		userID, fingerprint, org.ID).Scan(&seenCount)
-	if err != nil {
-		return TrustLevelUnknown
-	}
-
-	var trusted bool
-	err = s.db.Pool.QueryRow(ctx,
-		`SELECT COALESCE(trusted, false) FROM known_devices WHERE user_id = $1 AND fingerprint = $2 AND org_id = $3`,
-		userID, fingerprint, org.ID).Scan(&trusted)
-	if err == nil && trusted {
-		return TrustLevelTrusted
-	}
-
-	// Calculate trust level based on seen count
-	if seenCount >= 5 {
-		return TrustLevelTrusted
-	}
-	if seenCount >= 1 {
-		return TrustLevelKnown
-	}
-	return TrustLevelUnknown
-}
-
 // GetUserDevices returns all known devices for a user
 func (s *Service) GetUserDevices(ctx context.Context, userID string) ([]Device, error) {
 	org, err := orgctx.From(ctx)
@@ -607,81 +575,6 @@ func (s *Service) GetRiskStats(ctx context.Context) (map[string]interface{}, err
 
 	return stats, nil
 }
-
-// CreateStepUpChallenge creates a step-up MFA challenge for a session
-func (s *Service) CreateStepUpChallenge(ctx context.Context, userID, sessionID, reason string) (string, error) {
-	org, err := orgctx.From(ctx)
-	if err != nil {
-		return "", err
-	}
-	var challengeID string
-	err = s.db.Pool.QueryRow(ctx,
-		`INSERT INTO stepup_challenges (user_id, session_id, reason, expires_at, org_id)
-		 VALUES ($1, $2, $3, NOW() + INTERVAL '5 minutes', $4)
-		 RETURNING id`,
-		userID, sessionID, reason, org.ID).Scan(&challengeID)
-	if err != nil {
-		return "", fmt.Errorf("failed to create step-up challenge: %w", err)
-	}
-
-	// Store in Redis for fast lookup
-	s.redis.Client.Set(ctx, "stepup:"+challengeID, userID, 5*time.Minute)
-
-	return challengeID, nil
-}
-
-// CompleteStepUpChallenge marks a step-up challenge as completed
-func (s *Service) CompleteStepUpChallenge(ctx context.Context, challengeID, userID string) error {
-	org, err := orgctx.From(ctx)
-	if err != nil {
-		return err
-	}
-
-	// Verify challenge belongs to user and is pending
-	var status string
-	var storedUserID string
-	var expiresAt time.Time
-	err = s.db.Pool.QueryRow(ctx,
-		`SELECT user_id, status, expires_at FROM stepup_challenges WHERE id = $1 AND org_id = $2`,
-		challengeID, org.ID).Scan(&storedUserID, &status, &expiresAt)
-	if err != nil {
-		return fmt.Errorf("challenge not found")
-	}
-	if storedUserID != userID {
-		return fmt.Errorf("challenge does not belong to user")
-	}
-	if status != "pending" {
-		return fmt.Errorf("challenge already %s", status)
-	}
-	if time.Now().After(expiresAt) {
-		//silentwrite:ok the refusal is the return below, decided from expires_at every time, and the
-		// claim underneath re-checks it too; this row only labels a challenge already unusable.
-		s.db.Pool.Exec(ctx, `UPDATE stepup_challenges SET status = 'expired' WHERE id = $1 AND org_id = $2`, challengeID, org.ID)
-		return fmt.Errorf("challenge expired")
-	}
-
-	// Claim the challenge rather than trusting the read above. The status and
-	// expiry were checked in three separate statements from the SELECT, so two
-	// completions arriving together both saw 'pending' and both wrote; and the
-	// row could expire between the check and the write. Repeating both
-	// conditions here evaluates them under the row lock, and no rows means
-	// somebody else got there first.
-	tag, err := s.db.Pool.Exec(ctx,
-		`UPDATE stepup_challenges SET status = 'completed', completed_at = NOW()
-		 WHERE id = $1 AND org_id = $2 AND status = 'pending' AND expires_at > NOW()`,
-		challengeID, org.ID)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("challenge is no longer pending")
-	}
-
-	s.redis.Client.Del(ctx, "stepup:"+challengeID)
-	return nil
-}
-
-// haversineDistance is defined in behavior.go to avoid duplication
 
 // extractCountry extracts the country portion from a "City, Country" string
 func extractCountry(location string) string {

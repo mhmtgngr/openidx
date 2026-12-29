@@ -13,6 +13,7 @@ vi.mock('../hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
 
 import { QuickLinksSection } from './quick-links-section'
 import { api } from '../lib/api'
+import { fakeSessionWindow, takeHandoff } from '../test/pam-handoff'
 
 const quickLinks = api.quickLinks as unknown as Record<string, ReturnType<typeof vi.fn>>
 const pam = api.pam as unknown as Record<string, ReturnType<typeof vi.fn>>
@@ -52,6 +53,8 @@ function renderSection() {
  * launchers now go through the same wrapper, and this file is what keeps this
  * one there — before it, nothing in the suite touched this component at all.
  */
+let sessionWindow: ReturnType<typeof fakeSessionWindow>
+
 describe('QuickLinksSection', () => {
   beforeEach(() => {
     // Call history must not carry over: "the broker was never asked" is an
@@ -65,7 +68,7 @@ describe('QuickLinksSection', () => {
       connect_url: 'https://guac/x?token=secret',
       entry_id: 'e1',
     })
-    window.open = vi.fn()
+    window.open = vi.fn().mockReturnValue((sessionWindow = fakeSessionWindow()))
   })
 
   const launch = async () => {
@@ -85,8 +88,7 @@ describe('QuickLinksSection', () => {
 
   it('hands the URL off under the link title, so the window can name the session', async () => {
     const opened = await launch()
-    const key = new URLSearchParams(opened.split('?')[1]).get('k')!
-    expect(JSON.parse(localStorage.getItem('pam-session:' + key)!)).toMatchObject({
+    expect(takeHandoff(sessionWindow, opened)!).toMatchObject({
       url: 'https://guac/x?token=secret',
       title: 'Prod bastion',
     })
@@ -100,8 +102,7 @@ describe('QuickLinksSection', () => {
       reach_mode: 'ziti',
     })
     const opened = await launch()
-    const key = new URLSearchParams(opened.split('?')[1]).get('k')!
-    expect(JSON.parse(localStorage.getItem('pam-session:' + key)!).overlay).toBe(true)
+    expect(takeHandoff(sessionWindow, opened)!.overlay).toBe(true)
   })
 
   it('opens an external link directly — no broker, no handoff', async () => {

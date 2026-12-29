@@ -2,16 +2,33 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { PamSessionWindow } from './pam-session-window'
+import { REPLY_TIMEOUT_MS } from '../lib/pam-session-handoff'
+import { postFrom } from '../test/pam-handoff'
 
 describe('PamSessionWindow', () => {
   // Drive what the polled iframe reports as its hash (same technique as the
   // GuacSessionViewer test) so we control the "navigation" without a real frame.
   let currentHash = '#/client/abc'
+  // What the console tab that opened this window holds, by launch key. Each
+  // entry is answered once, as the real opener does.
+  const offered = new Map<string, Record<string, unknown>>()
+  const opener = {
+    postMessage: vi.fn((msg: { key: string }) => {
+      const handoff = offered.get(msg.key)
+      if (!handoff) return
+      offered.delete(msg.key)
+      queueMicrotask(() => postFrom(opener, { type: 'pam-session:handoff', key: msg.key, handoff }))
+    }),
+  }
+  const offer = (key: string, handoff: Record<string, unknown>) => offered.set(key, handoff)
+  const setOpener = (value: unknown) =>
+    Object.defineProperty(window, 'opener', { configurable: true, writable: true, value })
 
   beforeEach(() => {
     vi.useFakeTimers()
     currentHash = '#/client/abc'
-    localStorage.clear()
+    offered.clear()
+    setOpener(opener)
     Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
       configurable: true,
       get() {
@@ -23,34 +40,37 @@ describe('PamSessionWindow', () => {
   afterEach(() => {
     vi.useRealTimers()
     delete (HTMLIFrameElement.prototype as unknown as Record<string, unknown>).contentWindow
-    localStorage.clear()
+    setOpener(null)
   })
 
-  function renderAt(search: string) {
-    return render(
+  // Renders and lets the opener's answer arrive.
+  async function renderAt(search: string) {
+    const view = render(
       <MemoryRouter initialEntries={[`/pam-session${search}`]}>
         <PamSessionWindow />
       </MemoryRouter>,
     )
+    await act(async () => {})
+    return view
   }
 
-  it('frames the guac url from a valid single-use handoff, then consumes it', () => {
-    localStorage.setItem('pam-session:k1', JSON.stringify({ url: 'https://guac/x', title: 'DC01' }))
-    renderAt('?k=k1')
-
-    // Handoff is consumed (removed) immediately on mount — single use.
-    expect(localStorage.getItem('pam-session:k1')).toBeNull()
+  it('frames the guac url the opener hands over, without web storage', async () => {
+    const getItem = vi.spyOn(Storage.prototype, 'getItem')
+    offer('k1', { url: 'https://guac/x', title: 'DC01' })
+    await renderAt('?k=k1')
 
     act(() => { vi.advanceTimersByTime(1100) })
     const iframe = document.querySelector('iframe') as HTMLIFrameElement
     expect(iframe).toBeInTheDocument()
     expect(iframe.getAttribute('src')).toBe('https://guac/x')
     expect(screen.queryByText('Session ended')).not.toBeInTheDocument()
+    expect(getItem.mock.calls.filter(([k]) => k.startsWith('pam-session:'))).toEqual([])
+    getItem.mockRestore()
   })
 
-  it('shows the OpenIDX "Session ended" overlay (not guac chrome) when the session leaves the client route', () => {
-    localStorage.setItem('pam-session:k2', JSON.stringify({ url: 'https://guac/x', title: 'DC01' }))
-    renderAt('?k=k2')
+  it('shows the OpenIDX "Session ended" overlay (not guac chrome) when the session leaves the client route', async () => {
+    offer('k2', { url: 'https://guac/x', title: 'DC01' })
+    await renderAt('?k=k2')
 
     // Reach an active client session first.
     act(() => { vi.advanceTimersByTime(1100) })
@@ -65,10 +85,21 @@ describe('PamSessionWindow', () => {
     expect(document.querySelector('iframe')).not.toBeInTheDocument()
   })
 
-  it('shows the expired card when the handoff is missing / already consumed', () => {
-    renderAt('?k=missing')
+  it('shows the expired card when the opener does not answer', async () => {
+    await renderAt('?k=missing')
+    expect(screen.getByRole('status')).toHaveTextContent('connecting')
+    await act(async () => { await vi.advanceTimersByTimeAsync(REPLY_TIMEOUT_MS) })
     expect(screen.getByText(/this session link has expired/i)).toBeInTheDocument()
     // No frame is ever mounted without a handoff.
+    expect(document.querySelector('iframe')).not.toBeInTheDocument()
+  })
+
+  it('shows the expired card at once when the opener is gone', async () => {
+    setOpener(null)
+    offer('gone', { url: 'https://guac/x', title: 'DC01' })
+    await renderAt('?k=gone')
+    expect(screen.getByText(/this session link has expired/i)).toBeInTheDocument()
+    expect(screen.getByText(/keep the console tab open/i)).toBeInTheDocument()
     expect(document.querySelector('iframe')).not.toBeInTheDocument()
   })
 
@@ -78,15 +109,15 @@ describe('PamSessionWindow', () => {
   // machine without a running client cannot reach it — and the generic card's
   // two guesses ("may be temporary", "may not have access") are both wrong
   // while its Try again would fail identically forever.
-  function failASession(key: string, handoff: Record<string, unknown>) {
-    localStorage.setItem('pam-session:' + key, JSON.stringify(handoff))
+  async function failASession(key: string, handoff: Record<string, unknown>) {
+    offer(key, handoff)
     currentHash = '#/' // never a client route
-    renderAt('?k=' + key)
+    await renderAt('?k=' + key)
     act(() => { vi.advanceTimersByTime(21_000) })
   }
 
-  it('names the client as the cause when an OVERLAY session never connects', () => {
-    failASession('k3', { url: 'https://ziti-guac/x', title: 'DC01', overlay: true })
+  it('names the client as the cause when an OVERLAY session never connects', async () => {
+    await failASession('k3', { url: 'https://ziti-guac/x', title: 'DC01', overlay: true })
 
     expect(screen.getByText(/couldn't connect to DC01/i)).toBeInTheDocument()
     expect(screen.getByText(/only from a device running the OpenIDX client/i)).toBeInTheDocument()
@@ -97,31 +128,28 @@ describe('PamSessionWindow', () => {
     expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument()
   })
 
-  it('keeps the generic body for a DIRECT session, where the client is not the cause', () => {
-    failASession('k4', { url: 'https://guac/x', title: 'DC01', overlay: false })
+  it('keeps the generic body for a DIRECT session, where the client is not the cause', async () => {
+    await failASession('k4', { url: 'https://guac/x', title: 'DC01', overlay: false })
 
     expect(screen.getByText(/may be temporary/i)).toBeInTheDocument()
     expect(screen.queryByText(/OpenIDX client/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /set up the client/i })).not.toBeInTheDocument()
   })
 
-  it('treats a handoff with no overlay field as not-overlay', () => {
+  it('treats a handoff with no overlay field as not-overlay', async () => {
     // An opener that predates the field — the message this window always
     // showed is the one it keeps. Guessing "overlay" here would tell a user
     // on a direct session to go install a client they do not need.
-    failASession('k5', { url: 'https://guac/x', title: 'DC01' })
+    await failASession('k5', { url: 'https://guac/x', title: 'DC01' })
 
     expect(screen.getByText(/may be temporary/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /set up the client/i })).not.toBeInTheDocument()
   })
 
-  it('does not blame the client when an overlay session ENDED rather than failed', () => {
+  it('does not blame the client when an overlay session ENDED rather than failed', async () => {
     // Reaching a client route and then leaving it is a session that worked.
-    localStorage.setItem(
-      'pam-session:k6',
-      JSON.stringify({ url: 'https://ziti-guac/x', title: 'DC01', overlay: true }),
-    )
-    renderAt('?k=k6')
+    offer('k6', { url: 'https://ziti-guac/x', title: 'DC01', overlay: true })
+    await renderAt('?k=k6')
     act(() => { vi.advanceTimersByTime(1100) }) // reaches '#/client/abc' → active
     currentHash = '#/'
     act(() => { vi.advanceTimersByTime(1100) }) // → ended
@@ -131,11 +159,11 @@ describe('PamSessionWindow', () => {
     expect(screen.queryByRole('button', { name: /set up the client/i })).not.toBeInTheDocument()
   })
 
-  it('draws the server-composed watermark over a live session, out of the way of the pointer', () => {
-    localStorage.setItem('pam-session:kw', JSON.stringify({
+  it('draws the server-composed watermark over a live session, out of the way of the pointer', async () => {
+    offer('kw', {
       url: 'https://guac/x', title: 'DC01', watermark: 'ops@example.test · session 1234abcd · 2026-11-08 23:00 UTC',
-    }))
-    renderAt('?k=kw')
+    })
+    await renderAt('?k=kw')
     act(() => { vi.advanceTimersByTime(1100) })
     const wm = screen.getByTestId('session-watermark')
     expect(wm).toHaveAttribute('aria-hidden', 'true')
@@ -143,9 +171,9 @@ describe('PamSessionWindow', () => {
     expect(wm.textContent).toContain('ops@example.test · session 1234abcd')
   })
 
-  it('draws no watermark when the launch carried none, and none once the session ended', () => {
-    localStorage.setItem('pam-session:kn', JSON.stringify({ url: 'https://guac/x', title: 'DC01' }))
-    renderAt('?k=kn')
+  it('draws no watermark when the launch carried none, and none once the session ended', async () => {
+    offer('kn', { url: 'https://guac/x', title: 'DC01' })
+    await renderAt('?k=kn')
     act(() => { vi.advanceTimersByTime(1100) })
     expect(screen.queryByTestId('session-watermark')).toBeNull()
   })

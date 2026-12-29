@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/openidx/openidx/internal/common/orgctx"
-	"github.com/openidx/openidx/internal/common/sessionend"
 	"github.com/openidx/openidx/internal/common/ssfsignal"
 	"github.com/openidx/openidx/internal/revocation"
 	"go.uber.org/zap"
@@ -557,60 +556,5 @@ func (s *Service) RemediateAccountLock(ctx context.Context, userID string) error
 	}
 
 	s.logger.Info("Account locked via auto-remediation", zap.String("user_id", userID))
-	return nil
-}
-
-// RemediateRevokeSessions revokes all active sessions for a user.
-//
-// Nothing calls it today. It used to mark the session rows revoked and nothing
-// else, when the refresh grant read only the refresh token's own row and the
-// revoked_session marker; wired up as it was, it would have ended no device's
-// access. The user's refresh tokens are revoked first now, in the database,
-// including those bound to no session.
-func (s *Service) RemediateRevokeSessions(ctx context.Context, userID string) error {
-	org, err := orgctx.From(ctx)
-	if err != nil {
-		return err
-	}
-	// Captured before the rows are revoked: the relying parties the sessions
-	// reached are told through backchannel_logout_pending
-	// (internal/common/sessionend).
-	if serr := sessionend.ForUser(ctx, s.db.Pool, org.ID, userID); serr != nil {
-		s.logger.Warn("auto-remediation: the sessions' relying parties will not be told",
-			zap.String("user_id", userID), zap.Error(serr))
-	}
-	if _, err := sessionend.RevokeUserRefreshTokens(ctx, s.db.Pool, org.ID, userID, ""); err != nil {
-		return fmt.Errorf("failed to revoke refresh tokens: %w", err)
-	}
-	_, err = s.db.Pool.Exec(ctx,
-		`UPDATE sessions SET revoked = true, revoked_at = NOW() WHERE user_id = $1 AND org_id = $2 AND (revoked IS NULL OR revoked = false)`, userID, org.ID)
-	if err != nil {
-		return fmt.Errorf("failed to revoke sessions: %w", err)
-	}
-
-	// The access tokens already issued answer to the per-user marker alone, as
-	// in RemediateAccountLock. Best-effort and loud: the rows are revoked.
-	if err := revocation.RevokeUserTokens(ctx, s.redis.RevocationDB(), userID); err != nil {
-		s.logger.Error("sessions revoked, but the user's outstanding access tokens were not",
-			zap.String("user_id", userID), zap.Error(err))
-	}
-
-	s.logger.Info("Sessions revoked via auto-remediation", zap.String("user_id", userID))
-	return nil
-}
-
-// RemediateRequireReauth forces re-authentication by expiring all active sessions for a user.
-func (s *Service) RemediateRequireReauth(ctx context.Context, userID string) error {
-	org, err := orgctx.From(ctx)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Pool.Exec(ctx,
-		`UPDATE sessions SET expires_at = NOW() WHERE user_id = $1 AND org_id = $2`, userID, org.ID)
-	if err != nil {
-		return fmt.Errorf("failed to expire sessions: %w", err)
-	}
-
-	s.logger.Info("Re-authentication required via auto-remediation", zap.String("user_id", userID))
 	return nil
 }

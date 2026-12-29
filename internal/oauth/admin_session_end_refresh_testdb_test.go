@@ -12,8 +12,6 @@ import (
 
 	"github.com/openidx/openidx/internal/access"
 	"github.com/openidx/openidx/internal/admin"
-	"github.com/openidx/openidx/internal/revocation"
-	"github.com/openidx/openidx/internal/risk"
 )
 
 // The administrator's doors that end sessions, in internal/admin and
@@ -201,31 +199,4 @@ func TestAnAdministratorEndingSessionsStopsTheirRefresh(t *testing.T) {
 		f.refreshes(t, elsewhere, "the user's session that never ran on the device")
 		stillRefreshes(t)
 	})
-}
-
-// The risk engine's "revoke sessions" remediation has no caller yet. It marked
-// the rows revoked and wrote no marker, so on the day it is wired it would end
-// nothing a device notices unless it revokes the refresh tokens itself.
-func TestRiskRemediationRevokingSessionsStopsTheirRefresh(t *testing.T) {
-	f := newSessionEndFixture(t)
-	user := f.seedUser(t, "remediated")
-	_, device := f.newSession(t, user)
-	tv := f.mintRefresh(t, user, "")
-	bystander := f.seedUser(t, "bystander")
-	_, bystanderDevice := f.newSession(t, bystander)
-
-	if err := risk.NewService(f.db, f.rc, zap.NewNop()).RemediateRevokeSessions(f.orgCtx, user); err != nil {
-		t.Fatalf("remediate: %v", err)
-	}
-	f.ended(t, device, "a session the risk remediation revoked")
-	f.ended(t, tv, "a refresh token bound to no session, after the risk remediation")
-	f.refreshes(t, bystanderDevice, "another user's session")
-
-	// The access tokens already issued are cut by the per-user marker alone.
-	for id, want := range map[string]int64{user: 1, bystander: 0} {
-		n, err := f.rc.RevocationDB().Exists(f.orgCtx, revocation.UserTokensRevokedAtKey(id)).Result()
-		if err != nil || n != want {
-			t.Errorf("revocation marker of %s: %d (%v), want %d", id, n, err, want)
-		}
-	}
 }

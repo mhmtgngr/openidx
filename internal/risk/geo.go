@@ -7,8 +7,8 @@ import "math"
 // It lived in behavior.go, alongside a BehaviorTracker no binary ever
 // constructed -- a second implementation of the behavioural baselines
 // internal/admin/continuous_auth.go computes. Deleting that file took this with
-// it, and this is the live half: the impossible-travel detector in anomaly.go,
-// the geo-distance signal in scorer.go and service.go all measure with it.
+// it, and this is the live half: the impossible-travel detectors in anomaly.go
+// and service.go measure with it.
 func haversineDistance(lat1, lon1, lat2, lon2 float64) float64 {
 	const earthRadius = 6371 // km
 

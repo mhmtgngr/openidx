@@ -49,6 +49,7 @@ vi.mock('../hooks/use-toast', () => ({ useToast: () => ({ toast: toastSpy }) }))
 import { PamConnectionsPage } from './pam-connections'
 import { connectionPathSteps, ztnaRefusal } from '../lib/connection-path'
 import { api, PamEntry } from '../lib/api'
+import { fakeSessionWindow, takeHandoff } from '../test/pam-handoff'
 
 const pam = api.pam as unknown as Record<string, ReturnType<typeof vi.fn>>
 const vault = api.vault as unknown as Record<string, ReturnType<typeof vi.fn>>
@@ -82,6 +83,8 @@ function renderPage() {
   )
 }
 
+let sessionWindow: ReturnType<typeof fakeSessionWindow>
+
 describe('PamConnectionsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -98,7 +101,7 @@ describe('PamConnectionsPage', () => {
     pam.brokerStatus.mockResolvedValue({ available: true, reach_modes: ['direct', 'ziti'] })
     pam.enableZiti.mockResolvedValue({ reach_mode: 'ziti', ziti_service_name: 'openidx-pam-e1', ziti_intercept_port: 14000 })
     pam.disableZiti.mockResolvedValue({ reach_mode: 'direct' })
-    window.open = vi.fn()
+    window.open = vi.fn().mockReturnValue((sessionWindow = fakeSessionWindow()))
   })
 
   it('renders entries with type and host', async () => {
@@ -109,7 +112,6 @@ describe('PamConnectionsPage', () => {
   })
 
   it('launches a session (passwordless) in its own /pam-session window via a single-use handoff', async () => {
-    localStorage.clear()
     renderPage()
     const card = (await screen.findByText('DC01')).closest('[class*="rounded"]') as HTMLElement
     fireEvent.click(within(card).getByRole('button', { name: /connect/i }))
@@ -122,10 +124,9 @@ describe('PamConnectionsPage', () => {
     expect(openArg).toMatch(/^\/pam-session\?k=/)
     expect(openArg).not.toContain('guac')
 
-    // The token-bearing connect URL is handed off via localStorage (not the
-    // URL/history), keyed by the same `k`.
-    const key = new URLSearchParams(openArg.split('?')[1]).get('k')!
-    const handoff = JSON.parse(localStorage.getItem('pam-session:' + key)!)
+    // The token-bearing connect URL is handed to the opened window (not the
+    // URL/history or web storage) when it asks for the same `k`.
+    const handoff = takeHandoff(sessionWindow, openArg)
     expect(handoff).toMatchObject({ url: 'https://guac/x', title: 'DC01' })
   })
 
@@ -141,7 +142,6 @@ describe('PamConnectionsPage', () => {
     ['direct', false],
     [undefined, false], // an older service that does not report reach_mode
   ])('records reach_mode=%s in the handoff as overlay=%s', async (reachMode, overlay) => {
-    localStorage.clear()
     pam.connect.mockResolvedValue({
       launch_type: 'guacamole',
       connect_url: 'https://guac/x',
@@ -154,8 +154,7 @@ describe('PamConnectionsPage', () => {
 
     await waitFor(() => expect(window.open).toHaveBeenCalled())
     const openArg = (window.open as ReturnType<typeof vi.fn>).mock.calls[0][0] as string
-    const key = new URLSearchParams(openArg.split('?')[1]).get('k')!
-    expect(JSON.parse(localStorage.getItem('pam-session:' + key)!).overlay).toBe(overlay)
+    expect(takeHandoff(sessionWindow, openArg)!.overlay).toBe(overlay)
   })
 
   it('shows a request-access button only for approval-gated entries', async () => {
