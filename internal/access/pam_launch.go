@@ -345,6 +345,8 @@ type pamLaunchEntry struct {
 	RequireModerator  bool
 	ReachMode         string
 	ZitiInterceptPort int
+	// ZitiServiceName is the overlay service of a ziti-reach entry.
+	ZitiServiceName string
 	// AdminBypass names the gates this launch passed only because the caller
 	// is an administrator ("grant", "approval"); empty otherwise. Set by the
 	// launch handler, never loaded, and carried to pam.entry_connected.
@@ -360,6 +362,9 @@ type pamLaunchEntry struct {
 	// Policy is how the session checks an RDP certificate and what it lets
 	// cross besides the screen (migration 239).
 	Policy pamSessionPolicy
+	// SessionID, when set, is the id the ledger row is written with: a gated
+	// session's one-time login names its row before the row exists.
+	SessionID string
 }
 
 // pamAdminBypass names the gates an administrator's launch of entry passes
@@ -390,7 +395,8 @@ func (s *Service) pamAdminBypass(ctx context.Context, orgID string, entry *pamLa
 }
 
 // dialTarget returns the host:port guacd should open the protocol connection
-// to. In ziti reach mode this is the broker's Ziti intercept address (the
+// to. It is for guacd only: the service's own SSH connections go through
+// dialPamTargetSSH. In ziti reach mode this is the broker's Ziti intercept address (the
 // ziti-tunnel carries it over the overlay to the edge-router-hosted target); in
 // direct mode it is the entry's real target. Falls back to the real target if a
 // ziti entry somehow has no intercept port assigned.
@@ -702,6 +708,15 @@ func (s *Service) launchPamSession(
 	if entry.External {
 		connName, existingConnID, persistConnID = connName+"-x-"+userID, "", nil
 	}
+	// An SSH session on an entry with command rules goes through the gate, on
+	// a broker connection of its own, or not at all.
+	gate, refusal := s.planSSHGate(c, orgID, userID, entry, protocol, broker)
+	if refusal != nil {
+		return nil, refusal
+	}
+	if gate != nil {
+		connName, existingConnID, persistConnID = connName+"-g-"+userID, "", nil
+	}
 
 	// Resolve the credential source (own secret or linked credential entry).
 	target, err := s.resolvePamLaunchTarget(ctx, orgID, entry)
@@ -714,7 +729,9 @@ func (s *Service) launchPamSession(
 	// Decrypt server-side. The plaintext never enters any response or log.
 	var cred []byte
 	var secretType string
-	if target.SecretID != "" && s.vaultSvc != nil {
+	// The gate reads the credential itself, so that a gated session's never
+	// reaches the broker.
+	if target.SecretID != "" && s.vaultSvc != nil && gate == nil {
 		bctx := orgctx.WithBypassRLS(ctx)
 		cred, err = s.vaultSvc.Use(bctx, orgID, target.SecretID)
 		if err != nil {
@@ -766,8 +783,18 @@ func (s *Service) launchPamSession(
 	}
 
 	dialHost, dialPort := entry.dialTarget()
+	if gate != nil {
+		var err error
+		if dialHost, dialPort, err = gate.apply(ctx, params, entry); err != nil {
+			s.logger.Error("launchPamSession: could not issue a gate login",
+				zap.String("entry_id", logsafe.Clean(entry.ID)), zap.Error(err))
+			return nil, &pamLaunchFailure{http.StatusInternalServerError, "session_prepare_failed",
+				"failed to prepare session"}
+		}
+		injected = target.SecretID != ""
+	}
 	var connID string
-	if entry.External {
+	if entry.External || gate != nil {
 		connID, err = s.ensureExternalGuacConnection(ctx, connName, protocol, dialHost, dialPort, params, broker)
 	} else {
 		connID, err = s.ensureGuacConnection(ctx, connName, existingConnID, protocol, dialHost, dialPort, params, broker, persistConnID)
@@ -792,6 +819,18 @@ func (s *Service) launchPamSession(
 	// Build the browser URL before recording the launch so the per-user Guacamole
 	// identity (if enabled) can be persisted on the session row for later revoke.
 	connectURL, guacUser := s.connectURLForBroker(ctx, broker, orgID, userID, connID, realClientIP(c))
+	if gate != nil {
+		// The shared token opens every connection on the broker, including one
+		// that reaches this entry's target without the gate.
+		if guacUser == "" {
+			return nil, gateRefused("the per-user broker identity could not be set up")
+		}
+		if err := s.closeDirectSSHConnections(ctx, broker, entry, guacUser); err != nil {
+			s.logger.Error("launchPamSession: could not close the entry's direct broker connection",
+				logsafe.String("entry_id", entry.ID), logsafe.String("error", err.Error()))
+			return nil, gateRefused("the entry's direct broker connection could not be closed")
+		}
+	}
 	if entry.External && guacUser == "" {
 		// The per-user identity could not be set up and the URL carries the
 		// shared token, which opens every connection on the broker. It is
@@ -804,6 +843,11 @@ func (s *Service) launchPamSession(
 	}
 
 	sessionID := s.recordPamLaunch(c, orgID, entry, protocol, connID, injected, guacUser, recFile)
+	// The gate admits a login only against its session row.
+	if gate != nil && sessionID == "" {
+		return nil, &pamLaunchFailure{http.StatusInternalServerError, "session_prepare_failed",
+			"failed to prepare session"}
+	}
 
 	return &pamSessionResult{
 		ConnectURL: connectURL, ConnID: connID, SessionID: sessionID,
@@ -916,11 +960,12 @@ func (s *Service) recordPamLaunch(c *gin.Context, orgID string, entry *pamLaunch
 
 	var sessionID string
 	if err := s.db.Pool.QueryRow(ctx, `
-		INSERT INTO pam_entry_sessions (org_id, entry_id, user_id, protocol, guac_connection_id, credential_injected, guac_username, admin_bypass, recording_path, moderation_id)
-		VALUES ($1, $2, NULLIF($3,'')::uuid, NULLIF($4,''), NULLIF($5,''), $6, NULLIF($7,''), $8, NULLIF($9,''), NULLIF($10,'')::uuid)
+		INSERT INTO pam_entry_sessions (org_id, entry_id, user_id, protocol, guac_connection_id, credential_injected, guac_username, admin_bypass, recording_path, moderation_id, id)
+		VALUES ($1, $2, NULLIF($3,'')::uuid, NULLIF($4,''), NULLIF($5,''), $6, NULLIF($7,''), $8, NULLIF($9,''), NULLIF($10,'')::uuid,
+		        COALESCE(NULLIF($11,'')::uuid, gen_random_uuid()))
 		RETURNING id`,
 		orgID, entry.ID, userID, protocol, guacConnID, injected, guacUsername, adminBypassed(entry.AdminBypass), recordingPath,
-		entry.ModerationID).Scan(&sessionID); err != nil {
+		entry.ModerationID, entry.SessionID).Scan(&sessionID); err != nil {
 		s.logger.Warn("recordPamLaunch: session ledger insert failed",
 			zap.String("entry_id", entry.ID), zap.Error(err))
 	}

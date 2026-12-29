@@ -49,7 +49,14 @@ for the lack of one.
    a session can start. **Break-glass** exists for emergencies and is
    loudly audited.
 4. **Put it on the overlay.** A PAM target reached over OpenZiti has no
-   inbound port anywhere; the access service dials it through the fabric.
+   inbound port anywhere. The OpenZiti broker's guacd reaches it through the
+   `ziti-tunnel` beside it. For SSH, the browser terminal and the command gate
+   connect from the access service, which dials the entry's service with its
+   own overlay identity (`access-proxy`); that identity may dial the SSH
+   entries' services and no other PAM service. While the access service's
+   overlay is not connected, the browser terminal and an entry with command
+   rules are refused. Neither ever connects to the target's own address
+   instead.
 5. **Pin the SSH host key.** An entry's `settings.ssh_host_key` takes one
    `authorized_keys` line (the same shape the SSH rotator's connector config
    uses). When it is set, the clientless SSH relay **enforces** it: a
@@ -89,6 +96,9 @@ for the lack of one.
    - `pam.session.risky_command`: an ended SSH session's transcript matched
      the policy's risky command patterns; the patterns and line numbers, not
      the text (see [Risky command warnings](#risky-command-warnings)).
+   - `pam.session.command_policy`: a command matched an SSH command rule; the
+     rule and what was done, not the command (see
+     [SSH command rules](#ssh-command-rules)).
 9. **Moderate the sessions that need a second person.** An entry with
    `require_moderator` opens a session only while a moderator watches it.
    See [Moderated sessions](#moderated-sessions).
@@ -262,14 +272,95 @@ Each session is scanned once. The count is kept on the session.
 
 Limits, stated plainly:
 
-- **It warns; it blocks nothing.** The command already ran. Blocking a
-  command before it runs is a separate piece of work (issue #976).
+- **It warns; it blocks nothing.** The command already ran. To stop a command
+  before it runs, use [SSH command rules](#ssh-command-rules).
 - **It reads what the terminal showed.** A command's output can match as
   well as the command, and a user who wants to hide a command (quoting, an
   alias, a script, a base64 pipe) can. Treat a warning as a reason to watch
   the recording, and silence as no proof.
 - **SSH sessions that were recorded, only.** RDP and VNC sessions have no
   text transcript, and a session that was not recorded has none either.
+
+## SSH command rules
+
+Rules under **SSH command rules** on the PAM dashboard are checked on each
+command in a brokered SSH session, **before** it reaches the target.
+
+A rule has:
+
+- a match: the command starts with a text, or matches a regular expression
+  (Go syntax, at most 300 characters);
+- an action: **Block**, **Alert** (let it run and report it), **Require
+  approval** (hold it until someone decides) or **Allow**;
+- a priority. Rules are read lowest number first and the first match decides.
+  A command no rule matches runs;
+- a scope: every connection, one connection, a folder with its subfolders, or
+  connections with a tag; and optionally only users with a role or in a group.
+  Rules apply to administrators too.
+
+For an allow-list, add **Allow** rules and then a **Block** rule with the
+regular expression `.*` and a higher priority number.
+
+The line is matched as written and as a shell would run it: each part of
+`a; b && c | d` and of `$(...)`, without quoting and backslashes, with `sudo`,
+`env`, `nohup` and similar in front skipped, by the program's name as well as
+its path, and inside `sh -c` and `eval`. **Test a command** shows what the
+saved rules that apply to everyone would do with a line.
+
+### What the user sees
+
+- **Blocked:** the line is cleared on the target and the terminal says so.
+- **Approval:** the terminal waits. Administrators and the user's sponsor are
+  notified and decide under **Access Requests → Pending approvals**. Nobody
+  approves their own command, and an external user's command is approved by
+  their sponsor only (an administrator can deny it). Ctrl-C cancels. With no
+  decision in `PAM_SSH_APPROVAL_TIMEOUT_SECONDS` (120) it is refused.
+- If the line cannot be read back from the screen while rules apply, or cannot
+  be shown to an approver as it would run (too long, or with characters that do
+  not show), Enter is not passed on.
+- A line that runs an earlier one unseen (`!!`, `!name`, `^old^new`, `fc`) is
+  refused. Recalling it with the arrow keys or Ctrl-R works.
+
+Each match is a `pam.command_policy` audit event with the rule, the action,
+the connection, the user, the session and the command, with recognisable
+secrets masked. The sponsor is told, and the `pam.session.command_policy`
+webhook carries the rule and the action but not the command.
+
+### Setting up the gate for Guacamole sessions
+
+The browser terminal needs no setup. Guacamole sessions go through a listener
+in the access service:
+
+| Setting | Meaning |
+|---|---|
+| `PAM_SSH_GATE_LISTEN_ADDR` | Where the gate listens, for example `:2222`. Empty turns it off. Do not publish the port. |
+| `PAM_SSH_GATE_ADVERTISED_ADDR` | The `host:port` guacd uses to reach it, for example `access-service:2222`. |
+| `PAM_SSH_GATE_ZITI_ADVERTISED_ADDR` | The same for the OpenZiti broker's guacd, for entries reached over the overlay. |
+| `GUACAMOLE_PER_USER_IDENTITIES` | Must be `true`, so a one-time login is visible to one user only. |
+| `ACCESS_SESSION_SECRET` | The gate's host key is derived from it and pinned in the connection given to guacd. |
+
+The compose files set the two addresses; the Helm chart does so with
+`pamBroker.enabled`, and has `pamBroker.perUserIdentities`. The card on the
+PAM dashboard shows where rules can be enforced. **Where they cannot, an
+entry with rules does not open**; entries without rules are not affected.
+
+Through the gate, port, agent and X11 forwarding are refused, `exec` commands
+are matched like typed ones, and SFTP is offered only where the entry allows
+file transfer.
+
+An SSH certificate (`POST /pam/connect/ssh`) is refused for an entry whose
+rules bind the caller (`command_rules_need_broker`): it opens a login nothing
+reads. A person who may reveal the entry's password can still use it past the
+rules, so grant reveal sparingly.
+
+### Limits
+
+This is a guard-rail against mistakes and a way to be told about risky work,
+**not a sandbox**. It reads command lines; it does not control what a program
+on the target does. Scripts, editors' shell escapes, full-screen programs,
+aliases, encoded commands and interpreters are outside it; the
+[threat model](https://github.com/mhmtgngr/openidx/blob/main/docs/THREAT-MODEL.md)
+lists them. Give the account on the target only the rights it needs.
 
 ## The mental model
 

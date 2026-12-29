@@ -3,8 +3,10 @@ package access
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -320,7 +322,9 @@ func newExternalPamFixture(t *testing.T) *externalPamFixture {
 	f.svc = &Service{db: db, logger: logger, auditService: NewUnifiedAuditService(db, logger), auditURL: auditURL,
 		config:          &config.Config{GuacamoleRecordingPath: "/recordings", PAMSSHRequireHostKey: true},
 		guacamoleClient: client("guacamole"), guacamoleZitiClient: client("guacamole-ziti"),
-		zitiProvider: newZitiProviderWith(&ZitiManager{})}
+		zitiProvider: newZitiProviderWith(&ZitiManager{
+			// The overlay is up; nothing answers behind it unless a test says so.
+			dialService: func(string) (net.Conn, error) { return nil, errors.New("no terminator") }, logger: zap.NewNop()})}
 	return f
 }
 

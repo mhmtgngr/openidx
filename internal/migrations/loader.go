@@ -2022,5 +2022,12 @@ func allMigrations() []*Migration {
 			UpSQL:       samlSignOnUp,
 			DownSQL:     samlSignOnDown,
 		},
+		{
+			Version:     286,
+			Name:        "ssh_command_policy",
+			Description: "ssh_command_rules holds an organization's command rules for privileged SSH sessions, and ssh_command_approvals the held commands those rules send for approval. Both org-scoped under FORCE RLS.",
+			UpSQL:       sshCommandPolicyUp,
+			DownSQL:     sshCommandPolicyDown,
+		},
 	}
 }

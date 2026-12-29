@@ -68,6 +68,8 @@ nothing changes for existing deployments.
    entry — OpenIDX provisions a per-entry Ziti service (`openidx-pam-<id>`,
    host.v1 → target, Bind → `#ziti-routers`, Dial → `#pam-broker-dialers`) and
    allocates a broker loopback port.
+   An SSH entry's Dial policy also names the access service's own identity:
+   its browser terminal and command gate dial the service themselves.
 2. The `pam-ziti-tunnel` must run an enrolled identity carrying the
    `#pam-broker-dialers` role so it may dial those services.
 

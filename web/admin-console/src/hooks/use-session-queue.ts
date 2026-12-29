@@ -1,10 +1,12 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, PamAccessRequest } from '../lib/api'
+import { api, PamAccessRequest, SshCommandApproval } from '../lib/api'
 
 // A launch approval in the queue, and the route that decides it: the
 // sponsor's for one of the caller's external users, else the administrators'.
 export type QueuedLaunch = PamAccessRequest & { asSponsor: boolean }
+// A held SSH command, likewise.
+export type QueuedCommand = SshCommandApproval & { asSponsor: boolean }
 // A moderation request, likewise.
 export type QueuedModeration = {
   id: string
@@ -44,6 +46,27 @@ export function useSessionQueue(isAdmin: boolean) {
     queryFn: () => api.pam.listSponsoredSessions(),
   })
 
+  // A held command waits minutes at most, so these two are read again often.
+  const adminCommands = useQuery({
+    queryKey: ['pam-command-approvals'],
+    enabled: isAdmin,
+    refetchInterval: 5000,
+    queryFn: () => api.pam.listCommandApprovals(),
+  })
+  const sponsorCommands = useQuery({
+    queryKey: ['pam-sponsored-command-approvals'],
+    refetchInterval: 5000,
+    queryFn: () => api.pam.listSponsoredCommandApprovals(),
+  })
+
+  const commands = useMemo<QueuedCommand[]>(() => {
+    const bySponsor = new Map((sponsorCommands.data?.approvals ?? []).map((a) => [a.id, { ...a, asSponsor: true }]))
+    const rest = (adminCommands.data?.approvals ?? [])
+      .filter((a) => !bySponsor.has(a.id))
+      .map((a) => ({ ...a, asSponsor: false }))
+    return [...bySponsor.values(), ...rest]
+  }, [adminCommands.data, sponsorCommands.data])
+
   const launches = useMemo<QueuedLaunch[]>(() => {
     // The sponsor's copy of a request wins: it is the one they may approve.
     const bySponsor = new Map((sponsorLaunches.data?.requests ?? []).map((r) => [r.id, { ...r, asSponsor: true }]))
@@ -77,10 +100,11 @@ export function useSessionQueue(isAdmin: boolean) {
   const sessions = sponsoredSessions.data?.sessions ?? []
   return {
     launches,
+    commands,
     moderation,
     moderated,
     sessions,
-    count: launches.length + moderation.length,
+    count: launches.length + commands.length + moderation.length,
     loading: sponsorLaunches.isLoading || sponsorModeration.isLoading,
   }
 }

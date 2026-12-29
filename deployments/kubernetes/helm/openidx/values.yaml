@@ -585,6 +585,15 @@ accessService:
 # pointed at these brokers and mounts the recordings PVC.
 pamBroker:
   enabled: false
+  # The access service's SSH listener that enforces SSH command rules on
+  # brokered Guacamole sessions.
+  sshGate:
+    port: 2222
+    # How long a command waits for approval before it is refused.
+    approvalTimeoutSeconds: 120
+  # One broker account per user. Guacamole launches of an entry with SSH
+  # command rules need it and are refused without it.
+  perUserIdentities: false
   guacd:
     image: guacamole/guacd:1.6.0
     resources:

@@ -3098,6 +3098,196 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /api/v1/access/pam/command-rules:
+    get:
+      tags: [PAM Command Rules]
+      summary: List SSH command rules
+      description: Admin only. The organization's rules, and on which paths they can be enforced (elsewhere a launch of an entry with rules is refused).
+      operationId: pamListCommandRules
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SSHCommandRuleList'
+    post:
+      tags: [PAM Command Rules]
+      summary: Create an SSH command rule
+      description: Admin only. First match by priority decides each command; no match passes.
+      operationId: pamCreateCommandRule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SSHCommandRule'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SSHCommandRule'
+        '400':
+          description: The rule or the command is not valid
+
+  /api/v1/access/pam/command-rules/test:
+    post:
+      tags: [PAM Command Rules]
+      summary: Test a command against the rules
+      description: Admin only. What the saved rules say about a command, by the matcher sessions use.
+      operationId: pamTestCommandRules
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SSHCommandTestRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SSHCommandTestResult'
+        '400':
+          description: The rule or the command is not valid
+
+  /api/v1/access/pam/command-rules/{id}:
+    put:
+      tags: [PAM Command Rules]
+      summary: Update an SSH command rule
+      description: Admin only.
+      operationId: pamUpdateCommandRule
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SSHCommandRule'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SSHCommandRule'
+        '400':
+          description: The rule or the command is not valid
+        '403':
+          description: Not permitted (an approver's own command, or not the sponsor)
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [PAM Command Rules]
+      summary: Delete an SSH command rule
+      description: Admin only.
+      operationId: pamDeleteCommandRule
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: OK
+        '403':
+          description: Not permitted (an approver's own command, or not the sponsor)
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/access/pam/command-approvals:
+    get:
+      tags: [PAM Command Rules]
+      summary: List commands waiting for approval
+      description: Admin only.
+      operationId: pamListCommandApprovals
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SSHCommandApprovalList'
+
+  /api/v1/access/pam/command-approvals/{id}/approve:
+    post:
+      tags: [PAM Command Rules]
+      summary: Approve a held command
+      description: Admin only. Nobody approves their own, and only the sponsor approves an external user's.
+      operationId: pamApproveCommand
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: OK
+        '403':
+          description: Not permitted (an approver's own command, or not the sponsor)
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/access/pam/command-approvals/{id}/deny:
+    post:
+      tags: [PAM Command Rules]
+      summary: Deny a held command
+      description: Admin only.
+      operationId: pamDenyCommand
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: OK
+        '403':
+          description: Not permitted (an approver's own command, or not the sponsor)
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/access/pam/sponsored/command-approvals:
+    get:
+      tags: [PAM Command Rules]
+      summary: List commands waiting for approval
+      description: The sponsor of the external user whose command it is; needs a fresh second factor to decide.
+      operationId: pamListSponsoredCommandApprovals
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SSHCommandApprovalList'
+
+  /api/v1/access/pam/sponsored/command-approvals/{id}/approve:
+    post:
+      tags: [PAM Command Rules]
+      summary: Approve a held command
+      description: The sponsor of the external user whose command it is; needs a fresh second factor to decide. Nobody approves their own, and only the sponsor approves an external user's.
+      operationId: pamApproveSponsoredCommand
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: OK
+        '403':
+          description: Not permitted (an approver's own command, or not the sponsor)
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/access/pam/sponsored/command-approvals/{id}/deny:
+    post:
+      tags: [PAM Command Rules]
+      summary: Deny a held command
+      description: The sponsor of the external user whose command it is; needs a fresh second factor to decide.
+      operationId: pamDenySponsoredCommand
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: OK
+        '403':
+          description: Not permitted (an approver's own command, or not the sponsor)
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /api/v1/access/pam/my-entry-requests:
     get:
       tags: [PAM Launch]
@@ -13589,6 +13779,69 @@ components:
         expires_at: {type: string, format: date-time}
         created_at: {type: string, format: date-time}
 
+    SSHCommandRule:
+      type: object
+      required: [name, match_type, pattern, action]
+      properties:
+        id: {type: string, format: uuid, readOnly: true}
+        name: {type: string, maxLength: 120}
+        scope_type: {type: string, enum: [all, entry, folder, tag], default: all}
+        scope_value: {type: string, description: "Entry or folder id, or tag; empty for all. A folder covers its subfolders."}
+        subject_type: {type: string, enum: ["", role, group]}
+        subject_value: {type: string, description: "Role name or group id; empty for every user."}
+        match_type: {type: string, enum: [prefix, regex]}
+        pattern: {type: string, maxLength: 300}
+        action: {type: string, enum: [block, alert, require_approval, allow]}
+        priority: {type: integer, minimum: 0, maximum: 100000, default: 100}
+        enabled: {type: boolean, default: true}
+    SSHCommandRuleList:
+      type: object
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/SSHCommandRule'
+        enforced_on:
+          type: object
+          properties:
+            browser_terminal: {type: boolean}
+            guacamole: {type: boolean}
+            guacamole_ziti: {type: boolean}
+    SSHCommandTestRequest:
+      type: object
+      required: [command]
+      properties:
+        command: {type: string}
+        entry_id: {type: string, format: uuid}
+        role: {type: string}
+        group_id: {type: string, format: uuid}
+    SSHCommandTestResult:
+      type: object
+      properties:
+        action: {type: string, enum: ["", block, alert, require_approval, allow], description: "Empty when no rule matched."}
+        rule_id: {type: string}
+        rule_name: {type: string}
+        matched_command: {type: string}
+        rules_considered: {type: integer}
+    SSHCommandApprovalList:
+      type: object
+      properties:
+        approvals:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string, format: uuid}
+              entry_id: {type: string, format: uuid}
+              entry_name: {type: string}
+              session_id: {type: string, format: uuid}
+              requester_id: {type: string, format: uuid}
+              requester: {type: string}
+              external: {type: boolean}
+              rule_name: {type: string}
+              command: {type: string, description: "The whole held line, with secrets masked."}
+              expires_at: {type: string, format: date-time}
+              created_at: {type: string, format: date-time}
     PamAccessRequestList:
       type: object
       properties:

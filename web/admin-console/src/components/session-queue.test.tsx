@@ -21,6 +21,10 @@ vi.mock('../lib/api', () => ({
       listSponsoredSessions: vi.fn(),
       watchSponsoredSession: vi.fn(),
       endSponsoredSession: vi.fn(),
+      listCommandApprovals: vi.fn(),
+      decideCommandApproval: vi.fn(),
+      listSponsoredCommandApprovals: vi.fn(),
+      decideSponsoredCommandApproval: vi.fn(),
     },
   },
 }))
@@ -76,6 +80,29 @@ describe('SessionQueue', () => {
     pam.watchModeration.mockResolvedValue({ share_url: 'https://broker.example.test/share/m', read_only: true })
     pam.watchSponsoredSession.mockResolvedValue({ share_url: 'https://broker.example.test/share/s', read_only: true })
     window.open = vi.fn()
+    pam.listCommandApprovals.mockResolvedValue({ approvals: [] })
+    pam.listSponsoredCommandApprovals.mockResolvedValue({ approvals: [] })
+    pam.decideCommandApproval.mockResolvedValue({ status: 'ok' })
+    pam.decideSponsoredCommandApproval.mockResolvedValue({ status: 'ok' })
+  })
+
+  const held = (id: string, external: boolean) => ({
+    id, entry_name: 'db-' + id, requester_id: 'u-' + id, requester: id + '@example.test', external,
+    rule_name: 'restarts', command: 'systemctl restart ' + id, created_at: '2026-10-02T10:00:00Z',
+    expires_at: '2026-10-02T10:02:00Z',
+  })
+
+  it('shows the held command and decides it on the route the caller has', async () => {
+    pam.listCommandApprovals.mockResolvedValue({ approvals: [held('own', false), held('theirs', true)] })
+    pam.listSponsoredCommandApprovals.mockResolvedValue({ approvals: [held('mine', true)] })
+    renderQueue(true)
+    await screen.findByText('systemctl restart own')
+    fireEvent.click(within(row('systemctl restart own')).getByText('Approve'))
+    await waitFor(() => expect(pam.decideCommandApproval).toHaveBeenCalledWith('own', 'approve'))
+    fireEvent.click(within(row('systemctl restart mine')).getByText('Deny'))
+    await waitFor(() => expect(pam.decideSponsoredCommandApproval).toHaveBeenCalledWith('mine', 'deny'))
+    // An administrator who is not the sponsor may only deny.
+    expect(within(row('systemctl restart theirs')).getByText('Approve').closest('button')).toBeDisabled()
   })
 
   it('decides a launch on the route the caller may decide it on', async () => {

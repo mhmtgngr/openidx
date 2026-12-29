@@ -11,9 +11,8 @@
 //     (pamEntryAllowed + checkAndConsumePamApproval) BEFORE upgrading the
 //     socket — an unauthorized caller never reaches the target.
 //  2. Resolves the entry's credential (vault) server-side and opens an SSH
-//     session to the entry's dialTarget() (loopback intercept in ziti reach
-//     mode, so the ziti-tunnel carries it over the overlay; real host in
-//     direct mode). The plaintext credential never leaves the process.
+//     session to the entry's target (dialPamTargetSSH: its OpenZiti service in
+//     ziti reach mode, its real host in direct mode). The plaintext credential never leaves the process.
 //  3. Bridges the WebSocket <-> the SSH channel: browser stdin -> SSH, SSH
 //     stdout/stderr -> browser, and forwards terminal resize messages.
 //  4. Records the session in pam_entry_sessions and audits start/end.
@@ -29,8 +28,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -40,6 +39,7 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/openidx/openidx/internal/access/sshgate"
 	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/externalid"
@@ -189,6 +189,14 @@ func (s *Service) handlePamWSConnect(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": v.Reason, "code": v.Code})
 		return
 	}
+	// An overlay entry is refused while the overlay is down, before an
+	// approval is spent on it.
+	if entry.ReachMode == "ziti" {
+		if _, err := s.pamOverlay(); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error(), "code": "overlay_unavailable"})
+			return
+		}
+	}
 	// Approval gate — single-use, atomically consumed (admins bypass their own).
 	if entry.RequireApproval && !isAdmin {
 		consumed, gateErr := s.checkAndConsumePamApproval(ctx, entryID, userID)
@@ -222,7 +230,6 @@ func (s *Service) handlePamWSConnect(c *gin.Context) {
 	if username == "" {
 		username = "root"
 	}
-	host, port := entry.dialTarget()
 
 	// Build the SSH client config from the injected credential before the
 	// upgrade, so a credential failure is a clean HTTP error (not a socket).
@@ -237,7 +244,7 @@ func (s *Service) handlePamWSConnect(c *gin.Context) {
 		// Not an error, but not silent either: an operator asking "which of my
 		// entries accept any host key" has to be able to answer it.
 		s.logger.Warn("ws-connect: ssh host key not pinned for this entry",
-			logsafe.String("entry_id", entryID), zap.String("host", host))
+			logsafe.String("entry_id", entryID), zap.String("host", entry.Hostname))
 	}
 	sshConfig, cfgErr := buildSSHClientConfig(username, secretType, cred, pinnedHostKey)
 	// Zero the plaintext as soon as the signer/password is built.
@@ -250,11 +257,19 @@ func (s *Service) handlePamWSConnect(c *gin.Context) {
 		return
 	}
 
-	// Dial the target (loopback intercept in ziti mode -> ziti-tunnel -> overlay).
-	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	sshClient, dialErr := sshDialWithTimeout("tcp", addr, sshConfig, 15*time.Second)
+	// Command rules, read before the upgrade: a session whose rules cannot be
+	// read is not opened.
+	rules, rerr := s.sshCommandRules(ctx, org.ID, entryID, userID, pamCallerRoles(c))
+	if rerr != nil {
+		s.logger.Error("ws-connect: command rules could not be read", zap.Error(rerr))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "the command rules could not be read"})
+		return
+	}
+
+	// Dial the target: over the overlay for a ziti entry, directly otherwise.
+	sshClient, dialErr := s.dialPamTargetSSH(ctx, &entry, sshConfig)
 	if dialErr != nil {
-		s.logger.Warn("ws-connect: ssh dial failed", zap.String("addr", addr), zap.Error(dialErr))
+		s.logger.Warn("ws-connect: ssh dial failed", logsafe.String("entry_id", entryID), zap.Error(dialErr))
 		c.JSON(http.StatusBadGateway, gin.H{"error": "could not reach target"})
 		return
 	}
@@ -293,7 +308,11 @@ func (s *Service) handlePamWSConnect(c *gin.Context) {
 			_ = sshClient.Close()
 		})
 	}
-	bridgeSSHOverWebSocket(wsConn, sshClient, s.logger)
+	var control sshgate.Control
+	if len(rules) > 0 {
+		control = s.newSSHControl(org, &entry, userID, pamCallerRoles(c), sessionID, c.ClientIP())
+	}
+	bridgeSSHOverWebSocket(wsConn, sshClient, control, s.logger)
 	close(stop)
 	if sessionID != "" {
 		s.endPamTerminalRow(org.ID, sessionID)
@@ -423,18 +442,15 @@ var sshDialWithTimeout = func(network, addr string, cfg *ssh.ClientConfig, timeo
 	if err != nil {
 		return nil, err
 	}
-	c, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
-	if err != nil {
-		conn.Close()
-		return nil, err
-	}
-	return ssh.NewClient(c, chans, reqs), nil
+	return sshClientOver(conn, addr, cfg)
 }
 
 // bridgeSSHOverWebSocket opens an interactive SSH shell with a PTY and pumps
 // bytes both ways until either side closes. Browser frames are JSON control
-// messages (data/resize); SSH output is sent as binary WS frames.
-func bridgeSSHOverWebSocket(wsConn *websocket.Conn, sshClient *ssh.Client, logger *zap.Logger) {
+// messages (data/resize); SSH output is sent as binary WS frames. With control
+// set, command rules apply: what is typed goes through the guard (sshgate),
+// which holds each Enter until the line has been judged.
+func bridgeSSHOverWebSocket(wsConn *websocket.Conn, sshClient *ssh.Client, control sshgate.Control, logger *zap.Logger) {
 	session, err := sshClient.NewSession()
 	if err != nil {
 		_ = wsConn.WriteMessage(websocket.TextMessage, []byte("\r\n[openidx] could not open ssh session\r\n"))
@@ -465,14 +481,54 @@ func bridgeSSHOverWebSocket(wsConn *websocket.Conn, sshClient *ssh.Client, logge
 		return
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Both output pumps and the guard's notices write to the socket, which
+	// takes one writer at a time.
+	var writeMu sync.Mutex
+	toBrowser := func(p []byte) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return wsConn.WriteMessage(websocket.BinaryMessage, p)
+	}
+	var guard *sshgate.Guard
+	var input chan []byte
+	if control != nil {
+		guard = sshgate.NewGuard(control, stdin, func(msg string) { _ = toBrowser([]byte(msg)) })
+		input = make(chan []byte, 64)
+		go func() {
+			if err := guard.Run(ctx, input); err != nil && ctx.Err() == nil {
+				logger.Info("browser terminal: input relay ended", zap.Error(err))
+				_ = wsConn.Close()
+			}
+		}()
+	}
+	// typed passes keys to the shell, through the guard when rules apply.
+	typed := func(p []byte) {
+		if guard == nil {
+			_, _ = stdin.Write(p)
+			return
+		}
+		select {
+		case input <- p:
+		case <-ctx.Done():
+		}
+	}
+
+	var doneOnce sync.Once
 	done := make(chan struct{})
+	finish := func() { doneOnce.Do(func() { close(done) }) }
 	// SSH stdout/stderr -> browser (binary frames).
 	pump := func(r interface{ Read([]byte) (int, error) }) {
 		buf := make([]byte, 4096)
 		for {
 			n, rerr := r.Read(buf)
 			if n > 0 {
-				if werr := wsConn.WriteMessage(websocket.BinaryMessage, buf[:n]); werr != nil {
+				p := buf[:n]
+				if guard != nil {
+					p = guard.Output(p)
+				}
+				if werr := toBrowser(p); werr != nil {
 					break
 				}
 			}
@@ -480,11 +536,7 @@ func bridgeSSHOverWebSocket(wsConn *websocket.Conn, sshClient *ssh.Client, logge
 				break
 			}
 		}
-		select {
-		case <-done:
-		default:
-			close(done)
-		}
+		finish()
 	}
 	go pump(stdout)
 	go pump(stderr)
@@ -497,28 +549,30 @@ func bridgeSSHOverWebSocket(wsConn *websocket.Conn, sshClient *ssh.Client, logge
 				break
 			}
 			if mt == websocket.BinaryMessage {
-				_, _ = stdin.Write(data)
+				typed(data)
 				continue
 			}
 			var msg wsClientMessage
 			if json.Unmarshal(data, &msg) == nil {
 				switch msg.Type {
 				case "data":
-					_, _ = stdin.Write([]byte(msg.Data))
+					typed([]byte(msg.Data))
 				case "resize":
 					if msg.Cols > 0 && msg.Rows > 0 {
+						if guard != nil {
+							guard.Resize(msg.Cols, msg.Rows)
+						}
 						_ = session.WindowChange(msg.Rows, msg.Cols)
 					}
 				}
 			} else {
-				_, _ = stdin.Write(data)
+				typed(data)
 			}
 		}
-		select {
-		case <-done:
-		default:
-			close(done)
+		if input != nil {
+			close(input)
 		}
+		finish()
 	}()
 
 	<-done
@@ -574,14 +628,14 @@ func (s *Service) pamLaunchEntryByID(ctx context.Context, entryID, orgID string)
 		       COALESCE(username,''), COALESCE(domain,''), COALESCE(url,''), settings,
 		       COALESCE(vault_secret_id::text,''), COALESCE(credential_entry_id::text,''),
 		       COALESCE(guacamole_connection_id,''), require_approval, record_session,
-		       reach_mode, COALESCE(ziti_intercept_port,0), require_moderator,
+		       reach_mode, COALESCE(ziti_intercept_port,0), COALESCE(ziti_service_name,''), require_moderator,
 		       rdp_cert_mode, rdp_cert_fingerprints, allow_copy, allow_paste, allow_file_transfer
 		  FROM pam_entries WHERE id = $1 AND org_id = $2`, entryID, orgID).Scan(
 		&entry.ID, &entry.Name, &entry.EntryType, &entry.Hostname, &entry.Port,
 		&entry.Username, &entry.Domain, &entry.URL, &settingsJSON,
 		&entry.VaultSecretID, &entry.CredentialEntryID,
 		&entry.GuacConnectionID, &entry.RequireApproval, &entry.RecordSession,
-		&entry.ReachMode, &entry.ZitiInterceptPort, &entry.RequireModerator,
+		&entry.ReachMode, &entry.ZitiInterceptPort, &entry.ZitiServiceName, &entry.RequireModerator,
 		&entry.Policy.RDPCertMode, &entry.Policy.RDPCertFingerprints,
 		&entry.Policy.AllowCopy, &entry.Policy.AllowPaste, &entry.Policy.AllowFileTransfer,
 	); err != nil {

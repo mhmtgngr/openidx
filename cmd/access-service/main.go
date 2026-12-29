@@ -735,8 +735,17 @@ func main() {
 	access.ApplyListenerLimits(&listener)
 	httpServer := server.NewHTTP(listener)
 
+	// The SSH gate guacd relays through for entries with command rules. Off
+	// unless PAM_SSH_GATE_LISTEN_ADDR is set; without it such a launch is
+	// refused, so a failure to listen does not open an unchecked path.
+	if err := accessService.StartSSHGate(); err != nil {
+		log.Error("SSH gate did not start", zap.Error(err))
+	}
+
 	// Build shutdownables list
 	var shutdownables []server.Shutdownable
+	shutdownables = append(shutdownables, server.NewShutdownFunc("ssh-gate",
+		func(context.Context) error { accessService.StopSSHGate(); return nil }))
 	shutdownables = append(shutdownables, server.CloseDB(db))
 	shutdownables = append(shutdownables, server.CloseRedis(redis))
 	if shutdownTracer != nil {

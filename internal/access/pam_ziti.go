@@ -12,6 +12,8 @@
 // Enable/disable is a per-entry toggle (admin): enable provisions the service +
 // Bind(→#ziti-routers)/Dial(→#pam-broker-dialers) policies and allocates the
 // loopback port; disable tears the service down and reverts the entry to direct.
+// An SSH entry's Dial policy also names the access service's own identity,
+// which connects to SSH targets itself (pam_overlay_dial.go).
 package access
 
 import (
@@ -20,9 +22,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 
@@ -72,6 +77,13 @@ const (
 // pamZitiServiceName returns the per-entry Ziti service name.
 func pamZitiServiceName(entryID string) string { return pamZitiServicePrefix + entryID }
 
+// isPamZitiServiceName reports whether name is a PAM entry's service. The
+// prefix alone does not say so: a route called "PAM portal" has one like it.
+func isPamZitiServiceName(name string) bool {
+	id, ok := strings.CutPrefix(name, pamZitiServicePrefix)
+	return ok && uuid.Validate(id) == nil
+}
+
 // allocateLoopbackPort returns the lowest free port in [base, max] not present
 // in used. Pure and deterministic so it is unit-testable. Returns 0 when the
 // window is exhausted.
@@ -110,12 +122,28 @@ func (s *Service) usedLoopbackPorts(ctx context.Context) ([]int, error) {
 	return out, rows.Err()
 }
 
+// pamServiceDials reports whether this service itself connects to targets of
+// an entry type: SSH, from the command gate and the browser terminal.
+func pamServiceDials(entryType string) bool {
+	return pamEntryTypeByName[entryType].Protocol == "ssh"
+}
+
+// pamDialRoles is who may dial an entry's service: the broker's ziti-tunnel,
+// and serviceIdentityID (the access service's own identity) when it is set.
+func pamDialRoles(serviceIdentityID string) []string {
+	roles := []string{pamBrokerDialerRole}
+	if serviceIdentityID != "" {
+		roles = append(roles, "@"+serviceIdentityID)
+	}
+	return roles
+}
+
 // provisionEntryZitiService creates the per-entry Ziti service, host.v1 config,
 // Bind/Dial policies and service-edge-router policy for edge-router-hosted
 // reach. Idempotent: re-running converges (get-or-create-or-update everywhere).
 // Names follow the openidx-bind-/openidx-dial-/openidx-serp-/<svc>-host
 // convention so TeardownZitiServiceByName reverses it.
-func (s *Service) provisionEntryZitiService(ctx context.Context, zm *ZitiManager, serviceName, targetHost string, targetPort, interceptPort int) error {
+func (s *Service) provisionEntryZitiService(ctx context.Context, zm *ZitiManager, serviceName, entryType, targetHost string, targetPort, interceptPort int) error {
 	// 1. host.v1 config pinned to the target (edge router forwards straight to it).
 	configID, err := zm.CreateHostV1ConfigFixed(ctx, serviceName+"-host", targetHost, targetPort)
 	if err != nil {
@@ -167,9 +195,16 @@ func (s *Service) provisionEntryZitiService(ctx context.Context, zm *ZitiManager
 		return fmt.Errorf("bind policy: %w", err)
 	}
 
-	// 6. Dial → only the PAM broker's ziti-tunnel identity.
+	// 6. Dial → the PAM broker's ziti-tunnel identity, and for SSH the access
+	//    service's own. If that one cannot be found the reconciler adds it later.
+	var ownID string
+	if pamServiceDials(entryType) {
+		if ownID = zm.FindIdentityIDByName(ctx, accessProxyIdentityName); ownID == "" {
+			s.logger.Warn("provisionEntryZitiService: access-proxy identity not found; it cannot dial this entry yet")
+		}
+	}
 	if _, err := zm.EnsureServicePolicy(ctx, "openidx-dial-"+serviceName, "Dial",
-		[]string{"#" + serviceName}, []string{pamBrokerDialerRole}); err != nil {
+		[]string{"#" + serviceName}, pamDialRoles(ownID)); err != nil {
 		return fmt.Errorf("dial policy: %w", err)
 	}
 
@@ -216,6 +251,70 @@ func (s *Service) pamZitiServiceID(ctx context.Context, zm *ZitiManager, service
 		}
 	}
 	return "", nil
+}
+
+// reconcilePamDialPolicies keeps the access service's own identity on the Dial
+// policy of exactly the SSH entries on the overlay: it adds it to entries
+// enabled before it was needed, and takes it off a PAM policy whose entry is
+// gone or back on direct reach (a teardown that did not reach the controller).
+// Nothing else in a policy is touched, and none is created here.
+func (zm *ZitiManager) reconcilePamDialPolicies(ctx context.Context) {
+	all, err := zm.ListAllServicePolicies(ctx)
+	if err != nil {
+		zm.logger.Warn("reconcile: PAM dial policies: list failed", zap.Error(err))
+		return
+	}
+	var policies []ZitiServicePolicyInfo
+	for _, p := range all {
+		if service, ok := strings.CutPrefix(p.Name, "openidx-dial-"); ok && p.Type == "Dial" && isPamZitiServiceName(service) {
+			policies = append(policies, p)
+		}
+	}
+	if len(policies) == 0 {
+		return
+	}
+	ownID := zm.FindIdentityIDByName(ctx, accessProxyIdentityName)
+	if ownID == "" {
+		zm.logger.Warn("reconcile: PAM dial policies: access-proxy identity not found")
+		return
+	}
+	// Read after the policies, so an entry enabled in between is not missed.
+	rows, err := zm.db.Pool.Query(orgctx.WithBypassRLS(ctx),
+		//orgscope:ignore install-wide Ziti reconcile; each row keyed by globally-unique ziti service name
+		`SELECT ziti_service_name, entry_type FROM pam_entries
+		  WHERE reach_mode = 'ziti' AND ziti_service_name IS NOT NULL`)
+	if err != nil {
+		zm.logger.Warn("reconcile: PAM dial policies: entry query failed", zap.Error(err))
+		return
+	}
+	defer rows.Close()
+	dials := map[string]bool{}
+	for rows.Next() {
+		var name, entryType string
+		if err := rows.Scan(&name, &entryType); err != nil {
+			zm.logger.Warn("reconcile: PAM dial policies: scan failed", zap.Error(err))
+			return
+		}
+		dials["openidx-dial-"+name] = pamServiceDials(entryType)
+	}
+	if err := rows.Err(); err != nil {
+		zm.logger.Warn("reconcile: PAM dial policies: entry query failed", zap.Error(err))
+		return
+	}
+
+	own := "@" + ownID
+	for _, p := range policies {
+		if slices.Contains(p.IdentityRoles, own) == dials[p.Name] {
+			continue
+		}
+		roles := slices.DeleteFunc(slices.Clone(p.IdentityRoles), func(r string) bool { return r == own })
+		if dials[p.Name] {
+			roles = append(roles, own)
+		}
+		if err := zm.UpdateServicePolicySemantic(ctx, p.ID, p.Name, p.Type, p.ServiceRoles, roles, p.Semantic); err != nil {
+			zm.logger.Warn("reconcile: PAM dial policy converge failed", zap.String("policy", p.Name), zap.Error(err))
+		}
+	}
 }
 
 // ---- Handlers ----
@@ -281,7 +380,7 @@ func (s *Service) handlePamEnableZiti(c *gin.Context) {
 	}
 
 	serviceName := pamZitiServiceName(entryID)
-	if err := s.provisionEntryZitiService(ctx, zm, serviceName, hostname, port, port2); err != nil {
+	if err := s.provisionEntryZitiService(ctx, zm, serviceName, entryType, hostname, port, port2); err != nil {
 		s.logger.Error("handlePamEnableZiti: provisioning failed",
 			zap.String("entry_id", logsafe.Clean(entryID)), zap.Error(err))
 		// Best-effort rollback of any partial provisioning.

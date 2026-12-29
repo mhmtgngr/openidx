@@ -45,6 +45,11 @@ spec:
             - name: http
               containerPort: 8007
               protocol: TCP
+            {{- if .Values.pamBroker.enabled }}
+            - name: ssh-gate
+              containerPort: {{ .Values.pamBroker.sshGate.port }}
+              protocol: TCP
+            {{- end }}
           env:
             # Per-replica share of the auth rate limit while the rate-limit
             # Redis is unavailable (task 0.7): replicas cannot see each other's
@@ -84,6 +89,18 @@ spec:
             {{- if .Values.pamBroker.enabled }}
             # PAM dedicated brokers: route reach_mode=direct → pam-guacamole,
             # reach_mode=ziti → pam-guacamole-ziti; recordings on the shared PVC.
+            # SSH command rules: the brokers' guacd connects to this gate for
+            # an entry with rules.
+            - name: PAM_SSH_GATE_LISTEN_ADDR
+              value: ":{{ .Values.pamBroker.sshGate.port }}"
+            - name: PAM_SSH_GATE_ADVERTISED_ADDR
+              value: "{{ include "openidx.fullname" . }}-access-service-ssh-gate:{{ .Values.pamBroker.sshGate.port }}"
+            - name: PAM_SSH_GATE_ZITI_ADVERTISED_ADDR
+              value: "{{ include "openidx.fullname" . }}-access-service-ssh-gate:{{ .Values.pamBroker.sshGate.port }}"
+            - name: PAM_SSH_APPROVAL_TIMEOUT_SECONDS
+              value: {{ .Values.pamBroker.sshGate.approvalTimeoutSeconds | quote }}
+            - name: GUACAMOLE_PER_USER_IDENTITIES
+              value: {{ .Values.pamBroker.perUserIdentities | quote }}
             - name: GUACAMOLE_URL
               value: "http://{{ include "openidx.fullname" . }}-pam-guacamole:8080/guacamole"
             - name: GUACAMOLE_ADMIN_USER
@@ -205,6 +222,28 @@ spec:
   selector:
     {{- include "openidx.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: access-service
+{{- if .Values.pamBroker.enabled }}
+---
+# The SSH command-rule gate, for the brokers' guacd only: always ClusterIP,
+# whatever the type of the Service above.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "openidx.fullname" . }}-access-service-ssh-gate
+  labels:
+    {{- include "openidx.labels" . | nindent 4 }}
+    app.kubernetes.io/component: access-service
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.pamBroker.sshGate.port }}
+      targetPort: ssh-gate
+      protocol: TCP
+      name: ssh-gate
+  selector:
+    {{- include "openidx.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: access-service
+{{- end }}
 ---
 # The API Ingress's upstream (templates/ingress.yaml): the same pods.
 apiVersion: v1

@@ -229,6 +229,9 @@ type Service struct {
 	assignCache sync.Map
 	// live is the open connections of this replica (live_connections.go).
 	live liveRegistry
+	// sshGate relays the Guacamole SSH sessions that have command rules
+	// (ssh_gate.go); nil when it is not configured.
+	sshGate *sshGate
 }
 
 // handleAgentDownload serves the per-OS agent installers + manifest + APK
@@ -1062,6 +1065,19 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		api.POST("/pam/entry-requests/:id/approve", svc.requireAdminRole(), svc.handlePamApproveRequest)
 		api.POST("/pam/entry-requests/:id/deny", svc.requireAdminRole(), svc.handlePamDenyRequest)
 		api.GET("/pam/my-entry-requests", svc.handlePamListMyRequests)
+
+		// SSH command rules (issue #976) and the commands held for approval.
+		api.GET("/pam/command-rules", svc.requireAdminRole(), svc.handleListSSHCommandRules)
+		api.POST("/pam/command-rules", svc.requireAdminRole(), svc.handleCreateSSHCommandRule)
+		api.POST("/pam/command-rules/test", svc.requireAdminRole(), svc.handleTestSSHCommandRules)
+		api.PUT("/pam/command-rules/:id", svc.requireAdminRole(), svc.handleUpdateSSHCommandRule)
+		api.DELETE("/pam/command-rules/:id", svc.requireAdminRole(), svc.handleDeleteSSHCommandRule)
+		api.GET("/pam/command-approvals", svc.requireAdminRole(), svc.handleListSSHCommandApprovals)
+		api.POST("/pam/command-approvals/:id/approve", svc.requireAdminRole(), svc.handleApproveSSHCommand)
+		api.POST("/pam/command-approvals/:id/deny", svc.requireAdminRole(), svc.handleDenySSHCommand)
+		api.GET("/pam/sponsored/command-approvals", svc.handleListSponsoredSSHCommandApprovals)
+		api.POST("/pam/sponsored/command-approvals/:id/approve", svc.requireFreshMFA("pam.sponsor_decide"), svc.handleSponsorApproveSSHCommand)
+		api.POST("/pam/sponsored/command-approvals/:id/deny", svc.requireFreshMFA("pam.sponsor_decide"), svc.handleSponsorDenySSHCommand)
 		// The sponsor's queue: an external user's launch is approved by their
 		// sponsor, who need not be an administrator.
 		api.GET("/pam/sponsored/entry-requests", svc.handlePamListSponsoredRequests)
@@ -4170,6 +4186,16 @@ func (s *Service) logAuditEvent(c *gin.Context, action, targetID, targetType str
 	if org, err := orgctx.From(c.Request.Context()); err == nil {
 		orgSlug = org.Slug
 	}
+	s.postAuditEvent(orgSlug, event)
+}
+
+// postAuditEvent sends one event to the audit service, filed under the
+// organization orgSlug names.
+func (s *Service) postAuditEvent(orgSlug string, event map[string]interface{}) {
+	if s.auditURL == "" {
+		return
+	}
+	action, _ := event["action"].(string)
 	// The audit service writes an event only for an OpenIDX service that
 	// presents the internal service token; nothing else may put words in the
 	// trail. With none configured the event is refused, and the warning below

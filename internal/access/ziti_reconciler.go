@@ -897,6 +897,8 @@ func (rec *ZitiReconciler) reconcileOnce(ctx context.Context) {
 	// Network resources (kind='network' applications with a network target):
 	// one tunneler-intercepted service each, dialable by device identities.
 	rec.reconcileNetworkServices(ctx, zm)
+	// The access service's own dial on PAM SSH entries' overlay services.
+	zm.reconcilePamDialPolicies(ctx)
 	// Dark-platform: converge OpenIDX's own surfaces as tier'd overlay-only
 	// services. No-op unless a DARK_MODE tier populated darkServices.
 	if len(rec.darkServices) > 0 {

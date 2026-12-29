@@ -514,6 +514,10 @@ func (zm *ZitiManager) HostAllServices(ctx context.Context) {
 				zap.String("service", serviceName), zap.Error(err))
 		}
 	}
+
+	// Where no reconciler runs, this is what adds the access service's dial to
+	// the PAM entries enabled before it needed one.
+	zm.reconcilePamDialPolicies(ctx)
 }
 
 // serviceHasTerminator reports whether the controller currently has at least one
@@ -1167,7 +1171,9 @@ func (zm *ZitiManager) enrollIdentity(identityID, outputFile string) error {
 // ZitiTransport returns the overlay transport for a service. It is pooled per
 // service: requests to one service reuse its connections, and two services
 // never share one. The first byte of a response is waited for up to
-// appResponseHeaderTimeout.
+// appResponseHeaderTimeout. A PAM entry's service is refused: this identity may
+// dial those for SSH sessions (pam_overlay_dial.go), and the names given here,
+// by a route or an MCP server, are an organization's own words.
 func (zm *ZitiManager) ZitiTransport(serviceName string) http.RoundTripper {
 	zm.transportsMu.Lock()
 	defer zm.transportsMu.Unlock()
@@ -1179,6 +1185,9 @@ func (zm *ZitiManager) ZitiTransport(serviceName string) http.RoundTripper {
 	}
 	t := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			if isPamZitiServiceName(serviceName) {
+				return nil, errPamServiceNotProxied
+			}
 			return zm.dialOverlay(ctx, serviceName)
 		},
 		MaxIdleConns:          100,
@@ -1217,6 +1226,16 @@ func (zm *ZitiManager) dialOverlay(ctx context.Context, serviceName string) (net
 		return nil, fmt.Errorf("ziti dial %q failed: %w", serviceName, err)
 	}
 	return conn, nil
+}
+
+// canDial reports whether there is an overlay context to dial through.
+func (zm *ZitiManager) canDial() bool {
+	if zm.dialService != nil {
+		return true
+	}
+	zm.mu.RLock()
+	defer zm.mu.RUnlock()
+	return zm.zitiCtx != nil
 }
 
 // closeTransports closes the idle connections of every overlay transport and

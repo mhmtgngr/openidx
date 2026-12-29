@@ -14,10 +14,11 @@ const modulePath = "github.com/openidx/openidx/"
 // so it cannot see one that none of them does: thirteen such packages, most
 // with passing tests, had collected here (#964).
 var notInABinary = map[string]string{
-	"internal/common/testsupport": "helpers for tests",
-	"internal/common/testutil":    "helpers for tests",
-	"internal/access/dbproxy":     "a PostgreSQL session broker, written and tested, that no service starts; the maintainer decides whether to wire it or delete it",
-	"internal/governance/ticket":  "ServiceNow and Jira ticket checks for privileged approvals, written and tested, that nothing calls; the maintainer decides whether to wire it or delete it",
+	"internal/common/testsupport":         "helpers for tests",
+	"internal/common/testutil":            "helpers for tests",
+	"internal/access/sshgate/sshgatetest": "a real SSH server and terminal for the tests of two packages",
+	"internal/access/dbproxy":             "a PostgreSQL session broker, written and tested, that no service starts; the maintainer decides whether to wire it or delete it",
+	"internal/governance/ticket":          "ServiceNow and Jira ticket checks for privileged approvals, written and tested, that nothing calls; the maintainer decides whether to wire it or delete it",
 }
 
 func goList(t *testing.T, args ...string) map[string]bool {
