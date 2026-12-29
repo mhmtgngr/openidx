@@ -97,6 +97,10 @@ jobs:
         run: bash scripts/check-docs-drift.test.sh
       - name: No document may cite a path that is not there
         run: bash scripts/check-docs-drift.sh --enforce
+      - name: Verify the ASVS checklist guard can go red
+        run: bash scripts/check-asvs-checklist.test.sh
+      - name: The ASVS checklist's counts and evidence paths hold
+        run: bash scripts/check-asvs-checklist.sh
       - name: Verify the detached-write guard can go red
         # Same discipline again: it must flag a background pool call with no
         # tenant AND stay green on conn.Close, a direct pgx.Connect outside the

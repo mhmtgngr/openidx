@@ -187,6 +187,10 @@ For security reviewers and auditors:
   own OAuth service every night. They pass with dated waivers
   ([results](./docs/OAUTH-OIDC.md#conformance-testing-openid-foundation-suite)).
   This is not a certification and not a security audit.
+- The project has assessed itself against OWASP ASVS 5.0 level 2, requirement by
+  requirement:
+  [docs/security/asvs-5.0-l2-checklist.md](./docs/security/asvs-5.0-l2-checklist.md).
+  It is a self-assessment, not an audit.
 - The [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/mhmtgngr/openidx)
   checks the repository's supply-chain practices every week
   (`.github/workflows/scorecard.yml`).
