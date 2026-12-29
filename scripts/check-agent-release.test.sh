@@ -108,6 +108,18 @@ sed -i '/^    environment: .*release-signing/d' "$(WF)"
 expect red "a release runs outside the release-signing environment"
 
 stage
+sed -i "s/^    if: (\(startsWith.*\)) && needs.build-msi.outputs.repo_key == 'true'/    if: needs.build-msi.outputs.repo_key == 'true'/" "$(WF)"
+expect red "package-repo runs outside a release"
+
+stage
+sed -i '/^    environment: release-signing$/d' "$(WF)"
+expect red "package-repo runs outside the release-signing environment"
+
+stage
+sed -i "s/^      repo_key: .*/      repo_key: \${{ secrets.AGENT_REPO_GPG_KEY }}/" "$(WF)"
+expect red "build-msi hands on the package repository's key"
+
+stage
 sed -i 's#> dist/SHA256SUMS$#> dist/sums.txt#' "$(WF)"
 expect red "the release writes no SHA256SUMS"
 

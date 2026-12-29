@@ -612,6 +612,11 @@ jobs:
     # included, runs without the environment and without the key, and its exe
     # and MSI are unsigned.
     environment: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && 'release-signing' || '' }}
+    outputs:
+      # Whether package-repo has a key, never the key. Asked here, where the
+      # release is already approved, so that a release without one does not
+      # wait for a second approval.
+      repo_key: ${{ secrets.AGENT_REPO_GPG_KEY != '' }}
     # Job-level env so the signing steps' `if:` can read whether a cert secret
     # is configured (step-level env isn't visible to that step's own `if`).
     env:
@@ -1480,3 +1485,78 @@ jobs:
           done
           echo "::error::$AGENT_CHANNEL_MANIFEST serves '${served:-nothing}', not $AGENT_VERSION"
           exit 1
+
+  # The signed apt and yum repository (docs/runbooks/agent-package-repo.md), as
+  # a tarball on the agent release. Releases only, so never a pull request, and
+  # in the release-signing environment with the other signing keys. Without the
+  # AGENT_REPO_GPG_KEY secret it does not run and the release is unchanged.
+  package-repo:
+    name: signed apt + yum repository
+    runs-on: ubuntu-latest
+    needs: [linux-packages, build-msi]
+    if: (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && needs.build-msi.outputs.repo_key == 'true'
+    environment: release-signing
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install the repository tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apt-utils createrepo-c rpm
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: openidx-agent-linux-packages
+          path: pkg
+
+      - name: Build and sign the repository
+        env:
+          REPO_GPG_KEY: ${{ secrets.AGENT_REPO_GPG_KEY }}
+          REPO_GPG_PASSPHRASE: ${{ secrets.AGENT_REPO_GPG_PASSPHRASE }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="$INPUT_VERSION"
+          if [[ "$GITHUB_REF" == refs/tags/agent-v* ]]; then
+            version="${GITHUB_REF#refs/tags/agent-v}"
+          fi
+          suite=stable
+          if [[ "$version" == *-beta.* ]]; then
+            suite=beta
+          fi
+          REPO_SUITE="$suite" bash scripts/build-agent-package-repo.sh pkg repo
+          tar --owner=0 --group=0 --numeric-owner -czf "openidx-agent-repo-$version.tar.gz" -C repo .
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: openidx-agent-package-repo
+          path: openidx-agent-repo-*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # Attaching needs contents: write, so it is a job of its own, without the key.
+  package-repo-attach:
+    name: attach the repository to the release
+    runs-on: ubuntu-latest
+    needs: package-repo
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: openidx-agent-package-repo
+      - name: Upload to the agent release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="$INPUT_VERSION"
+          if [[ "$GITHUB_REF" == refs/tags/agent-v* ]]; then
+            version="${GITHUB_REF#refs/tags/agent-v}"
+          fi
+          gh release upload "agent-v$version" "openidx-agent-repo-$version.tar.gz" --clobber

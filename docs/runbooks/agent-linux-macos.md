@@ -41,6 +41,11 @@ timer and (re)starts the service. `preremove` stops and disables units on
 removal only, never on upgrade. For one release the agent itself also reads
 `/etc/openidx-agent` when only it holds an enrolled `agent.json`.
 
+### apt and yum repository
+
+`scripts/build-agent-package-repo.sh` makes a signed repository of the released
+packages: [agent-package-repo.md](agent-package-repo.md).
+
 ### One-line install
 
 ```sh
