@@ -123,9 +123,7 @@ func (h *AgentAPIHandler) logAuditEventToDB(ctx context.Context, action, agentID
 	}
 	detailsJSON, _ := json.Marshal(details)
 	// user_id must be NULL for agent-lifecycle events: an agent_id is not a
-	// users.id, and unified_audit_events.user_id has an FK to users, so passing
-	// the agent_id here fails the constraint (the event was silently dropped).
-	// The agent_id is preserved in details.agent_id above.
+	// users.id. The agent_id is in details.agent_id above.
 	//
 	// The org comes from the request. An agent enrolling before it belongs to
 	// anyone has none, and falls back to the primary org rather than losing the

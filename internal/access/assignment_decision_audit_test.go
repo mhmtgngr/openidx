@@ -23,12 +23,11 @@ import (
 // writes today. With ACCESS_ASSIGNMENT_ENFORCE=false — the DEFAULT — those
 // records are the entire evidence base for deciding whether flipping the flag
 // is safe, and the flip is irreversible. So "the record landed" is the property
-// under test here, against a real table with the real foreign keys, not a
-// mock.
+// under test here, against a real table, not a mock.
 
 // unifiedAuditDDL is the v54 shape of the table (internal/migrations/sql_v54.go),
-// with the two real foreign keys: a record naming a route or user that does not
-// exist must fail loudly rather than appear to land.
+// with the two foreign keys it had until v282. They are kept here because they
+// give the tests a write the database refuses.
 const unifiedAuditDDL = `
 CREATE TABLE IF NOT EXISTS orgs (id UUID PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS users (
@@ -225,7 +224,7 @@ func TestAssignmentDecisionWarnsWhenAuditServiceNil(t *testing.T) {
 }
 
 // TestAssignmentDecisionWarnsWhenWriteFails: a write that the database refuses
-// (here: a user id with no users row, which the real foreign key rejects) must
+// (here: a user id with no users row, which this fixture's foreign key rejects) must
 // also surface at WARN rather than vanish.
 func TestAssignmentDecisionWarnsWhenWriteFails(t *testing.T) {
 	s, _, routeID, cleanup := newDecisionAuditFixture(t)

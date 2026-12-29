@@ -30,8 +30,8 @@ import (
 // proxy's.
 
 // oauthUnifiedAuditDDL mirrors internal/migrations/sql_v54.go, including the
-// real user_id foreign key: a record naming a user who does not exist must fail
-// loudly rather than appear to land.
+// user_id foreign key it had until v282, kept here because it gives the tests a
+// write the database refuses.
 const oauthUnifiedAuditDDL = `
 CREATE TABLE IF NOT EXISTS users (
 	id UUID PRIMARY KEY, org_id UUID NOT NULL, username VARCHAR(255), email VARCHAR(255));
@@ -211,7 +211,7 @@ func TestOAuthAssignmentDecisionRecordsUnderEnforcement(t *testing.T) {
 }
 
 // TestOAuthAssignmentDecisionWarnsWhenWriteFails: a write the database refuses
-// (here a user id with no users row, which the real foreign key rejects) must
+// (here a user id with no users row, which this fixture's foreign key rejects) must
 // surface at WARN rather than vanish. A dropped decision record is the defect.
 func TestOAuthAssignmentDecisionWarnsWhenWriteFails(t *testing.T) {
 	db, _, cleanup := newAssignmentAuditDB(t)

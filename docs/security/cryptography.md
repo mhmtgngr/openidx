@@ -109,7 +109,7 @@ Notes:
 | User passwords | Argon2id (19 MiB, 2 iterations, 32-byte output, 16-byte salt). bcrypt hashes are upgraded at a successful verify | Per-password salt | `internal/common/pwhash/pwhash.go` |
 | Recovery, bypass and similar one-time codes | bcrypt, cost 12 | Per-hash salt | `internal/identity/phone_call_mfa.go`, `internal/identity/mfa_bypass.go`, `internal/identity/service.go` |
 | API keys; device agent, client registration and device-flow tokens | SHA-256 | None | `internal/apikeys/service.go`, `internal/access/agent_api.go`, `internal/oauth/dcr.go`, `internal/oauth/device_flow.go` |
-| Audit chain | HMAC-SHA256, one chain per organization | `AUDIT_CHAIN_SECRET` | `internal/audit/chain.go` |
+| Audit chain | HMAC-SHA256, one chain per organization in `audit_events` and one in `unified_audit_events` | `AUDIT_CHAIN_SECRET` | `internal/audit/chain.go` |
 | Pairwise subject identifiers (optional) | HMAC-SHA256 | `ENCRYPTION_KEY` | `internal/oauth/pairwise_subject.go` |
 | Webhook signatures | HMAC-SHA256 | Per-webhook secret | `internal/webhooks/service.go` |
 | Push topic names | HMAC-SHA256 | Topic secret | `internal/notifications/ntfy.go` |

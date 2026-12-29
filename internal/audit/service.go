@@ -238,7 +238,16 @@ func (s *Service) handleVerifyChain(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "organization context required"})
 		return
 	}
-	result, err := s.sealer.VerifyChain(c.Request.Context(), org.ID)
+	var known []ChainHead
+	for _, v := range c.QueryArray("head") {
+		h, err := ParseChainHead(v)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		known = append(known, h)
+	}
+	result, err := s.sealer.VerifyChain(c.Request.Context(), org.ID, known...)
 	if err != nil {
 		s.logger.Error("audit chain verification could not run", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not verify the audit chain"})
@@ -253,6 +262,8 @@ func (s *Service) handleVerifyChain(c *gin.Context) {
 		"intact":          result.Intact,
 		"break":           result.Break,
 		"break_event_id":  result.BreakEventID,
+		"head":            result.Head,
+		"unified_events":  result.Unified,
 	})
 }
 

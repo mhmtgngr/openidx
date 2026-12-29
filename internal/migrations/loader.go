@@ -1993,6 +1993,11 @@ func allMigrations() []*Migration {
 			Description: "enrolled_agents gains device_signs_requests_at, when the device was first seen to sign requests beyond its reports; from then on every agent route needs its signature. agent_request_signatures holds the signatures already used until they expire, so that each is accepted once on any replica. Org-scoped under FORCE RLS.",
 			UpSQL:       agentSignedRequestsUp,
 			DownSQL:     agentSignedRequestsDown,
+			Version:     282,
+			Name:        "unified_audit_chain",
+			Description: "unified_audit_events gains the hash-chain columns and a SIEM delivery mark, so device, proxy and overlay events are sealed and forwarded like audit_events. audit_events gets the same delivery mark in place of the forwarder's cursor, and audit_chain_heads records how far each chain is sealed. Its foreign keys to users and proxy_routes go: they rewrote an event when the user or route was deleted.",
+			UpSQL:       unifiedAuditChainUp,
+			DownSQL:     unifiedAuditChainDown,
 		},
 	}
 }

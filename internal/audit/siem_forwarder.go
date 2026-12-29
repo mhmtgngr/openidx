@@ -2,17 +2,18 @@
 //
 // Streams the unified audit trail to an external SIEM (Splunk, QRadar, Sentinel,
 // Elastic, etc.) so enterprise scorecards can check the "streams to <SIEM>?" box.
-// It tails the audit_events table by a monotonic (timestamp,id) cursor and pushes
-// each event to a configured destination in the operator's chosen wire format:
+// It pushes each row of audit_events and unified_audit_events (device and agent,
+// proxy, overlay and kill-switch events) to a configured destination in the operator's chosen wire format:
 //
 //   - syslog  — RFC 5424 syslog over TCP (optionally TLS), one framed message per event.
 //   - cef     — ArcSight Common Event Format, wrapped in an RFC 5424 syslog frame.
 //   - hec     — Splunk HTTP Event Collector (JSON over HTTPS with a token).
 //
-// Delivery is at-least-once: the cursor only advances past events that were
-// acknowledged by the destination, and it is persisted so a restart resumes
-// where it left off (no gaps, at the cost of possible re-delivery of the last
-// batch — SIEMs dedupe on the event id we include).
+// Delivery is at-least-once: a row is marked only once the destination accepted
+// it, and an unmarked row is sent whenever it became visible, so a transaction
+// that commits late loses nothing. The cost is possible re-delivery of the last
+// batch — SIEMs dedupe on the event id we include. The signed heads of the hash
+// chains go out through the same sink: see chain_head.go.
 package audit
 
 import (
@@ -91,7 +92,7 @@ func SIEMConfigFromEnv() SIEMConfig {
 	return c
 }
 
-// siemEvent is the subset of an audit_events row the forwarder ships.
+// siemEvent is the subset of an audit row the forwarder ships.
 type siemEvent struct {
 	ID        string
 	Timestamp time.Time
@@ -109,15 +110,15 @@ type siemEvent struct {
 }
 
 // siemSink delivers a batch of events, returning an error if the destination
-// did not accept them (so the cursor does not advance).
+// did not accept them (so the rows stay unmarked).
 type siemSink interface {
 	deliver(events []siemEvent) error
 	Close() error
 }
 
 // StartSIEMForwarder launches the forwarder as a background goroutine. It is a
-// no-op when disabled or misconfigured (logged once). The cursor persists in a
-// tiny siem_forward_cursor table so restarts resume without gaps.
+// no-op when disabled or misconfigured (logged once). The rows carry their own
+// delivery mark, so restarts resume without gaps.
 func (s *Service) StartSIEMForwarder(ctx context.Context) {
 	cfg := SIEMConfigFromEnv()
 	if !cfg.Enabled {
@@ -193,14 +194,15 @@ func (f *siemForwarder) ensureCursorTable(ctx context.Context) error {
 	return nil
 }
 
-// forwardBatch ships the next batch of events past the cursor and, on successful
-// delivery, advances + persists the cursor.
-// forwardBatch holds the cursor row for the whole batch.
+// forwardBatch ships the next batch of undelivered events of each table and, on
+// successful delivery, marks them.
+//
+// For audit_events it holds the cursor row for the whole batch.
 //
 // It did not, and every replica ran this ticker: audit-service ships at three
 // replicas and autoscales to ten, so all of them read the same cursor, fetched
 // the same events and delivered them. The data downstream is not wrong -- a
-// SIEM dedupes on event id, which is also why the cursor-advance failure below
+// SIEM dedupes on event id, which is also why a failure to mark them below
 // is tolerated -- but the duplication is not free: SIEM products bill by ingest
 // volume, so a customer paid the replica count times for the same audit feed,
 // and the correlation rules on the far side saw every event three times.
@@ -216,52 +218,71 @@ func (f *siemForwarder) ensureCursorTable(ctx context.Context) error {
 // network send. That is the same trade the outbox relay makes and it lives
 // inside the EVENT plane's idle_in_transaction budget (300s, task 2.4); a SIEM
 // slow enough to breach it is one the forwarder should be shouting about.
+//
+// The two tables and the chain heads go out in a transaction each, so a failure
+// on one does not send the one before it again.
 func (f *siemForwarder) forwardBatch(ctx context.Context) error {
-	return f.svc.db.WithTx(ctx, func(tx pgx.Tx) error {
-		return f.forwardLockedBatch(ctx, tx)
-	})
+	for _, step := range []func(context.Context, pgx.Tx) error{
+		f.forwardLockedBatch, f.forwardUnifiedBatch, f.forwardChainHeads,
+	} {
+		if err := f.svc.db.WithTx(ctx, func(tx pgx.Tx) error { return step(ctx, tx) }); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func (f *siemForwarder) forwardLockedBatch(ctx context.Context, tx pgx.Tx) error {
-	var lastTS time.Time
-	var lastID *string
-	//orgscope:ignore install-wide SIEM cursor claimed with FOR UPDATE SKIP LOCKED; one cursor row for the install
-	err := tx.QueryRow(ctx,
-		`SELECT last_ts, last_id FROM siem_forward_cursor WHERE id = 1 FOR UPDATE SKIP LOCKED`).
-		Scan(&lastTS, &lastID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		// Another replica holds the cursor (the normal case), or the row is
-		// missing -- which would mean the audit feed silently stops, so it is
-		// reported rather than read as "nothing to forward".
-		var exists bool
-		//orgscope:ignore install-wide SIEM cursor presence check
-		if cerr := tx.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM siem_forward_cursor WHERE id = 1)`).Scan(&exists); cerr == nil && !exists {
-			f.logger.Error("SIEM forward cursor row is missing; no audit events are being forwarded")
-		}
+// forwardUnifiedBatch ships the oldest unified_audit_events rows not yet marked
+// as delivered, and marks them.
+//
+// The mark is on the row because the Ziti and Guacamole imports write events
+// dated in the past, which a (time, id) cursor would step over. The rows are
+// locked for the delivery, so two replicas never hold the same one; SKIP LOCKED
+// also passes over rows the chain sealer is writing, which the next poll takes.
+// Writers only insert into this table, so no request waits for the SIEM.
+func (f *siemForwarder) forwardUnifiedBatch(ctx context.Context, tx pgx.Tx) error {
+	rows, err := tx.Query(ctx, `
+        SELECT id, created_at, org_id::text, COALESCE(user_id::text,''),
+               CASE WHEN user_id IS NULL THEN '' ELSE 'user' END, COALESCE(actor_ip,''),
+               COALESCE(route_id::text, details->>'agent_id', ''),
+               CASE WHEN route_id IS NOT NULL THEN 'route'
+                    WHEN details->>'agent_id' IS NOT NULL THEN 'agent' ELSE '' END,
+               event_type, source, event_type, COALESCE(details->>'outcome',''),
+               COALESCE(details,'{}'::jsonb)
+          FROM unified_audit_events
+         WHERE siem_forwarded_at IS NULL
+         ORDER BY created_at ASC, id ASC
+         LIMIT $1
+           FOR UPDATE SKIP LOCKED`, f.cfg.BatchSize)
+	if err != nil {
+		return fmt.Errorf("query unified events: %w", err)
+	}
+	batch, err := scanSIEMEvents(rows)
+	if err != nil {
+		return err
+	}
+	if len(batch) == 0 {
 		return nil
 	}
-	if err != nil {
-		return fmt.Errorf("read cursor: %w", err)
+	if err := f.deliver(batch); err != nil {
+		return err
 	}
-	// Fetch events strictly after the cursor, ordered by (timestamp,id) so the
-	// cursor is a total order. Using a row-value comparison keeps it index-friendly.
-	lastIDArg := "00000000-0000-0000-0000-000000000000"
-	if lastID != nil {
-		lastIDArg = *lastID
+	ids := make([]string, len(batch))
+	for i, e := range batch {
+		ids[i] = e.ID
 	}
-	rows, err := tx.Query(ctx, `
-        SELECT id, timestamp, COALESCE(org_id::text,''), COALESCE(actor_id,''),
-               COALESCE(actor_type,''), COALESCE(actor_ip,''), COALESCE(target_id,''),
-               COALESCE(target_type,''), COALESCE(event_type,''), COALESCE(category,''),
-               COALESCE(action,''), COALESCE(outcome,''), COALESCE(details,'{}'::jsonb)
-          FROM audit_events
-         WHERE (timestamp, id) > ($1, $2::uuid)
-         ORDER BY timestamp ASC, id ASC
-         LIMIT $3`, lastTS, lastIDArg, f.cfg.BatchSize)
-	if err != nil {
-		return fmt.Errorf("query events: %w", err)
+	if _, err := tx.Exec(ctx,
+		//orgscope:ignore install-wide SIEM delivery mark on the rows this transaction holds
+		`UPDATE unified_audit_events SET siem_forwarded_at = NOW() WHERE id = ANY($1::uuid[])`, ids); err != nil {
+		return fmt.Errorf("mark unified events as forwarded: %w", err)
 	}
+	f.logger.Debug("SIEM unified batch forwarded", zap.Int("count", len(batch)))
+	return nil
+}
+
+// scanSIEMEvents reads the projection both forward queries share.
+func scanSIEMEvents(rows pgx.Rows) ([]siemEvent, error) {
+	defer rows.Close()
 	var batch []siemEvent
 	for rows.Next() {
 		var e siemEvent
@@ -269,17 +290,19 @@ func (f *siemForwarder) forwardLockedBatch(ctx context.Context, tx pgx.Tx) error
 		if err := rows.Scan(&e.ID, &e.Timestamp, &e.OrgID, &e.ActorID, &e.ActorType,
 			&e.ActorIP, &e.TargetID, &e.Target, &e.EventType, &e.Category, &e.Action,
 			&e.Outcome, &details); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan event: %w", err)
+			return nil, fmt.Errorf("scan event: %w", err)
 		}
 		e.Details = json.RawMessage(details)
 		batch = append(batch, e)
 	}
-	rows.Close()
-	if len(batch) == 0 {
-		return nil
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read events: %w", err)
 	}
+	return batch, nil
+}
 
+// deliver sends a batch, connecting the sink first when there is none.
+func (f *siemForwarder) deliver(batch []siemEvent) error {
 	if f.sink == nil {
 		sink, err := f.newSink()
 		if err != nil {
@@ -290,14 +313,92 @@ func (f *siemForwarder) forwardLockedBatch(ctx context.Context, tx pgx.Tx) error
 	if err := f.sink.deliver(batch); err != nil {
 		return fmt.Errorf("deliver: %w", err)
 	}
+	return nil
+}
 
+// claimCursor takes the cursor row for this transaction, and reports false when
+// another replica has it.
+func (f *siemForwarder) claimCursor(ctx context.Context, tx pgx.Tx) (bool, error) {
+	var id int
+	//orgscope:ignore install-wide SIEM cursor claimed with FOR UPDATE SKIP LOCKED; one cursor row for the install
+	err := tx.QueryRow(ctx,
+		`SELECT id FROM siem_forward_cursor WHERE id = 1 FOR UPDATE SKIP LOCKED`).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Another replica holds the cursor (the normal case), or the row is
+		// missing -- which would mean the audit feed silently stops, so it is
+		// reported rather than read as "nothing to forward".
+		var exists bool
+		//orgscope:ignore install-wide SIEM cursor presence check
+		if cerr := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM siem_forward_cursor WHERE id = 1)`).Scan(&exists); cerr == nil && !exists {
+			f.logger.Error("SIEM forward cursor row is missing; no audit events are being forwarded")
+		}
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("claim cursor: %w", err)
+	}
+	return true, nil
+}
+
+// forwardLockedBatch ships the oldest audit_events rows not yet marked as
+// delivered, and marks them.
+//
+// The cursor row is the claim, which a replica from before migration 282 takes
+// too. That one reads its position as well, so the position keeps moving: it
+// must not send what this one sent. It does not mark rows, so what it sends
+// during a rolling update goes out once more from here; taking its position as
+// proof of delivery would lose a row that committed behind it. The rows are not
+// locked, unlike in forwardUnifiedBatch, because audit_events has other writers
+// and they would wait for the SIEM.
+func (f *siemForwarder) forwardLockedBatch(ctx context.Context, tx pgx.Tx) error {
+	if held, err := f.claimCursor(ctx, tx); err != nil || !held {
+		return err
+	}
+	rows, err := tx.Query(ctx, `
+        SELECT id, timestamp, COALESCE(org_id::text,''), COALESCE(actor_id,''),
+               COALESCE(actor_type,''), COALESCE(actor_ip,''), COALESCE(target_id,''),
+               COALESCE(target_type,''), COALESCE(event_type,''), COALESCE(category,''),
+               COALESCE(action,''), COALESCE(outcome,''), COALESCE(details,'{}'::jsonb)
+          FROM audit_events
+         WHERE siem_forwarded_at IS NULL
+         ORDER BY timestamp ASC, id ASC
+         LIMIT $1`, f.cfg.BatchSize)
+	if err != nil {
+		return fmt.Errorf("query events: %w", err)
+	}
+	batch, err := scanSIEMEvents(rows)
+	if err != nil {
+		return err
+	}
+	if len(batch) == 0 {
+		return nil
+	}
+	if err := f.deliver(batch); err != nil {
+		return err
+	}
+
+	ids := make([]string, len(batch))
+	for i, e := range batch {
+		ids[i] = e.ID
+	}
+	// Locked in the order the chain sealer writes them, so the two cannot
+	// deadlock.
+	if _, err := tx.Exec(ctx,
+		//orgscope:ignore install-wide SIEM delivery mark on the rows just sent
+		`UPDATE audit_events e SET siem_forwarded_at = NOW()
+		   FROM (SELECT id FROM audit_events WHERE id = ANY($1::uuid[]) ORDER BY timestamp, id FOR UPDATE) sent
+		  WHERE e.id = sent.id`, ids); err != nil {
+		// Delivered but not marked: acceptable (at-least-once) — the next poll
+		// re-delivers this batch, which SIEMs dedupe on event id.
+		return fmt.Errorf("mark events as forwarded: %w", err)
+	}
 	last := batch[len(batch)-1]
 	if _, err := tx.Exec(ctx,
 		//orgscope:ignore install-wide SIEM cursor advance on the row this transaction holds
-		`UPDATE siem_forward_cursor SET last_ts = $1, last_id = $2, updated_at = NOW() WHERE id = 1`,
+		`UPDATE siem_forward_cursor SET last_ts = $1, last_id = $2, updated_at = NOW()
+		  WHERE id = 1 AND (last_ts, COALESCE(last_id, '00000000-0000-0000-0000-000000000000')) < ($1, $2::uuid)`,
 		last.Timestamp, last.ID); err != nil {
-		// Delivered but cursor not advanced: acceptable (at-least-once) — the
-		// next poll re-delivers this batch, which SIEMs dedupe on event id.
 		return fmt.Errorf("advance cursor: %w", err)
 	}
 	f.logger.Debug("SIEM batch forwarded", zap.Int("count", len(batch)))

@@ -107,7 +107,7 @@ UI shows must be the access the enforcement points grant
 | A2 | OAuth tokens & sessions (access ≤1 h, refresh long-lived) | Signed JWTs client-side; session + revocation state in Redis/PG | Impersonation until expiry/revocation |
 | A3 | Privileged credentials & SSH CA private key | `vault_secrets` (envelope-encrypted, §4.6) | Direct compromise of customer servers |
 | A4 | Session recordings (screen/terminal) | Filesystem or S3, per-chunk AEAD | Disclosure of everything privileged users saw/typed |
-| A5 | Audit trail | PostgreSQL: `audit_events` (HMAC chain) and `unified_audit_events` (not chained) + Elasticsearch | Undetectable abuse; failed audits |
+| A5 | Audit trail | PostgreSQL: `audit_events` and `unified_audit_events` (one HMAC chain per organization in each) + Elasticsearch | Undetectable abuse; failed audits |
 | A6 | Tenant separation itself | PostgreSQL RLS policies | Cross-org data breach — the worst case for a shared install |
 | A7 | Ziti PKI, service/dial policies | Ziti controller | Network access to every dark service |
 | A8 | Platform secrets: JWT signing key, vault/recording KEKs, DB and APISIX admin credentials | Operator's secret store / env / OpenBao | Platform-wide forgery or decryption |
@@ -261,7 +261,7 @@ disk. S3 backend inherits the same framing.
 
 | Threat | Vector | Mitigation |
 |---|---|---|
-| Tampering | Admin edits or deletes audit rows to hide abuse | **HMAC-SHA256 chain linking**: each event carries the previous event's hash; verification walks the chain and flags any break (`internal/audit/logger.go`, `IsTampered`, `VerifyChain`) |
+| Tampering | Admin edits or deletes audit rows to hide abuse | **HMAC-SHA256 chain linking**: each event carries the previous event's hash; verification walks the chain and flags any break (`internal/audit/logger.go`, `IsTampered`, `VerifyChain`). `unified_audit_events`, which holds device, proxy and overlay events, has its own chain with the same sealer and key. The end of each chain is checked against a signed head that can only move forward (`audit_chain_heads`), which the SIEM forwarder also sends out. Residual: full write access to the database with no copy outside it (`docs/docs/reference/audit.md`) |
 | Repudiation | Disputed admin action | Unified events capture actor, org, action, and context; compliance reports and streaming (WebSocket) are read paths over the same store |
 | Tampering (injection) | CRLF sequences in attacker-controlled fields forging log lines | Param-derived log fields are scrubbed of `\n`/`\r` before logging (`scrubLogValue` pattern, mirrored across services; CodeQL `go/log-injection` runs in CI as a gate) |
 | Spoofing | Anyone who can reach an edge posts a forged event (actor, IP, action, outcome of their choosing) into any organization's trail through `POST /api/v1/audit/events`; the sealer chains it, so verification passes | The ingestion route takes only `INTERNAL_SERVICE_TOKEN` in `X-Internal-Token`, compared in constant time; a user's access token is refused like no credential (`internal/audit/ingest_auth.go`). Every shipped edge refuses the route while passing the console's `GET` of the same path: APISIX (a POST-only deny route), the lite install's nginx (`limit_except GET`), the gateway service, and the Helm Ingress, which routes the audit prefix to the audit service's edge listener that serves no ingestion (`AUDIT_EDGE_ADDR`). `scripts/check-audit-ingest-edges.sh` keeps every edge that way in CI |
