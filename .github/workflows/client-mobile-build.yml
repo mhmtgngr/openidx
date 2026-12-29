@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
 
 env:
-  FLUTTER_VERSION: "3.24.0"
+  FLUTTER_VERSION: "3.47.9" # the same in client-mobile-release.yml
   # Tracks agent/go.mod, which pins `toolchain go1.25.13` -- NOT the root
   # module's go1.26; nothing here builds the root module, gomobile binds
   # ./agent/mobile only. `1.25.x` resolves to the latest 1.25 patch, so it
@@ -57,13 +57,13 @@ jobs:
   gomobile-android:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ env.GO_VERSION }}
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "17"
@@ -74,7 +74,7 @@ jobs:
       # in setup with "Failed to find package 'tools'" before a single build
       # step ran, on a commit that changed only a version number.
       - name: Set up Android SDK + NDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
         with:
           packages: >-
             platform-tools
@@ -100,7 +100,7 @@ jobs:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.1.10909125
         run: gomobile bind -target=android -androidapi 21 -ldflags=-checklinkname=0 -o ../engine.aar ./mobile
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: engine-aar
           path: engine.aar
@@ -113,9 +113,9 @@ jobs:
     # ("The configuration 'macos-14-arm64-us-default' is not supported").
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ env.GO_VERSION }}
 
@@ -136,7 +136,7 @@ jobs:
       - name: Zip framework (preserve symlinks)
         run: zip -ry Engine.xcframework.zip Engine.xcframework
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: engine-xcframework
           path: Engine.xcframework.zip
@@ -147,12 +147,12 @@ jobs:
   flutter-analyze-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
-          flutter-version: 3.47.9
+          flutter-version: ${{ env.FLUTTER_VERSION }}
 
       - name: Materialize platform runners
         working-directory: client
@@ -185,20 +185,20 @@ jobs:
     needs: gomobile-android
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
-          flutter-version: 3.47.9
+          flutter-version: ${{ env.FLUTTER_VERSION }}
 
       - name: Download engine.aar
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: engine-aar
           path: client/plugins/openidx_engine/android/libs
@@ -272,7 +272,7 @@ jobs:
         if: env.PINNED_DEBUG_CERT != ''
         run: python3 scripts/apk-signer-cert.py client/build/app/outputs/flutter-apk/app-debug.apk --expect "$PINNED_DEBUG_CERT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: openidx-android-apk
           path: client/build/app/outputs/flutter-apk/app-debug.apk
@@ -287,15 +287,15 @@ jobs:
     # runner stays current rather than pinned backwards to macos-14.
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
-          flutter-version: 3.47.9
+          flutter-version: ${{ env.FLUTTER_VERSION }}
 
       - name: Download Engine.xcframework
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: engine-xcframework
           path: client/plugins/openidx_engine/ios/Frameworks

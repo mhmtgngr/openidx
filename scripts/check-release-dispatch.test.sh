@@ -110,6 +110,20 @@ stage
 sed -i 's#scripts/release-notes.sh "$RELEASE_VERSION"#echo#' "$WD/release.yml"
 expect red "a release goes out without its notes"
 
+# 7b. A tag's images are built from that tag, and every built image is tagged.
+stage
+sed -i 's#"$GITHUB_REF" != "refs/tags/$VERSION"#-z "$VERSION"#' "$WD/docker.yml"
+expect red "a version is stamped from a run that is not on its tag"
+stage
+sed -i 's/imagetools create "${names\[@\]}" "$IMAGE_PREFIX\/$service:from-$VERSION"/imagetools create "${names[@]}" "$IMAGE_PREFIX\/$service:$SHA"/' "$WD/docker.yml"
+expect red "the re-tag takes :<sha>, which a build of main also pushes"
+stage
+sed -i '/type=raw,value=from-/d' "$WD/docker.yml"
+expect red "the tag's build pushes no name of its own"
+stage
+sed -i '0,/for service in $services; do/s//for service in identity-service tools; do/' "$WD/docker.yml"
+expect red "a step lists the images by hand"
+
 # 8. The mobile hand-off is dropped: the shape v1.36.0 was released in.
 stage
 sed -i 's/gh workflow run client-mobile-release.yml/echo skip/' "$WD/release.yml"

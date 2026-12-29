@@ -500,9 +500,18 @@ Android APK and an unsigned iOS build) and publishes release artifacts on a `v*`
 
 | Artifact | Signed with | Name |
 |---|---|---|
-| Android APK | the upload keystore, when `ANDROID_KEYSTORE_BASE64` and its three companions are set | `openidx-agent-android-<tag>.apk` |
-| Android APK | Flutter's debug key, when they are not | `openidx-agent-android-<tag>-debugsigned.apk` |
-| iOS archive | nothing — unsigned | `openidx-agent-ios-<tag>-unsigned.ipa` |
+| Android APK, one per ABI | the upload keystore, when `ANDROID_KEYSTORE_BASE64` and its three companions are set | `openidx-client-android-<abi>-<tag>.apk` |
+| Android APK, one per ABI | Flutter's debug key, when they are not | `openidx-client-android-<abi>-<tag>-debugsigned.apk` |
+| Android App Bundle | the upload keystore; not built without it | `openidx-client-android-<tag>.aab` |
+| iOS archive | nothing — unsigned | `openidx-client-ios-<tag>-unsigned.ipa` |
+
+`<abi>` is `arm64-v8a` (most phones), `armeabi-v7a` (older 32-bit phones) or
+`x86_64` (emulators). Each APK is also attached without the tag, for "latest"
+links. Flutter adds 1000, 2000 or 4000 to the version code of a per-ABI APK, and
+the bundle keeps the plain one from `client/pubspec.yaml`. So a phone with a
+sideloaded APK may have to uninstall it before the Play build installs: the
+version code can be higher than Play's, and with Play App Signing the signing
+key differs too, unless the app signing key is the one that signed the APK.
 
 The suffix is not cosmetic. A debug-signed APK is rejected by the Play Store, and
 every device that installs one must uninstall before a properly signed build can
@@ -517,10 +526,11 @@ artifact name and the key that signed it can ever come apart — including if th
    -validity 10000 -alias upload`), then set four repository secrets:
    `ANDROID_KEYSTORE_BASE64` (`base64 -w0 upload-keystore.jks`),
    `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. The
-   release job signs and drops the suffix on the next tag; set all four or none —
-   a partial set fails the job rather than quietly debug-signing.
+   release job signs, drops the suffix and builds the `.aab` for Play on the next
+   tag; set all four or none — a partial set fails the job rather than quietly
+   debug-signing.
 2. **iOS signing.** An Apple Developer account, a distribution certificate and a
-   provisioning profile. Re-sign `openidx-agent-ios-<tag>-unsigned.ipa` and upload
+   provisioning profile. Re-sign `openidx-client-ios-<tag>-unsigned.ipa` and upload
    with `xcrun altool` / Transporter. Keep the bundle identifier stable across
    releases.
 3. **Domain-association files**, if you want passkeys usable from the phone's

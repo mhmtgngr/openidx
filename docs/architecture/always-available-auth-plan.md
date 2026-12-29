@@ -97,7 +97,7 @@ Grounding the plan in reality — these are **done** and the plan builds on them
   controllers, HPA, AZ spread, PDB, NLB).
 - ✅ **Single L7 edge** — gateway-service retired, APISIX is the sole edge (#484).
 - ✅ **Multi-replica services** with HPA + PDB + anti-affinity (Helm, values-prod).
-- ✅ **DR runbook** — `pg_dump` backups, RPO 1h / RTO 4h (`docs/disaster-recovery.md`).
+- ✅ **DR runbook** — `pg_dump` backups, RPO 6h / RTO 4h (`docs/disaster-recovery.md`).
 - ✅ **Right-sized pools**, documented *why not* pgbouncer with RLS (#482,
   `docs/architecture/db-pooling.md`).
 

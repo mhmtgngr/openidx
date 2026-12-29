@@ -25,18 +25,13 @@ OTEL_EXPORTER_OTLP_ENDPOINT=127.0.0.1:4317
 ```
 A slow request's trace then shows *which* hop hurt (OPA / Guacamole / Ziti / DB).
 
-## SLO alerts (`alerts.yml`)
-| Alert | Fires when |
-|-------|-----------|
-| `OpenIDXServiceDown` | a service's scrape fails > 2m |
-| `OpenIDXHighErrorRate` | > 5% 5xx over 5m (per service) |
-| `OpenIDXHighLatencyP99` | p99 request latency > 1s over 10m |
-| `OpenIDXDBPoolSaturation` | in-use conns > 80% of the pool max (ties to roadmap #9) |
-| `OpenIDXGoroutineLeak` | > 5000 goroutines for 15m |
-| `OpenIDXBackupStale` | no successful local or off-box database backup for 26h (needs node-exporter's textfile collector; see `deployments/scripts/README.md`) |
-| `OpenIDXAgentTunnelDown` | a device reports in while its OpenZiti tunneler has not been up for 15m (`openidx_tunnel_agents_down`) |
-| `OpenIDXAgentsMostlySilent` | over half of the devices seen in the last 24h have not reported within `AGENT_LIVENESS_TIMEOUT` for 30m (`openidx_agents_silent`, `openidx_agents_recent`) |
-| `OpenIDXTunnelDialFailures` | device tunnelers report > 0.1 dial failures/s over 10m (`openidx_tunnel_dial_failures_total`) |
+## Alerts
+This stack loads the rules of the Compose installs,
+[`../docker/prometheus/alert_rules.yml`](../docker/prometheus/alert_rules.yml).
+What each one means and what to do is in
+[Alerts and service objectives](../../docs/docs/deployment/alerts.md).
+`OpenIDXBackupStale` needs node-exporter's textfile collector; see
+[`../scripts/README.md`](../scripts/README.md).
 
 Wire alerts to a receiver (Alertmanager / webhook) as a follow-up. Tune the
 thresholds once you've watched a week of baseline.

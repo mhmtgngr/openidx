@@ -32,7 +32,7 @@ jobs:
     # genuine deadlock should cost an hour and a half, not six hours.
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -56,7 +56,7 @@ jobs:
           echo "prerelease=$([[ "$RELEASE_VERSION" == *-* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.27'
           cache: true
@@ -104,7 +104,7 @@ jobs:
           sha256sum * > SHA256SUMS
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@v3
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
 
       # One keyless signature over SHA256SUMS covers every binary: verify the
       # signature, then verify each binary against the checksum file. The
@@ -160,7 +160,7 @@ jobs:
           EOF
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3
         with:
           tag_name: ${{ env.RELEASE_VERSION }}
           target_commitish: ${{ github.event_name == 'workflow_dispatch' && github.sha || '' }}
@@ -181,10 +181,10 @@ jobs:
       # ghcr.io/mhmtgngr/openidx/charts/openidx — same namespace as the images.
       CHART_OCI_REPO: ghcr.io/${{ github.repository }}/charts
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Helm
-        uses: azure/setup-helm@v5
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
         with:
           version: v3.14.4
 
@@ -210,7 +210,7 @@ jobs:
       # docker/login-action writes ~/.docker/config.json, which cosign reads
       # when pushing the signature; helm push needs its own registry login.
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -234,7 +234,7 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@v3
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
 
       # Signing by digest (not tag) binds the signature to the exact pushed
       # artifact; consumers verify with the same workflow-identity pin as the

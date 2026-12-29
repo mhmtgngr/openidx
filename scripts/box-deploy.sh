@@ -171,7 +171,7 @@ step_rehearse() {
     # shellcheck disable=SC2012
     dump=$(ls -1t "$RT"/backups/*.dump 2>/dev/null | head -1 || true)
   fi
-  [ -s "$dump" ] || die "no dump to rehearse on (set REHEARSE_DUMP or run the nightly backup / dump step)"
+  [ -s "$dump" ] || die "no dump to rehearse on (set REHEARSE_DUMP or run the scheduled backup / dump step)"
   local name=oidx-rehearse-$TS log=$STAGE/rehearse-$TS.log
   local pw; pw=$(openssl rand -hex 24)
   say "rehearsing on $(basename "$dump") in container $name (127.0.0.1:$REHEARSE_PORT), log $log"

@@ -10,13 +10,18 @@ name: client-mobile-release
 # work installs via sideload and is rejected by the Play Store — and every
 # device that ever installed it must uninstall before a properly signed build
 # can replace it, because the signing key changed. Publishing that under the
-# plain name `openidx-agent-android-<tag>.apk` would say "release build" and
-# mean "debug key". So: when ANDROID_KEYSTORE_BASE64 and its passwords are
+# plain name `openidx-client-android-<abi>-<tag>.apk` would say "release build"
+# and mean "debug key". So: when ANDROID_KEYSTORE_BASE64 and its passwords are
 # present the build is signed with the upload key and keeps the plain name;
-# when they are not, the same APK ships as
-# `openidx-agent-android-<tag>-debugsigned.apk` and the release body says what
-# that means. scripts/check-release-signing.sh fails the build if that pairing
-# is ever broken.
+# when they are not, the same APKs ship as
+# `openidx-client-android-<abi>-<tag>-debugsigned.apk` and the release body says
+# what that means. scripts/check-release-signing.sh fails the build if that
+# pairing is ever broken.
+#
+# There is one APK per ABI (armeabi-v7a, arm64-v8a, x86_64), so a phone does not
+# download the engine for processors it does not have. A signed run also builds
+# `openidx-client-android-<tag>.aab`, the bundle Google Play takes. Without the
+# keystore there is no bundle: Play refuses a debug-signed one.
 #
 # iOS ships an unsigned .ipa. Signing needs an Apple Developer account, a
 # distribution certificate and a provisioning profile — maintainer credentials
@@ -32,10 +37,10 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # attach the APK to the release
+  contents: write # attach the builds to the release
 
 env:
-  FLUTTER_VERSION: "3.24.0"
+  FLUTTER_VERSION: "3.47.9" # the same in client-mobile-build.yml
   # Tracks agent/go.mod, which pins `toolchain go1.25.13` -- NOT the root
   # module's go1.26. `1.25.x` resolves to the latest 1.25 patch, so it
   # satisfies that floor. See the same note in client-mobile-build.yml: 1.26
@@ -48,15 +53,15 @@ jobs:
   android-release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0 # the tags, for scripts/release-tags.sh
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ env.GO_VERSION }}
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "17"
@@ -67,7 +72,7 @@ jobs:
       # in setup with "Failed to find package 'tools'" before a single build
       # step ran, on a commit that changed only a version number.
       - name: Set up Android SDK + NDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
         with:
           packages: >-
             platform-tools
@@ -95,10 +100,10 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/client/plugins/openidx_engine/android/libs"
           gomobile bind -target=android -androidapi 21 -ldflags=-checklinkname=0 -o "$GITHUB_WORKSPACE/client/plugins/openidx_engine/android/libs/engine.aar" ./mobile
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
-          flutter-version: 3.47.9
+          flutter-version: ${{ env.FLUTTER_VERSION }}
 
       - name: Materialize platform runners
         working-directory: client
@@ -134,7 +139,7 @@ jobs:
           set -euo pipefail
           if [ -z "${KEYSTORE_B64:-}" ]; then
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning title=Unsigned release::ANDROID_KEYSTORE_BASE64 is not set; the APK will carry Flutter's debug key and ships as -debugsigned."
+            echo "::warning title=Unsigned release::ANDROID_KEYSTORE_BASE64 is not set; the APKs will carry Flutter's debug key and ship as -debugsigned, and no AAB is built."
             exit 0
           fi
           for v in KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
@@ -219,41 +224,70 @@ jobs:
           fi
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
-      - name: Build release APK
+      - name: Build release APKs, one per ABI
         working-directory: client
-        run: flutter build apk --release
+        run: flutter build apk --release --split-per-abi
 
-      - name: Verify the APK is signed with the upload key
+      - name: Verify the APKs are signed with the upload key
         if: steps.signing.outputs.signed == 'true'
         working-directory: client
         run: |
           set -euo pipefail
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
-          "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk > /tmp/certs.txt
-          cat /tmp/certs.txt
-          # Flutter's debug keystore always carries this DN. Seeing it here means
-          # the signing patch silently did nothing.
-          if grep -q "CN=Android Debug" /tmp/certs.txt; then
-            echo "::error title=Debug-signed release::the APK is signed with the Android debug key despite a keystore being configured."
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            "$APKSIGNER" verify --print-certs "build/app/outputs/flutter-apk/app-${abi}-release.apk" > /tmp/certs.txt
+            cat /tmp/certs.txt
+            # Flutter's debug keystore always carries this DN. Seeing it here means
+            # the signing patch silently did nothing.
+            if grep -q "CN=Android Debug" /tmp/certs.txt; then
+              echo "::error title=Debug-signed release::the ${abi} APK is signed with the Android debug key despite a keystore being configured."
+              exit 1
+            fi
+          done
+
+      - name: Build release AAB for Google Play
+        if: steps.signing.outputs.signed == 'true'
+        working-directory: client
+        run: flutter build appbundle --release
+
+      # apksigner does not read bundles; an AAB carries a JAR signature.
+      # keytool exits 0 on an unsigned file, so an owner line is required too.
+      - name: Verify the AAB is signed with the upload key
+        if: steps.signing.outputs.signed == 'true'
+        working-directory: client
+        run: |
+          set -euo pipefail
+          keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab > /tmp/aab-certs.txt
+          cat /tmp/aab-certs.txt
+          if ! grep -q "^Owner:" /tmp/aab-certs.txt; then
+            echo "::error title=Unsigned bundle::the AAB carries no signature despite a keystore being configured."
+            exit 1
+          fi
+          if grep -q "CN=Android Debug" /tmp/aab-certs.txt; then
+            echo "::error title=Debug-signed release::the AAB is signed with the Android debug key despite a keystore being configured."
             exit 1
           fi
 
-      - name: Name the APK for what it is
+      - name: Name the APKs for what they are
         id: apk
         run: |
           set -euo pipefail
           mkdir -p dist
           if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
             SUFFIX=""
+            cp client/build/app/outputs/bundle/release/app-release.aab \
+               "dist/openidx-client-android-${GITHUB_REF_NAME}.aab"
           else
             SUFFIX="-debugsigned"
           fi
-          cp client/build/app/outputs/flutter-apk/app-release.apk \
-             "dist/openidx-agent-android-${GITHUB_REF_NAME}${SUFFIX}.apk"
-          # Also publish a stable, version-less name for "latest" links.
-          cp client/build/app/outputs/flutter-apk/app-release.apk \
-             "dist/openidx-agent-android${SUFFIX}.apk"
-          ( cd dist && sha256sum *.apk > SHA256SUMS.txt )
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            apk="client/build/app/outputs/flutter-apk/app-${abi}-release.apk"
+            cp "$apk" "dist/openidx-client-android-${abi}-${GITHUB_REF_NAME}${SUFFIX}.apk"
+            # Also publish a stable, version-less name for "latest" links.
+            cp "$apk" "dist/openidx-client-android-${abi}${SUFFIX}.apk"
+          done
+          # nullglob: there is no .aab in an unsigned run.
+          ( cd dist && shopt -s nullglob && sha256sum *.apk *.aab > SHA256SUMS.txt )
           echo "suffix=${SUFFIX}" >> "$GITHUB_OUTPUT"
 
           # The release body says which key signed it. Written here rather than
@@ -262,24 +296,28 @@ jobs:
           {
             echo "note<<RELEASE_NOTE_EOF"
             if [ -z "$SUFFIX" ]; then
-              echo "Android APK signed with the OpenIDX upload key."
+              echo "Android APKs and the Play bundle (.aab) are signed with the OpenIDX upload key."
             else
               cat <<'UNSIGNED'
-          > **The Android APK is signed with Flutter's debug key** — that is what
+          > **The Android APKs are signed with Flutter's debug key** — that is what
           > `-debugsigned` in the filename means. No upload keystore is configured
-          > in CI. It sideloads and it is not a Play Store build, and a device that
-          > installs it must uninstall before a properly signed build can replace
+          > in CI. They sideload and are not Play Store builds, and a device that
+          > installs one must uninstall before a properly signed build can replace
           > it, because the signing key differs.
           UNSIGNED
             fi
+            echo
+            echo "One APK per processor: most phones take arm64-v8a, older 32-bit ones armeabi-v7a, emulators x86_64."
             echo "RELEASE_NOTE_EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Upload APK as a build artifact (fallback)
-        uses: actions/upload-artifact@v4
+      - name: Upload the Android builds as a build artifact (fallback)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: openidx-android-apk-${{ github.ref_name }}
-          path: dist/*.apk
+          name: openidx-client-android-${{ github.ref_name }}
+          path: |
+            dist/*.apk
+            dist/*.aab
 
       # On a pushed tag this can create the Release before release.yml does, so it
       # must know as well that a candidate or an older line's fix is not "latest".
@@ -291,15 +329,20 @@ jobs:
           names="$(git tag --list 'v*' | scripts/release-tags.sh "$GITHUB_REF_NAME")"
           echo "latest=$(grep -qx stable <<<"$names" && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
-      - name: Attach APK to the GitHub Release
+      - name: Attach the Android builds to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
           make_latest: ${{ steps.newest.outputs.latest }}
           files: |
-            dist/openidx-agent-android-${{ github.ref_name }}${{ steps.apk.outputs.suffix }}.apk
-            dist/openidx-agent-android${{ steps.apk.outputs.suffix }}.apk
+            dist/openidx-client-android-armeabi-v7a-${{ github.ref_name }}${{ steps.apk.outputs.suffix }}.apk
+            dist/openidx-client-android-armeabi-v7a${{ steps.apk.outputs.suffix }}.apk
+            dist/openidx-client-android-arm64-v8a-${{ github.ref_name }}${{ steps.apk.outputs.suffix }}.apk
+            dist/openidx-client-android-arm64-v8a${{ steps.apk.outputs.suffix }}.apk
+            dist/openidx-client-android-x86_64-${{ github.ref_name }}${{ steps.apk.outputs.suffix }}.apk
+            dist/openidx-client-android-x86_64${{ steps.apk.outputs.suffix }}.apk
+            dist/openidx-client-android-${{ github.ref_name }}.aab
             dist/SHA256SUMS.txt
           append_body: true
           body: ${{ steps.apk.outputs.note }}
@@ -312,11 +355,11 @@ jobs:
   ios-release:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0 # the tags, for scripts/release-tags.sh
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ env.GO_VERSION }}
 
@@ -336,10 +379,10 @@ jobs:
           gomobile bind -target=ios -ldflags=-checklinkname=0 \
             -o "$GITHUB_WORKSPACE/client/plugins/openidx_engine/ios/Frameworks/Engine.xcframework" ./mobile
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
-          flutter-version: 3.47.9
+          flutter-version: ${{ env.FLUTTER_VERSION }}
 
       - name: Materialize platform runners
         working-directory: client
@@ -371,13 +414,13 @@ jobs:
           set -euo pipefail
           mkdir -p dist/Payload
           cp -R client/build/ios/iphoneos/Runner.app dist/Payload/
-          ( cd dist && zip -qry "openidx-agent-ios-${GITHUB_REF_NAME}-unsigned.ipa" Payload && rm -rf Payload )
+          ( cd dist && zip -qry "openidx-client-ios-${GITHUB_REF_NAME}-unsigned.ipa" Payload && rm -rf Payload )
           ( cd dist && shasum -a 256 *.ipa > SHA256SUMS-ios.txt )
 
       - name: Upload the .ipa as a build artifact (fallback)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: openidx-ios-ipa-${{ github.ref_name }}
+          name: openidx-client-ios-${{ github.ref_name }}
           path: dist/*.ipa
 
       # On a pushed tag this can create the Release before release.yml does, so it
@@ -392,12 +435,12 @@ jobs:
 
       - name: Attach the .ipa to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
           make_latest: ${{ steps.newest.outputs.latest }}
           files: |
-            dist/openidx-agent-ios-${{ github.ref_name }}-unsigned.ipa
+            dist/openidx-client-ios-${{ github.ref_name }}-unsigned.ipa
             dist/SHA256SUMS-ios.txt
           append_body: true
           body: |

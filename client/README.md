@@ -268,6 +268,9 @@ flutter create --platforms=ios,android --project-name openidx_client .   # in cl
 cd .. && bash scripts/ci-configure-ios-deeplinks.sh
 ```
 
+The same script adds `NSCameraUsageDescription` (the QR scanner) and
+`NSFaceIDUsageDescription` (the app lock), which the template lacks too.
+
 It is idempotent, it reads the scheme out of the Android manifest rather than
 repeating it, and it fails loudly if the plist is not there — because a silent
 no-op is exactly how the scheme went unregistered for as long as it did. Every

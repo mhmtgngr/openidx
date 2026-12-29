@@ -8,7 +8,7 @@ import (
 )
 
 // Whoever is woken by an alert finds what to do behind its link: every rule in
-// each of the three sets names its section of the alerts guide, and every
+// both sets names its section of the alerts guide, and every
 // section belongs to a rule.
 func TestEveryAlertHasARunbook(t *testing.T) {
 	const site = "https://mhmtgngr.github.io/openidx/deployment/alerts/#"
@@ -25,7 +25,6 @@ func TestEveryAlertHasARunbook(t *testing.T) {
 	rule := regexp.MustCompile(`(?m)^\s*- alert: (\w+)$`)
 	for _, file := range []string{
 		"prometheus/alert_rules.yml",
-		"../monitoring/alerts.yml",
 		"../kubernetes/helm/openidx/templates/prometheus-rules.yaml",
 	} {
 		src, err := os.ReadFile(file)

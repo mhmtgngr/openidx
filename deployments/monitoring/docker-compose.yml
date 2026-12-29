@@ -16,7 +16,7 @@ services:
     restart: unless-stopped
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro,Z
-      - ./alerts.yml:/etc/prometheus/alerts.yml:ro,Z
+      - ../docker/prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro,z
       - oidx_prometheus_data:/prometheus
     command:
       - --config.file=/etc/prometheus/prometheus.yml

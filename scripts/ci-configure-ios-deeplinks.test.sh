@@ -94,6 +94,50 @@ else
     bad "every key Flutter generated survives the patch"
 fi
 
+# --- the usage descriptions ---------------------------------------------------
+usage() { # usage <plist> <key>
+    python3 - "$1" "$2" <<'PYEOF'
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    print(plistlib.load(f).get(sys.argv[2], ""))
+PYEOF
+}
+
+for key in NSCameraUsageDescription NSFaceIDUsageDescription; do
+    if [ -n "$(usage "$P" "$key")" ]; then
+        ok "a generated Info.plist gains $key"
+    else
+        bad "a generated Info.plist gains $key"
+    fi
+done
+
+# A plist that already has the scheme still gets the descriptions; a text that is
+# there is kept, and an empty one (iOS treats it as absent) is filled.
+P3="$TMP/Info3.plist"
+fresh_plist "$P3"
+python3 - "$P3" <<'PYEOF'
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    p = plistlib.load(f)
+p["CFBundleURLTypes"] = [{"CFBundleURLSchemes": ["openidx"]}]
+p["NSCameraUsageDescription"] = "Kept as written."
+p["NSFaceIDUsageDescription"] = " "
+with open(sys.argv[1], "wb") as f:
+    plistlib.dump(p, f)
+PYEOF
+out=$(bash "$SCRIPT" "$P3" 2>&1)
+if [ "$(usage "$P3" NSCameraUsageDescription)" = "Kept as written." ]; then
+    ok "a usage description already in the plist is kept"
+else
+    bad "a usage description already in the plist is kept" "$out"
+fi
+if [ "$(usage "$P3" NSFaceIDUsageDescription)" = "OpenIDX uses Face ID to unlock the app." ] \
+    && [ "$(scheme_count "$P3")" = "1" ]; then
+    ok "an empty description is filled, beside an already registered scheme"
+else
+    bad "an empty description is filled, beside an already registered scheme" "$out"
+fi
+
 # --- the negatives -----------------------------------------------------------
 # A missing plist means the caller ran this before `flutter create`, or on a job
 # that never materialized iOS. Silently succeeding there is the whole defect.

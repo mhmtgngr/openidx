@@ -40,10 +40,10 @@ jobs:
     timeout-minutes: 25
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '17'
@@ -52,7 +52,7 @@ jobs:
       # and build-tools versions we declare available to Gradle. Caches
       # under ~/.android by default.
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
         with:
           packages: >-
             platforms;android-${{ env.ANDROID_COMPILE_SDK }}
@@ -63,7 +63,7 @@ jobs:
       # setup-gradle installs the pinned distribution and exposes it on
       # PATH, then handles dependency caching across runs.
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v3
+        uses: gradle/actions/setup-gradle@d9c87d481d55275bb5441eef3fe0e46805f9ef70 # v3
         with:
           gradle-version: ${{ env.GRADLE_VERSION }}
           # Cache key derived from build scripts so dependency changes bust
@@ -90,7 +90,7 @@ jobs:
         run: gradle :app:lintDebug --no-daemon
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: openidx-agent-debug-${{ github.sha }}
           path: agent-android/app/build/outputs/apk/debug/app-debug.apk
@@ -99,7 +99,7 @@ jobs:
 
       - name: Upload lint report
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: lint-report-${{ github.sha }}
           path: agent-android/app/build/reports/lint-results-debug.html

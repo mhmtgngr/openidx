@@ -39,7 +39,7 @@ spec:
                 - name: BACKUP_DIR
                   value: /backups
                 - name: BACKUP_RETENTION_COUNT
-                  value: {{ .Values.backup.retentionCount | default 7 | quote }}
+                  value: {{ .Values.backup.retentionCount | default 28 | quote }}
                 - name: BACKUP_ENCRYPTION_KEY
                   valueFrom:
                     secretKeyRef:

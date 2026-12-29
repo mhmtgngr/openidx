@@ -793,11 +793,13 @@ migrations:
 # BACKUP_ENCRYPTION_KEY reuses secrets.encryptionKey via the chart secret.
 backup:
   enabled: false
-  schedule: "0 3 * * *"
-  # Alert when no backup has succeeded for this long. Raise it with a schedule
-  # less frequent than daily.
-  staleAfterHours: 26
-  retentionCount: 7
+  # Every 6 hours, the data-loss target of docs/disaster-recovery.md.
+  schedule: "0 */6 * * *"
+  # Alert when no backup has succeeded for this long: one missed run. Change it
+  # with the schedule.
+  staleAfterHours: 7
+  # The newest backups kept: seven days of them at this schedule.
+  retentionCount: 28
   image:
     repository: tools
     tag: ""

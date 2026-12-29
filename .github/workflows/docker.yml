@@ -80,7 +80,7 @@ jobs:
             dockerfile: deployments/docker/Dockerfile.tools
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # THE BUILDER BOOTSTRAP IS ITS OWN DOCKER HUB PULL, and it is the one the
       # retry below the build step never covered. Both of these actions fetch an
@@ -106,7 +106,7 @@ jobs:
       - name: Set up QEMU
         id: qemu
         continue-on-error: true
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
 
       # Docker Hub's rate limiter and its 502s both clear on the order of
       # seconds, and an immediate retry into a registry that is still timing
@@ -117,12 +117,12 @@ jobs:
 
       - name: Set up QEMU (retry)
         if: steps.qemu.outcome == 'failure'
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
 
       - name: Set up Docker Buildx
         id: buildx
         continue-on-error: true
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Let Docker Hub settle before re-booting the builder
         if: steps.buildx.outcome == 'failure'
@@ -130,14 +130,14 @@ jobs:
 
       - name: Set up Docker Buildx (retry)
         if: steps.buildx.outcome == 'failure'
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       # Only authenticate (and therefore push) for non-PR events. PRs from
       # forks can't access packages:write, so PR runs build-only to validate
       # the Dockerfile without publishing.
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -145,7 +145,7 @@ jobs:
 
       - name: Extract metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
           images: ${{ env.IMAGE_PREFIX }}/${{ matrix.service }}
           # Branches and commits only. The version tags are release-tag's: this
@@ -155,6 +155,7 @@ jobs:
           tags: |
             type=ref,event=branch
             type=sha,prefix=,format=long
+            type=raw,value=from-${{ github.ref_name }},enable=${{ github.ref_type == 'tag' }},priority=1
             type=raw,value=latest,enable={{is_default_branch}}
           labels: |
             org.opencontainers.image.title=${{ matrix.service }}
@@ -185,7 +186,7 @@ jobs:
       - name: Build and push
         id: build
         continue-on-error: true
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: ${{ matrix.dockerfile }}
@@ -213,7 +214,7 @@ jobs:
 
       - name: Build and push (retry)
         if: steps.build.outcome == 'failure'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: ${{ matrix.dockerfile }}
@@ -247,14 +248,16 @@ jobs:
           ignore-unfixed: true
 
       - name: Upload Trivy results to GitHub Security
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         continue-on-error: true
         if: always() && hashFiles('trivy-results.sarif') != ''
         with:
           sarif_file: 'trivy-results.sarif'
           category: 'docker-image-${{ matrix.service }}'
 
-  # Re-tag the pushed :<sha> manifests with semver tags on a vX.Y.Z release.
+  # Re-tag the manifests the tag's build pushed with semver tags on a vX.Y.Z
+  # release. It takes :from-<tag>, not :<sha>: a build of main at the same commit
+  # pushes :<sha> too, with another VERSION, and may finish last.
   release-tag:
     name: Tag Release Images
     runs-on: ubuntu-latest
@@ -284,7 +287,7 @@ jobs:
       - name: Set up Docker Buildx
         id: buildx
         continue-on-error: true
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Let Docker Hub settle before re-booting the builder
         if: steps.buildx.outcome == 'failure'
@@ -292,16 +295,16 @@ jobs:
 
       - name: Set up Docker Buildx (retry)
         if: steps.buildx.outcome == 'failure'
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0 # the tags, for scripts/release-tags.sh
 
@@ -318,29 +321,34 @@ jobs:
         env:
           DISPATCH_VERSION: ${{ inputs.version }}
         run: |
+          set -euo pipefail
           VERSION="${DISPATCH_VERSION:-${GITHUB_REF#refs/tags/}}"
+          # A version names only what was built from its tag. A dispatch on a
+          # branch builds wherever the branch points.
+          if [[ "$GITHUB_REF" != "refs/tags/$VERSION" ]]; then
+            echo "::error::$VERSION is stamped from its own tag, and this run is on $GITHUB_REF. Dispatch with --ref $VERSION."
+            exit 1
+          fi
           TAGS="$(git tag --list 'v*' | scripts/release-tags.sh "$VERSION" | paste -sd' ')"
           echo "$VERSION takes: $TAGS"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@v3
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
 
       # By digest, and --recursive: the signature covers the list and the image
       # of each platform, whichever of its tags someone pulls. Before the version tags,
       # so none of them ever names an unsigned image.
       - name: Sign the images (keyless)
         env:
-          SHA: ${{ github.sha }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          for service in identity-service governance-service provisioning-service \
-                         audit-service admin-api oauth-service gateway-service \
-                         access-service event-relay verify-service \
-                         admin-console tools; do
-            digest=$(docker buildx imagetools inspect "$IMAGE_PREFIX/$service:$SHA" --format '{{json .Manifest}}' | jq -r .digest)
-            [[ "$digest" == sha256:* ]] || { echo "::error::no digest for $service:$SHA"; exit 1; }
+          services="$(scripts/image-services.sh)"
+          for service in $services; do
+            digest=$(docker buildx imagetools inspect "$IMAGE_PREFIX/$service:from-$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
+            [[ "$digest" == sha256:* ]] || { echo "::error::no digest for $service:from-$VERSION"; exit 1; }
             cosign sign --yes --recursive "$IMAGE_PREFIX/$service@$digest"
           done
 
@@ -350,17 +358,14 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           TAGS: ${{ steps.version.outputs.tags }}
-          SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          for service in identity-service governance-service provisioning-service \
-                         audit-service admin-api oauth-service gateway-service \
-                         access-service event-relay verify-service \
-                         admin-console tools; do
+          services="$(scripts/image-services.sh)"
+          for service in $services; do
             echo "Tagging $service $VERSION..."
             names=()
             for tag in $TAGS; do names+=(--tag "$IMAGE_PREFIX/$service:$tag"); done
-            docker buildx imagetools create "${names[@]}" "$IMAGE_PREFIX/$service:$SHA"
+            docker buildx imagetools create "${names[@]}" "$IMAGE_PREFIX/$service:from-$VERSION"
           done
 
   docker-status-check:

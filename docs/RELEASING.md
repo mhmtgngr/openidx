@@ -83,6 +83,11 @@ Because the hand-off then ran on the branch, the v1.40.0 images were built from
 that later merge, and their `VERSION` build argument was a commit sha. On the tag,
 the images are built from exactly the released commit, as on a pushed tag.
 
+A run that is not on the tag of the version it is given stamps nothing: it fails
+in `release-tag`. The job signs and re-tags the images the tag's own build
+pushed (`:from-vX.Y.Z`), one for each leg of the build matrix
+(`scripts/image-services.sh`).
+
 The names are the same on both paths, because one job creates them all: the
 `release-tag` job of `docker.yml`, from `scripts/release-tags.sh`, in both
 spellings (`2.0.0` and `v2.0.0`).
@@ -118,10 +123,12 @@ input.
   `ghcr.io/mhmtgngr/openidx/<service>`. The newest release takes `X.Y.Z`,
   `X.Y`, `X`, `vX.Y.Z`, `vX.Y`, `vX` and `stable`; see below for the others.
 - **`client-mobile-release.yml`** — builds the mobile client and attaches
-  `openidx-agent-android-vX.Y.Z[-debugsigned].apk` and
-  `openidx-agent-ios-vX.Y.Z-unsigned.ipa` to the Release. The `-debugsigned`
-  suffix and the `-unsigned` name say exactly what they say; the workflow's
-  header explains both.
+  one APK per ABI, `openidx-client-android-<abi>-vX.Y.Z[-debugsigned].apk`
+  (`armeabi-v7a`, `arm64-v8a`, `x86_64`), and
+  `openidx-client-ios-vX.Y.Z-unsigned.ipa` to the Release. When the upload key
+  is configured it also attaches `openidx-client-android-vX.Y.Z.aab` for Google
+  Play. The `-debugsigned` suffix and the `-unsigned` name say exactly what
+  they say; the workflow's header explains both.
 - **`display-equals-enforcement.yml`** — runs the tests that
   `docs/evidence/display-equals-enforcement.md` names against Postgres 16 and
   attaches `display-equals-enforcement-vX.Y.Z.md` to the Release. A test that

@@ -1,10 +1,10 @@
 [Unit]
-Description=Daily OpenIDX Postgres backup
+Description=OpenIDX Postgres backup every 6 hours
 
 [Timer]
-# Daily at 03:17 UTC, jittered, and Persistent so a missed run (VM off) fires
+# Every 6 hours from 03:17, the data-loss target, jittered, and Persistent so a missed run (VM off) fires
 # on the next boot.
-OnCalendar=*-*-* 03:17:00
+OnCalendar=*-*-* 03/6:17:00
 RandomizedDelaySec=600
 Persistent=true
 

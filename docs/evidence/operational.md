@@ -125,7 +125,7 @@ Perform a test admin action; confirm it appears in `unified_audit_events`
 
 ### Backups ran, and one was restored
 
-The CronJob/timer ran in the last 24 h **and** the most recent restore-verify
+The CronJob/timer ran in the last 6 h **and** the most recent restore-verify
 passed. A backup nobody has restored is a hypothesis.
 
 | Date | Who | Last backup | Last restore-verify | Passed |
