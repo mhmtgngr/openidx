@@ -701,7 +701,9 @@ func (s *Service) resolveFederatedUser(ctx context.Context, c *gin.Context, idp 
 // syncFederatedGroups applies idp.GroupMapping: for every mapped group the
 // user is added when the provider's groups claim carries the mapped value
 // and removed when it does not. Groups the mapping does not name are never
-// touched. An external user joins only an external_allowed group.
+// touched. An external user joins only an external_allowed group, and not one
+// an access review last removed them from: the claims come from the vendor's
+// own provider, which must not undo that.
 func (s *Service) syncFederatedGroups(ctx context.Context, idp *identity.IdentityProvider, userID string, external bool, upstream []string) {
 	if len(idp.GroupMapping) == 0 {
 		return
@@ -730,6 +732,18 @@ func (s *Service) syncFederatedGroups(ctx context.Context, idp *identity.Identit
 				if err := s.db.Pool.QueryRow(ctx,
 					`SELECT external_allowed FROM groups WHERE id = $1::uuid AND org_id = $2`, gid, org.ID).Scan(&allowed); err != nil || !allowed {
 					s.logger.Info("SSO: group mapping skipped for an external user", zap.String("group_id", gid), zap.Error(externalid.ErrGroupNotExternal))
+					continue
+				}
+				var removed bool
+				if err := s.db.Pool.QueryRow(ctx, `
+					SELECT COALESCE((SELECT decision = 'revoked' FROM review_items
+					                  WHERE org_id = $3 AND user_id = $2::uuid AND resource_type = 'group' AND resource_id = $1
+					                    AND decision IN ('approved', 'revoked')
+					                  ORDER BY decided_at DESC NULLS LAST LIMIT 1), false)`, gid, userID, org.ID).Scan(&removed); err != nil {
+					s.logger.Warn("SSO: group mapping skipped, the access reviews could not be read", zap.String("group_id", gid), zap.Error(err))
+					continue
+				}
+				if removed {
 					continue
 				}
 			}

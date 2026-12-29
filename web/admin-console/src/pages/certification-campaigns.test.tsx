@@ -103,6 +103,25 @@ describe('CertificationCampaignsPage', () => {
     ).toBeInTheDocument()
   })
 
+  it('sends a vendor access campaign to sponsors, quarterly', async () => {
+    const user = userEvent.setup()
+    render(<CertificationCampaignsPage />, { wrapper: createWrapper() })
+    await screen.findByText('Q1 User Access Review')
+    await user.click(screen.getByRole('button', { name: /create campaign/i }))
+    await user.type(screen.getByPlaceholderText('Q1 2026 Access Certification'), 'Vendors')
+    await user.click(screen.getByRole('combobox', { name: /review type/i }))
+    await user.click(await screen.findByRole('option', { name: 'Vendor Access' }))
+    // No strategy that the review would not act on is offered.
+    await user.click(screen.getByRole('combobox', { name: /reviewer strategy/i }))
+    expect(screen.queryByRole('option', { name: 'Manager' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('option', { name: /sponsor/i }))
+    await user.click(screen.getByPlaceholderText('Q1 2026 Access Certification').closest('form')!.querySelector('button[type="submit"]')!)
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/v1/governance/campaigns',
+      expect.objectContaining({ type: 'vendor_access', reviewer_strategy: 'sponsor', schedule: 'quarterly' }),
+    )
+  })
+
   it('renders an empty state when no campaigns exist', async () => {
     vi.mocked(api.getWithHeaders).mockResolvedValue({ data: [], headers: {} })
     render(<CertificationCampaignsPage />, { wrapper: createWrapper() })

@@ -989,6 +989,10 @@ type Config struct {
 	// chain — session override → per-org policy → this value → hard 90d.
 	RecordingsDefaultRetentionDays int `mapstructure:"recordings_default_retention_days"`
 
+	// VendorWebJournalRetentionDays is how long the journal of an external
+	// user's proxied requests is kept; 0 keeps it.
+	VendorWebJournalRetentionDays int `mapstructure:"vendor_web_journal_retention_days"`
+
 	// Optional master key for filesystem-backend encryption at rest. When
 	// set, chunks are AES-GCM encrypted with HKDF-derived per-session keys
 	// before they hit disk. Base64-encoded 32 raw bytes (any other length
@@ -1391,6 +1395,7 @@ func setDefaults(v *viper.Viper, serviceName string) {
 	v.SetDefault("audit_url", "http://localhost:8004")
 	v.SetDefault("access_session_secret", "change-me-in-production-32bytes!")
 	v.SetDefault("access_proxy_domain", "localhost")
+	v.SetDefault("vendor_web_journal_retention_days", 90)
 	v.SetDefault("publish_platform_hosts", "")
 
 	// Multi-tenancy: empty disables subdomain-based tenant resolution.
@@ -1854,6 +1859,7 @@ func bindEnvVars(v *viper.Viper) {
 		"audit_stream_allowed_origins":        "AUDIT_STREAM_ALLOWED_ORIGINS",
 		"recordings_storage_path":             "RECORDINGS_STORAGE_PATH",
 		"recordings_default_retention_days":   "RECORDINGS_DEFAULT_RETENTION_DAYS",
+		"vendor_web_journal_retention_days":   "VENDOR_WEB_JOURNAL_RETENTION_DAYS",
 		"recordings_encryption_key":           "RECORDINGS_ENCRYPTION_KEY",
 		"recordings_encryption_keys":          "RECORDINGS_ENCRYPTION_KEYS",
 		"recordings_encryption_active_key_id": "RECORDINGS_ENCRYPTION_ACTIVE_KEY_ID",

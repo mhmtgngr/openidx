@@ -95,6 +95,7 @@ const CAMPAIGN_TYPES = [
   'role_assignment',
   'application_access',
   'privileged_access',
+  'vendor_access',
 ] as const
 
 const formatDate = (dateStr: string | undefined) => {
@@ -431,13 +432,22 @@ export function CertificationCampaignsPage() {
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="certification-campaigns-review-type">{t('pages.certCampaigns.createDialog.reviewType')}</Label>
-                <Select value={newCampaign.type} onValueChange={(val) => setNewCampaign(prev => ({ ...prev, type: val }))}>
+                <Select value={newCampaign.type} onValueChange={(val) => setNewCampaign(prev => ({
+                  ...prev,
+                  type: val,
+                  // A vendor access review goes to each identity's sponsor and
+                  // recurs quarterly; no other type has a sponsor to send to.
+                  ...(val === 'vendor_access'
+                    ? { schedule: 'quarterly', reviewer_strategy: 'sponsor' }
+                    : prev.reviewer_strategy === 'sponsor' ? { reviewer_strategy: 'manager' } : {}),
+                }))}>
                   <SelectTrigger id="certification-campaigns-review-type"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="user_access">{t('pages.certCampaigns.createDialog.typeUserAccess')}</SelectItem>
                     <SelectItem value="role_assignment">{t('pages.certCampaigns.createDialog.typeRoleAssignment')}</SelectItem>
                     <SelectItem value="application_access">{t('pages.certCampaigns.createDialog.typeAppAccess')}</SelectItem>
                     <SelectItem value="privileged_access">{t('pages.certCampaigns.createDialog.typePrivilegedAccess')}</SelectItem>
+                    <SelectItem value="vendor_access">{t('pages.certCampaigns.createDialog.typeVendorAccess')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -460,10 +470,16 @@ export function CertificationCampaignsPage() {
                 <Select value={newCampaign.reviewer_strategy} onValueChange={(val) => setNewCampaign(prev => ({ ...prev, reviewer_strategy: val }))}>
                   <SelectTrigger id="certification-campaigns-reviewer-strategy"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="manager">{t('pages.certCampaigns.createDialog.strategyManager')}</SelectItem>
-                    <SelectItem value="app_owner">{t('pages.certCampaigns.createDialog.strategyAppOwner')}</SelectItem>
-                    <SelectItem value="specific_user">{t('pages.certCampaigns.createDialog.strategySpecificUser')}</SelectItem>
-                    <SelectItem value="role_based">{t('pages.certCampaigns.createDialog.strategyRoleBased')}</SelectItem>
+                    {newCampaign.type === 'vendor_access' ? (
+                      <SelectItem value="sponsor">{t('pages.certCampaigns.createDialog.strategySponsor')}</SelectItem>
+                    ) : (
+                      <>
+                        <SelectItem value="manager">{t('pages.certCampaigns.createDialog.strategyManager')}</SelectItem>
+                        <SelectItem value="app_owner">{t('pages.certCampaigns.createDialog.strategyAppOwner')}</SelectItem>
+                        <SelectItem value="specific_user">{t('pages.certCampaigns.createDialog.strategySpecificUser')}</SelectItem>
+                        <SelectItem value="role_based">{t('pages.certCampaigns.createDialog.strategyRoleBased')}</SelectItem>
+                      </>
+                    )}
                   </SelectContent>
                 </Select>
               </div>

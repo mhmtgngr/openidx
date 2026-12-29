@@ -26,6 +26,12 @@ func TestSubmitReviewDecision_ActuallyRevokes(t *testing.T) {
 	ctx := orgctx.With(context.Background(), orgctx.Org{ID: orgID})
 
 	if _, err := db.Pool.Exec(ctx, `
+		CREATE TABLE access_reviews (
+			id UUID PRIMARY KEY,
+			org_id UUID NOT NULL,
+			type TEXT NOT NULL,
+			status TEXT NOT NULL
+		);
 		CREATE TABLE review_items (
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 			review_id UUID,

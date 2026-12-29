@@ -17,6 +17,7 @@ import {
 import { QueryError } from '../components/query-error'
 import { SessionQueue } from '../components/session-queue'
 import { SponsoredVendorSupport } from '../components/sponsored-vendor-support'
+import { VendorWebSessions, useVendorWebSessions } from '../components/vendor-web-sessions'
 import { useSessionQueue } from '../hooks/use-session-queue'
 import { api, VaultSecretMeta } from '../lib/api'
 import { useToast } from '../hooks/use-toast'
@@ -117,7 +118,8 @@ export function AccessRequestsPage() {
   // approvals, moderation requests, and the sessions they sponsor or
   // moderate -- sit in the same queue (components/session-queue.tsx).
   const sessionQueue = useSessionQueue(isAdmin)
-  const sessionWork = sessionQueue.count + sessionQueue.moderated.length + sessionQueue.sessions.length
+  const webSessions = useVendorWebSessions(isAdmin).data?.sessions?.length ?? 0
+  const sessionWork = sessionQueue.count + sessionQueue.moderated.length + sessionQueue.sessions.length + webSessions
   const waiting = pendingApprovals.length + sessionQueue.count
 
   const { data: allData, isLoading: allLoading, isError: allError, error: allErrorObj } = useQuery({
@@ -463,6 +465,7 @@ export function AccessRequestsPage() {
           </Card>
           <SessionQueue isAdmin={isAdmin} />
           <SponsoredVendorSupport />
+          <VendorWebSessions isAdmin={isAdmin} />
         </TabsContent>
 
         <TabsContent value="all-requests">

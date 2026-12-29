@@ -125,6 +125,15 @@ func Revoke(ctx context.Context, q Execer, resourceType, userID, resourceID, org
 			    AND (expires_at IS NULL OR expires_at > NOW())`, args...); err != nil {
 			return fmt.Errorf("revoke pam entry grant: %w", err)
 		}
+	case "vault_access":
+		// Ended, not deleted, as at the kill switch: a grant's authorization
+		// is its own expiry, read at each reveal.
+		if _, err := q.Exec(ctx,
+			`UPDATE vault_access_grants SET expires_at = NOW()
+			  WHERE principal_type = 'user' AND principal_id = $1 AND secret_id = $2`+filter+`
+			    AND (expires_at IS NULL OR expires_at > NOW())`, args...); err != nil {
+			return fmt.Errorf("revoke vault grant: %w", err)
+		}
 	default:
 		return fmt.Errorf("unsupported revocation resource type %q", resourceType)
 	}

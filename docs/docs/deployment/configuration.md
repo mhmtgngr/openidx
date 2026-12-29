@@ -139,6 +139,7 @@ with `POST /api/v1/admin/oauth/signing-keys/rotate`.
 | `RECORDINGS_ENCRYPTION_KEYS` | string | - | Comma-separated `id:key` pairs for rotation. When set, it replaces the key above, which counts as id 0. |
 | `RECORDINGS_ENCRYPTION_ACTIVE_KEY_ID` | integer | `0` | Which of those keys new recordings use. |
 | `RECORDINGS_DEFAULT_RETENTION_DAYS` | integer | `0` | How long recordings are kept where the organization set no period. Unset: 90 days when remote support has a recording store, otherwise no limit. |
+| `VENDOR_WEB_JOURNAL_RETENTION_DAYS` | integer | `90` | How long the journal of a vendor user's requests through the identity-aware proxy is kept. `0` keeps it. Each session keeps at most its newest 1000 requests. |
 | `VAULT_KEK` | string | - | Key-encryption key for the PAM credential vault. Governance, admin-api and access-service refuse to start without a vault keyring, by design. |
 | `VAULT_KEKS` | string | - | Comma-separated `id:key` pairs for vault KEK rotation. |
 | `VAULT_ACTIVE_KEK_ID` | string | - | Which vault KEK new writes use. |

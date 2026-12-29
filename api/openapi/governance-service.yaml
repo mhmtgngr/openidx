@@ -279,6 +279,8 @@ paths:
       responses:
         '200':
           description: Decision recorded
+        '409':
+          description: The vendor access review is closed, or the item is already revoked
 
   /api/v1/governance/reviews/{id}/items/batch-decision:
     post:
@@ -311,6 +313,8 @@ paths:
       responses:
         '200':
           description: Decisions recorded
+        '409':
+          description: The vendor access review is closed, or an item is already revoked
 
   /api/v1/governance/policies:
     get:
@@ -702,6 +706,11 @@ paths:
       tags: [Campaigns]
       summary: Create campaign
       operationId: createCampaign
+      description: >-
+        A campaign of type vendor_access reviews every live grant of external
+        identities. Its reviewer_strategy is sponsor (the default) or
+        specific_user, and its schedule defaults to quarterly. Any other
+        setting is refused, as is the sponsor strategy on another type.
       x-openidx-handler: internal/governance.(*Service).handleCreateCampaign
       requestBody:
         required: false
@@ -1394,7 +1403,7 @@ components:
           type: string
         type:
           type: string
-          enum: [user_access, role_assignment, application_access, privileged_access]
+          enum: [user_access, role_assignment, application_access, privileged_access, vendor_access]
         status:
           type: string
           enum: [pending, in_progress, completed, expired, canceled]
@@ -1422,6 +1431,9 @@ components:
 
     AccessReviewCreate:
       type: object
+      description: >-
+        reviewer_id may be empty for a vendor_access review, whose items then
+        go to each identity's sponsor.
       required: [name, type, reviewer_id, start_date, end_date]
       properties:
         name:
@@ -1430,7 +1442,7 @@ components:
           type: string
         type:
           type: string
-          enum: [user_access, role_assignment, application_access, privileged_access]
+          enum: [user_access, role_assignment, application_access, privileged_access, vendor_access]
         reviewer_id:
           type: string
         scope:

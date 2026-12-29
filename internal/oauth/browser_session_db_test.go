@@ -140,6 +140,13 @@ func ssoSetupDB(t *testing.T) (*Service, *database.PostgresDB) {
 			target_type VARCHAR(32) NOT NULL,
 			target_id TEXT NOT NULL
 		)`,
+		`CREATE TABLE vendor_access_exclusions (
+			engagement_id UUID NOT NULL,
+			org_id UUID NOT NULL,
+			user_id UUID NOT NULL,
+			target_type VARCHAR(32) NOT NULL,
+			target_id TEXT NOT NULL
+		)`,
 		`CREATE TABLE application_sso_settings (
 			application_id UUID PRIMARY KEY,
 			require_consent BOOLEAN DEFAULT false
