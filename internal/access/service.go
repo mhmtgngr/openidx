@@ -680,6 +680,11 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		// Admin "behind the scenes": explain how a resource is wired end to end
 		// and which link is broken, so diagnosis needs no CLI.
 		api.GET("/ziti/services/by-name/:name/explain", adminOnly, svc.handleExplainZitiService)
+		// One device or person to one application, hop by hop, and the
+		// applications that depend on one router (network_path.go).
+		// Read-only, and both answer for the caller's organization.
+		api.GET("/network-path", adminOnly, svc.handleNetworkPath)
+		api.GET("/network-path/router-coverage", adminOnly, svc.handleRouterCoverage)
 
 		// Edge router policy CRUD. The policies decide which identities of any
 		// organization may use which routers.

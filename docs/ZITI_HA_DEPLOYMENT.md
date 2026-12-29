@@ -21,6 +21,9 @@ controller, (3) controller quorum** — in that order of effort and payoff.
 
 ## On-prem: Docker Compose
 
+What Compose supports, backup, restore and signer rotation:
+[OpenZiti on Compose](docs/deployment/ziti-controller-runbook.md).
+
 ### One command, redundant data plane
 
 ```bash

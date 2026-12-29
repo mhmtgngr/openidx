@@ -1099,6 +1099,7 @@ const tr: typeof en = {
       zitiNetwork: 'Ziti Ağı',
       networkTopology: 'Ağ Topolojisi',
       zitiDiscovery: 'Ziti Keşfi',
+      networkPath: 'Ağ Yolu',
       aiInsights: 'Yapay Zekâ İçgörüleri',
       browzer: 'BrowZer',
       appPublish: 'Uygulama Yayınlama',
@@ -9927,6 +9928,215 @@ const tr: typeof en = {
         title: 'Bu ajan silinsin mi?',
         desc:
           'Bu işlem AI ajanını ve verdiği kimlik bilgilerini kalıcı olarak kaldırır. Geri alınamaz.',
+      },
+    },
+    networkPath: {
+      title: 'Ağ yolu',
+      subtitle: 'Bir cihaz veya kişinin bir uygulamaya neden ulaşıp ulaşamadığını adım adım gösterir. Hiçbir şey değiştirilmez.',
+      resource: 'yol',
+      whatToDo: 'Yapılacak',
+      pick: {
+        title: 'İki ucu seçin',
+        description: 'Bir cihaz veya kişi ve bir uygulama.',
+        kind: 'Kaynak',
+        device: 'Cihaz',
+        user: 'Kişi',
+        app: 'Uygulama',
+        search: 'Kişi ara',
+        hint: 'Yolu görmek için iki ucu da seçin.',
+      },
+      summary: {
+        failing: 'İlk başarısız adım: {{hop}}',
+        unknown: 'Başarısız adım yok, ancak {{n}} adım kontrol edilemedi',
+        ok: 'Her adım yerinde',
+      },
+      status: {
+        ok: 'Tamam',
+        fail: 'Başarısız',
+        unknown: 'Bilinmiyor',
+      },
+      hops: {
+        identity: 'Kimlik geçerli',
+        controller: 'Denetleyiciye ulaşılıyor',
+        router: 'Bir yönlendiriciye ulaşılıyor',
+        service: 'Servis mevcut',
+        policy: 'Politika bağlantıya izin veriyor',
+        terminator: 'Servis sunuluyor',
+        target: 'Hedef yanıt veriyor',
+      },
+      coverage: {
+        resource: 'yönlendirici kapsamı',
+        title: 'Tek bir yönlendirici durunca duracak uygulamalar',
+        one: 'tek yönlendiriciye bağlı',
+        none: 'çevrimiçi hiçbir yönlendirici sunmuyor',
+        advice: 'Uygulama barındıran her ağa bir yönlendirici, önemli olanlara en az iki yönlendirici koyun.',
+        unchecked: '{{n}} uygulama için yönlendirici kapsamı kontrol edilemedi.',
+      },
+      via: {
+        device: 'Bu kişinin cihazı üzerinden izlendi: {{name}}',
+        access_service: 'Bu bağlantıyı kişi adına erişim servisi kurar.',
+      },
+      codes: {
+        no_device: {
+          is: 'Bu uygulamaya kayıtlı bir cihazdan ulaşılır ve kişinin cihazı yok.',
+          todo: 'Kişinin bir cihaz kaydetmesini sağlayın.',
+        },
+        proxy_identity_missing: {
+          is: 'Denetleyicide erişim servisinin kimliği yok.',
+          todo: 'Ağ Kurulumu sayfasını kontrol edin: erişim servisi bağlandığında kendi kimliğini kaydeder.',
+        },
+        no_engagement: {
+          is: 'Kişi harici ve bu uygulamayı kapsayan süren bir çalışması yok.',
+          todo: 'Tedarikçinin çalışmalarını kontrol edin.',
+        },
+        judged_at_connect: {
+          is: 'Ağ izin veriyor, ancak erişim kuralları yalnızca kişi bağlanınca değerlendirilir.',
+          todo: 'Bağlantı reddedilirse uygulamanın erişim koşullarını kontrol edin.',
+        },
+        terminator_unhealthy: {
+          is: 'Çevrimiçi yönlendiricilerdeki bütün sonlandırıcılar (toplam {{total}}) sağlık denetiminde başarısız.',
+          todo: 'Hedefin çalıştığını ve onu barındıran yönlendiriciden erişilebildiğini kontrol edin.',
+        },
+        device_quarantined: {
+          is: 'Cihaz karantinada.',
+          todo: 'Nedeni giderildikten sonra Ajan Filosu\'ndan karantinayı kaldırın.',
+        },
+        device_not_active: {
+          is: 'Cihaz etkin değil (beklemede, askıda, iptal edilmiş veya emekli).',
+          todo: 'Cihazı Ajan Filosu\'nda kontrol edin; iptal edildiyse yeniden kaydedin.',
+        },
+        user_disabled: {
+          is: 'Hesap devre dışı.',
+          todo: 'Kullanıcılar sayfasından hesabı etkinleştirin.',
+        },
+        no_overlay_identity: {
+          is: 'Bu cihaz veya kişi için ağ kimliği yok.',
+          todo: 'Cihazı yeniden kaydedin veya Katman Ağı sayfasından kullanıcı eşitlemesini çalıştırın.',
+        },
+        identity_missing: {
+          is: 'Denetleyicide bu kimlik artık yok.',
+          todo: 'Cihazı yeniden kaydedin veya kullanıcı eşitlemesini çalıştırın.',
+        },
+        identity_disabled: {
+          is: 'Kimlik denetleyicide devre dışı.',
+          todo: 'Yeniden etkinleştirmeden önce neden kapatıldığını kontrol edin.',
+        },
+        identity_not_enrolled: {
+          is: 'Kimlik oluşturulmuş ama kaydı tamamlanmamış.',
+          todo: 'Cihazda ajanı açın ve kaydın tamamlanmasını sağlayın.',
+        },
+        identity_no_credential: {
+          is: 'Kimliğin denetleyicide oturum açma yöntemi yok.',
+          todo: 'Cihazı yeniden kaydedin.',
+        },
+        identity_valid: {
+          is: 'Kimlik var ve kayıtlı.',
+          todo: 'Yapılacak bir şey yok.',
+        },
+        controller_answers: {
+          is: 'Denetleyici yanıt veriyor.',
+          todo: 'Yapılacak bir şey yok.',
+        },
+        controller_unavailable: {
+          is: 'Kontrol edilmedi: denetleyiciye sorulamıyor.',
+          todo: 'Önce denetleyici adımını düzeltin.',
+        },
+        controller_read_failed: {
+          is: 'Denetleyici bu soruyu yanıtlamadı.',
+          todo: 'Yeniden deneyin; tekrarlanırsa erişim servisi günlüğüne bakın.',
+        },
+        overlay_not_configured: {
+          is: 'Katman ağı bağlı değil.',
+          todo: 'Ağ Kurulumu sayfasından kurun.',
+        },
+        controller_unreachable: {
+          is: 'Erişim servisi denetleyiciye ulaşamıyor.',
+          todo: 'Denetleyicinin çalıştığını ve erişim servisinin ona ulaşabildiğini kontrol edin.',
+        },
+        router_not_checked: {
+          is: 'Kontrol edilmedi: kimlik veya servis bilinmiyor.',
+          todo: 'Önce başarısız adımı düzeltin.',
+        },
+        no_common_router: {
+          is: 'Bu kimliği bu servise taşıyabilecek yönlendirici yok.',
+          todo: 'İkisinin de uç yönlendirici politikalarını kontrol edin.',
+        },
+        routers_offline: {
+          is: 'Ortak {{total}} yönlendiricinin hiçbiri çevrimiçi değil.',
+          todo: 'Bir yönlendirici başlatın veya yönlendiricilerin denetleyiciye ulaşabildiğini kontrol edin.',
+        },
+        identity_connected: {
+          is: 'Kimlik bir yönlendiriciye bağlı; ortak {{total}} yönlendiriciden {{n}} tanesi çevrimiçi.',
+          todo: 'Yapılacak bir şey yok.',
+        },
+        tunnel_not_running: {
+          is: 'Cihaz tünelinin çalışmadığını bildiriyor.',
+          todo: 'Cihazda ajanın tünelini başlatın.',
+        },
+        identity_not_connected: {
+          is: 'Ortak {{total}} yönlendiriciden {{n}} tanesi çevrimiçi, ancak kimlik şu anda hiçbirine bağlı değil. Cihazın onlara ulaşıp ulaşamadığı buradan görülemez.',
+          todo: 'Cihazda istemci çalışırken orada "openidx-agent doctor --app <servis>" komutunu çalıştırın.',
+        },
+        service_exists: {
+          is: 'Uygulamanın katman ağında bir servisi var.',
+          todo: 'Yapılacak bir şey yok.',
+        },
+        app_disabled: {
+          is: 'Uygulama devre dışı.',
+          todo: 'Uygulamalar sayfasından etkinleştirin.',
+        },
+        app_not_on_overlay: {
+          is: 'Uygulama katman ağında yayınlanmamış.',
+          todo: 'Önce katman ağında yayınlayın.',
+        },
+        service_missing: {
+          is: 'Denetleyicide bu uygulamanın servisi yok.',
+          todo: 'Uygulamayı yeniden kaydedin, ardından Ağ Kurulumu sayfasında eşitleyici durumunu kontrol edin.',
+        },
+        not_assigned: {
+          is: 'Kişi bu uygulamaya atanmamış.',
+          todo: 'Uygulamayı kişiye veya gruplarından birine atayın.',
+        },
+        policy_not_checked: {
+          is: 'Kontrol edilmedi: kimlik veya servis bilinmiyor.',
+          todo: 'Önce başarısız adımı düzeltin.',
+        },
+        dial_not_allowed: {
+          is: 'Hiçbir erişim politikası bu kimliğin servise ulaşmasına izin vermiyor.',
+          todo: 'Uygulamaya kimlerin atandığını ve cihazın uyumluluğunu kontrol edin.',
+        },
+        posture_judged_at_dial: {
+          is: 'Bir erişim politikası izin veriyor, ancak durum denetimi yalnızca cihaz bağlanırken değerlendirilir.',
+          todo: 'Bağlantı reddedilirse cihazın durum denetimi sonuçlarına bakın.',
+        },
+        dial_allowed: {
+          is: 'Bir erişim politikası bu kimliğin servise ulaşmasına izin veriyor.',
+          todo: 'Yapılacak bir şey yok.',
+        },
+        terminator_not_checked: {
+          is: 'Kontrol edilmedi: servis bilinmiyor.',
+          todo: 'Önce servis adımını düzeltin.',
+        },
+        no_terminator: {
+          is: 'Servisi sunan yok: sonlandırıcısı bulunmuyor.',
+          todo: 'Servisi barındıran yönlendiricinin veya erişim servisinin çalıştığını ve bağlanma izni olduğunu kontrol edin.',
+        },
+        terminator_router_offline: {
+          is: 'Servisin tüm sonlandırıcıları ({{total}}) çevrimdışı bir yönlendiricide.',
+          todo: 'Servisi barındıran yönlendiriciyi başlatın.',
+        },
+        terminator_present: {
+          is: '{{total}} sonlandırıcıdan {{n}} tanesi çevrimiçi bir yönlendiricide.',
+          todo: 'Yapılacak bir şey yok.',
+        },
+        device_reports_dial_failures: {
+          is: 'Cihaz son raporunda bu servise {{n}} başarısız bağlantı bildiriyor.',
+          todo: 'Hedefin çalıştığını ve barındıran yönlendiriciden erişilebildiğini kontrol edin.',
+        },
+        target_not_observable: {
+          is: 'Hedefin yanıt verip vermediği buradan görülemez.',
+          todo: 'Cihazdan deneyin veya orada "openidx-agent doctor --app <servis>" komutunu çalıştırın.',
+        },
       },
     },
     zitiDiscovery: {

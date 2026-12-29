@@ -10,8 +10,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/openidx/openidx/agent/internal/agent"
 	"github.com/openidx/openidx/agent/internal/doctor"
 	"github.com/openidx/openidx/agent/internal/doctor/collect"
+	agentziti "github.com/openidx/openidx/agent/internal/ziti"
 )
 
 type doctorFlags struct {
@@ -19,6 +21,7 @@ type doctorFlags struct {
 	Fix    bool
 	Export string
 	Lang   string
+	App    string
 }
 
 var doctorOpts doctorFlags
@@ -50,6 +53,7 @@ func init() {
 	f.BoolVar(&doctorOpts.Fix, "fix", false, "apply the safe repairs, then check again")
 	f.StringVar(&doctorOpts.Export, "export", "", "also write the bundle to this new file")
 	f.StringVar(&doctorOpts.Lang, "lang", "", "output language: en or tr (default: yours)")
+	f.StringVar(&doctorOpts.App, "app", "", "trace the path from this device to one application's service instead")
 	rootCmd.AddCommand(doctorCmd)
 }
 
@@ -59,6 +63,9 @@ func runDoctor(ctx context.Context, d collect.Deps, out io.Writer, dir string, f
 	lang, err := doctor.ParseLang(flags.Lang)
 	if err != nil {
 		return 2, err
+	}
+	if flags.App != "" {
+		return runAppTrace(out, dir, flags, lang)
 	}
 	b := collect.Run(ctx, d, dir, strings.TrimPrefix(strings.TrimSpace(Version), "v"), flags.Fix)
 
@@ -77,6 +84,35 @@ func runDoctor(ctx context.Context, d collect.Deps, out io.Writer, dir string, f
 		doctor.Render(out, b, lang)
 	}
 	if !b.Healthy() {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+// openTrace loads the device's identity; a variable so that a test can stand
+// in for the overlay.
+var openTrace = agentziti.OpenTrace
+
+// runAppTrace answers doctor --app. It repairs and exports nothing.
+func runAppTrace(out io.Writer, dir string, flags doctorFlags, lang doctor.Lang) (int, error) {
+	if flags.Fix || flags.Export != "" {
+		return 2, fmt.Errorf("--app cannot be combined with --fix or --export")
+	}
+	cfg, err := agent.LoadConfig(dir)
+	if err != nil {
+		return 2, fmt.Errorf("reading the agent's configuration: %w", err)
+	}
+	t := doctor.TraceApp(flags.App, func() (doctor.AppOverlay, error) { return openTrace(cfg.ZitiIdentityFile) })
+	if flags.JSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(t); err != nil {
+			return 2, err
+		}
+	} else {
+		doctor.RenderApp(out, t, lang)
+	}
+	if t.Failed() {
 		return 1, nil
 	}
 	return 0, nil
