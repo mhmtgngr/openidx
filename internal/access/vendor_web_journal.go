@@ -22,8 +22,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
+	"github.com/openidx/openidx/internal/common/leader"
 	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/externalid"
@@ -189,21 +191,16 @@ func (s *Service) purgeVendorWebJournal(ctx context.Context) error {
 	return err
 }
 
-// StartVendorWebJournalPurger applies the journal's retention, now and hourly,
-// until ctx ends.
+// StartVendorWebJournalPurger applies the journal's retention every hour, on
+// one replica per interval, until ctx ends.
 func (s *Service) StartVendorWebJournalPurger(ctx context.Context) {
-	go func() {
-		tick := time.NewTicker(journalPurgeEvery)
-		defer tick.Stop()
-		for {
-			if err := s.purgeVendorWebJournal(ctx); err != nil {
-				s.logger.Warn("the retention sweep of the vendor web journal failed", zap.Error(err))
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-			}
+	var rdb *redis.Client
+	if s.redis != nil {
+		rdb = s.redis.Client
+	}
+	leader.RunPeriodic(ctx, rdb, s.logger, "access:vendor-web-journal-purge", journalPurgeEvery, func(ctx context.Context) {
+		if err := s.purgeVendorWebJournal(ctx); err != nil {
+			s.logger.Warn("the retention sweep of the vendor web journal failed", zap.Error(err))
 		}
-	}()
+	})
 }
