@@ -21,17 +21,18 @@ Tenant-owned tables carry a non-null `org_id` and an RLS policy of the shape:
 
 ```sql
 CREATE POLICY pol_<table>_org_scope ON <table>
-    USING (current_setting('app.bypass_rls', true) = 'on'
-           OR org_id = NULLIF(current_setting('app.org_id', true), '')::uuid)
-    WITH CHECK (current_setting('app.bypass_rls', true) = 'on'
-           OR org_id = NULLIF(current_setting('app.org_id', true), '')::uuid);
+    USING (org_id = NULLIF(current_setting('app.org_id', true), '')::uuid)
+    WITH CHECK (org_id = NULLIF(current_setting('app.org_id', true), '')::uuid);
 ALTER TABLE <table> ENABLE ROW LEVEL SECURITY;
 ALTER TABLE <table> FORCE  ROW LEVEL SECURITY;
 GRANT SELECT, INSERT, UPDATE, DELETE ON <table> TO openidx_app;
 ```
 
 `FORCE ROW LEVEL SECURITY` means the policy applies **even to the table owner**,
-so there is no privileged code path that silently bypasses it.
+so there is no privileged code path that silently bypasses it. Policies written
+before migration 231 also let a session through on a setting,
+`app.bypass_rls`; that migration removes it (see
+[The bypass, by install type](#the-bypass-by-install-type)).
 
 ### 2. The runtime role is a non-owner
 
@@ -41,11 +42,10 @@ tenants without the `app.org_id` GUC being set to that tenant.
 
 ### 3. The tenant is stamped on every connection at checkout
 
-`internal/common/database/rls.go` sets the `app.org_id` (and, for the rare
-cross-org maintenance path, `app.bypass_rls`) session GUC when a connection is
-checked out of the pool, from the tenant resolved for the current request. No
-service module has to remember to add a `WHERE org_id = …` clause — the database
-enforces it. (Queries still carry an explicit `org_id` predicate as defense in
+`internal/common/database/rls.go` sets the `app.org_id` session GUC when a
+connection is checked out of the pool, from the tenant resolved for the current
+request. No service module has to remember to add a `WHERE org_id = …` clause —
+the database enforces it. (Queries still carry an explicit `org_id` predicate as defense in
 depth; see the CI gate below.)
 
 ### 4. The tenant is resolved per request
@@ -139,8 +139,10 @@ Some background work is legitimately install-wide — directory-sync pollers, th
 session-expiry sweeper, the Ziti reconciler, certification schedulers. These run
 under an explicit, audited bypass:
 
-- They set `app.bypass_rls = on` via the documented `WithBypassRLS` helper, or
-  iterate tenants explicitly and set `app.org_id` per tenant.
+- They use the documented `WithBypassRLS` helper, which runs the query as the
+  `openidx_bypass` role when `DATABASE_BYPASS_URL` is set and otherwise sets
+  `app.bypass_rls = on`, or iterate tenants explicitly and set `app.org_id` per
+  tenant.
 - Each such site is annotated `//orgscope:ignore <reason>` so the bypass is
   visible in code review and to the CI linter.
 
@@ -308,20 +310,41 @@ composable: within a single tenant, multiple IdPs can be registered in
 table distinguished by `provider`. Federation happens inside a tenant boundary;
 it does not cross one.
 
+## The bypass, by install type
+
+The bypass of row-level security that background work needs is a **role**,
+`openidx_bypass` (`BYPASSRLS`, reached through `DATABASE_BYPASS_URL`), not a
+session setting ([#964](https://github.com/mhmtgngr/openidx/issues/964)). With
+that credential set, no service turns `app.bypass_rls` on. With
+`APP_ENV=production` a service refuses to start without the credential, and
+refuses a `DATABASE_URL` whose role row-level security does not apply to.
+
+Whether the application's role, `openidx_app`, could switch a bypass on depends
+on the policies. Migration 231 removes the `app.bypass_rls` clause from every
+policy when, at the moment it runs, `openidx_bypass` exists and the role that
+migrates can itself bypass row-level security. From then on the setting has no
+effect. Otherwise the migration changes nothing and says so in a notice.
+
+| Install | Can `openidx_app` switch the bypass on? |
+|---|---|
+| New Compose install, lite or full (`bootstrap.sql` creates the role first) | No |
+| New Helm install with the bundled PostgreSQL (the bootstrap hook creates the role first) | No |
+| Any install that ran migration 231 before it had the role, such as one upgraded from the v1.42.0 chart or earlier | Yes, until the clause is removed once by hand |
+| A database you run yourself | No, if the role existed and the owner had `BYPASSRLS` when migration 231 ran; otherwise as the row above |
+
+"The bypass role" in [the enforce runbook](https://github.com/mhmtgngr/openidx/blob/main/docs/runbooks/enforce-rollout.md) has the
+commands. To see where an install stands, run this as the owner; `0` means the
+clause is gone:
+
+```sql
+SELECT count(*) FROM pg_policies
+ WHERE qual LIKE '%app.bypass_rls%' OR with_check LIKE '%app.bypass_rls%';
+```
+
 ## Known follow-ups
 
-Tenant data isolation is enforced as described above. The bypass of
-row-level security that background work needs is a **role**, `openidx_bypass`
-(`BYPASSRLS`, reached through `DATABASE_BYPASS_URL`), not a session setting:
-the application role never turns `app.bypass_rls` on, and migration 228
-removes the clause that honoured it from every policy once the role exists and
-the migrating owner can itself bypass RLS
-([#964](https://github.com/mhmtgngr/openidx/issues/964)). Production refuses
-to start without the bypass credential. An install that connects its services
-as the table owner (the Helm chart today) keeps the clause until the services
-move to `openidx_app`, because the owner must not be given `BYPASSRLS` while
-requests run as it. Some cross-cutting concerns are still being tightened
-tenant by tenant. Their priority is set in
+Tenant data isolation is enforced as described above. Some cross-cutting
+concerns are still being tightened tenant by tenant. Their priority is set in
 [ROADMAP.md](https://github.com/mhmtgngr/openidx/blob/main/ROADMAP.md); the
 archived readiness guide
 ([`docs/archive/PROJECT-READINESS-GUIDE.md`](https://github.com/mhmtgngr/openidx/blob/main/docs/archive/PROJECT-READINESS-GUIDE.md))

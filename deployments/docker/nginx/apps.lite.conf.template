@@ -95,7 +95,12 @@ server {
         # edge does not send itself, so a client cannot choose the organization
         # or the scheme the access service reads.
         proxy_set_header X-Org-Slug "";
+        proxy_set_header X-Org-ID "";
         proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-Prefix "";
+        proxy_set_header X-Forwarded-Port "";
+        proxy_set_header X-Forwarded-Uri "";
+        proxy_set_header X-Forwarded-Method "";
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;

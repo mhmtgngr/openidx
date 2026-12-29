@@ -983,6 +983,10 @@ func (s *Service) deprovisionUser(ctx context.Context, userID, orgID string, har
 	if err := sessionend.ForUser(ctx, s.db.Pool, orgID, userID); err != nil {
 		log.Warn("deprovision: the sessions' relying parties will not be told", zap.Error(err))
 	}
+	// Every refresh token the user holds, bound to a session or not.
+	if _, err := sessionend.RevokeUserRefreshTokens(ctx, s.db.Pool, orgID, userID, ""); err != nil {
+		log.Warn("deprovision: revoke refresh tokens failed", zap.Error(err))
+	}
 	if hardDelete {
 		if _, err := s.db.Pool.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND org_id = $2`, userID, orgID); err != nil {
 			log.Warn("deprovision: delete sessions failed", zap.Error(err))
@@ -7215,6 +7219,14 @@ func (s *Service) handleOffboardUser(c *gin.Context) {
 		c.JSON(500, gin.H{"error": "failed to offboard user: could not capture the sessions for back-channel logout"})
 		return
 	}
+	// Every refresh token the leaver holds, bound to a session or not.
+	if _, err := sessionend.RevokeUserRefreshTokens(ctx, tx, org.ID, userID, ""); err != nil {
+		s.logger.Error("offboarding step failed; nothing was changed",
+			zap.String("step", "revoke the refresh tokens"),
+			logsafe.String("user_id", userID), zap.Error(err))
+		c.JSON(500, gin.H{"error": "failed to offboard user: could not revoke the refresh tokens"})
+		return
+	}
 
 	for _, step := range []struct {
 		what string
@@ -7753,6 +7765,10 @@ func (s *Service) executeLifecycleAction(ctx context.Context, userID string, act
 		if rerr := revocation.RevokeUserTokens(ctx, s.redis.RevocationDB(), userID); rerr != nil {
 			s.logger.Error("lifecycle disabled the account, but its outstanding access tokens were not revoked",
 				logsafe.String("user_id", userID), zap.Error(rerr))
+		}
+		if eerr := sessionend.EndUser(ctx, s.db.Pool, org.ID, userID); eerr != nil {
+			s.logger.Error("lifecycle disabled the account, but its sessions were not all ended",
+				logsafe.String("user_id", userID), zap.Error(eerr))
 		}
 		if serr := ssfsignal.Enqueue(ctx, s.db.Pool, ssfsignal.Signal{
 			OrgID: org.ID, SubjectID: userID, Claims: map[string]any{"reason": "lifecycle_disable"},

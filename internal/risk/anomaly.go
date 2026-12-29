@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/common/sessionend"
 	"github.com/openidx/openidx/internal/common/ssfsignal"
 	"github.com/openidx/openidx/internal/revocation"
 	"go.uber.org/zap"
@@ -552,6 +553,10 @@ func (s *Service) RemediateAccountLock(ctx context.Context, userID string) error
 	// recorded rather than swallowed.
 	if err := revocation.RevokeUserTokens(ctx, s.redis.RevocationDB(), userID); err != nil {
 		s.logger.Error("account locked, but its outstanding access tokens were not revoked",
+			zap.String("user_id", userID), zap.Error(err))
+	}
+	if err := sessionend.EndUser(ctx, s.db.Pool, org.ID, userID); err != nil {
+		s.logger.Error("account locked, but its sessions were not all ended",
 			zap.String("user_id", userID), zap.Error(err))
 	}
 

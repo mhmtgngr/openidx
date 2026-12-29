@@ -282,6 +282,11 @@ var (
 func SetNetworkTargetPlatformHosts(hosts ...string) {
 	platformHostsMu.Lock()
 	defer platformHostsMu.Unlock()
+	addPlatformHosts(hosts)
+}
+
+// addPlatformHosts appends the hosts not recorded yet, with platformHostsMu held.
+func addPlatformHosts(hosts []string) {
 	for _, h := range hosts {
 		h = strings.TrimSpace(h)
 		if h == "" {

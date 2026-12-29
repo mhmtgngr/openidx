@@ -864,6 +864,10 @@ func (s *Service) deprovisionUser(ctx context.Context, userID, orgID string, har
 	if err := sessionend.ForUser(ctx, s.db.Pool, orgID, userID); err != nil {
 		log.Warn("deprovision: the sessions' relying parties will not be told", zap.Error(err))
 	}
+	// Every refresh token the user holds, bound to a session or not.
+	if _, err := sessionend.RevokeUserRefreshTokens(ctx, s.db.Pool, orgID, userID, ""); err != nil {
+		log.Warn("deprovision: revoke refresh tokens failed", zap.Error(err))
+	}
 	if hardDelete {
 		if _, err := s.db.Pool.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND org_id = $2`, userID, orgID); err != nil {
 			log.Warn("deprovision: delete sessions failed", zap.Error(err))

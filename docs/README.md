@@ -123,8 +123,20 @@ any *what* against the code before relying on it.
   [production-audit-2026-07-16.md](./production-audit-2026-07-16.md),
   [architecture-and-ha-review.md](./architecture-and-ha-review.md).
 - **Contributor references**:
+  [good-first-issues.md](./good-first-issues.md) (starter tasks with code
+  pointers),
   [FRONTEND_NAVIGATION.md](./FRONTEND_NAVIGATION.md),
   [SCIM-FEATURES-LOCATION.md](./SCIM-FEATURES-LOCATION.md).
+
+## Drafts for the maintainer
+
+Not approved, sent or published.
+
+- Design partner programme: [offer](./design-partner/offer.md),
+  [pilot checklist](./design-partner/pilot-checklist.md),
+  [scorecard](./design-partner/scorecard.md).
+- Launch, after milestone M1: [launch plan](./launch/launch-plan.md) and its
+  post drafts.
 
 ## Historical (superseded — kept for context, bannered)
 

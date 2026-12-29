@@ -19,6 +19,7 @@ func TestAClientsSpellingOfAProxyHeaderDoesNotReachTheApplication(t *testing.T) 
 		"X-Ziti-Identity", "X-Auth-Request-User", "X-Auth-Request-Anything", "X-Real-IP", "X-Forwarded-For",
 		"X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "X-Forwarded-Port", "X-Forwarded-Prefix",
 		"X-Forwarded-Ssl", "X-Forwarded-Scheme", "X-Original-URL", "X-Rewrite-URL", "X-Original-Host",
+		"X-Org-Slug", "X-Org-ID",
 	}
 	const lie = "forged-by-client"
 	request := func(frontendURL string) *http.Request {
@@ -38,6 +39,7 @@ func TestAClientsSpellingOfAProxyHeaderDoesNotReachTheApplication(t *testing.T) 
 	}
 	route := &ProxyRoute{CustomHeaders: map[string]string{
 		"X-Forwarded-Prefix": "/configured", "X_Original_URL": "configured", "X_Forwarded_User": lie,
+		"X-Org-ID": "tenant-of-the-app",
 	}}
 	session := &ProxySession{UserID: "u-1", Email: "u@example.test", Name: "U", Roles: []string{"staff"}}
 
@@ -63,7 +65,7 @@ func TestAClientsSpellingOfAProxyHeaderDoesNotReachTheApplication(t *testing.T) 
 			"X-Forwarded-User": "u-1", "X-Forwarded-Email": "u@example.test", "X-Forwarded-Name": "U",
 			"X-Forwarded-Roles": "staff", "X-Forwarded-For": "192.0.2.1", "X-Real-IP": "192.0.2.1",
 			"X-Forwarded-Proto": "https", "X-Forwarded-Prefix": "/configured", "X_Original_URL": "configured",
-			"X_Custom_Thing": "kept", "X-Forwardedness": "kept",
+			"X-Org-ID": "tenant-of-the-app", "X_Custom_Thing": "kept", "X-Forwardedness": "kept",
 		})
 	})
 	t.Run("overlay path", func(t *testing.T) {

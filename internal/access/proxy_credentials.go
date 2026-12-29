@@ -77,6 +77,7 @@ var edgeRemovedHeaders = sync.OnceValue(func() []string {
 	}
 	names := namedIdentityHeaders()
 	names = append(names, clientAssertedHeaders...)
+	names = append(names, organizationHeaders...)
 	names = append(names, provenanceHeaders...)
 	names = append(names, "X-Forwarded-Uri", "X-Forwarded-Method")
 	seen := map[string]bool{}
@@ -167,13 +168,21 @@ var clientAssertedHeaders = []string{
 	"SSL-Client-Cert", "SSL-Client-Verify", "SSL-Client-Subject-DN", "SSL-Client-Issuer-DN",
 }
 
+// organizationHeaders name an organization to OpenIDX's own services
+// (internal/common/middleware/tenant_resolver.go). Toward an application a
+// client's copy would read as OpenIDX's word, so it goes like the client-asserted
+// ones; the proxy writes neither, and a route's custom_headers may.
+var organizationHeaders = []string{"X-Org-Slug", "X-Org-ID"}
+
 const forwardedHeaderPrefix = "X-Forwarded-"
 
 func isClientAssertedHeader(name string) bool {
 	folded := foldedHeaderName(name)
-	for _, h := range clientAssertedHeaders {
-		if folded == http.CanonicalHeaderKey(h) {
-			return true
+	for _, list := range [][]string{clientAssertedHeaders, organizationHeaders} {
+		for _, h := range list {
+			if folded == http.CanonicalHeaderKey(h) {
+				return true
+			}
 		}
 	}
 	return strings.HasPrefix(folded, forwardedHeaderPrefix)
@@ -181,7 +190,8 @@ func isClientAssertedHeader(name string) bool {
 
 // deleteProxyOwnedHeaders removes from an outbound request every header the
 // proxy alone may assert about the caller and the request: the identity headers,
-// the provenance ones and the client-asserted ones, in either spelling.
+// the provenance ones, the client-asserted ones and the organization ones, in
+// either spelling.
 func deleteProxyOwnedHeaders(h http.Header) {
 	for name := range h {
 		if isProxyIdentityHeader(name) || isProvenanceHeader(name) || isClientAssertedHeader(name) {

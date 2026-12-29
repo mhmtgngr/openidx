@@ -4,10 +4,11 @@ OpenIDX provides multiple authentication mechanisms depending on your use case: 
 
 ## OAuth 2.0 / OpenID Connect
 
-OpenIDX is an OAuth 2.0 authorization server and OpenID Connect provider. It
-has not yet been run against the OpenID Foundation conformance suite
-([#958](https://github.com/mhmtgngr/openidx/issues/958)), so it claims no
-conformance.
+OpenIDX is an OAuth 2.0 authorization server and OpenID Connect provider. Four
+OpenID Foundation conformance test plans pass in the project's own nightly run,
+with dated waivers
+([results](../guides/OAUTH-OIDC.md#conformance-testing-openid-foundation-suite)).
+This is not a certification.
 
 ### Authorization Code Flow with PKCE
 

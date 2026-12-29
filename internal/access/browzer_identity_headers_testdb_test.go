@@ -70,7 +70,7 @@ func TestTheBrowZerConfigurationPassesNoCallerIdentity(t *testing.T) {
 		}
 		for _, loc := range proxyingLocations(conf) {
 			proxying++
-			for _, h := range append(namedIdentityHeaders(), "Remote-User") {
+			for _, h := range append(namedIdentityHeaders(), "Remote-User", "X-Org-Slug", "X-Org-ID") {
 				if !strings.Contains(loc, "proxy_set_header "+h+` "";`) {
 					t.Errorf("%s: a location passes the caller's %s on:\n%s", file, h, loc)
 				}

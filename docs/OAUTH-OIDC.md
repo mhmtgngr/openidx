@@ -10,7 +10,7 @@
 
 ✅ **Single Sign-On (SSO)** - Users log in once and access all connected applications
 ✅ **Secure Delegation** - Apps access resources without exposing passwords
-✅ **Standard Protocol** - OAuth 2.0 and OIDC, so standard client libraries can integrate; interoperability has not yet been verified by a conformance run ([#958](https://github.com/mhmtgngr/openidx/issues/958))
+✅ **Standard Protocol** - OAuth 2.0 and OIDC, so standard client libraries can integrate; four plans of the OpenID Foundation conformance suite pass in the project's own [nightly run](#conformance-testing-openid-foundation-suite), with dated waivers
 ✅ **Identity Provider** - Become the central authentication authority
 ✅ **Cost Savings** - Replace Auth0, Okta, or Azure AD with OpenIDX
 
@@ -1077,10 +1077,11 @@ export LOG_LEVEL=debug
 
 ## Standards implemented
 
-OpenIDX OAuth/OIDC implements these specifications. It has not yet been run
-against the OpenID Foundation conformance suite
-([#958](https://github.com/mhmtgngr/openidx/issues/958)), so it claims no
-conformance to them; the
+OpenIDX OAuth/OIDC implements these specifications. The project runs four
+OpenID Foundation conformance test plans against it every night
+([results](#conformance-testing-openid-foundation-suite)). That is the
+project's own run, not a certification, and it does not cover every
+specification below; the
 [maturity matrix](https://github.com/mhmtgngr/openidx#feature-maturity) has
 the current level.
 
@@ -1105,15 +1106,20 @@ gitlab.com/openid/conformance-suite, pinned to one release in
 
 ### Profiles
 
-| Profile | Suite test plan | Variants | Result |
-|---------|-----------------|----------|--------|
-| Basic OP | `oidcc-basic-certification-test-plan` | discovery, static client | Not yet run |
-| Config OP | `oidcc-config-certification-test-plan` | discovery, static client | Not yet run |
-| RP-Initiated Logout OP | `oidcc-rp-initiated-logout-certification-test-plan` | `response_type=code`, static client | Not yet run |
-| Back-Channel Logout OP | `oidcc-backchannel-rp-initiated-logout-certification-test-plan` | `response_type=code`, static client | Not yet run |
+| Profile | Suite test plan | Variants | Result | Modules | Successes | Failures | Warnings |
+|---------|-----------------|----------|--------|---------|-----------|----------|----------|
+| Basic OP | `oidcc-basic-certification-test-plan` | discovery, static client | Passes with waivers | 36 | 1713 | 0 | 8 |
+| Config OP | `oidcc-config-certification-test-plan` | discovery, static client | Passes | 2 | 37 | 0 | 0 |
+| RP-Initiated Logout OP | `oidcc-rp-initiated-logout-certification-test-plan` | `response_type=code`, static client | Passes | 12 | 539 | 0 | 0 |
+| Back-Channel Logout OP | `oidcc-backchannel-rp-initiated-logout-certification-test-plan` | `response_type=code`, static client | Passes | 3 | 89 | 0 | 0 |
 
-"Not yet run" means no nightly run has reported yet; this table is updated
-from the first one. The plan list is `test/conformance/plans.txt`.
+The figures are the suite runner's totals from the scheduled run on `main` of
+28 December 2026. The scheduled run passed on each of the four days from 25 to
+28 December 2026. "Passes" means the runner accepted the run: every failure,
+warning and skip was covered by a dated waiver (below). This is the project's
+own run of the suite, not a certification. The plan list is
+`test/conformance/plans.txt`; later runs are under
+[the workflow](https://github.com/mhmtgngr/openidx/actions/workflows/oidc-conformance.yml).
 
 Other profiles are not run: Implicit, Hybrid and Form Post (OpenIDX
 implements only `response_type=code`), Dynamic OP (dynamic registration is
@@ -1172,17 +1178,23 @@ matches anything fails the run too, so the list cannot go stale quietly.
 | 2026-09-24 | `oidcc-scope-address` | skip | OpenIDX does not offer the `address` scope; it is not in `scopes_supported`, so the suite skips the module. |
 | 2026-09-24 | `oidcc-scope-phone` | skip | The same, for the `phone` scope. |
 | 2026-09-24 | `oidcc-scope-all` | skip | Asks for `address` and `phone` among others. |
+| 2026-09-25 | `oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported` | skip | OpenIDX does not support request objects and says so in discovery. |
+| 2026-09-27 | `oidcc-server` | warning | ID tokens carry `roles`, `groups` and `permissions` whatever the scope. |
+| 2026-09-27 | `oidcc-scope-email` | warning | With the `email` scope, the ID token carries `email` and `email_verified`. |
+| 2026-09-27 | `oidcc-alternate-happy-flow` | warning | The same as `oidcc-scope-email`. |
+| 2026-09-27 | `oidcc-scope-profile` | warning | The `profile` scope does not return every standard profile claim. |
+| 2026-09-27 | `oidcc-claims-essential` | warning | The `claims` request parameter is not supported. |
 
-No failure or warning is waived. Each deviation below is either fixed or
-waived by a later, dated change.
+No failure is waived. The files are the record; this table follows them.
 
 ### Known deviations
 
-These come from reading the code and from rehearsals of the four plans on
-2026-09-24 and 2026-09-25, run outside CI with the pinned suite release. No
-nightly run has confirmed them yet.
+These were found by reading the code and in rehearsals of the four plans on
+2026-09-24 and 2026-09-25, run outside CI with the pinned suite release. The
+nightly run of 28 December 2026 passes with the fixes below and with the
+waivers above.
 
-Fixed in #1006, which the first nightly needs; before it, each failed a module:
+Fixed in #1006; before it, each failed a module:
 
 - **The authorization endpoint accepts POST.** OpenID Connect Core §3.1.2.1
   requires GET and POST; a form-encoded `POST /oauth/authorize` is now handled
@@ -1196,7 +1208,7 @@ Fixed in #1006, which the first nightly needs; before it, each failed a module:
 - **Token responses carry `Cache-Control: no-store`**, as RFC 6749 §5.1
   requires of every response that contains a token (`oidcc-refresh-token`).
 
-Expected to raise a warning:
+Raise a warning, waived above:
 
 - ID tokens carry `roles`, `groups` and `permissions` whatever the scope, and
   `email` and `email_verified` when `email` is granted (`oidcc-server`,
@@ -1229,7 +1241,8 @@ microsecond, and the logout plans no longer wait before signing in.
 
 Modules that end with a screenshot for a human to review (for example the
 error page for an unregistered `redirect_uri`, or the logged-out page) pass
-the run; the screenshot is in the exported logs.
+the run; the screenshot is in the exported logs. The run does not judge the
+screenshots.
 
 ### Running it locally
 

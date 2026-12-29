@@ -2,7 +2,8 @@
 # Installs the chart on a kind cluster the way a small production install is
 # made (values-small.yaml, APP_ENV=production, one host name) with the services
 # built from this tree, then signs in through the ingress and calls every
-# service (scripts/lite-smoke.sh). Rendering cannot show a service that exits on
+# service (scripts/lite-smoke.sh), and publishes an application on an apps
+# domain (scripts/published-app-smoke.sh). Rendering cannot show a service that exits on
 # its first line, a certificate a caller does not trust, or a route the console
 # needs and the Ingress lacks.
 #
@@ -27,6 +28,9 @@ SERVICES="identity-service governance-service provisioning-service audit-service
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 say() { echo "== $*"; }
+APPS_DOMAIN="apps.$HOST"
+# shellcheck source=scripts/lib/smoke-app.sh
+. scripts/lib/smoke-app.sh
 
 if [ -z "${IMAGES_LOADED:-}" ]; then
 say "build the services"
@@ -56,6 +60,10 @@ fi
 say "ingress controller"
 bash scripts/ci-retry.sh 3 5 -- kubectl apply -f "https://raw.githubusercontent.com/kubernetes/ingress-nginx/$INGRESS_NGINX/deploy/static/provider/kind/deploy.yaml" >/dev/null
 kubectl label node --all ingress-ready=true --overwrite >/dev/null
+# The application-host Ingress uses snippets, which the controller refuses by
+# default (values.yaml, ingress.appHosts).
+kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type merge \
+  -p '{"data":{"allow-snippet-annotations":"true"}}' >/dev/null
 kubectl -n ingress-nginx rollout status deploy/ingress-nginx-controller --timeout=240s
 
 say "install"
@@ -63,6 +71,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$HOST" -addext "sub
   -keyout "$WORK/edge.key" -out "$WORK/edge.crt" 2>/dev/null
 kubectl create namespace "$NS"
 kubectl -n "$NS" create secret tls openidx-edge --cert="$WORK/edge.crt" --key="$WORK/edge.key"
+smoke_app_cert "$WORK/apps-tls" "$APPS_DOMAIN"
+kubectl -n "$NS" create secret tls openidx-apps --cert="$WORK/apps-tls/fullchain.pem" --key="$WORK/apps-tls/privkey.pem"
 cat > "$WORK/values.yaml" <<EOF
 global:
   openidxRegistry: $REGISTRY
@@ -82,6 +92,10 @@ ingress:
   tls:
     - secretName: openidx-edge
       hosts: [$HOST]
+  appHosts:
+    enabled: true
+    domain: $APPS_DOMAIN
+    tlsSecretName: openidx-apps
 adminConsole:
   ingress:
     enabled: true
@@ -127,6 +141,40 @@ OPENIDX_ADMIN_PASSWORD_FILE="$WORK/password" LITE_SMOKE_TOKEN_OUT="$WORK/token" 
 ADMIN_TOKEN_FILE="$WORK/token" OPENIDX_ADMIN_PASSWORD_FILE="$WORK/password" \
   bash scripts/admin-second-factor.sh "https://$HOST"
 ADMIN_TOKEN_FILE="$WORK/token" bash scripts/end-user-smoke.sh "https://$HOST"
+
+say "a published application"
+# The demo application: the console image's nginx with a configuration of its
+# own, as a pod the chart knows nothing about.
+kubectl -n "$NS" create configmap smoke-upstream --from-file=default.conf=scripts/lib/smoke-upstream.conf
+kubectl -n "$NS" apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: smoke-upstream
+  labels: {app: smoke-upstream}
+spec:
+  containers:
+    - name: nginx
+      image: $REGISTRY/admin-console:$TAG
+      ports: [{containerPort: 8080}]
+      readinessProbe: {httpGet: {path: /, port: 8080}}
+      volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+  volumes:
+    - name: conf
+      configMap: {name: smoke-upstream}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: smoke-upstream
+spec:
+  selector: {app: smoke-upstream}
+  ports: [{port: 8080}]
+EOF
+kubectl -n "$NS" wait --for=condition=Ready pod/smoke-upstream --timeout=120s
+ADMIN_TOKEN_FILE="$WORK/token" APP_SMOKE_DOMAIN="$APPS_DOMAIN" APP_SMOKE_CACERT="$WORK/apps-tls/fullchain.pem" \
+  APP_SMOKE_CONNECT="$address:443" APP_SMOKE_UPSTREAM="http://smoke-upstream:8080" \
+  bash scripts/published-app-smoke.sh "https://$HOST"
 
 say "an unchanged upgrade keeps what was generated"
 digest() {

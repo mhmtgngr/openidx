@@ -59,6 +59,21 @@ agent/                  # Go endpoint agent, its own module
 deployments/            # Docker, Kubernetes, Terraform configs
 ```
 
+## Your first pull request
+
+Start with the [good first issues](docs/good-first-issues.md) if you have no
+change in mind. Before you open the pull request, check two things:
+
+- **Every commit is signed off** (`git commit -s`, see
+  [Developer Certificate of Origin](#developer-certificate-of-origin)). CI
+  refuses a commit without it.
+- **Tests go both ways.** For each behaviour you add or change, one test shows
+  what is allowed or works, and one shows what is refused or fails: an unknown
+  value, a missing permission, a broken answer from a service. A test that
+  would still pass with your change removed does not count.
+
+Keep the pull request small. Say in its description what you ran.
+
 ## Development Workflow
 
 1. **Fork** the repository and create a branch from `main`

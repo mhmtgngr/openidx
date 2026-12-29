@@ -251,7 +251,7 @@ A name under the domain goes to access-service. For a name an application
 holds, every path outside `/access/.auth/` is the application's, `/health`,
 `/metrics` and `/api/...` included. A name no application holds is answered 404
 on every path, unless it is one of OpenIDX's own host names. The edge drops any
-`X-Org-Slug` and `Forwarded` the client sent, and sets `X-Forwarded-For`,
+`X-Org-Slug`, `X-Org-ID` and `Forwarded` the client sent, and sets `X-Forwarded-For`,
 `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Real-IP` itself, so no client-sent
 organization or scheme reaches the access decision. Who may open an application
 is decided by access-service, as on the console's own proxy routes (assignment).

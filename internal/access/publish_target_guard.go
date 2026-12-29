@@ -171,12 +171,19 @@ func setPublishPlatform(cfg *config.Config, logger *zap.Logger) {
 		cfg.RedisRevocationURL, cfg.OAuthJWKSURL, cfg.GovernanceURL, cfg.AuditURL,
 		cfg.OPAURL, cfg.ElasticsearchURL, cfg.NATSURL, cfg.APISIXAdminURL, cfg.BaoAddr,
 		cfg.GuacamoleURL, cfg.GuacamoleZitiURL, cfg.BrowZerBootstrapperAddr,
-		cfg.BrowZerRouterHost, cfg.ZitiBrowZerHopAddr, cfg.AuditEdgeAddr,
-		os.Getenv("KUBERNETES_SERVICE_HOST"), cfg.ZitiCtrlURL)
-	SetNetworkTargetPlatformHosts(strings.Split(cfg.ZitiCtrlURLs, ",")...)
+		cfg.ZitiBrowZerHopAddr, cfg.AuditEdgeAddr,
+		os.Getenv("KUBERNETES_SERVICE_HOST"))
 	SetNetworkTargetPlatformHosts(cfg.GetRedisSentinelAddresses()...)
 	registerDatabaseHosts("DATABASE_URL", cfg.DatabaseURL, logger)
 	registerDatabaseHosts("DATABASE_BYPASS_URL", cfg.DatabaseBypassURL, logger)
+	// After the hosts dialed whatever the overlay does, which keep the stricter
+	// rule. The router of an install without BrowZer is never dialed.
+	registerOverlayHosts(append(strings.Split(cfg.ZitiCtrlURLs, ","), cfg.ZitiCtrlURL)...)
+	if cfg.BrowZerEnabled {
+		registerOverlayHosts(cfg.BrowZerRouterHost)
+	} else {
+		registerDeclaredHosts(cfg.BrowZerRouterHost)
+	}
 	// Last, so that a host the service dials itself keeps the stricter rule.
 	declarePlatformHosts(cfg.PublishPlatformHosts, logger)
 }
@@ -349,7 +356,7 @@ func platformAddrs(names []string) ([]netip.Addr, string) {
 			e = &platformName{since: now}
 			c.names[name] = e
 		}
-		if isDeclaredOnlyHost(name) {
+		if !hostIsDialed(name) {
 			declared.planDeclared(name, e, now)
 			continue
 		}
@@ -393,7 +400,14 @@ func platformAddrs(names []string) ([]netip.Addr, string) {
 			case errors.As(err, &dnsErr) && dnsErr.IsNotFound:
 				// Not a name the platform resolves: nothing to protect.
 				e.addrs, e.goodAt = nil, e.at
+			default:
+				if logger := declaredLogger.Load(); logger != nil && !e.failed {
+					logger.Warn("a host this service connects to could not be looked up; "+
+						"publish targets are refused until it can",
+						zap.String("host", name), zap.Error(err))
+				}
 			}
+			e.failed = e.goodAt != e.at
 			close(e.busy)
 			e.busy = nil
 		}(due[i], dueNames[i])
@@ -410,7 +424,7 @@ func platformAddrs(names []string) ([]netip.Addr, string) {
 	var addrs []netip.Addr
 	for _, name := range names {
 		e := c.names[name]
-		if e != nil && isDeclaredOnlyHost(name) {
+		if e != nil && !hostIsDialed(name) {
 			if e.unanswered(now) {
 				return nil, "a declared platform name has not been looked up yet"
 			}
