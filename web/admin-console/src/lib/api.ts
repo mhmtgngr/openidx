@@ -573,6 +573,24 @@ export const api = {
       api.post<{ status: string }>(`/api/v1/access/pam/entry-requests/${id}/approve`),
     denyRequest: (id: string) =>
       api.post<{ status: string }>(`/api/v1/access/pam/entry-requests/${id}/deny`),
+    // SSH command rules, and the commands they hold for approval.
+    listCommandRules: () =>
+      api.get<{ rules: SshCommandRule[]; enforced_on: SshCommandEnforcement }>('/api/v1/access/pam/command-rules'),
+    createCommandRule: (rule: SshCommandRuleInput) =>
+      api.post<SshCommandRule>('/api/v1/access/pam/command-rules', rule),
+    updateCommandRule: (id: string, rule: SshCommandRuleInput) =>
+      api.put<SshCommandRule>(`/api/v1/access/pam/command-rules/${id}`, rule),
+    deleteCommandRule: (id: string) => api.delete<void>(`/api/v1/access/pam/command-rules/${id}`),
+    testCommandRules: (body: { command: string; entry_id?: string; role?: string; group_id?: string }) =>
+      api.post<SshCommandTestResult>('/api/v1/access/pam/command-rules/test', body),
+    listCommandApprovals: () =>
+      api.get<{ approvals: SshCommandApproval[] }>('/api/v1/access/pam/command-approvals'),
+    decideCommandApproval: (id: string, decision: 'approve' | 'deny') =>
+      api.post<{ status: string }>(`/api/v1/access/pam/command-approvals/${id}/${decision}`),
+    listSponsoredCommandApprovals: () =>
+      api.get<{ approvals: SshCommandApproval[] }>('/api/v1/access/pam/sponsored/command-approvals'),
+    decideSponsoredCommandApproval: (id: string, decision: 'approve' | 'deny') =>
+      api.post<{ status: string }>(`/api/v1/access/pam/sponsored/command-approvals/${id}/${decision}`),
     listSessions: () =>
       api.get<{ sessions: PamEntrySession[] }>('/api/v1/access/pam/sessions'),
     importRDM: (data: string, folderId?: string) =>
@@ -731,6 +749,50 @@ export interface PamEntryType {
   label: string
   protocol?: string
   secret_label?: string
+}
+
+export interface SshCommandRuleInput {
+  name: string
+  scope_type: 'all' | 'entry' | 'folder' | 'tag'
+  scope_value: string
+  subject_type: '' | 'role' | 'group'
+  subject_value: string
+  match_type: 'prefix' | 'regex'
+  pattern: string
+  action: 'block' | 'alert' | 'require_approval' | 'allow'
+  priority: number
+  enabled: boolean
+}
+
+export interface SshCommandRule extends SshCommandRuleInput {
+  id: string
+}
+
+// On which paths a launch of an entry with rules can be enforced; on the
+// others it is refused.
+export interface SshCommandEnforcement {
+  browser_terminal: boolean
+  guacamole: boolean
+  guacamole_ziti: boolean
+}
+
+export interface SshCommandTestResult {
+  action: '' | SshCommandRuleInput['action']
+  rule_name: string
+  matched_command: string
+  rules_considered: number
+}
+
+export interface SshCommandApproval {
+  id: string
+  entry_name: string
+  requester_id: string
+  requester: string
+  external: boolean
+  rule_name: string
+  command: string
+  expires_at: string
+  created_at: string
 }
 
 export interface PamFolder {

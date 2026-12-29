@@ -64,6 +64,8 @@ const tickerInOwnFile = "ticker-in-own-file"
 var notPeriodic = map[string]string{
 	"StartHTTPServer": "cmd/profiler's pprof listener. It serves a port until the context ends; there is no interval " +
 		"to multiply and nothing for a second replica to duplicate -- two profilers are two endpoints, not two sweeps.",
+	"StartSSHGate": "access-service's SSH gate listener. It accepts the connections guacd relays until StopSSHGate " +
+		"closes it; there is no interval, and every replica has to listen because any of them can be handed a session.",
 }
 
 var starterCall = regexp.MustCompile(`\b(Start[A-Z][A-Za-z0-9_]*)\s*\(`)

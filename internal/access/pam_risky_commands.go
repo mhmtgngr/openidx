@@ -12,7 +12,8 @@
 // It warns after the fact; it blocks nothing. What it reads is what the
 // terminal showed, so it sees typed commands and their output alike (a line
 // printed by `cat` can match too), and someone who wants to hide a command
-// from it can (quoting, aliases, a script). Live blocking is issue #976.
+// from it can (quoting, aliases, a script). Live blocking is the SSH command rules
+// (ssh_command_policy.go).
 //
 // Each session is scanned once: commands_scanned_at is the claim, written
 // before anything is announced, so two replicas cannot both warn.

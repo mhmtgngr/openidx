@@ -673,6 +673,14 @@ services:
       # Empty until the guacamole profile sets it; the browser reaches
       # Guacamole through the console's /guacamole/ route.
       - GUACAMOLE_URL=${OPENIDX_GUACAMOLE_URL:-}
+      # SSH command rules (docs/docs/guide/privileged-access.md): for an entry
+      # with rules, guacd connects to this gate instead of the target. The port
+      # is not published. Guacamole launches under rules also need per-user
+      # broker identities.
+      - PAM_SSH_GATE_LISTEN_ADDR=:2222
+      - PAM_SSH_GATE_ADVERTISED_ADDR=access-service:2222
+      - PAM_SSH_APPROVAL_TIMEOUT_SECONDS=${PAM_SSH_APPROVAL_TIMEOUT_SECONDS:-120}
+      - GUACAMOLE_PER_USER_IDENTITIES=${GUACAMOLE_PER_USER_IDENTITIES:-false}
       - GUACAMOLE_PUBLIC_URL=${OPENIDX_PUBLIC_URL:-http://localhost:3000}/guacamole
       - GUACAMOLE_ADMIN_USER=guacadmin
       - GUACAMOLE_ADMIN_PASSWORD=${GUACAMOLE_ADMIN_PASSWORD:?GUACAMOLE_ADMIN_PASSWORD required - run scripts/lite-up.sh}

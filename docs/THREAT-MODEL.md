@@ -233,6 +233,7 @@ known non-org-scoped tables), `internal/common/orgctx/`.
 | Elevation | Checkout without justification or beyond window | Checkouts carry reason + expiry; a leader-gated sweeper expires overdue checkouts every 60 s cluster-wide (`internal/vault/sweeper.go`); break-glass is a distinct, loudly-audited path (`internal/access/pam_checkout_control.go`) |
 | Repudiation | Privileged user denies actions on a target | Full session recording (§4.7) + audit chain; recordings support retention and legal hold |
 | Tampering | Disable recording mid-session | Recording is broker-enforced, not client-optional |
+| Info disclosure | An SSH session to an entry on the overlay leaves the overlay, or the access service's identity reaches more than it needs | The browser terminal and the command gate dial the entry's OpenZiti service from the access service (`internal/access/pam_overlay_dial.go`) and never the entry's host, so with the overlay down the launch is refused. The `access-proxy` identity is named on the Dial policy of SSH entries on the overlay only; enabling adds it, the reconciler converges it, and removing the entry removes the policy. A proxied route or an MCP server that names an entry's service is refused (`ZitiTransport`), so that identity's grant is not a way around the entry's own gates. `internal/access/pam_overlay_dial_testdb_test.go`, `internal/access/pam_overlay_grant_test.go`, `internal/access/pam_overlay_service_test.go` |
 | Info disclosure | guacd speaks cleartext protocols inside its segment | **Operator obligation R3**: guacd must be network-isolated with the access service as its only client (see §5 and SECURITY-HARDENING.md) |
 | Info disclosure | A route's Guacamole feature password read from the database, a backup or the feature API | Sealed with the access service's `ENCRYPTION_KEY` cipher before it is stored, and never returned: the feature reads carry `guacamole_password_set` in its place (`storedConfigJSON`, `redactFeatureConfig`, `internal/access/feature_manager.go`). An enable that leaves it out reuses it only for the same protocol, host, port and user. Values stored in plaintext by earlier releases are sealed when the access service starts (`SealStoredSecrets`). The vault-backed injection above keeps the password out of the access service altogether |
 
@@ -371,6 +372,40 @@ act as the signed-in person while the page is open (residual R9).
 | Spoofing | A page elsewhere has the browser send the refresh cookie and renews the person's access token, or spends it | The cookie is `SameSite=Strict` and, over TLS, `__Host-`; `/oauth/console/token` refuses a request that does not come from the console's own origin, a sibling host's included, and no wildcard origin may send credentials (`internal/oauth/console_token_testdb_test.go`, `internal/common/middleware/oauth_cors_test.go`) |
 | Info disclosure | Script gets a code issued to the console and takes a refresh token at the public token endpoint, where it would be in the body | `/oauth/token` issues the console no refresh token, whatever scope is asked for |
 | Tampering | Clickjacking | `frame-ancestors` in the policy, and `X-Frame-Options` |
+
+#### SSH command rules: a guard-rail, not a sandbox
+
+An organization can block, alert on or require approval for commands in
+brokered SSH sessions (`internal/access/sshgate`), before they reach the
+target: in the browser terminal directly, and for Guacamole through the access
+service's SSH listener, which takes a one-time login per session and keeps the
+vault credential from guacd. Where a launch of an entry with rules cannot go
+that way, it is refused.
+
+The rules judge the **text of a command line**, not what the target then does
+with it. Someone set on getting round them can. They do not see:
+
+- what a script or program already on the target does (`./cleanup.sh`);
+- shell escapes from editors, pagers and other full-screen programs, and what
+  is typed inside them or inside `tmux` and `screen` (block those programs by
+  rule if that matters);
+- aliases, functions, and names built from variables or file-name patterns;
+- what the shell's own key bindings run beyond the usual ones, and the editor
+  its vi mode opens on a line;
+- encoded or assembled commands (`echo ... | base64 -d | sh`);
+- commands typed into an interpreter (`python`, a database shell) or piped to
+  a command's input;
+- what is typed at a password prompt, which is neither judged nor stored;
+- the other ways to the target: a session not brokered by the access service,
+  a revealed or checked-out credential (an SSH certificate is refused for an
+  entry whose rules bind the caller);
+- sessions that were already open, without rules, when a rule was added.
+
+**Operator obligation:** treat the rules as a way to stop mistakes and to be
+told about risky work, and give the account on the target only the rights it
+needs (a least-privilege account, a `sudo` policy, a restricted shell). That
+is what limits a person who means harm. An allow-list narrows what a line can
+start with; it does not change this.
 
 ## 5. Residual risks and operator obligations
 

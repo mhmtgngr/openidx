@@ -366,6 +366,19 @@ spec:
         - protocol: TCP
           port: 8007
     {{- include "openidx.fromIngressController" (dict "ctx" . "port" 8007) | nindent 4 }}
+    {{- if .Values.pamBroker.enabled }}
+    # The brokers' guacd, to the SSH command-rule gate.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: pam-guacd
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: pam-guacd-ziti
+      ports:
+        - protocol: TCP
+          port: {{ .Values.pamBroker.sshGate.port }}
+    {{- end }}
 ---
 ###############################################################################
 # Admin Console (port 80)

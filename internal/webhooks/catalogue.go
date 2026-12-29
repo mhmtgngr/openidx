@@ -61,6 +61,7 @@ const (
 	EventPamSessionEnded   = "pam.session.ended"
 	EventPamBreakGlass     = "pam.break_glass"
 	EventPamRiskyCommand   = "pam.session.risky_command"
+	EventPamCommandPolicy  = "pam.session.command_policy"
 )
 
 // EventType is one deliverable event, with the sentence an operator reads when
@@ -107,6 +108,7 @@ var EventCatalogue = []EventType{
 	{EventPamSessionEnded, "privileged_access", "A privileged session ended, with why: its grant ended, its maximum length, its moderation ended, a sponsor, the kill switch, the user."},
 	{EventPamBreakGlass, "privileged_access", "A break-glass reveal of a PAM entry's credential."},
 	{EventPamRiskyCommand, "privileged_access", "An ended SSH session's transcript has lines matching the organization's risky command patterns; patterns and line numbers, not the text. A warning, nothing was blocked."},
+	{EventPamCommandPolicy, "privileged_access", "A command in a live SSH session matched a command rule: the rule, its action and what became of the command, not the command's text."},
 }
 
 // KnownEventType reports whether t is in the catalogue. Subscriptions are

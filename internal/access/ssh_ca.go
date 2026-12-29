@@ -26,6 +26,7 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/externalid"
 	"github.com/openidx/openidx/internal/vault"
@@ -347,6 +348,26 @@ func (s *Service) handleSSHConnect(c *gin.Context) {
 			"code": "recorded_entry_needs_broker",
 		})
 		refuseRecordedEntry(c, true, "an SSH certificate")
+		return
+	}
+	// And an entry whose command rules bind this caller: nothing reads the
+	// commands of a login a certificate opens.
+	rules, err := s.sshCommandRules(ctx, org.ID, target.EntryID, userID, pamCallerRoles(c))
+	if err != nil {
+		s.logger.Error("SSH certificate: the command rules could not be read",
+			logsafe.String("entry_id", target.EntryID), zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "the command rules could not be read"})
+		return
+	}
+	if len(rules) > 0 {
+		s.logAuditEvent(c, "pam.ssh_cert_denied", userID, "user", map[string]interface{}{
+			"host": req.Host, "principal": req.Principal, "user_id": userID, "entry_id": target.EntryID,
+			"code": "command_rules_need_broker",
+		})
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": "this entry has SSH command rules, and an SSH certificate would open a session they cannot read: connect through the session broker or the browser terminal",
+			"code":  "command_rules_need_broker",
+		})
 		return
 	}
 

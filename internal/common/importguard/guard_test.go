@@ -45,6 +45,7 @@ var testOnlyImports = []string{
 var sharedTestSupport = []string{
 	"github.com/openidx/openidx/internal/common/testsupport",
 	"github.com/openidx/openidx/internal/common/testutil",
+	"github.com/openidx/openidx/internal/access/sshgate/sshgatetest",
 }
 
 func repoRoot(t *testing.T) string {

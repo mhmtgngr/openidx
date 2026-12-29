@@ -61,13 +61,19 @@ var periodicRegister = map[string]string{
 		"every replica -- a terminator is a connection endpoint, so one per pod is the intent and one in total " +
 		"would mean every dial landed on a single pod. The timer is the reconnect backoff, not a sweep interval.",
 
+	"internal/access/sshgate/guard.go::waitEcho": "a wait of at most maxWait for one SSH session's screen to settle " +
+		"after a key, in the replica that holds the session. It repeats no work and ends with the session.",
+
+	"internal/access/sshgate/sshgatetest/terminal.go::Expect": "a test helper's wait, with a deadline, for text on a " +
+		"terminal. No program imports the package (importguard keeps it so).",
+
 	"cmd/openidx/commands/status.go::NewStatusCommand": "the CLI's status poll, which runs in an operator's " +
 		"terminal. There are no replicas of a command somebody typed.",
 }
 
 // measuredPeriodicLoops pins the total the derivation finds. A new one is a
 // decision somebody has to make; the constant is what makes them make it.
-const measuredPeriodicLoops = 4
+const measuredPeriodicLoops = 6
 
 // timerWaits are the ways a loop can pause. NewTicker is included although the
 // sweeps census also sees it: this census must not go quiet because somebody

@@ -539,6 +539,8 @@ func TestTheLaunchRoutesActuallyCarryTheGate(t *testing.T) {
 		{"/pam/sponsored/sessions/:id/end", "pam.sponsor_end"},
 		{"/sponsored/web-sessions/:id/end", "web_session.sponsor_end"},
 		{"/pam/sponsored/moderation/:id/join", "pam.sponsor_moderate"},
+		{"/pam/sponsored/command-approvals/:id/approve", "pam.sponsor_decide"},
+		{"/pam/sponsored/command-approvals/:id/deny", "pam.sponsor_decide"},
 		{"/pam/moderation/:id/watch", "pam.moderation_watch"},
 	} {
 		needle := `"` + want.path + `", svc.requireFreshMFA("` + want.action + `")`
