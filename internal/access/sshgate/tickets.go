@@ -3,8 +3,6 @@ package sshgate
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +10,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // Ticket is what a one-time gate login stands for. It holds no credential of
@@ -49,11 +48,6 @@ func randomHex(n int) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-func hashPassword(p string) string {
-	h := sha256.Sum256([]byte(p))
-	return hex.EncodeToString(h[:])
-}
-
 func newLogin(t Ticket) (user, password string, st storedTicket, err error) {
 	if t.Uses < 1 {
 		t.Uses = 1
@@ -65,11 +59,16 @@ func newLogin(t Ticket) (user, password string, st storedTicket, err error) {
 	if password, err = randomHex(32); err != nil {
 		return
 	}
-	return user, password, storedTicket{Ticket: t, Hash: hashPassword(password)}, nil
+	// The lowest cost: the password is 32 random bytes, which no one guesses.
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	if err != nil {
+		return
+	}
+	return user, password, storedTicket{Ticket: t, Hash: string(hash)}, nil
 }
 
 func (s storedTicket) passwordIs(p string) bool {
-	return subtle.ConstantTimeCompare([]byte(s.Hash), []byte(hashPassword(p))) == 1
+	return bcrypt.CompareHashAndPassword([]byte(s.Hash), []byte(p)) == nil
 }
 
 // MemoryTickets keeps tickets in this process: for a single replica.

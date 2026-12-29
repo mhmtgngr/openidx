@@ -156,11 +156,10 @@ func (l *lexer) ansiC() {
 				}
 				l.pos++
 			}
-			if n, err := strconv.ParseUint(string(l.in[start:l.pos]), base, 32); err == nil {
-				if n > unicode.MaxRune {
-					n = unicode.ReplacementChar
-				}
+			if n, err := strconv.ParseInt(string(l.in[start:l.pos]), base, 32); err == nil {
 				l.addRune(rune(n))
+			} else if l.pos > start { // past the largest code point
+				l.addRune(unicode.ReplacementChar)
 			}
 		}
 		switch {
