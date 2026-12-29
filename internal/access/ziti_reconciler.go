@@ -290,7 +290,7 @@ func (rec *ZitiReconciler) reconcileDarkServices(ctx context.Context, zm *ZitiMa
 		// Ensure the service + a fixed host.v1 config pointing at the loopback
 		// upstream (the router hosts it; the dark service has no public route).
 		if existing, _ := zm.GetServiceByName(d.name); existing == nil {
-			cfgID, cerr := zm.CreateHostV1ConfigFixed(ctx, d.name+"-host", host, port)
+			cfgID, cerr := zm.CreateHostV1ConfigFixed(ctx, hostConfigName(d.name), host, port)
 			if cerr != nil {
 				rec.logger.Warn("dark service host.v1 create failed", zap.String("svc", d.name), zap.Error(cerr))
 				continue
@@ -480,8 +480,10 @@ func (rec *ZitiReconciler) detachRefusedHost(ctx context.Context, zm *ZitiManage
 			return fmt.Errorf("%w; its host config is left as it is for now", cause)
 		}
 	}
-	if err := zm.detachServiceConfig(ctx, serviceID, serviceName+"-host"); err != nil {
-		return fmt.Errorf("%w; and its old host config could not be detached: %v", cause, err)
+	for _, name := range hostConfigNames(serviceName) {
+		if err := zm.detachServiceConfig(ctx, serviceID, name); err != nil {
+			return fmt.Errorf("%w; and its old host config could not be detached: %v", cause, err)
+		}
 	}
 	return cause
 }
@@ -504,9 +506,16 @@ func (rec *ZitiReconciler) ensureService(ctx context.Context, zm *ZitiManager, d
 				return rec.detachRefusedHost(ctx, zm, existing.ID, d.ServiceName, herr)
 			}
 			rec.unresolvedSince.Delete(d.ServiceName)
-			cfgID, cerr := zm.CreateHostV1ConfigFixed(ctx, d.ServiceName+"-host", host, port)
+			cfgID, cerr := zm.CreateHostV1ConfigFixed(ctx, hostConfigName(d.ServiceName), host, port)
 			if cerr != nil {
 				return cerr
+			}
+			// A service takes one config of a type, so one under the earlier
+			// name comes off before this one is attached.
+			for _, name := range hostConfigNames(d.ServiceName)[1:] {
+				if derr := zm.detachServiceConfig(ctx, existing.ID, name); derr != nil {
+					rec.logger.Debug("earlier host config not detached", zap.String("svc", d.ServiceName), zap.Error(derr))
+				}
 			}
 			// Attach the config to the service if it isn't already — a service
 			// created elsewhere (e.g. the feature-manager's SDK-mode toggle) exists
@@ -529,7 +538,7 @@ func (rec *ZitiReconciler) ensureService(ctx context.Context, zm *ZitiManager, d
 		if herr != nil {
 			return herr
 		}
-		cfgID, cerr := zm.CreateHostV1ConfigFixed(ctx, d.ServiceName+"-host", host, port)
+		cfgID, cerr := zm.CreateHostV1ConfigFixed(ctx, hostConfigName(d.ServiceName), host, port)
 		if cerr != nil {
 			return cerr
 		}
@@ -949,7 +958,7 @@ func remoteSupportOverZitiEnabled() bool {
 func (rec *ZitiReconciler) reconcileRemoteSupportZiti(ctx context.Context, zm *ZitiManager) {
 	const svc = remoteSupportZitiService
 	if existing, _ := zm.GetServiceByName(svc); existing == nil {
-		cfgID, cerr := zm.CreateHostV1ConfigFixed(ctx, svc+"-host", "127.0.0.1", 8007)
+		cfgID, cerr := zm.CreateHostV1ConfigFixed(ctx, hostConfigName(svc), "127.0.0.1", 8007)
 		if cerr != nil {
 			rec.logger.Warn("remote-support ziti: host.v1 create failed", zap.Error(cerr))
 			return

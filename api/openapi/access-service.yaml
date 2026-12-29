@@ -2177,8 +2177,12 @@ paths:
         A route's inline policy is judged on routes that ask for no sign-in
         too, with no person, and a refusal is `403`. Where the rule reads
         `request.path`, a path that can be read as another one is `403` with
-        the code `ambiguous_path`.
+        the code `ambiguous_path`. No API credential is required: the edge asks
+        for a browser that holds only the proxy session cookie, and a host no
+        route serves is answered as a route that asks for sign-in answers a
+        caller with no session.
       operationId: authDecidePost
+      security: []
       requestBody:
         required: true
         content:
@@ -2225,8 +2229,12 @@ paths:
         A route's inline policy is judged on routes that ask for no sign-in
         too, with no person, and a refusal is `403`. Where the rule reads
         `request.path`, a path that can be read as another one is `403` with
-        the code `ambiguous_path`.
+        the code `ambiguous_path`. No API credential is required: the edge asks
+        for a browser that holds only the proxy session cookie, and a host no
+        route serves is answered as a route that asks for sign-in answers a
+        caller with no session.
       operationId: authDecideGet
+      security: []
       parameters:
         - name: uri
           in: query

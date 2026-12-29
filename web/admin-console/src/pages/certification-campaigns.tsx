@@ -123,6 +123,7 @@ export function CertificationCampaignsPage() {
     type: 'user_access',
     schedule: 'quarterly',
     reviewer_strategy: 'manager',
+    reviewer_role: '',
     auto_revoke: false,
     grace_period_days: 7,
     duration_days: 30,
@@ -154,7 +155,7 @@ export function CertificationCampaignsPage() {
       queryClient.invalidateQueries({ queryKey: ['campaigns'] })
       toast({ title: t('common.success'), description: t('pages.certCampaigns.toasts.created'), variant: 'success' })
       setCreateModal(false)
-      setNewCampaign({ name: '', description: '', type: 'user_access', schedule: 'quarterly', reviewer_strategy: 'manager', auto_revoke: false, grace_period_days: 7, duration_days: 30 })
+      setNewCampaign({ name: '', description: '', type: 'user_access', schedule: 'quarterly', reviewer_strategy: 'manager', reviewer_role: '', auto_revoke: false, grace_period_days: 7, duration_days: 30 })
     },
     onError: (error: Error) => toast({ title: t('common.error'), description: error.message, variant: 'destructive' }),
   })
@@ -477,7 +478,7 @@ export function CertificationCampaignsPage() {
                         <SelectItem value="manager">{t('pages.certCampaigns.createDialog.strategyManager')}</SelectItem>
                         <SelectItem value="app_owner">{t('pages.certCampaigns.createDialog.strategyAppOwner')}</SelectItem>
                         <SelectItem value="specific_user">{t('pages.certCampaigns.createDialog.strategySpecificUser')}</SelectItem>
-                        <SelectItem value="role_based">{t('pages.certCampaigns.createDialog.strategyRoleBased')}</SelectItem>
+                        <SelectItem value="role">{t('pages.certCampaigns.createDialog.strategyRoleBased')}</SelectItem>
                       </>
                     )}
                   </SelectContent>
@@ -488,6 +489,12 @@ export function CertificationCampaignsPage() {
                 <Input id="certification-campaigns-duration" type="number" value={newCampaign.duration_days} onChange={(e) => setNewCampaign(prev => ({ ...prev, duration_days: parseInt(e.target.value) || 30 }))} min={1} />
               </div>
             </div>
+            {newCampaign.reviewer_strategy === 'role' && (
+              <div className="space-y-2">
+                <Label htmlFor="certification-campaigns-reviewer-role">{t('pages.certCampaigns.createDialog.reviewerRole')}</Label>
+                <Input id="certification-campaigns-reviewer-role" value={newCampaign.reviewer_role} onChange={(e) => setNewCampaign(prev => ({ ...prev, reviewer_role: e.target.value }))} />
+              </div>
+            )}
             <div className="flex items-center gap-4">
               <div className="flex items-center gap-2">
                 <input type="checkbox" id="auto_revoke" checked={newCampaign.auto_revoke} onChange={(e) => setNewCampaign(prev => ({ ...prev, auto_revoke: e.target.checked }))} className="rounded border-border" />
@@ -496,7 +503,7 @@ export function CertificationCampaignsPage() {
               {newCampaign.auto_revoke && (
                 <div className="flex items-center gap-2">
                   <Label htmlFor="certification-campaigns-grace-period">{t('pages.certCampaigns.createDialog.gracePeriod')}</Label>
-                  <Input id="certification-campaigns-grace-period" type="number" value={newCampaign.grace_period_days} onChange={(e) => setNewCampaign(prev => ({ ...prev, grace_period_days: parseInt(e.target.value) || 7 }))} className="w-20" min={0} />
+                  <Input id="certification-campaigns-grace-period" type="number" value={newCampaign.grace_period_days} onChange={(e) => setNewCampaign(prev => ({ ...prev, grace_period_days: Math.max(0, parseInt(e.target.value) || 0) }))} className="w-20" min={0} />
                   <span className="text-sm text-muted-foreground">{t('pages.certCampaigns.createDialog.days')}</span>
                 </div>
               )}

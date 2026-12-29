@@ -3062,7 +3062,8 @@ paths:
       summary: SAML single logout
       description: |
         A signed LogoutRequest from a service provider ends the SAML session and
-        the sign-in it was issued from. Without a message, a browser that holds
+        the sign-in it was issued from, and the person's other service
+        providers are sent a LogoutRequest. Without a message, a browser that holds
         a single sign-on session is asked to confirm (GET) and the confirming
         same-origin POST ends it and tells the service providers.
       operationId: idPSLO

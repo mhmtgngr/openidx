@@ -43,8 +43,6 @@ const ReviewTypeVendorAccess ReviewType = "vendor_access"
 // identity's sponsor. It means nothing for another type of review.
 const reviewerStrategySponsor = "sponsor"
 
-const defaultVendorReviewDays = 30
-
 // decisionRefusal is a decision a vendor access review does not take: its
 // review is over, or the item is revoked and what it named is gone.
 type decisionRefusal string
@@ -81,10 +79,14 @@ func checkVendorDecision(ctx context.Context, tx pgx.Tx, orgID, reviewID string,
 }
 
 // itemReviewedBy is true when parameter param is the reviewer of review_items
-// row alias: for an identity's item its sponsor of today, so a sponsor who
-// handed the identity over no longer decides it.
+// row alias: the item's own reviewer, except that an identity's item of a
+// vendor access review is its sponsor of today, so a sponsor who handed the
+// identity over no longer decides it.
 func itemReviewedBy(alias, param string) string {
-	return `(` + alias + `.reviewer_id IS NOT NULL AND ` + param + ` = CASE WHEN ` + alias + `.user_id IS NULL THEN ` + alias + `.reviewer_id::text
+	return `(` + alias + `.reviewer_id IS NOT NULL AND ` + param + ` = CASE
+		WHEN ` + alias + `.user_id IS NULL OR NOT EXISTS (SELECT 1 FROM access_reviews rv
+			WHERE rv.id = ` + alias + `.review_id AND rv.org_id = ` + alias + `.org_id AND rv.type = 'vendor_access')
+		THEN ` + alias + `.reviewer_id::text
 		ELSE (SELECT sp.sponsor_user_id::text FROM users sp WHERE sp.id = ` + alias + `.user_id AND sp.org_id = ` + alias + `.org_id) END)`
 }
 
@@ -94,7 +96,7 @@ type campaignRefusal string
 func (e campaignRefusal) Error() string { return string(e) }
 
 // normalizeVendorCampaign fills a vendor access campaign's defaults (quarterly,
-// reviewed by each sponsor, 30 days) and refuses a setting the review would not
+// reviewed by each sponsor) and refuses a setting the review would not
 // act on. A campaign of another type may not ask for sponsors.
 func (s *Service) normalizeVendorCampaign(ctx context.Context, orgID string, c *ScheduledCampaign) error {
 	if ReviewType(c.Type) != ReviewTypeVendorAccess {
@@ -110,13 +112,10 @@ func (s *Service) normalizeVendorCampaign(ctx context.Context, orgID string, c *
 	default:
 		return campaignRefusal("schedule must be once, quarterly, semi_annual or annual")
 	}
-	if c.DurationDays <= 0 {
-		c.DurationDays = defaultVendorReviewDays
-	}
 	switch c.ReviewerStrategy {
 	case "", reviewerStrategySponsor:
 		c.ReviewerStrategy, c.ReviewerID, c.ReviewerRole = reviewerStrategySponsor, nil, nil
-	case "specific_user":
+	case reviewerStrategySpecificUser:
 		if c.ReviewerID == nil || uuid.Validate(*c.ReviewerID) != nil {
 			return campaignRefusal("reviewer_id is required for a specific reviewer")
 		}
@@ -530,7 +529,7 @@ func (s *Service) reviewsAnItem(ctx context.Context, reviewID, userID string) bo
 }
 
 // checkVendorReviewDeadlines ends the vendor access campaign runs past their
-// deadline, each under its own organization. With auto_revoke, what nobody
+// deadline and grace period, each under its own organization. With auto_revoke, what nobody
 // decided is revoked, and a run is closed only once every such revocation has
 // committed, so a failed one is tried again on the next tick.
 func (s *Service) checkVendorReviewDeadlines(ctx context.Context) {
@@ -540,7 +539,7 @@ func (s *Service) checkVendorReviewDeadlines(ctx context.Context) {
 		   FROM campaign_runs cr
 		   JOIN certification_campaigns c ON c.id = cr.campaign_id AND c.org_id = cr.org_id
 		   JOIN access_reviews ar ON ar.id = cr.review_id AND ar.org_id = cr.org_id
-		  WHERE cr.status = 'in_progress' AND cr.deadline < NOW() AND ar.type = 'vendor_access'`)
+		  WHERE cr.status = 'in_progress' AND `+campaignRunEndsSQL+` < NOW() AND ar.type = 'vendor_access'`)
 	if err != nil {
 		s.logger.Error("Failed to query expired vendor review runs", zap.Error(err))
 		return

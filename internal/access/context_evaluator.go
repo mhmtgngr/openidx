@@ -537,26 +537,24 @@ func (s *Service) checkIPThreat(ctx context.Context, ip string) (threatType stri
 }
 
 // handleAuthDecide is the forward-auth endpoint called by APISIX for every proxied request.
-// It evaluates authentication and context, returning 200 (allow) with identity headers or 403 (deny).
+// It evaluates authentication and context, returning 200 (allow) with identity headers or
+// refusing. No middleware requires a credential in front of it: what admits a request is
+// the route's own rule, the proxy session cookie or a service token it lists.
 func (s *Service) handleAuthDecide(c *gin.Context) {
 	// Extract the original request info from headers (set by APISIX forward-auth)
-	originalHost := c.GetHeader("X-Forwarded-Host")
-	if originalHost == "" {
-		// Not c.GetHeader("Host"): the server moves Host out of the header
-		// map, so that read was always empty, and findRouteByHost matched an
-		// empty host against every route and answered for the first.
-		originalHost = c.Request.Host
-	}
+	originalHost := forwardAuthHost(c)
 	originalURI := c.GetHeader("X-Forwarded-Uri")
 	originalMethod := c.GetHeader("X-Forwarded-Method")
 	if originalMethod == "" {
 		originalMethod = c.Request.Method
 	}
 
-	// Find the matching route
-	route, err := s.findRouteByHost(c.Request.Context(), originalHost)
-	if err != nil || route == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "no route configured for host"})
+	route, handled := s.forwardAuthRoute(c)
+	if handled {
+		return
+	}
+	if route == nil {
+		s.refuseWithoutRoute(c, originalHost, originalURI)
 		return
 	}
 
@@ -620,16 +618,7 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 		return
 	}
 	if session == nil {
-		// Redirect to login with path-only redirect_url.
-		// Using a relative path avoids port-stripping issues (APISIX's X-Forwarded-Host
-		// uses nginx $host which drops the port). The browser resolves relative redirects
-		// against the current page URL, preserving the correct host:port.
-		redirectPath := originalURI
-		if redirectPath == "" {
-			redirectPath = "/"
-		}
-		loginURL := fmt.Sprintf("/access/.auth/login?redirect_url=%s", url.QueryEscape(redirectPath))
-		c.Redirect(http.StatusFound, loginURL)
+		sendToSignIn(c, originalURI)
 		return
 	}
 
@@ -734,6 +723,12 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 		return
 	}
 
+	// The edge carries an admitted request itself, so a vendor's is recorded
+	// here or not admitted (vendor_web_journal.go).
+	if !s.journalForwardAuthRequest(c, route, session) {
+		return
+	}
+
 	// Update session activity (also slides the idle-timeout window)
 	s.updateSessionActivity(c, session)
 
@@ -750,6 +745,35 @@ func (s *Service) handleAuthDecide(c *gin.Context) {
 	})
 
 	c.Status(http.StatusOK)
+}
+
+// sendToSignIn redirects to login with a path-only redirect_url. A relative
+// path avoids port-stripping issues (APISIX's X-Forwarded-Host uses nginx $host
+// which drops the port): the browser resolves it against the current page URL,
+// preserving the correct host:port.
+func sendToSignIn(c *gin.Context, originalURI string) {
+	if originalURI == "" {
+		originalURI = "/"
+	}
+	c.Redirect(http.StatusFound, fmt.Sprintf("/access/.auth/login?redirect_url=%s", url.QueryEscape(originalURI)))
+}
+
+// refuseWithoutRoute answers forward-auth for a host no enabled route serves.
+// Anyone can ask, so the answer is the one a route that asks for sign-in gives
+// a caller with no session of it, and does not say which hosts are published.
+func (s *Service) refuseWithoutRoute(c *gin.Context, host, originalURI string) {
+	if presentedServiceToken(c) != "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid service token", "code": "service_token_invalid"})
+		return
+	}
+	if _, handled := s.cookieSession(c, host); handled {
+		return
+	}
+	if scheme, _, _ := strings.Cut(c.GetHeader("Authorization"), " "); strings.EqualFold(scheme, "Bearer") {
+		answerCredentialNotForRoute(c)
+		return
+	}
+	sendToSignIn(c, originalURI)
 }
 
 // handleValidatePolicy validates a policy DSL expression without evaluating it
@@ -776,17 +800,19 @@ func (s *Service) handleValidatePolicy(c *gin.Context) {
 	})
 }
 
-// forwardAuthConsumedAuthorization reports whether the access service
-// authenticated this forward-auth request with its Authorization header:
-// through a service token the route admits, or through the bearer middleware
-// in front of the endpoint, which binds a subject only from a credential it
-// verified. Either way the header is an OpenIDX credential, and not the
-// application's.
+// forwardAuthConsumedAuthorization reports whether this forward-auth request's
+// Authorization header is an OpenIDX credential, and not the application's:
+// a service token the route admits, any other API key, or an access token
+// SoftAuth verified, which alone binds a subject.
 func forwardAuthConsumedAuthorization(c *gin.Context, session *ProxySession) bool {
 	if c.GetHeader("Authorization") == "" {
 		return false
 	}
 	if session != nil && session.bearer != "" {
+		return true
+	}
+	scheme, token, _ := strings.Cut(c.GetHeader("Authorization"), " ")
+	if strings.EqualFold(scheme, "Bearer") && strings.HasPrefix(strings.TrimSpace(token), serviceTokenPrefix) {
 		return true
 	}
 	return c.GetString("user_id") != "" || c.GetString("service_account_id") != "" || c.GetString("api_key_id") != ""

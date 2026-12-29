@@ -16,6 +16,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -144,9 +145,9 @@ func (s *Service) explainService(ctx context.Context, name string) ResourceDiagn
 
 	hostHop := ChainHop{
 		Step: 3, Title: "The target it forwards to",
-		Technical: "host.v1 config " + name + "-host",
+		Technical: "host.v1 config " + hostConfigName(name),
 	}
-	if configs[name+"-host"] {
+	if slices.ContainsFunc(hostConfigNames(name), func(n string) bool { return configs[n] }) {
 		hostHop.Status = "ok"
 		hostHop.Detail = "a target host and port are set"
 	} else {

@@ -57,16 +57,22 @@ const watchTicket = (id: string) =>
 
 const wsURL = (path: string) => baseURL.replace(/^http/, 'ws') + path
 
+// The page shares this query, to offer the tab to a sponsor whose only work is
+// here.
+export function useSponsoredSupportSessions() {
+  return useQuery({
+    queryKey: ['sponsored-support-sessions'],
+    queryFn: () => api.get<{ sessions: SponsoredSupportSession[] }>('/api/v1/access/remote-support/sponsored/sessions'),
+    refetchInterval: 30_000,
+  })
+}
+
 export function SponsoredVendorSupport() {
   const { t } = useTranslation()
   const { toast } = useToast()
   const queryClient = useQueryClient()
   const [watching, setWatching] = useState<{ session: SponsoredSupportSession; wsPath: string } | null>(null)
-  const { data } = useQuery({
-    queryKey: ['sponsored-support-sessions'],
-    queryFn: () => api.get<{ sessions: SponsoredSupportSession[] }>('/api/v1/access/remote-support/sponsored/sessions'),
-    refetchInterval: 30_000,
-  })
+  const { data } = useSponsoredSupportSessions()
   const watch = useMutation({
     mutationFn: (s: SponsoredSupportSession) => watchTicket(s.id),
     onSuccess: (res, s) => setWatching({ session: s, wsPath: res.watch_ws }),

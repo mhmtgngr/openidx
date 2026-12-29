@@ -384,7 +384,7 @@ func (s *Service) handleIdPSSO(c *gin.Context) {
 		err = fmt.Errorf("%w: not a SAML 2.0 AuthnRequest", ErrInvalidAuthnRequest)
 	}
 	if err != nil {
-		s.logger.Warn("Failed to decode AuthnRequest", zap.Error(err))
+		s.logger.Warn("Failed to decode AuthnRequest", logsafe.String("error", err.Error()))
 		s.logAuditEvent(ctx, "authentication", "saml_idp", "sso", "failure",
 			"", c.ClientIP(), "", "service_provider", map[string]interface{}{"reason": "invalid_authn_request"})
 		s.samlRefuse(c, http.StatusBadRequest, "Invalid SAMLRequest")

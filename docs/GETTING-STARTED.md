@@ -88,6 +88,7 @@ go build -o bin/provisioning-service ./cmd/provisioning-service
 go build -o bin/oauth-service ./cmd/oauth-service
 go build -o bin/audit-service ./cmd/audit-service
 go build -o bin/admin-api ./cmd/admin-api
+go build -o bin/access-service ./cmd/access-service
 ```
 
 ### 5. Start Services
@@ -113,6 +114,10 @@ export DATABASE_URL="postgresql://openidx:openidx_secret@localhost:5432/openidx?
 export REDIS_URL="redis://:redis_secret@localhost:6379"
 ./bin/provisioning-service
 ```
+
+The console also calls `admin-api`, `audit-service` and `access-service`
+(published applications and privileged access). Start each the same way, with
+the same two variables.
 
 ### 6. Start Frontend
 
@@ -354,31 +359,13 @@ password still authenticates
 (`identity.EnsureDefaultAdminRotated`, called from both service mains).
 Rotate it while still in development and the gate never bothers you.
 
-### 2. Register OAuth Client for Admin Console
+### 2. Get a token for the calls below
 
-```bash
-curl -X POST http://localhost:8006/api/v1/oauth/clients \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "Admin Console",
-    "description": "OpenIDX Administration Console",
-    "type": "web",
-    "redirect_uris": ["http://localhost:3000/callback"],
-    "grant_types": ["authorization_code", "refresh_token"],
-    "response_types": ["code"],
-    "scopes": ["openid", "profile", "email", "offline_access"],
-    "pkce_required": true,
-    "allow_refresh_token": true,
-    "access_token_lifetime": 3600,
-    "refresh_token_lifetime": 86400,
-    "api_access": true
-  }'
-```
-
-Save the `client_id` and `client_secret` from the response. `api_access` lets
-the console's access tokens call OpenIDX's own APIs; a client registered
-without it can sign users in but its tokens are refused by those APIs (see
-[OAUTH-OIDC.md](OAUTH-OIDC.md#which-applications-may-call-openidxs-apis)).
+The migrations create the console's own OAuth client (`admin-console`), so
+there is nothing to register for it. The console does each of the tasks below
+after you sign in. The `curl` calls need the access token of an administrator
+in `TOKEN`; without it the APIs refuse them. To register a client of your own,
+see [Register an OAuth Client](#register-an-oauth-client).
 
 ### 3. Configure SSO with an External Provider
 
@@ -390,6 +377,7 @@ Use the following API call to register an external provider. Replace the `issuer
 
 ```bash
 curl -X POST http://localhost:8001/api/v1/identity/providers \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "name": "Google",
@@ -413,13 +401,13 @@ curl -X POST http://localhost:8001/api/v1/identity/providers \
 
 ```bash
 curl -X POST http://localhost:8002/api/v1/governance/reviews \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "id": "review-001",
     "name": "Q1 2026 User Access Review",
     "description": "Quarterly review of all user access rights",
     "type": "user_access",
-    "reviewer_id": "admin-user-id",
+    "reviewer_id": "00000000-0000-0000-0000-000000000001",
     "start_date": "2026-01-20T00:00:00Z",
     "end_date": "2026-01-31T23:59:59Z"
   }'
@@ -475,22 +463,18 @@ go generate ./...
 
 ### Database Migrations
 
+The schema is part of the code, in `internal/migrations`, and `cmd/migrate` is
+the only tool that applies it (see [Initialize Database](#3-initialize-database)).
+Do not use another migration tool on this database.
+
 ```bash
-# Install golang-migrate
-go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@latest
-
-# Create new migration
-migrate create -ext sql -dir migrations -seq create_users_table
-
-# Run migrations
-migrate -path migrations -database "postgresql://openidx:openidx_secret@localhost:5432/openidx?sslmode=disable" up
-
-# Rollback
-migrate -path migrations -database "postgresql://openidx:openidx_secret@localhost:5432/openidx?sslmode=disable" down 1
-
-# Check version
-migrate -path migrations -database "postgresql://openidx:openidx_secret@localhost:5432/openidx?sslmode=disable" version
+go run ./cmd/migrate status   # what is applied
+go run ./cmd/migrate up       # apply what is pending
+go run ./cmd/migrate down     # roll back one
 ```
+
+A new migration has both an up and a down, and a new tenant table is
+organization-scoped with row-level security like its neighbours.
 
 ---
 
@@ -536,6 +520,7 @@ curl http://localhost:8003/scim/v2/ServiceProviderConfig
 
 # Test user creation
 curl -X POST http://localhost:8001/api/v1/identity/users \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"userName": "test", "emails": [{"value": "test@example.com", "primary": true}], "enabled": true}'
 ```
@@ -607,6 +592,7 @@ docker system prune -a --volumes
 **Via API:**
 ```bash
 curl -X POST http://localhost:8001/api/v1/identity/users \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "userName": "john.doe",
@@ -628,6 +614,7 @@ curl -X POST http://localhost:8001/api/v1/identity/users \
 **Via API:**
 ```bash
 curl -X POST http://localhost:8006/api/v1/oauth/clients \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "name": "My App",
@@ -638,7 +625,7 @@ curl -X POST http://localhost:8006/api/v1/oauth/clients \
 ```
 
 **Via Admin Console:**
-1. Go to Applications
+1. Go to **Resources & Access > Applications**
 2. Click "Register Application"
 3. Fill in details
 4. Copy Client ID and Secret
@@ -646,7 +633,9 @@ curl -X POST http://localhost:8006/api/v1/oauth/clients \
 ### Configure SCIM for Okta
 
 1. **In OpenIDX:**
-   - Register OAuth client (type: service)
+   - Register OAuth client (type: service) with API access
+     (**May call the OpenIDX API**, or `"api_access": true`) and the
+     `client_credentials` grant
    - Note Client ID and Secret
 
 2. **In Okta:**

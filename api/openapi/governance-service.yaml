@@ -711,6 +711,12 @@ paths:
         identities. Its reviewer_strategy is sponsor (the default) or
         specific_user, and its schedule defaults to quarterly. Any other
         setting is refused, as is the sponsor strategy on another type.
+        For another type the strategy is manager, app_owner (the owner the
+        entitlement catalog records), specific_user or role (role_based is
+        stored as role); an administrator reviews what the strategy finds
+        nobody for. A duration_days of zero or less, or none, is 30. With
+        auto_revoke, undecided grants are removed grace_period_days after the
+        deadline.
       x-openidx-handler: internal/governance.(*Service).handleCreateCampaign
       requestBody:
         required: false

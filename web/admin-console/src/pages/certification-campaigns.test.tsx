@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -101,6 +101,39 @@ describe('CertificationCampaignsPage', () => {
     expect(
       await screen.findByPlaceholderText(/q1 2026 access certification/i),
     ).toBeInTheDocument()
+  })
+
+  it('sends the role strategy under the name the server reads, with the role', async () => {
+    const user = userEvent.setup()
+    render(<CertificationCampaignsPage />, { wrapper: createWrapper() })
+    await screen.findByText('Q1 User Access Review')
+    await user.click(screen.getByRole('button', { name: /create campaign/i }))
+    await user.type(screen.getByPlaceholderText('Q1 2026 Access Certification'), 'Roles')
+    // No role is asked for until the strategy needs one.
+    expect(screen.queryByLabelText('Reviewer role name')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('combobox', { name: /reviewer strategy/i }))
+    await user.click(await screen.findByRole('option', { name: /role-based/i }))
+    await user.type(screen.getByLabelText('Reviewer role name'), 'auditor')
+    await user.click(screen.getByPlaceholderText('Q1 2026 Access Certification').closest('form')!.querySelector('button[type="submit"]')!)
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/v1/governance/campaigns',
+      expect.objectContaining({ reviewer_strategy: 'role', reviewer_role: 'auditor' }),
+    )
+  })
+
+  it('sends no grace period when the administrator sets it to 0', async () => {
+    const user = userEvent.setup()
+    render(<CertificationCampaignsPage />, { wrapper: createWrapper() })
+    await screen.findByText('Q1 User Access Review')
+    await user.click(screen.getByRole('button', { name: /create campaign/i }))
+    await user.type(screen.getByPlaceholderText('Q1 2026 Access Certification'), 'Now')
+    await user.click(screen.getByLabelText(/auto-revoke/i))
+    fireEvent.change(screen.getByLabelText(/grace period/i), { target: { value: '0' } })
+    await user.click(screen.getByPlaceholderText('Q1 2026 Access Certification').closest('form')!.querySelector('button[type="submit"]')!)
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/v1/governance/campaigns',
+      expect.objectContaining({ auto_revoke: true, grace_period_days: 0 }),
+    )
   })
 
   it('sends a vendor access campaign to sponsors, quarterly', async () => {

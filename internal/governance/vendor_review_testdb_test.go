@@ -519,6 +519,12 @@ func TestAVendorAccessCampaignDefaultsAndItsDeadline(t *testing.T) {
 		t.Errorf("revoked before the deadline")
 	}
 	f.exec(`UPDATE campaign_runs SET deadline = NOW() - interval '1 minute' WHERE id = $1`, run.ID)
+	f.exec(`UPDATE certification_campaigns SET grace_period_days = 1 WHERE id = $1`, run.CampaignID)
+	f.s.checkVendorReviewDeadlines(sweep)
+	if !f.held(f.vendor)["pam_entry"] {
+		t.Errorf("revoked inside the grace period")
+	}
+	f.exec(`UPDATE certification_campaigns SET grace_period_days = 0 WHERE id = $1`, run.CampaignID)
 	f.s.checkVendorReviewDeadlines(sweep)
 	held := f.held(f.vendor)
 	for _, k := range vendorKinds {

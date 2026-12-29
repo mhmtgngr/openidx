@@ -165,6 +165,11 @@ export function IdentityProvidersPage() {
       ? t('pages.identityProviders.form.invalidJson', { field: err.message })
       : null
 
+  const secretRequired = (err: Error) =>
+    (err as { response?: { data?: { code?: string } } }).response?.data?.code === 'client_secret_required'
+      ? t('pages.identityProviders.toasts.secretRequired')
+      : null
+
   const createMutation = useMutation({
     mutationFn: (data: ProviderFormData) =>
       api.createIdentityProvider({
@@ -209,7 +214,7 @@ export function IdentityProvidersPage() {
       toast({ title: t('pages.identityProviders.toasts.updated') })
     },
     onError: (err: Error) => {
-      toast({ title: t('common.error'), description: invalidJSON(err) ?? t('pages.identityProviders.toasts.updateFailed'), variant: 'destructive' })
+      toast({ title: t('common.error'), description: invalidJSON(err) ?? secretRequired(err) ?? t('pages.identityProviders.toasts.updateFailed'), variant: 'destructive' })
     },
   })
 

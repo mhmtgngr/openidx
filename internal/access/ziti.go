@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1965,6 +1966,32 @@ func (zm *ZitiManager) configTypeFallback(typeName string) string {
 
 // ---- Route Ziti Setup/Teardown ----
 
+const hostConfigSuffix = "-host"
+
+// hostConfigName is the name of a Ziti service's host.v1 config.
+func hostConfigName(serviceName string) string { return serviceName + hostConfigSuffix }
+
+// hostConfigNames is every name a service's host.v1 config may be under: the
+// one above, and the one route provisioning used before, which an install may
+// still hold.
+func hostConfigNames(serviceName string) []string {
+	return []string{hostConfigName(serviceName), "openidx-host-" + serviceName}
+}
+
+// deleteHostConfigs removes a service's host.v1 config under every name it may
+// have. The earlier name of one service can be the current name of another's
+// ("a-host" and "openidx-host-a"), and that one is left alone.
+func (zm *ZitiManager) deleteHostConfigs(ctx context.Context, serviceName string) error {
+	var errs []error
+	for _, name := range hostConfigNames(serviceName) {
+		if owner, ok := strings.CutSuffix(name, hostConfigSuffix); ok && owner != serviceName && !zm.serviceAbsent(owner) {
+			continue
+		}
+		errs = append(errs, zm.deleteEdgeEntityByName(ctx, "configs", name))
+	}
+	return errors.Join(errs...)
+}
+
 // SetupZitiForRoute creates all Ziti resources needed for a proxy route. The
 // host is judged, and the host.v1 config is written with the judged address,
 // the route's pinned one when it has it (publish_target_pin.go).
@@ -1998,26 +2025,28 @@ func (zm *ZitiManager) setupZitiForRoute(ctx context.Context, routeID, serviceNa
 	})
 
 	// Create a host.v1 config that tells Ziti where to forward traffic
-	configBody, _ := json.Marshal(map[string]interface{}{
-		"name":         fmt.Sprintf("openidx-host-%s", serviceName),
-		"configTypeId": zm.resolveConfigTypeID("host.v1"),
-		"data": map[string]interface{}{
-			"protocol":         "tcp",
-			"address":          configAddr,
-			"port":             port,
-			"forwardProtocol":  true,
-			"allowedProtocols": []string{"tcp"},
-			"forwardAddress":   true,
-			"allowedAddresses": []string{configAddr},
-			"forwardPort":      true,
-			"allowedPortRanges": []map[string]int{
-				{"low": port, "high": port},
-			},
+	hostData := map[string]interface{}{
+		"protocol":         "tcp",
+		"address":          configAddr,
+		"port":             port,
+		"forwardProtocol":  true,
+		"allowedProtocols": []string{"tcp"},
+		"forwardAddress":   true,
+		"allowedAddresses": []string{configAddr},
+		"forwardPort":      true,
+		"allowedPortRanges": []map[string]int{
+			{"low": port, "high": port},
 		},
+	}
+	configBody, _ := json.Marshal(map[string]interface{}{
+		"name":         hostConfigName(serviceName),
+		"configTypeId": zm.resolveConfigTypeID("host.v1"),
+		"data":         hostData,
 	})
 
 	configData, configStatus, err := zm.mgmtRequest("POST", "/edge/management/v1/configs", configBody)
 	var configID string
+	created := false
 	if err == nil && (configStatus == http.StatusCreated || configStatus == http.StatusOK) {
 		var configResp struct {
 			Data struct {
@@ -2026,7 +2055,14 @@ func (zm *ZitiManager) setupZitiForRoute(ctx context.Context, routeID, serviceNa
 		}
 		if json.Unmarshal(configData, &configResp) == nil {
 			configID = configResp.Data.ID
+			created = true
 			zm.logger.Info("Created host.v1 config", zap.String("id", configID))
+		}
+	} else if zm.serviceAbsent(serviceName) {
+		// The name is taken by a config no service has: it becomes this one's.
+		if configID, err = zm.EnsureConfig(ctx, hostConfigName(serviceName), "host.v1", hostData); err != nil {
+			zm.logger.Warn("Failed to take over the host.v1 config, creating service without it",
+				logsafe.String("error", err.Error()))
 		}
 	} else {
 		zm.logger.Warn("Failed to create host.v1 config, creating service without it",
@@ -2045,11 +2081,16 @@ func (zm *ZitiManager) setupZitiForRoute(ctx context.Context, routeID, serviceNa
 	body, _ = json.Marshal(svcPayload)
 
 	respData, statusCode, err := zm.mgmtRequest("POST", "/edge/management/v1/services", body)
-	if err != nil {
-		return fmt.Errorf("failed to create ziti service: %w", err)
+	if err == nil && statusCode != http.StatusCreated && statusCode != http.StatusOK {
+		err = fmt.Errorf("unexpected status %d creating service: %s", statusCode, string(respData))
 	}
-	if statusCode != http.StatusCreated && statusCode != http.StatusOK {
-		return fmt.Errorf("unexpected status %d creating service: %s", statusCode, string(respData))
+	if err != nil {
+		if created {
+			if derr := zm.deleteEdgeEntityByName(ctx, "configs", hostConfigName(serviceName)); derr != nil {
+				zm.logger.Warn("Failed to remove the host.v1 config of a service that was not created", zap.Error(derr))
+			}
+		}
+		return fmt.Errorf("failed to create ziti service: %w", err)
 	}
 
 	var svcResp struct {
@@ -2227,6 +2268,22 @@ func (zm *ZitiManager) deleteEdgeEntityByName(ctx context.Context, collection, n
 	return nil
 }
 
+// serviceAbsent reports that the controller answered and holds no service of
+// this name.
+func (zm *ZitiManager) serviceAbsent(name string) bool {
+	data, status, err := zm.mgmtRequest("GET", "/edge/management/v1/services?filter="+zitiFilterEquals("name", name), nil)
+	if err != nil || status != http.StatusOK {
+		return false
+	}
+	var resp struct {
+		Data []edgeEntity `json:"data"`
+	}
+	if json.Unmarshal(data, &resp) != nil {
+		return false
+	}
+	return !slices.ContainsFunc(resp.Data, func(e edgeEntity) bool { return e.Name == name })
+}
+
 // edgeEntity is the minimal shape of a Ziti management object (service, policy,
 // config, serp) used for orphan detection.
 type edgeEntity struct {
@@ -2271,7 +2328,6 @@ func (zm *ZitiManager) TeardownZitiServiceByName(ctx context.Context, serviceNam
 		{"service-policies", "openidx-bind-" + serviceName},
 		{"service-policies", "openidx-dial-" + serviceName},
 		{"service-edge-router-policies", "openidx-serp-" + serviceName},
-		{"configs", serviceName + "-host"},
 		{"configs", serviceName + "-intercept"},
 		{"services", serviceName},
 	} {
@@ -2279,6 +2335,9 @@ func (zm *ZitiManager) TeardownZitiServiceByName(ctx context.Context, serviceNam
 			zm.logger.Warn("teardown-by-name: delete failed",
 				zap.String("collection", p.col), zap.String("name", p.name), zap.Error(err))
 		}
+	}
+	if err := zm.deleteHostConfigs(ctx, serviceName); err != nil {
+		zm.logger.Warn("teardown-by-name: delete host.v1 config", logsafe.String("svc", serviceName), zap.Error(err))
 	}
 	return nil
 }
@@ -2335,9 +2394,9 @@ func (zm *ZitiManager) teardownZitiService(ctx context.Context, zitiServiceID, s
 	// Remove the name-keyed host.v1 config and service-edge-router policy.
 	// These are NOT tracked in ziti_service_policies, so the loop above
 	// misses them — without this they orphan on the controller (the
-	// openidx-<svc>-host config + openidx-serp-<svc> policy left behind by a
+	// <svc>-host config + openidx-serp-<svc> policy left behind by a
 	// route delete or rename).
-	if err := zm.deleteEdgeEntityByName(ctx, "configs", serviceName+"-host"); err != nil {
+	if err := zm.deleteHostConfigs(ctx, serviceName); err != nil {
 		zm.logger.Warn("teardown: delete host.v1 config", logsafe.String("svc", serviceName), zap.Error(err))
 	}
 	if err := zm.deleteEdgeEntityByName(ctx, "service-edge-router-policies", "openidx-serp-"+serviceName); err != nil {
@@ -3311,7 +3370,7 @@ func (zm *ZitiManager) ProvisionDialableService(ctx context.Context, spec Dialab
 	}
 
 	// 1. host.v1 — edge router forwards straight to the real backend.
-	hostCfgID, err := zm.CreateHostV1ConfigFixed(ctx, spec.Name+"-host", spec.TargetHost, spec.TargetPort)
+	hostCfgID, err := zm.CreateHostV1ConfigFixed(ctx, hostConfigName(spec.Name), spec.TargetHost, spec.TargetPort)
 	if err != nil {
 		return "", fmt.Errorf("host.v1 config: %w", err)
 	}
