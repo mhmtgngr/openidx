@@ -48,3 +48,4 @@ The kill switch does not expire a permission given to a role or a group. It also
 - [Privileged access](privileged-access.md): the other options of an entry.
 - [Network access](network-access.md): what the kill switch ends for applications.
 - [Single sign-on and a second factor](first-sso.md).
+- [A vendor on a server and a web application](first-vendor.md).

@@ -380,3 +380,76 @@ func TestALiveVendorWebSessionStaysListedAndEndable(t *testing.T) {
 		t.Errorf("the employee was refused: %d", code)
 	}
 }
+
+// decide asks the forward-auth endpoint about one request, as APISIX does for
+// a route whose data it carries itself.
+func (v *vendorWebFixture) decide(host, cookie, method, uri string) int {
+	v.t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, v.p.srv.URL+decidePath, nil)
+	req.Host = v.p.ownHost
+	// The access API's authentication stands in front of decide, as in a
+	// deployment outside development.
+	req.Header.Set("Authorization", "Bearer "+v.p.issuer.bearer(v.t, v.p.f.userA, v.p.f.orgA))
+	req.Header.Set("X-Forwarded-Host", host)
+	if method != "" {
+		req.Header.Set("X-Forwarded-Method", method)
+	}
+	if uri != "" {
+		req.Header.Set("X-Forwarded-Uri", uri)
+	}
+	req.AddCookie(&http.Cookie{Name: liveTestCookie, Value: cookie})
+	resp, err := v.p.client.Do(req)
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode
+}
+
+// A request APISIX carries itself is journaled where forward-auth sees it,
+// under the same rules as one the proxy carries, and once.
+func TestAVendorsForwardAuthRequestsAreJournaled(t *testing.T) {
+	v := newVendorWebFixture(t)
+	f := v.p.f
+	journal := func() string {
+		return v.count(`SELECT COALESCE(string_agg(method || ' ' || path || ' ' || COALESCE(status::text, '-'), ',' ORDER BY seq), '')
+			FROM vendor_web_requests WHERE org_id = $1::uuid`, f.orgA)
+	}
+
+	if code := v.decide(v.hostOne, v.vendorCookie, "POST", "/a%3Fb/upload?token=QUERYSECRET"); code != http.StatusOK {
+		t.Fatalf("decide for the vendor: %d", code)
+	}
+	if got, want := journal(), "POST /a%3Fb/upload -"; got != want {
+		t.Fatalf("journal = %q, want %q", got, want)
+	}
+	if code := v.decide(v.hostOne, v.employeeCookie, "GET", "/employee"); code != http.StatusOK {
+		t.Fatalf("decide for an employee: %d", code)
+	}
+	// A request forward-auth does not admit, and one the proxy carries, are
+	// not written a second time here.
+	if code := v.decide(v.hostTwo, v.vendorCookie, "GET", "/wrong-host"); code == http.StatusOK {
+		t.Fatal("a session was admitted on another host")
+	}
+	if code := v.get(v.hostOne, v.vendorCookie, "/proxied"); code != http.StatusOK {
+		t.Fatalf("proxied: %d", code)
+	}
+	if got, want := journal(), "POST /a%3Fb/upload -,GET /proxied 200"; got != want {
+		t.Fatalf("journal = %q, want %q", got, want)
+	}
+
+	// What cannot be recorded is not admitted: an edge that does not say what
+	// was asked, and a journal that cannot be written.
+	for _, miss := range [][2]string{{"", "/x"}, {"GET", ""}, {"GET", "not a uri"}} {
+		if code := v.decide(v.hostOne, v.vendorCookie, miss[0], miss[1]); code != http.StatusServiceUnavailable {
+			t.Errorf("decide with method %q and uri %q: %d, want 503", miss[0], miss[1], code)
+		}
+	}
+	f.liveExec(t, `ALTER TABLE vendor_web_requests ADD CONSTRAINT test_unwritable CHECK (false) NOT VALID`)
+	if code := v.decide(v.hostOne, v.vendorCookie, "GET", "/unrecorded"); code != http.StatusServiceUnavailable {
+		t.Errorf("decide while the journal cannot be written: %d, want 503", code)
+	}
+	if code := v.decide(v.hostOne, v.employeeCookie, "GET", "/employee"); code != http.StatusOK {
+		t.Errorf("an employee while the journal cannot be written: %d", code)
+	}
+}

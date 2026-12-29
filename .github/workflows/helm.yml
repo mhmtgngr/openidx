@@ -2273,3 +2273,4 @@ jobs:
         run: |
           kubectl get pods -A
           kubectl -n openidx get events --sort-by=.lastTimestamp | tail -40
+          kubectl -n openidx logs deploy/openidx-access-service --tail=60

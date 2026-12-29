@@ -28,6 +28,7 @@ import (
 
 	"github.com/openidx/openidx/internal/abac"
 	"github.com/openidx/openidx/internal/appaccess"
+	"github.com/openidx/openidx/internal/common/cell"
 	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/database"
 	"github.com/openidx/openidx/internal/common/middleware"
@@ -492,6 +493,22 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		auth.POST("/justify", svc.handleJustifySubmit)
 	}
 
+	// Forward-auth, which the edge asks about each request. A browser holds the
+	// proxy session cookie and no bearer, so this is outside authMiddleware in
+	// every environment and handleAuthDecide decides by itself. SoftAuth still
+	// verifies a bearer that is presented, and refuses a revoked one and another
+	// organization's; the cell guard reads that token's cell.
+	var cellID string
+	if svc.config != nil {
+		cellID = svc.config.CellID
+	}
+	decide := router.Group("/api/v1/access/auth", svc.forwardAuthOrganization,
+		middleware.SoftAuth(svc.oauthJWKSURL), cell.Guard(cellID, svc.logger))
+	{
+		decide.POST("/decide", svc.handleAuthDecide)
+		decide.GET("/decide", svc.handleAuthDecide)
+	}
+
 	// Admin API for route management (requires auth)
 	api := router.Group("/api/v1/access")
 	// A browser cannot set an Authorization header on a WebSocket, so its
@@ -919,10 +936,6 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		api.POST("/certificates/apisix/enable", adminOnly, platformOnly, svc.handleEnableAPISIXSSL)
 		api.POST("/certificates/apisix/disable", adminOnly, platformOnly, svc.handleDisableAPISIXSSL)
 		api.GET("/certificates/status", svc.handleGetCertStatus)
-
-		// Forward-auth endpoint for APISIX
-		api.POST("/auth/decide", svc.handleAuthDecide)
-		api.GET("/auth/decide", svc.handleAuthDecide)
 
 		// Policy DSL validation
 		api.POST("/routes/validate-policy", svc.handleValidatePolicy)

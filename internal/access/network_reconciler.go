@@ -206,7 +206,7 @@ func (rec *ZitiReconciler) ensureNetworkService(ctx context.Context, zm *ZitiMan
 	if err != nil {
 		return err
 	}
-	hostID, err := zm.EnsureConfig(ctx, d.ServiceName+"-host", "host.v1", hostData)
+	hostID, err := zm.EnsureConfig(ctx, hostConfigName(d.ServiceName), "host.v1", hostData)
 	if err != nil {
 		return err
 	}
@@ -427,7 +427,7 @@ func (rec *ZitiReconciler) pruneNetworkServices(ctx context.Context, zm *ZitiMan
 			rec.logger.Warn("network prune: delete service failed", zap.String("svc", s.Name), zap.Error(err))
 			continue
 		}
-		for _, c := range []string{s.Name + "-intercept", s.Name + "-host"} {
+		for _, c := range []string{s.Name + "-intercept", hostConfigName(s.Name)} {
 			if err := zm.deleteEdgeEntityByName(ctx, "configs", c); err != nil {
 				rec.logger.Debug("network prune: delete config", zap.String("name", c), zap.Error(err))
 			}

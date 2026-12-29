@@ -837,6 +837,8 @@ paths:
       responses:
         '200':
           description: Provider updated
+        '400':
+          description: Invalid body, or `client_secret_required` when issuer_url or discovery_url changes without the client secret
     delete:
       tags: [Identity Providers]
       summary: Delete identity provider
@@ -6489,6 +6491,8 @@ components:
           type: string
         client_secret:
           type: string
+          writeOnly: true
+          description: Stored encrypted and never returned. An update without it (or with null) keeps the stored secret, and is refused when it changes issuer_url or discovery_url; an empty string removes it.
         scopes:
           type: array
           items:

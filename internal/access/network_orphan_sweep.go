@@ -174,7 +174,7 @@ func (zm *ZitiManager) classifyNetworkObject(collection string, o zitiListedObje
 	}
 	switch collection {
 	case "configs":
-		for suffix, typ := range map[string]string{"-intercept": "intercept.v1", "-host": "host.v1"} {
+		for suffix, typ := range map[string]string{"-intercept": "intercept.v1", hostConfigSuffix: "host.v1"} {
 			svc, ok := strings.CutSuffix(o.Name, suffix)
 			if !ok {
 				continue

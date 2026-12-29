@@ -2470,6 +2470,8 @@ func (s *Service) CreateCampaign(ctx context.Context, campaign *ScheduledCampaig
 	if campaign.Status == "" {
 		campaign.Status = "active"
 	}
+	campaign.ReviewerStrategy = reviewerStrategy(campaign.ReviewerStrategy)
+	campaign.DurationDays = campaignDays(campaign.DurationDays)
 	if err := s.normalizeVendorCampaign(ctx, org.ID, campaign); err != nil {
 		return err
 	}
@@ -2578,6 +2580,8 @@ func (s *Service) UpdateCampaign(ctx context.Context, campaign *ScheduledCampaig
 
 	now := time.Now()
 	campaign.UpdatedAt = now
+	campaign.ReviewerStrategy = reviewerStrategy(campaign.ReviewerStrategy)
+	campaign.DurationDays = campaignDays(campaign.DurationDays)
 	if err := s.normalizeVendorCampaign(ctx, org.ID, campaign); err != nil {
 		return err
 	}
@@ -2634,30 +2638,21 @@ func (s *Service) RunCampaign(ctx context.Context, campaignID string) (*Campaign
 
 	now := time.Now()
 
-	// Determine reviewer ID for the access review
+	// A vendor access review names a reviewer only for specific_user; without
+	// one each item goes to its sponsor. Every other review has a reviewer.
 	reviewerID := ""
-	if campaign.ReviewerStrategy == "specific_user" && campaign.ReviewerID != nil {
-		reviewerID = *campaign.ReviewerID
-	} else if campaign.ReviewerStrategy == "role" && campaign.ReviewerRole != nil {
-		// Look up first user with matching role to act as primary reviewer
-		err := s.db.Pool.QueryRow(ctx, `
-			SELECT u.id FROM users u
-			JOIN user_roles ur ON u.id = ur.user_id
-			JOIN roles r ON ur.role_id = r.id
-			WHERE r.name = $1 AND u.enabled = true
-			AND u.org_id = $2 AND ur.org_id = $2 AND r.org_id = $2
-			LIMIT 1
-		`, *campaign.ReviewerRole, org.ID).Scan(&reviewerID)
-		if err != nil {
-			s.logger.Warn("No user found for reviewer role, using empty reviewer",
-				zap.String("role", *campaign.ReviewerRole), zap.Error(err))
+	if ReviewType(campaign.Type) != ReviewTypeVendorAccess {
+		if reviewerID, err = s.campaignReviewer(ctx, org.ID, campaign); err != nil {
+			return nil, err
 		}
+	} else if campaign.ReviewerStrategy == reviewerStrategySpecificUser && campaign.ReviewerID != nil {
+		reviewerID = *campaign.ReviewerID
 	}
 
 	// Create an access review for this campaign run
 	reviewName := fmt.Sprintf("%s - %s", campaign.Name, now.Format("2006-01-02 15:04"))
 	reviewType := ReviewType(campaign.Type)
-	deadline := now.AddDate(0, 0, campaign.DurationDays)
+	deadline := now.AddDate(0, 0, campaignDays(campaign.DurationDays))
 
 	review := &AccessReview{
 		Name:        reviewName,
@@ -2679,6 +2674,10 @@ func (s *Service) RunCampaign(ctx context.Context, campaignID string) (*Campaign
 		}
 		s.logger.Warn("Failed to start review for campaign run",
 			zap.String("review_id", review.ID), zap.Error(err))
+	}
+	// An item left without a reviewer of its own is the administrator's.
+	if err := s.assignItemReviewers(ctx, org.ID, review.ID, campaign.ReviewerStrategy); err != nil {
+		s.logger.Warn("campaign run: assigning the item reviewers failed", zap.Error(err))
 	}
 
 	// Count total items generated.
@@ -2935,129 +2934,6 @@ func (s *Service) checkCampaignSchedules(ctx context.Context) {
 		if _, err := s.RunCampaign(runCtx, c.id); err != nil {
 			s.logger.Error("Scheduler failed to run campaign",
 				zap.String("campaign_id", c.id), zap.Error(err))
-		}
-	}
-}
-
-// checkCampaignDeadlines finds in-progress campaign runs past their deadline and marks them expired.
-// If the parent campaign has auto_revoke enabled, it counts unreviewed items as auto-revoked.
-func (s *Service) checkCampaignDeadlines(ctx context.Context) {
-	rows, err := s.db.Pool.Query(ctx,
-		//orgscope:ignore cross-org background deadline sweep; a run the sweep cannot see never expires, which is the direction of this control that must not be scoped
-		`SELECT cr.id, cr.campaign_id, cr.review_id
-		FROM campaign_runs cr
-		WHERE cr.status = 'in_progress' AND cr.deadline < NOW()
-		  AND NOT EXISTS (SELECT 1 FROM access_reviews ar
-		                   WHERE ar.id = cr.review_id AND ar.type = 'vendor_access')`)
-	if err != nil {
-		s.logger.Error("Failed to query expired campaign runs", zap.Error(err))
-		return
-	}
-	defer rows.Close()
-
-	type expiredRun struct {
-		runID      string
-		campaignID string
-		reviewID   *string
-	}
-	var expiredRuns []expiredRun
-	for rows.Next() {
-		var er expiredRun
-		if err := rows.Scan(&er.runID, &er.campaignID, &er.reviewID); err != nil {
-			s.logger.Error("Failed to scan expired campaign run", zap.Error(err))
-			continue
-		}
-		expiredRuns = append(expiredRuns, er)
-	}
-
-	now := time.Now()
-	for _, er := range expiredRuns {
-		s.logger.Info("Marking campaign run as expired",
-			zap.String("run_id", er.runID), zap.String("campaign_id", er.campaignID))
-
-		// Check if the campaign has auto_revoke enabled
-		campaign, cErr := s.GetCampaign(ctx, er.campaignID)
-		if cErr != nil {
-			s.logger.Error("Failed to get campaign for expired run",
-				zap.String("campaign_id", er.campaignID), zap.Error(cErr))
-			continue
-		}
-
-		autoRevokedCount := 0
-		if campaign.AutoRevoke && er.reviewID != nil {
-			// Count pending (unreviewed) items and mark them as revoked
-			var pending int
-			err := s.db.Pool.QueryRow(ctx,
-				//orgscope:ignore cross-org background deadline sweep; keyed by globally-unique review_id
-				"SELECT COUNT(*) FROM review_items WHERE review_id = $1 AND decision = 'pending'",
-				*er.reviewID).Scan(&pending)
-			if err == nil && pending > 0 {
-				//orgscope:ignore cross-org background deadline sweep; keyed by globally-unique review_id
-				_, updateErr := s.db.Pool.Exec(ctx, `
-					UPDATE review_items
-					SET decision = 'revoked', comments = 'Auto-revoked: campaign deadline expired', decided_at = $2
-					WHERE review_id = $1 AND decision = 'pending'
-				`, *er.reviewID, now)
-				if updateErr != nil {
-					s.logger.Error("Failed to auto-revoke pending items",
-						zap.String("review_id", *er.reviewID), zap.Error(updateErr))
-				} else {
-					autoRevokedCount = pending
-				}
-			}
-
-			// Also mark the access review itself as expired.
-			//
-			// The items above have just been auto-revoked, which is the
-			// irreversible half. Losing this write leaves the review sitting
-			// in the reviewers' queue as still open, over items that already
-			// have a decision -- so a reviewer opens a certification that has
-			// been settled without them and cannot change any of it.
-			//orgscope:ignore cross-org background deadline sweep; keyed by globally-unique review_id
-			if _, err := s.db.Pool.Exec(ctx, `
-				UPDATE access_reviews SET status = 'expired', completed_at = $2 WHERE id = $1
-			`, *er.reviewID, now); err != nil {
-				s.logger.Error("a campaign's items were auto-revoked but the review was not closed; "+
-					"it stays open over decisions its reviewers did not make",
-					zap.String("review_id", *er.reviewID), zap.Error(err))
-			}
-		}
-
-		// Count reviewed items for the run.
-		//
-		// This number is the permanent record of how much of a certification
-		// campaign was actually reviewed before it expired. The error was
-		// discarded, so a count that could not be taken was written as ZERO --
-		// a campaign that was fully reviewed, recorded for ever as one where
-		// nobody reviewed anything. A nil leaves the column as it stands
-		// instead, which is the only honest value for a measurement that did
-		// not happen.
-		var reviewedItems *int
-		if er.reviewID != nil {
-			var n int
-			if err := s.db.Pool.QueryRow(ctx,
-				//orgscope:ignore cross-org background deadline sweep; keyed by globally-unique review_id
-				"SELECT COUNT(*) FROM review_items WHERE review_id = $1 AND decision != 'pending'",
-				*er.reviewID).Scan(&n); err != nil {
-				s.logger.Error("could not count reviewed items for an expiring campaign run; "+
-					"leaving reviewed_items as it stands rather than recording zero",
-					zap.String("run_id", er.runID), zap.Error(err))
-			} else {
-				reviewedItems = &n
-			}
-		}
-
-		// Mark the campaign run as expired
-		_, err := s.db.Pool.Exec(ctx,
-			//orgscope:ignore cross-org background deadline sweep; the run id comes from this sweep's own scan
-			`UPDATE campaign_runs
-			SET status = 'expired', completed_at = $2,
-			    reviewed_items = COALESCE($3, reviewed_items), auto_revoked_items = $4
-			WHERE id = $1`,
-			er.runID, now, reviewedItems, autoRevokedCount)
-		if err != nil {
-			s.logger.Error("Failed to mark campaign run as expired",
-				zap.String("run_id", er.runID), zap.Error(err))
 		}
 	}
 }

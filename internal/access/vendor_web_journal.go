@@ -6,7 +6,8 @@ package access
 //
 // A session here is one sign-in: the login session the proxy sessions of every
 // application host were signed in from. Its sponsor is told when it starts.
-// Each request the proxy carries for it is written before it is sent: time,
+// Each request the proxy carries for it is written before it is sent, and each
+// one the edge carries after asking forward-auth before it is admitted: time,
 // method, path without query, status, application and client address, and
 // nothing of its body, headers, cookies or tokens. A request that cannot be
 // written is not sent. Nothing here is done for anyone who is not external:
@@ -16,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -110,6 +112,25 @@ func (e *journalEntry) status(code int) {
 // is an external user's. It answers 503 and reports false when the request
 // must be recorded and cannot be. The entry is nil for everyone else.
 func (s *Service) journalRequest(c *gin.Context, route *ProxyRoute, session *ProxySession) (*journalEntry, bool) {
+	// EscapedPath never holds the query, and keeps an encoded "?" encoded.
+	return s.journal(c, route, session, c.Request.Method, c.Request.URL.EscapedPath())
+}
+
+// journalForwardAuthRequest is journalRequest for a request the edge carries
+// itself and asks forward-auth about: method and target are the edge's
+// statement of it. Without both there is nothing to record. No status is
+// written: the application's answer never passes here.
+func (s *Service) journalForwardAuthRequest(c *gin.Context, route *ProxyRoute, session *ProxySession) bool {
+	method, path := c.GetHeader("X-Forwarded-Method"), ""
+	if u, err := url.ParseRequestURI(c.GetHeader("X-Forwarded-Uri")); err == nil {
+		path = u.EscapedPath()
+	}
+	_, ok := s.journal(c, route, session, method, path)
+	return ok
+}
+
+// journal writes one request of session, under journalRequest's rules.
+func (s *Service) journal(c *gin.Context, route *ProxyRoute, session *ProxySession, method, path string) (*journalEntry, bool) {
 	if session == nil || session.bearer != "" {
 		return nil, true
 	}
@@ -134,10 +155,11 @@ func (s *Service) journalRequest(c *gin.Context, route *ProxyRoute, session *Pro
 	if !external {
 		return nil, true
 	}
+	if method == "" || path == "" {
+		return refuse(errors.New("the edge did not state the method and the address"))
+	}
 	e := &journalEntry{s: s, ctx: c.Request.Context(), orgID: route.OrgID,
 		key: webSessionKey(login, session.ID)}
-	// EscapedPath never holds the query, and keeps an encoded "?" encoded.
-	path := truncateText(c.Request.URL.EscapedPath(), journalPathLimit)
 	// One statement: the session's count numbers the row and drops the one
 	// that falls out of the kept window.
 	err := s.db.Pool.QueryRow(ctx, `
@@ -156,7 +178,7 @@ func (s *Service) journalRequest(c *gin.Context, route *ProxyRoute, session *Pro
 		SELECT $1, $2, ws.request_count, $5, $6, $7::uuid, $8, $9 FROM ws
 		RETURNING seq`,
 		e.orgID, e.key, session.UserID, journalKeep,
-		truncateText(c.Request.Method, 32), path, route.ID, truncateText(route.Name, 255),
+		truncateText(method, 32), truncateText(path, journalPathLimit), route.ID, truncateText(route.Name, 255),
 		truncateText(c.ClientIP(), 64)).Scan(&e.seq)
 	if err != nil {
 		return refuse(err)

@@ -2036,5 +2036,12 @@ func allMigrations() []*Migration {
 			UpSQL:       agentTPMAttestationUp,
 			DownSQL:     agentTPMAttestationDown,
 		},
+		{
+			Version:     288,
+			Name:        "campaign_deadline_cutover",
+			Description: "campaign_runs gains unenforced_before, set on the runs that exist at the upgrade to its time: a certification run whose deadline had already passed is then closed with nothing revoked. No row is rewritten.",
+			UpSQL:       campaignDeadlineCutoverUp,
+			DownSQL:     campaignDeadlineCutoverDown,
+		},
 	}
 }

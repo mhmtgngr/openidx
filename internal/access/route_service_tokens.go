@@ -76,11 +76,15 @@ func (s *Service) refuseBearerWithoutRouteSession(c *gin.Context, route *ProxyRo
 	s.logAuditEvent(c, "proxy_access_denied", route.ID, "proxy_route", map[string]interface{}{
 		"reason": "credential_not_for_route", "credential": "bearer", "path": path,
 	})
+	answerCredentialNotForRoute(c)
+	return true
+}
+
+func answerCredentialNotForRoute(c *gin.Context) {
 	c.JSON(http.StatusUnauthorized, gin.H{
 		"error": "this credential was not issued for this application",
 		"code":  "credential_not_for_route",
 	})
-	return true
 }
 
 // routeNeedsAPerson names what on route only a person can satisfy, or "".

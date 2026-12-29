@@ -104,15 +104,67 @@ func (s *Service) HostHandler(service http.Handler, log *zap.Logger, chain ...gi
 // HostOrganization is the service router's tenant resolver, skipped for a
 // request HostHandler has already placed in its host's route organization: the
 // resolver would take the client's X-Org-Slug or the default organization, and
-// with the fallback off refuse.
+// with the fallback off refuse. Forward-auth is skipped for the same reason:
+// the edge names no organization, and forwardAuthOrganization takes it from the
+// route of the host the edge asks about.
 func HostOrganization(resolver gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if _, ok := c.Request.Context().Value(applicationRouteKey{}).(*ProxyRoute); ok {
+		_, placed := c.Request.Context().Value(applicationRouteKey{}).(*ProxyRoute)
+		if placed || c.Request.URL.Path == decidePath {
 			c.Next()
 			return
 		}
 		resolver(c)
 	}
+}
+
+// forwardAuthRouteKey carries the route forwardAuthRoute found.
+type forwardAuthRouteKey struct{}
+
+// forwardAuthOrganization puts a forward-auth question in the organization of
+// the route it asks about, before a bearer is held to that organization. A host
+// with no route is in none, and handleAuthDecide refuses it.
+func (s *Service) forwardAuthOrganization(c *gin.Context) {
+	if _, handled := s.forwardAuthRoute(c); handled {
+		c.Abort()
+		return
+	}
+	c.Next()
+}
+
+// forwardAuthRoute is the route the edge asks about, or nil when the host has
+// none. The request is in the route's organization from there on, as
+// handleProxy's is. handled is true when it has answered: what cannot be read
+// is refused.
+func (s *Service) forwardAuthRoute(c *gin.Context) (route *ProxyRoute, handled bool) {
+	if route, ok := c.Request.Context().Value(forwardAuthRouteKey{}).(*ProxyRoute); ok {
+		return route, false
+	}
+	route, err := s.findRouteByHost(c.Request.Context(), forwardAuthHost(c))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false
+	}
+	var ctx context.Context
+	if err == nil {
+		ctx, err = s.withRouteOrganization(c.Request.Context(), route)
+	}
+	if err != nil {
+		s.logger.Error("the route for a host could not be read; the request is refused", zap.Error(err))
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "access could not be verified"})
+		return nil, true
+	}
+	c.Request = c.Request.WithContext(context.WithValue(ctx, forwardAuthRouteKey{}, route))
+	return route, false
+}
+
+// forwardAuthHost is the host the edge asks about.
+func forwardAuthHost(c *gin.Context) string {
+	if host := c.GetHeader("X-Forwarded-Host"); host != "" {
+		return host
+	}
+	// Not c.GetHeader("Host"): the server moves Host out of the header map, so
+	// that read is always empty.
+	return c.Request.Host
 }
 
 // newApplicationChain is the application-host chain: the given middleware and

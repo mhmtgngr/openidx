@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, fireEvent, within } from '@testing-library/react'
+import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -174,8 +174,17 @@ describe('AccessRequestsPage', () => {
 
   it('hides the org-wide tabs from a non-admin (only My Requests)', async () => {
     authState.isAdmin = false
+    const answers: Promise<unknown>[] = []
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      const answer = url.includes('/my-approvals') ? Promise.resolve({ pending_approvals: [] }) : routeGet(url)
+      answers.push(answer)
+      return answer as ReturnType<typeof api.get>
+    })
     render(<AccessRequestsPage />, { wrapper: createWrapper() })
     expect(await screen.findByRole('tab', { name: /my requests/i })).toBeInTheDocument()
+    // Every list has answered, so an absent tab is a decision and not a wait.
+    expect(await screen.findByText(myRequest.resource_name)).toBeInTheDocument()
+    await act(async () => { await Promise.all(answers) })
     expect(screen.queryByRole('tab', { name: /all requests/i })).toBeNull()
     // Pending Approvals is hidden too when the non-admin has none pending.
     expect(screen.queryByRole('tab', { name: /pending approvals/i })).toBeNull()
@@ -188,9 +197,19 @@ describe('AccessRequestsPage', () => {
     authState.isAdmin = false
     vi.mocked(api.get).mockImplementation((url: string) => (url === '/api/v1/access/sponsored/web-sessions'
       ? Promise.resolve({ sessions: [{ id: 's-1', user_id: 'v-1', user: 'vendor@supplier.example.test', recent_requests: [] }] })
-      : routeGet(url)) as ReturnType<typeof api.get>)
+      : Promise.resolve({ requests: [], pending_approvals: [] })) as ReturnType<typeof api.get>)
     render(<AccessRequestsPage />, { wrapper: createWrapper() })
     expect(await screen.findByRole('tab', { name: /pending approvals/i })).toBeInTheDocument()
+  })
+
+  it('offers the approvals tab to a sponsor whose only work is a vendor remote-support session', async () => {
+    authState.isAdmin = false
+    vi.mocked(api.get).mockImplementation((url: string) => (url === '/api/v1/access/remote-support/sponsored/sessions'
+      ? Promise.resolve({ sessions: [{ id: 'rs-1', technician: 'vendor@supplier.example.test', device_name: 'pos-7', engagement_title: 'work', status: 'active', consent_status: 'granted', started_at: '2026-01-01T00:00:00Z' }] })
+      : Promise.resolve({ requests: [], pending_approvals: [] })) as ReturnType<typeof api.get>)
+    render(<AccessRequestsPage />, { wrapper: createWrapper() })
+    await userEvent.setup().click(await screen.findByRole('tab', { name: /pending approvals/i }))
+    expect(await screen.findByText('pos-7')).toBeInTheDocument()
   })
 
   it('shows a sponsor who is not an administrator the vendor launch waiting for them, in the approvals tab', async () => {

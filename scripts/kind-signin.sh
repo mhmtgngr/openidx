@@ -172,6 +172,13 @@ spec:
   ports: [{port: 8080}]
 EOF
 kubectl -n "$NS" wait --for=condition=Ready pod/smoke-upstream --timeout=120s
+# A ready pod is not yet a reachable Service: its address and name take effect a
+# moment later, and the proxy answers 502 until then. Asked from the proxy's pod.
+for i in $(seq 30); do
+  kubectl -n "$NS" exec deploy/openidx-access-service -- wget -q -O /dev/null http://smoke-upstream:8080/ 2>/dev/null && break
+  [ "$i" -lt 30 ] || { echo "the demo application's Service does not answer"; exit 1; }
+  sleep 1
+done
 ADMIN_TOKEN_FILE="$WORK/token" APP_SMOKE_DOMAIN="$APPS_DOMAIN" APP_SMOKE_CACERT="$WORK/apps-tls/fullchain.pem" \
   APP_SMOKE_CONNECT="$address:443" APP_SMOKE_UPSTREAM="http://smoke-upstream:8080" \
   bash scripts/published-app-smoke.sh "https://$HOST"

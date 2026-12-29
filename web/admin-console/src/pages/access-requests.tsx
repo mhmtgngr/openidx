@@ -16,7 +16,7 @@ import {
 } from '../components/ui/alert-dialog'
 import { QueryError } from '../components/query-error'
 import { SessionQueue } from '../components/session-queue'
-import { SponsoredVendorSupport } from '../components/sponsored-vendor-support'
+import { SponsoredVendorSupport, useSponsoredSupportSessions } from '../components/sponsored-vendor-support'
 import { VendorWebSessions, useVendorWebSessions } from '../components/vendor-web-sessions'
 import { useSessionQueue } from '../hooks/use-session-queue'
 import { api, VaultSecretMeta } from '../lib/api'
@@ -119,7 +119,8 @@ export function AccessRequestsPage() {
   // moderate -- sit in the same queue (components/session-queue.tsx).
   const sessionQueue = useSessionQueue(isAdmin)
   const webSessions = useVendorWebSessions(isAdmin).data?.sessions?.length ?? 0
-  const sessionWork = sessionQueue.count + sessionQueue.moderated.length + sessionQueue.sessions.length + webSessions
+  const supportSessions = useSponsoredSupportSessions().data?.sessions?.length ?? 0
+  const sessionWork = sessionQueue.count + sessionQueue.moderated.length + sessionQueue.sessions.length + webSessions + supportSessions
   const waiting = pendingApprovals.length + sessionQueue.count
 
   const { data: allData, isLoading: allLoading, isError: allError, error: allErrorObj } = useQuery({

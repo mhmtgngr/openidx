@@ -91,6 +91,15 @@ var publicAccessRoutes = map[string]publicRoute{
 	"POST /access/.auth/justify": {refusesWithoutState,
 		"records a reason only with a one-use token bound to the same proxy session and route; without a cookie it answers 401"},
 
+	// --- forward-auth. The edge asks it about a browser that holds the proxy
+	// session cookie and no bearer. A route that asks for sign-in admits only
+	// its own proxy session or a service token it lists, and answers anyone
+	// else, as a host with no route does, with no identity headers.
+	"GET /api/v1/access/auth/decide": {servesAnonymously,
+		"the edge's forward-auth question; the handler decides it from the route, the proxy session cookie or a listed service token"},
+	"POST /api/v1/access/auth/decide": {servesAnonymously,
+		"the edge's forward-auth question; the handler decides it from the route, the proxy session cookie or a listed service token"},
+
 	// --- OpenIDX's MCP endpoint (mcp_endpoint.go). An outside AI client holds
 	// no console session: it presents an access token minted for this
 	// resource (RFC 8707), which the handler verifies itself, with the

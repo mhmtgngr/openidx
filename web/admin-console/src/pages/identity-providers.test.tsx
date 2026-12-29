@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -17,8 +17,9 @@ vi.mock('../lib/api', () => ({
   },
 }))
 
+const toast = vi.hoisted(() => vi.fn())
 vi.mock('../hooks/use-toast', () => ({
-  useToast: () => ({ toast: vi.fn() }),
+  useToast: () => ({ toast }),
 }))
 
 import { IdentityProvidersPage } from './identity-providers'
@@ -160,5 +161,27 @@ describe('IdentityProvidersPage', () => {
     expect(screen.getByText('AD FS')).toBeInTheDocument()
     expect(screen.getByText('Keycloak')).toBeInTheDocument()
     expect(screen.getByText('Generic OIDC')).toBeInTheDocument()
+  })
+
+  it('keeps the stored secret on an edit, and says when a new address needs it again', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.updateIdentityProvider).mockRejectedValueOnce(
+      Object.assign(new Error('refused'), { response: { data: { code: 'client_secret_required' } } }),
+    )
+    render(<IdentityProvidersPage />, { wrapper: createWrapper() })
+    const row = (await screen.findByText('Google Workspace')).closest('tr')!
+    await user.click(within(row).getByRole('button'))
+    await user.click(await screen.findByRole('menuitem', { name: /edit/i }))
+    const issuer = await screen.findByDisplayValue('https://accounts.google.com')
+    await user.clear(issuer)
+    await user.type(issuer, 'https://other.example.org')
+    await user.click(screen.getByRole('button', { name: /^(save|update)/i }))
+
+    expect(vi.mocked(api.updateIdentityProvider).mock.calls[0][1].client_secret).toBeUndefined()
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ description: expect.stringMatching(/enter the client secret again/i) }),
+      ),
+    )
   })
 })

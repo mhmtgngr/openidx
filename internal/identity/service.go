@@ -1185,21 +1185,37 @@ func (s *Service) UpdateIdentityProvider(ctx context.Context, idp *IdentityProvi
 	idp.UpdatedAt = time.Now()
 	idp.NormalizeFederationProfile()
 
-	encSecret, err := s.idpCipher.Encrypt(idp.ClientSecret)
-	if err != nil {
-		return fmt.Errorf("encrypt idp client_secret: %w", err)
+	// NULL keeps the stored secret.
+	var newSecret *string
+	if !idp.keepClientSecret {
+		encSecret, err := s.idpCipher.Encrypt(idp.ClientSecret)
+		if err != nil {
+			return fmt.Errorf("encrypt idp client_secret: %w", err)
+		}
+		newSecret = &encSecret
 	}
 
-	_, err = s.db.Pool.Exec(ctx, `
+	tag, err := s.db.Pool.Exec(ctx, `
 		UPDATE identity_providers
-		SET name = $2, provider_type = $3, issuer_url = $4, client_id = $5, client_secret = $6, scopes = $7, enabled = $8, updated_at = $9,
+		SET name = $2, provider_type = $3, issuer_url = $4, client_id = $5, client_secret = COALESCE($6::text, client_secret), scopes = $7, enabled = $8, updated_at = $9,
 			discovery_url = NULLIF($11, ''), use_pkce = $12, trust_upstream_mfa = $13, claims_mapping = $14, group_mapping = $15,
 			jit_policy = $16, pass_through_params = $17, external_id_claim = $18
 		WHERE id = $1 AND org_id = $10
-	`, idp.ID, idp.Name, idp.ProviderType, idp.IssuerURL, idp.ClientID, encSecret, idp.Scopes, idp.Enabled, idp.UpdatedAt, org.ID,
+			AND ($6::text IS NOT NULL OR client_secret = '' OR (issuer_url = $4 AND COALESCE(discovery_url, '') = $11))
+	`, idp.ID, idp.Name, idp.ProviderType, idp.IssuerURL, idp.ClientID, newSecret, idp.Scopes, idp.Enabled, idp.UpdatedAt, org.ID,
 		idp.DiscoveryURL, idp.UsePKCE, idp.TrustUpstreamMFA, idp.ClaimsMapping, idp.GroupMapping, idp.JITPolicy, idp.PassThroughParams, idp.ExternalIDClaim)
 	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 && idp.keepClientSecret {
+		var exists bool
+		if err := s.db.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM identity_providers WHERE id = $1 AND org_id = $2)",
+			idp.ID, org.ID).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return ErrClientSecretRequired
+		}
 	}
 
 	s.logAuditEvent(ctx, "identity", "federation", "identity_provider.updated", "success",
@@ -4811,18 +4827,19 @@ func (s *Service) handleGetIdentityProvider(c *gin.Context) {
 }
 
 func (s *Service) handleCreateIdentityProvider(c *gin.Context) {
-	var idp IdentityProvider
-	if err := c.ShouldBindJSON(&idp); err != nil {
+	var req identityProviderRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	idp := req.provider()
 	idp.NormalizeFederationProfile()
 	if err := idp.ValidateFederationProfile(); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := s.CreateIdentityProvider(auditCtx(c), &idp); err != nil {
+	if err := s.CreateIdentityProvider(auditCtx(c), idp); err != nil {
 		s.logger.Error("failed to create identity provider", zap.Error(err))
 		c.JSON(500, gin.H{"error": "internal server error"})
 		return
@@ -4834,11 +4851,12 @@ func (s *Service) handleCreateIdentityProvider(c *gin.Context) {
 func (s *Service) handleUpdateIdentityProvider(c *gin.Context) {
 	idpID := c.Param("id")
 
-	var idp IdentityProvider
-	if err := c.ShouldBindJSON(&idp); err != nil {
+	var req identityProviderRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	idp := req.provider()
 
 	parsedID, err := uuid.Parse(idpID)
 	if err != nil {
@@ -4851,7 +4869,11 @@ func (s *Service) handleUpdateIdentityProvider(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	if err := s.UpdateIdentityProvider(auditCtx(c), &idp); err != nil {
+	if err := s.UpdateIdentityProvider(auditCtx(c), idp); err != nil {
+		if errors.Is(err, ErrClientSecretRequired) {
+			c.JSON(400, gin.H{"error": err.Error(), "code": "client_secret_required"})
+			return
+		}
 		s.logger.Error("failed to update identity provider", logsafe.String("id", idpID), zap.Error(err))
 		c.JSON(500, gin.H{"error": "internal server error"})
 		return

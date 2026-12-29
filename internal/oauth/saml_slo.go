@@ -21,6 +21,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"go.uber.org/zap"
 )
@@ -158,7 +159,7 @@ func (s *Service) handleIdPSLO(c *gin.Context) {
 		return
 	}
 	if !errors.Is(err, errSAMLMessageMissing) {
-		s.logger.Warn("Failed to decode SLO request", zap.Error(err))
+		s.logger.Warn("Failed to decode SLO request", logsafe.String("error", err.Error()))
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid SAMLRequest encoding"})
 		return
 	}
@@ -198,18 +199,24 @@ func (s *Service) handleSPInitiatedSLO(c *gin.Context, msg *samlInbound) {
 
 	var logoutReq inboundLogoutRequest
 	if err := xml.Unmarshal(msg.xml, &logoutReq); err != nil {
-		s.logger.Warn("Failed to parse LogoutRequest", zap.Error(err))
+		// Without the error: it quotes the document.
+		s.logger.Warn("Failed to parse LogoutRequest")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid LogoutRequest format"})
 		return
 	}
-	if logoutReq.ID == "" || logoutReq.Issuer == "" || logoutReq.Version != "2.0" {
+	// The Issuer and ID are logged, audited and echoed before and after the
+	// signature is judged, so they are held to the AuthnRequest path's limits.
+	// readSAMLInbound has bounded the message.
+	if logoutReq.ID == "" || logoutReq.Issuer == "" || logoutReq.Version != "2.0" ||
+		!plainText(logoutReq.Issuer, samlMaxEntityID) ||
+		!plainText(logoutReq.ID, samlMaxRequestID) || strings.ContainsAny(logoutReq.ID, " <>&\"'") {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid LogoutRequest format"})
 		return
 	}
 
 	s.logger.Info("Received SAML LogoutRequest",
-		zap.String("request_id", logoutReq.ID),
-		zap.String("issuer", logoutReq.Issuer),
+		zap.String("request_id", logsafe.Clean(logoutReq.ID)),
+		zap.String("issuer", logsafe.Clean(logoutReq.Issuer)),
 	)
 
 	refuse := func(sp *SAMLServiceProvider, status int, reason, message string) {
@@ -256,6 +263,11 @@ func (s *Service) handleSPInitiatedSLO(c *gin.Context, msg *samlInbound) {
 		return
 	}
 
+	if !plainText(msg.relayState, samlMaxRelayState) {
+		refuse(sp, http.StatusBadRequest, "relay_state_invalid", "RelayState is too long or not plain text")
+		return
+	}
+
 	// Last, so a request refused for any reason above does not use up its ID.
 	if rerr := s.claimLogoutRequestID(ctx, sp.EntityID, logoutReq.ID); rerr != nil {
 		if errors.Is(rerr, errSAMLMessageReplayed) {
@@ -292,6 +304,17 @@ func (s *Service) handleSPInitiatedSLO(c *gin.Context, msg *samlInbound) {
 			s.sendSAMLLogoutResponse(c, sp, logoutReq.ID, SAMLLogoutStatusResponder, "Logout failed", msg.relayState)
 			return
 		}
+		// The person's other service providers are told, as a logout started
+		// here tells them. performUserLogout forgot the requester's sessions,
+		// so what is left is theirs.
+		others, err := s.getSAMLSessionsForUser(subjectCtx, subject.userID)
+		if err != nil {
+			s.logger.Error("Failed to get the other SAML sessions of a logout", zap.Error(err))
+			s.sendSAMLLogoutResponse(c, sp, logoutReq.ID, SAMLLogoutStatusResponder, "Logout failed", msg.relayState)
+			return
+		}
+		s.sendLogoutToSPs(subjectCtx, others)
+		s.forgetSAMLSessions(subjectCtx, others)
 		userID := subject.userID
 		// gin pools the Context and resets it for the next request as soon as
 		// the handler returns, so a detached goroutine must read the address
@@ -445,7 +468,7 @@ func (s *Service) handleIdPInitiatedSLO(c *gin.Context, sessionToken string, tar
 	}
 
 	// Send logout requests to all SPs (or targeted SP)
-	s.sendLogoutToSPs(c, sessions)
+	s.sendLogoutToSPs(c.Request.Context(), sessions)
 
 	// The SAML sessions just dispatched are over; their records would only
 	// make a later logout notify an SP about a session it no longer has.
@@ -507,7 +530,7 @@ func (s *Service) handleBrowserSessionSLO(c *gin.Context, token string) {
 	if target != "" {
 		sessions = filterSessionsBySP(sessions, target)
 	}
-	s.sendLogoutToSPs(c, sessions)
+	s.sendLogoutToSPs(c.Request.Context(), sessions)
 	s.forgetSAMLSessions(ctx, sessions)
 	s.showLogoutConfirmationPage(c, len(sessions))
 }
@@ -706,9 +729,9 @@ func filterSessionsBySP(sessions []SAMLSession, spEntityID string) []SAMLSession
 }
 
 // sendLogoutToSPs sends logout requests to multiple SPs
-func (s *Service) sendLogoutToSPs(c *gin.Context, sessions []SAMLSession) {
+func (s *Service) sendLogoutToSPs(ctx context.Context, sessions []SAMLSession) {
 	for _, session := range sessions {
-		sp, err := s.getSAMLServiceProviderByEntityID(c.Request.Context(), session.SPEntityID)
+		sp, err := s.getSAMLServiceProviderByEntityID(ctx, session.SPEntityID)
 		if err != nil {
 			s.logger.Warn("SP not found for logout", zap.String("sp_entity_id", session.SPEntityID))
 			continue

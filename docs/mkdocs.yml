@@ -90,6 +90,7 @@ nav:
       - First web application: guide/first-web-application.md
       - First single sign-on: guide/first-sso.md
       - First server: guide/first-server.md
+      - First vendor: guide/first-vendor.md
       - Who OpenIDX is for: guide/who-it-is-for.md
       - Comparison with other products: guide/comparison.md
       - Architecture: guide/architecture.md

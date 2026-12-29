@@ -126,7 +126,7 @@ curl -X POST https://openidx.example.com/api/v1/governance/reviews \
   }'
 ```
 
-Four review types, each populated from real state rather than a spreadsheet
+Five review types, each populated from real state rather than a spreadsheet
 (`populateReviewItems` in `internal/governance/service.go`):
 
 | `type` | What each item is |
@@ -135,6 +135,7 @@ Four review types, each populated from real state rather than a spreadsheet
 | `role_assignment` | the same assignment, named by what it grants: a composite role's item reads `platform_admin (also grants: auditor, reader)`, so the reviewer certifies the reach, not the label |
 | `application_access` | one enabled user's membership in one group (groups are how applications are assigned) |
 | `privileged_access` | one enabled user's assignment to `admin`, `manager` or `auditor` |
+| `vendor_access` | one grant an external (vendor) identity holds; by default each goes to that identity's sponsor |
 
 Reviewers decide per item at `GET /reviews/{id}/items`, or in bulk with
 `POST /reviews/{id}/items/batch-decision`. A **revoke** decision does not file
@@ -143,7 +144,8 @@ overlay and the PAM broker, the user's reach shrinks with it.
 
 To make it recur, create a scheduled campaign (`POST /campaigns`) with a
 `schedule`, a `reviewer_strategy`, and `auto_revoke` if undecided items should
-expire closed rather than open. `POST /campaigns/{id}/run` starts a round now;
+expire closed rather than open. That happens `grace_period_days` after the
+deadline, and reviewers may still decide until then. `POST /campaigns/{id}/run` starts a round now;
 `GET /campaigns/{id}/runs` is the history you show an auditor.
 
 ## Entitlements: who has what, computed

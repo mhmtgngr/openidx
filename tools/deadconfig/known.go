@@ -20,8 +20,8 @@ package main
 var knownUnread = map[string]string{}
 
 // knownExternal names environment variables the documentation mentions that
-// belong to something other than OpenIDX — GitHub Actions, Docker, the Android
-// toolchain, a cloud provider's SDK. They are not settings this product binds
+// belong to something other than an OpenIDX service — GitHub Actions, Docker, the
+// Android toolchain, a cloud provider's SDK, a release script. They are not settings this product binds
 // and never will be, so a documented row naming one is correct.
 //
 // This is the one written list in the tool, and it is written because the set it
@@ -36,4 +36,7 @@ var knownExternal = map[string]string{
 		"requirepass. OpenIDX reads the credential from REDIS_URL.",
 	"GRAFANA_ADMIN_PASSWORD": "Grafana's own image variable (GF_SECURITY_ADMIN_PASSWORD in the container), set so " +
 		"the bundled dashboards do not ship with admin/admin. No OpenIDX service reads it.",
+	"REPO_GPG_PASSPHRASE": "read by scripts/build-agent-package-repo.sh, which signs the agent's apt and yum repository; no service reads it",
+	"REPO_SUITE":          "read by scripts/build-agent-package-repo.sh, which signs the agent's apt and yum repository; no service reads it",
+	"REPO_VALID_DAYS":     "read by scripts/build-agent-package-repo.sh, which signs the agent's apt and yum repository; no service reads it",
 }

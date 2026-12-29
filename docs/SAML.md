@@ -16,6 +16,21 @@ OpenIDX to test with forged assertions. The negative assertion tests below run
 against the two external service providers instead, and the Go tests cover the
 SAML messages OpenIDX does receive: AuthnRequests and LogoutRequests.
 
+## Set it up in the console
+
+1. Turn SAML sign-on on: `SAML_IDP_ENABLED=true` on the oauth-service (Helm:
+   `config.samlIdpEnabled=true`).
+2. Go to **Resources & Access > Applications > SAML Providers**. The page says
+   whether SAML sign-on is on.
+3. Click **Download IdP Metadata** and load the file into the service provider.
+4. Click **Add Service Provider**, fill in **Name**, **Entity ID** and **ACS
+   URL (Assertion Consumer Service)**, and click **Create**.
+5. Limit who may sign in on the provider's application, under
+   [The service provider's application](#the-service-providers-application).
+
+For a walk through with checks, see
+[your first single sign-on](https://github.com/mhmtgngr/openidx/blob/main/docs/docs/guide/first-sso.md#saml-variant).
+
 ## Endpoints
 
 | Endpoint | Binding | Purpose |

@@ -283,8 +283,9 @@ Limits, stated plainly:
 
 ## SSH command rules
 
-Rules under **SSH command rules** on the PAM dashboard are checked on each
-command in a brokered SSH session, **before** it reaches the target.
+Rules under **SSH command rules** on **Resources & Access > PAM Overview** are
+checked on each command in a brokered SSH session, **before** it reaches the
+target. They do not apply to RDP or VNC sessions.
 
 A rule has:
 
@@ -305,7 +306,8 @@ The line is matched as written and as a shell would run it: each part of
 `a; b && c | d` and of `$(...)`, without quoting and backslashes, with `sudo`,
 `env`, `nohup` and similar in front skipped, by the program's name as well as
 its path, and inside `sh -c` and `eval`. **Test a command** shows what the
-saved rules that apply to everyone would do with a line.
+saved rules would do with a line: those for every user, and with a connection
+picked, those for that connection too.
 
 ### What the user sees
 
@@ -353,12 +355,21 @@ rules bind the caller (`command_rules_need_broker`): it opens a login nothing
 reads. A person who may reveal the entry's password can still use it past the
 rules, so grant reveal sparingly.
 
+The gate opens the connection to the target from the access service, not from
+the broker's guacd. For an entry with direct reach, the access service must
+therefore reach the target's address. For an entry on the overlay it dials the
+entry's OpenZiti service. Before you rely on a rule, connect to an entry it
+covers yourself.
+
 ### Limits
 
 This is a guard-rail against mistakes and a way to be told about risky work,
 **not a sandbox**. It reads command lines; it does not control what a program
 on the target does. Scripts, editors' shell escapes, full-screen programs,
-aliases, encoded commands and interpreters are outside it; the
+aliases, encoded commands and interpreters are outside it. So are the other
+ways to the target (a session the access service does not broker, an SSH
+certificate, a revealed or checked-out credential) and sessions that were
+already open without rules when a rule was added; the
 [threat model](https://github.com/mhmtgngr/openidx/blob/main/docs/THREAT-MODEL.md)
 lists them. Give the account on the target only the rights it needs.
 

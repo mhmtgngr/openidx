@@ -1186,6 +1186,7 @@ jobs:
       lite_changed: ${{ steps.changes.outputs.lite_changed }}
       lite_files_changed: ${{ steps.changes.outputs.lite_files_changed }}
       db_scripts_changed: ${{ steps.changes.outputs.db_scripts_changed }}
+      docs_changed: ${{ steps.changes.outputs.docs_changed }}
       prod_changed: ${{ steps.changes.outputs.prod_changed }}
     steps:
       # fetch-depth: 0 is REQUIRED — the change detection below diffs two
@@ -1220,6 +1221,7 @@ jobs:
             echo "lite_changed=true" >> "$GITHUB_OUTPUT"
             echo "lite_files_changed=true" >> "$GITHUB_OUTPUT"
             echo "db_scripts_changed=true" >> "$GITHUB_OUTPUT"
+            echo "docs_changed=true" >> "$GITHUB_OUTPUT"
             echo "prod_changed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -1243,6 +1245,14 @@ jobs:
             echo "go_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "go_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          # What the unread-config lint reads besides the Go code: a settings
+          # table can name a variable nothing binds without any Go change.
+          if echo "$CHANGED_FILES" | grep -qE '^docs/.*\.md$|^README\.md$'; then
+            echo "docs_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs_changed=false" >> "$GITHUB_OUTPUT"
           fi
 
           # Frontend code changed?
@@ -2600,7 +2610,7 @@ jobs:
     name: Unread-config lint
     runs-on: ubuntu-latest
     needs: detect-changes
-    if: needs.detect-changes.outputs.go_changed == 'true'
+    if: needs.detect-changes.outputs.go_changed == 'true' || needs.detect-changes.outputs.docs_changed == 'true'
     timeout-minutes: 10
 
     steps:

@@ -3,6 +3,7 @@ package identity
 import (
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -51,7 +52,7 @@ type IdentityProvider struct {
 	ProviderType ProviderType `json:"provider_type" db:"provider_type"`
 	IssuerURL    string       `json:"issuer_url" db:"issuer_url"`
 	ClientID     string       `json:"client_id" db:"client_id"`
-	ClientSecret string       `json:"-" db:"client_secret"`
+	ClientSecret string       `json:"-" db:"client_secret"` // write-only: see identityProviderRequest
 	Scopes       Scopes       `json:"scopes" db:"scopes"`
 	Enabled      bool         `json:"enabled" db:"enabled"`
 	CreatedAt    time.Time    `json:"created_at" db:"created_at"`
@@ -66,4 +67,30 @@ type IdentityProvider struct {
 	JITPolicy         JITPolicy            `json:"jit_policy" db:"jit_policy"`
 	PassThroughParams []string             `json:"pass_through_params" db:"pass_through_params"`
 	ExternalIDClaim   string               `json:"external_id_claim,omitempty" db:"external_id_claim"`
+
+	// keepClientSecret makes an update leave the stored secret as it is.
+	keepClientSecret bool
+}
+
+// ErrClientSecretRequired refuses an update that would send the stored client
+// secret, which nobody can read back, to an address it was not entered for.
+var ErrClientSecretRequired = errors.New("enter the client secret again to change the issuer or discovery URL")
+
+// identityProviderRequest is a create or update body. The client secret is read
+// from it and never written back: IdentityProvider does not serialize one.
+type identityProviderRequest struct {
+	IdentityProvider
+	ClientSecret *string `json:"client_secret"` // nil when the body names none
+}
+
+// provider is the configuration the body asks for. Without a client_secret it
+// keeps the stored one on update, and has none on create.
+func (r *identityProviderRequest) provider() *IdentityProvider {
+	idp := &r.IdentityProvider
+	if r.ClientSecret == nil {
+		idp.keepClientSecret = true
+	} else {
+		idp.ClientSecret = *r.ClientSecret
+	}
+	return idp
 }
