@@ -506,6 +506,42 @@ func main() {
 	accessService.StartLiveCutSubscriber(bgCtx)
 	accessService.StartVendorWebJournalPurger(bgCtx)
 
+	// The Ziti reconciler starts with the first connection to OpenZiti, at boot
+	// below or later from the admin settings.
+	if cfg.ZitiReconcilerEnabled {
+		accessService.SetZitiReconcilerStarter(func() *access.ZitiReconciler {
+			reconciler := access.NewZitiReconciler(db, log, zitiProvider, cfg.ZitiBrowZerHopAddr).
+				SetPerOrgAttributes(cfg.ZitiPerOrgAttributes).
+				SetAssignmentEnforce(cfg.AccessAssignmentEnforce)
+			// Dark-platform: when a DARK_MODE tier is enabled, the reconciler
+			// also models OpenIDX's OWN surfaces as tier'd overlay-only Ziti
+			// services (host.v1 → loopback, tier dial policy). Inert otherwise.
+			if cfg.DarkModeTier1 || cfg.DarkModeTier2 {
+				reconciler.EnableDefaultDarkServices()
+				log.Info("dark-platform: reconciler will model OpenIDX surfaces as tier'd dark services",
+					zap.Bool("tier1", cfg.DarkModeTier1), zap.Bool("tier2", cfg.DarkModeTier2))
+			}
+			// Process-lifetime context, not a connection's: an admin-panel
+			// reconnect Swaps the provider slot and cancels that one, which
+			// used to kill the reconciler loop for good. The loop is cheap and
+			// no-ops while no live manager is present, so it rides across swaps.
+			reconciler.Start(orgctx.WithBypassRLS(context.Background()))
+			// Network-resource objects that outlived their service (a pass
+			// that failed between config and service create, a prune whose
+			// config deletes failed) are invisible to the reconciler's own
+			// service-driven prune. One replica per interval lists them by
+			// object; observe (ZITI_ORPHAN_SWEEP default) only reports.
+			var orphanLeader *goredis.Client
+			if redis != nil {
+				orphanLeader = redis.Client
+			}
+			reconciler.StartNetworkOrphanSweep(orgctx.WithBypassRLS(context.Background()),
+				orphanLeader, access.NetworkOrphanSweepConfigFromEnv())
+			log.Info("Ziti reconciler started (default; ZITI_RECONCILER=false for legacy imperative hosting)")
+			return reconciler
+		})
+	}
+
 	// Resolve the OpenZiti connection: persisted admin-panel settings win, else
 	// env (cfg.Ziti*). Lets a box that booted disabled be connected later from
 	// the panel with no restart, and vice-versa.
@@ -593,38 +629,7 @@ func main() {
 			}
 
 			if cfg.ZitiReconcilerEnabled {
-				reconciler := access.NewZitiReconciler(db, log, zitiProvider, cfg.ZitiBrowZerHopAddr).
-					SetPerOrgAttributes(cfg.ZitiPerOrgAttributes).
-					SetAssignmentEnforce(cfg.AccessAssignmentEnforce)
-				// Dark-platform: when a DARK_MODE tier is enabled, the reconciler
-				// also models OpenIDX's OWN surfaces as tier'd overlay-only Ziti
-				// services (host.v1 → loopback, tier dial policy). Inert otherwise.
-				if cfg.DarkModeTier1 || cfg.DarkModeTier2 {
-					reconciler.EnableDefaultDarkServices()
-					log.Info("dark-platform: reconciler will model OpenIDX surfaces as tier'd dark services",
-						zap.Bool("tier1", cfg.DarkModeTier1), zap.Bool("tier2", cfg.DarkModeTier2))
-				}
-				// Process-lifetime context, NOT zitiCtx: an admin-panel reconnect
-				// Swaps the provider slot and cancels zitiCtx, which used to kill
-				// the reconciler loop for good. The loop is cheap and no-ops while
-				// no live manager is present, so it simply rides across swaps.
-				reconciler.Start(orgctx.WithBypassRLS(context.Background()))
-				accessService.SetZitiReconciler(reconciler)
-				// Network-resource objects that outlived their service (a pass
-				// that failed between config and service create, a prune whose
-				// config deletes failed) are invisible to the reconciler's own
-				// service-driven prune. One replica per interval lists them by
-				// object; observe (ZITI_ORPHAN_SWEEP default) only reports.
-				var orphanLeader *goredis.Client
-				if redis != nil {
-					orphanLeader = redis.Client
-				}
-				reconciler.StartNetworkOrphanSweep(orgctx.WithBypassRLS(context.Background()),
-					orphanLeader, access.NetworkOrphanSweepConfigFromEnv())
-				// The admin-console one-click toggle must defer to the reconciler too:
-				// only write proxy_routes flags, never imperatively provision Ziti.
-				featureManager.SetReconcilerEnabled(true)
-				log.Info("Ziti reconciler started (default; ZITI_RECONCILER=false for legacy imperative hosting)")
+				accessService.StartZitiReconciler()
 				// The reconciler creates/hosts the per-app Ziti services; we still
 				// (re)generate the bootstrapper targets so the browser dials them.
 				go writeBrowZerConfigs()

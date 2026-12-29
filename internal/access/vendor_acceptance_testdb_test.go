@@ -113,6 +113,7 @@ func TestAVendorReachesOnlyWhatTheirSponsorApprovedAndOnlyInTheWindow(t *testing
 		id := f.scalar(`INSERT INTO pam_entries (org_id, name, entry_type, hostname, port, username, reach_mode)
 			VALUES ($1, $2, 'ssh', $3, 22, 'deploy', 'ziti') RETURNING id::text`,
 			f.org, name+"-"+f.suffix, name+".example.test")
+		f.interceptPort(id)
 		// Eligibility: the vendor sees the entry and may ask for it. Only a
 		// fulfilled request lets them connect.
 		f.exec(`INSERT INTO pam_entry_grants (org_id, entry_id, principal_type, principal_id, actions)

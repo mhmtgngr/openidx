@@ -1022,7 +1022,7 @@ func (s *Service) ListApplications(ctx context.Context, offset, limit int) ([]Ap
 		FROM applications a
 		LEFT JOIN oauth_clients oc ON oc.client_id = a.client_id AND oc.org_id = a.org_id
 		WHERE a.org_id = $1
-		ORDER BY name
+		ORDER BY name, a.id
 	`
 	args := []interface{}{org.ID}
 	argCount := 2
@@ -1667,7 +1667,7 @@ func (s *Service) handleTestSMS(c *gin.Context) {
 
 func (s *Service) handleListApplications(c *gin.Context) {
 	offset := 0
-	limit := 0
+	limit := 20
 	if v := c.Query("offset"); v != "" {
 		fmt.Sscanf(v, "%d", &offset)
 	}
@@ -1678,7 +1678,7 @@ func (s *Service) handleListApplications(c *gin.Context) {
 		fmt.Sscanf(v, "%d", &limit)
 	}
 	if limit < 1 {
-		limit = 1
+		limit = 20
 	}
 	if limit > 100 {
 		limit = 100

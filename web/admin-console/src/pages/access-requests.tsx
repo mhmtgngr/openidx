@@ -20,6 +20,7 @@ import { SponsoredVendorSupport, useSponsoredSupportSessions } from '../componen
 import { VendorWebSessions, useVendorWebSessions } from '../components/vendor-web-sessions'
 import { useSessionQueue } from '../hooks/use-session-queue'
 import { api, VaultSecretMeta } from '../lib/api'
+import { listAllApplications } from '../lib/applications'
 import { useToast } from '../hooks/use-toast'
 import { useAuth } from '../lib/auth'
 
@@ -156,7 +157,7 @@ export function AccessRequestsPage() {
   })
   const { data: appsData } = useQuery({
     queryKey: ['ar-apps'],
-    queryFn: () => api.getWithHeaders<AppResource[]>('/api/v1/applications'),
+    queryFn: () => listAllApplications<AppResource>(),
     enabled: newReq.resource_type === 'application',
   })
   // PAM entries: the ones the caller sees and cannot yet connect to. Seeing an
@@ -185,7 +186,7 @@ export function AccessRequestsPage() {
             name: String(g.displayName ?? g.name ?? ''),
           }))
         : newReq.resource_type === 'application'
-          ? asArray<AppResource>(appsData?.data).map(a => ({ id: a.id, name: a.name }))
+          ? asArray<AppResource>(appsData).map(a => ({ id: a.id, name: a.name }))
           : newReq.resource_type === 'pam_entry'
             ? (pamEntriesData?.entries ?? [])
                 .filter(e => !(e.actions ?? []).includes('connect'))

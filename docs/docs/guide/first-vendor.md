@@ -29,7 +29,7 @@ with all of these:
 | The `ziti` session broker and its tunnel, with an enrolled identity that has the role `pam-broker-dialers` | The vendor's session runs over OpenZiti only. See the broker README |
 | `GUACAMOLE_PER_USER_IDENTITIES=true` (Helm: `pamBroker.perUserIdentities=true`) | Without it a vendor's launch is refused (`external_broker_identity_required`) |
 | `GUACAMOLE_RECORDING_PATH` and `RECORDINGS_ENCRYPTION_KEY` | A vendor's session is always recorded. The broker overlay and the chart set the path |
-| `GUACAMOLE_ZITI_PUBLIC_URL` on the access service, for example `https://broker.example.test/guacamole` | The address the vendor's browser opens for the session. Publish the `ziti` broker's web application there, behind TLS. Without the setting the link holds the broker's internal address. Neither the Compose files nor the chart set it: add it to the access service's environment |
+| `GUACAMOLE_ZITI_PUBLIC_URL` on the access service, for example `https://broker.example.test/guacamole` | The address the vendor's browser opens for the session. Publish the `ziti` broker's web application there, behind TLS. Without the setting the link holds the broker's internal address. Compose: set it in `.env`. Helm: `pamBroker.zitiPublicUrl`. It is empty by default |
 | A host name for each published application, with a certificate | Helm: `ingress.appHosts`. The full Compose file takes `ACCESS_APPS_DOMAIN` but has no TLS listener for application hosts, so you supply one |
 | Your vendor can reach the console address and both addresses above | The vendor uses only a browser and an authenticator app |
 

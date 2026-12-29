@@ -2342,6 +2342,21 @@ func (zm *ZitiManager) TeardownZitiServiceByName(ctx context.Context, serviceNam
 	return nil
 }
 
+// servicePolicyNames is every name a service's own policies are written under.
+// "openidx-dial-<service>-proxy" is also the Dial policy of a service named
+// "<service>-proxy", and is left alone unless there is none.
+func (zm *ZitiManager) servicePolicyNames(serviceName string) []string {
+	names := []string{
+		"openidx-bind-" + serviceName,
+		"openidx-dial-" + serviceName,
+		"openidx-orgdial-" + serviceName,
+	}
+	if zm.serviceAbsent(serviceName + "-proxy") {
+		names = append(names, "openidx-dial-"+serviceName+"-proxy")
+	}
+	return names
+}
+
 // teardownZitiService removes one Ziti service from the controller and from the
 // rows that record it: hosting, its policies, its host.v1 config and its
 // service-edge-router policy. It returns the names of the rows it could not
@@ -2350,11 +2365,12 @@ func (zm *ZitiManager) teardownZitiService(ctx context.Context, zitiServiceID, s
 	var undeleted []string
 	// Stop hosting the service first
 	zm.StopHostingService(serviceName)
-	// Delete service policies first
+	// Delete service policies first, by their exact names: a pattern on the
+	// name's ending also takes those of any service that ends the same way.
+	policyNames := zm.servicePolicyNames(serviceName)
 	rows, _ := zm.db.Pool.Query(ctx,
 		//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; policies keyed by globally-unique ziti service name
-		"SELECT ziti_id FROM ziti_service_policies WHERE name LIKE $1",
-		fmt.Sprintf("%%-%s", serviceName))
+		"SELECT ziti_id FROM ziti_service_policies WHERE name = ANY($1)", policyNames)
 	if rows != nil {
 		for rows.Next() {
 			var policyZitiID string
@@ -2374,8 +2390,7 @@ func (zm *ZitiManager) teardownZitiService(ctx context.Context, zitiServiceID, s
 	// They are collected and reported after it.
 	if _, err := zm.db.Pool.Exec(ctx,
 		//orgscope:ignore Ziti teardown reachable from cross-org reconciliation; policies keyed by globally-unique ziti service name
-		"DELETE FROM ziti_service_policies WHERE name LIKE $1",
-		fmt.Sprintf("%%-%s", serviceName)); err != nil {
+		"DELETE FROM ziti_service_policies WHERE name = ANY($1)", policyNames); err != nil {
 		zm.logger.Error("deleted a service's policies on the controller but not the rows recording them",
 			zap.String("service", logsafe.Clean(serviceName)), zap.Error(err))
 		undeleted = append(undeleted, "ziti_service_policies")
@@ -2992,6 +3007,50 @@ func (zm *ZitiManager) EnsureServiceConfig(ctx context.Context, serviceID, confi
 	zm.logger.Info("Attached host.v1 config to existing service",
 		zap.String("service", serviceID), zap.String("config", configID))
 	return nil
+}
+
+// retargetHostService points an existing service's host.v1 config at another
+// address. CreateHostV1ConfigFixed keeps a config it could not change; this
+// reports every failure, for a caller that must not record an address the
+// routers do not forward to.
+func (zm *ZitiManager) retargetHostService(ctx context.Context, serviceName, host string, port int) error {
+	serviceID, err := zm.serviceIDByName(ctx, serviceName)
+	if err != nil {
+		return err
+	}
+	if serviceID == "" {
+		return fmt.Errorf("the controller did not return the service %q", serviceName)
+	}
+	configID, err := zm.CreateHostV1ConfigFixed(ctx, hostConfigName(serviceName), host, port)
+	if err != nil {
+		return err
+	}
+	data, status, err := zm.mgmtRequest("GET",
+		"/edge/management/v1/configs?filter="+zitiFilterEquals("name", hostConfigName(serviceName)), nil)
+	if err != nil {
+		return fmt.Errorf("read back host.v1 config of %q: %w", serviceName, err)
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("read back host.v1 config of %q: status %d", serviceName, status)
+	}
+	var resp struct {
+		Data []struct {
+			ID   string `json:"id"`
+			Data struct {
+				Address string `json:"address"`
+				Port    int    `json:"port"`
+			} `json:"data"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return fmt.Errorf("parse host.v1 config of %q: %w", serviceName, err)
+	}
+	for _, c := range resp.Data {
+		if c.ID == configID && c.Data.Address == host && c.Data.Port == port {
+			return zm.EnsureServiceConfig(ctx, serviceID, configID)
+		}
+	}
+	return fmt.Errorf("the controller did not change the host.v1 config of %q", serviceName)
 }
 
 func (zm *ZitiManager) CreateHostV1ConfigFixed(ctx context.Context, name, host string, port int) (string, error) {

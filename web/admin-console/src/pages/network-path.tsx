@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { QueryGate } from '../components/query-gate'
 import { RouterCoverageWarning } from '../components/router-coverage-warning'
 import { api } from '../lib/api'
+import { listAllApplications } from '../lib/applications'
 
 // The path from one device or person to one application — GET
 // /api/v1/access/network-path. The service answers with codes; the words and
@@ -97,15 +98,7 @@ export function NetworkPathPage() {
   })
   const apps = useQuery({
     queryKey: ['network-path-apps'],
-    // The list answers one application without a limit, and 100 at most.
-    queryFn: async () => {
-      const all: Option[] = []
-      for (;;) {
-        const page = list<Option>(await api.get<unknown>(`/api/v1/applications?limit=100&offset=${all.length}`))
-        all.push(...page)
-        if (page.length < 100) return all
-      }
-    },
+    queryFn: () => listAllApplications<Option>(),
   })
   const trace = useQuery({
     queryKey: ['network-path', kind, subject, app],

@@ -992,3 +992,22 @@ func (rec *ZitiReconciler) reconcileRemoteSupportZiti(ctx context.Context, zm *Z
 		rec.logger.Debug("remote-support ziti: serp (may exist)", zap.Error(err))
 	}
 }
+
+// SetZitiReconcilerStarter says how to start the reconciler. It is left unset
+// when the reconciler is turned off (ZITI_RECONCILER=false).
+func (s *Service) SetZitiReconcilerStarter(start func() *ZitiReconciler) { s.startReconciler = start }
+
+// StartZitiReconciler starts the reconciler, once for the process: at boot when
+// OpenZiti connects there, else when it is first connected from the settings.
+func (s *Service) StartZitiReconciler() {
+	s.reconcilerStart.Lock()
+	defer s.reconcilerStart.Unlock()
+	if s.startReconciler == nil || s.reconciler() != nil {
+		return
+	}
+	s.SetZitiReconciler(s.startReconciler())
+	// The console's feature toggle defers to the reconciler from here on.
+	if s.featureManager != nil {
+		s.featureManager.SetReconcilerEnabled(true)
+	}
+}

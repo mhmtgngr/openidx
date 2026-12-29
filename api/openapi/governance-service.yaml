@@ -280,7 +280,9 @@ paths:
         '200':
           description: Decision recorded
         '409':
-          description: The vendor access review is closed, or the item is already revoked
+          description: >-
+            The review is not in progress, the deadline revoked the item, or the
+            item of a vendor access review is already revoked
 
   /api/v1/governance/reviews/{id}/items/batch-decision:
     post:
@@ -314,7 +316,9 @@ paths:
         '200':
           description: Decisions recorded
         '409':
-          description: The vendor access review is closed, or an item is already revoked
+          description: >-
+            The review is not in progress, the deadline revoked an item, or an
+            item of a vendor access review is already revoked
 
   /api/v1/governance/policies:
     get:

@@ -398,8 +398,9 @@ func (s *Service) pamAdminBypass(ctx context.Context, orgID string, entry *pamLa
 // to. It is for guacd only: the service's own SSH connections go through
 // dialPamTargetSSH. In ziti reach mode this is the broker's Ziti intercept address (the
 // ziti-tunnel carries it over the overlay to the edge-router-hosted target); in
-// direct mode it is the entry's real target. Falls back to the real target if a
-// ziti entry somehow has no intercept port assigned.
+// direct mode it is the entry's real target. ok is false for a ziti entry with
+// no intercept port: it has no overlay address, and the real target is never a
+// stand-in for one.
 //
 // The intercept host is a NON-loopback Ziti IP (pamZitiInterceptHost) rather
 // than 127.0.0.1: ziti-edge-tunnel runs in TUN mode and cannot intercept
@@ -407,11 +408,14 @@ func (s *Service) pamAdminBypass(ctx context.Context, orgID string, entry *pamLa
 // tun device), so guacd dialing 127.0.0.1 got connection-refused. Dialing a
 // tun-routed address lets the tunnel capture it and dial the service. The
 // per-entry intercept config must advertise this same address.
-func (e *pamLaunchEntry) dialTarget() (host string, port int) {
-	if e.ReachMode == "ziti" && e.ZitiInterceptPort > 0 {
-		return pamZitiInterceptHost, e.ZitiInterceptPort
+func (e *pamLaunchEntry) dialTarget() (host string, port int, ok bool) {
+	if e.ReachMode != "ziti" {
+		return e.Hostname, e.Port, true
 	}
-	return e.Hostname, e.Port
+	if e.ZitiInterceptPort <= 0 {
+		return "", 0, false
+	}
+	return pamZitiInterceptHost, e.ZitiInterceptPort, true
 }
 
 // handlePamConnect — POST /pam/entries/:id/connect (connect grant or admin).
@@ -693,6 +697,11 @@ func (s *Service) launchPamSession(
 		return nil, &pamLaunchFailure{http.StatusServiceUnavailable, "ziti_unavailable",
 			"OpenZiti overlay is unavailable for this Ziti-reach connection"}
 	}
+	dialHost, dialPort, ok := entry.dialTarget()
+	if !ok {
+		return nil, &pamLaunchFailure{http.StatusServiceUnavailable, "ziti_intercept_unassigned",
+			"this entry has no OpenZiti intercept port; disable and enable its Ziti reach again"}
+	}
 	// An external user's session (I5, I7). The launch paths asked this before
 	// spending an approval; asked again here because this core is what every
 	// path shares. The session gets a broker connection of its own, never the
@@ -782,7 +791,6 @@ func (s *Service) launchPamSession(
 		cred[i] = 0
 	}
 
-	dialHost, dialPort := entry.dialTarget()
 	if gate != nil {
 		var err error
 		if dialHost, dialPort, err = gate.apply(ctx, params, entry); err != nil {

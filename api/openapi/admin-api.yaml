@@ -148,8 +148,11 @@ paths:
             type: integer
         - name: limit
           in: query
+          description: Page size. A missing or invalid value means 20; the most is 100.
           schema:
             type: integer
+            default: 20
+            maximum: 100
       responses:
         '200':
           description: List of applications

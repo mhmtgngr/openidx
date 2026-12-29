@@ -6,6 +6,7 @@ import { Button } from './ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card'
 import { Input } from './ui/input'
 import { api } from '../lib/api'
+import { listAllApplications } from '../lib/applications'
 import { useToast } from '../hooks/use-toast'
 
 interface Requester { user_id: string; username: string; reason: string; at: string }
@@ -40,10 +41,7 @@ export function AppRequestsSection() {
   })
   const apps = useQuery({
     queryKey: ['app-requests-applications'],
-    queryFn: async () => {
-      const res = await api.get<AppRef[] | { applications: AppRef[] }>('/api/v1/applications?limit=200')
-      return Array.isArray(res) ? res : res?.applications ?? []
-    },
+    queryFn: () => listAllApplications<AppRef>(),
     enabled: queue.isSuccess,
   })
   const [notes, setNotes] = useState<Record<string, string>>({})

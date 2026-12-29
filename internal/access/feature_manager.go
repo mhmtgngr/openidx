@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -108,7 +109,7 @@ type FeatureManager struct {
 	// When true the enable/disable toggle only writes the proxy_routes flags and
 	// leaves convergence to the reconciler (the handler triggers it via
 	// enqueueReconcile). See SetReconcilerEnabled.
-	reconcilerEnabled bool
+	reconcilerEnabled atomic.Bool
 	// cipher seals the secret a stored feature config carries (the Guacamole
 	// password). It is the access service's ENCRYPTION_KEY cipher, set by
 	// Service.SetFeatureManager; nil stores the secret as given.
@@ -157,7 +158,7 @@ func (fm *FeatureManager) SetBrowZerTargetManager(btm *BrowZerTargetManager) {
 // reconciler — the handler triggers a converge via enqueueReconcile. This
 // eliminates the imperative-vs-reconciler conflict that double-hosted services
 // (SDK edge terminator + router tunnel terminator) and 502'd the route.
-func (fm *FeatureManager) SetReconcilerEnabled(v bool) { fm.reconcilerEnabled = v }
+func (fm *FeatureManager) SetReconcilerEnabled(v bool) { fm.reconcilerEnabled.Store(v) }
 
 // routeOrg resolves the caller's organization and proves the route belongs to
 // it. Every entry point that reads or writes service_features goes through this
@@ -665,7 +666,7 @@ func (fm *FeatureManager) provisionFeature(ctx context.Context, routeID, orgID s
 			return nil, fmt.Errorf("a ziti service named %q already exists; choose another ziti_service_name", serviceName)
 		}
 
-		if fm.reconcilerEnabled {
+		if fm.reconcilerEnabled.Load() {
 			// The reconciler owns service/policy/hosting creation. Record only the
 			// service name so syncRouteFlags writes proxy_routes.ziti_service_name —
 			// loadDesiredRoutes keys on that — and the handler's enqueueReconcile
@@ -793,7 +794,7 @@ func (fm *FeatureManager) provisionFeature(ctx context.Context, routeID, orgID s
 		}
 
 	case FeatureBrowZer:
-		if fm.reconcilerEnabled {
+		if fm.reconcilerEnabled.Load() {
 			// BrowZer hosting (host.v1 / hop) is driven by the reconciler off the
 			// proxy_routes.browzer_enabled + hosting_mode flags. The ziti_services
 			// lookup + role-attr patch below would fail here anyway, since the
@@ -895,7 +896,7 @@ func (fm *FeatureManager) provisionFeature(ctx context.Context, routeID, orgID s
 func (fm *FeatureManager) deprovisionFeature(ctx context.Context, routeID string, feature FeatureName, resourceIDs map[string]string) error {
 	switch feature {
 	case FeatureZiti:
-		if fm.reconcilerEnabled {
+		if fm.reconcilerEnabled.Load() {
 			// Reconciler owns teardown; clearing proxy_routes.ziti_enabled
 			// (syncRouteFlags) drops the route from the desired set. Imperatively
 			// deleting here would race a concurrent converge.
@@ -910,7 +911,7 @@ func (fm *FeatureManager) deprovisionFeature(ctx context.Context, routeID string
 		}
 
 	case FeatureBrowZer:
-		if fm.reconcilerEnabled {
+		if fm.reconcilerEnabled.Load() {
 			// Reconciler owns the host.v1/hop hosting tied to browzer_enabled;
 			// clearing the flag (syncRouteFlags) is the whole teardown.
 			return nil

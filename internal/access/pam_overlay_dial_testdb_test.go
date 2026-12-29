@@ -58,8 +58,9 @@ func (f *commandFixture) overlay() *overlayDials {
 // target.
 func (f *commandFixture) onOverlay(entryID string) {
 	f.t.Helper()
-	f.exec(`UPDATE pam_entries SET reach_mode = 'ziti', hostname = '192.0.2.10', ziti_service_name = $2,
-		ziti_intercept_port = $3 WHERE id = $1`, entryID, pamZitiServiceName(entryID), 14000+int(time.Now().UnixNano()%999))
+	f.exec(`UPDATE pam_entries SET reach_mode = 'ziti', hostname = '192.0.2.10', ziti_service_name = $2
+		WHERE id = $1`, entryID, pamZitiServiceName(entryID))
+	f.interceptPort(entryID)
 	f.t.Cleanup(func() {
 		f.exec(`UPDATE pam_entries SET ziti_intercept_port = NULL WHERE id = $1`, entryID)
 	})

@@ -244,10 +244,12 @@ func (s *Service) handleZitiConnect(c *gin.Context) {
 	zm.SetSyncRequestQueue(healthLeader)
 	zm.StartUserSyncPoller(mctx)
 	zm.StartPostureResultExpiryChecker(mctx)
+	// A process that booted without OpenZiti has no reconciler yet.
+	s.StartZitiReconciler()
 	// Reconciler mode: the reconciler (running on a swap-surviving context)
 	// stays the sole mutator — wake it to converge routes against the fresh
 	// manager. Only the legacy imperative path hosts directly.
-	if s.zitiReconciler == nil {
+	if s.reconciler() == nil {
 		go zm.HostAllServices(mctx)
 	}
 	p.Swap(zm, cancel)

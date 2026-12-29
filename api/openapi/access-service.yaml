@@ -2728,6 +2728,20 @@ paths:
             certificate or open a clipboard or file channel.
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: >-
+            The entry was moved, put on or taken off the overlay, or removed
+            while it was being saved, so it was not saved. A `secret` in the
+            request is already stored. Load the entry again.
+        '502':
+          description: >-
+            The entry is on the OpenZiti overlay and its new hostname or port
+            could not be written to the controller. The entry is unchanged.
+        '503':
+          description: >-
+            The entry is on the OpenZiti overlay, its hostname or port would
+            change and OpenZiti is not connected (`ziti_unavailable`), or the
+            credential vault is not available. The entry is unchanged.
     delete:
       tags: [PAM Entries]
       summary: Delete entry

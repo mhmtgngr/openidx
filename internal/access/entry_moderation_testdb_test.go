@@ -45,6 +45,7 @@ func TestAModeratedEntryOpensOnlyWhileItsModeratorWatches(t *testing.T) {
 		t.Fatalf("create a moderated entry: %d %v", code, body)
 	}
 	f.exec(`UPDATE pam_entries SET reach_mode = 'ziti' WHERE id = $1`, mod)
+	f.interceptPort(mod)
 	for _, u := range []string{f.operator, f.external} {
 		f.exec(`INSERT INTO pam_entry_grants (org_id, entry_id, principal_type, principal_id, actions)
 			VALUES ($1, $2, 'user', $3, '{view,connect}')`, f.org, mod, u)

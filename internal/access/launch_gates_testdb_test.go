@@ -33,6 +33,7 @@ func TestEveryLaunchPathKeepsTheOrganizationsRules(t *testing.T) {
 		t.Fatalf("create the SSH entry: %d %v", code, body)
 	}
 	f.exec(`UPDATE pam_entries SET reach_mode = 'ziti' WHERE id = $1`, ssh)
+	f.interceptPort(ssh)
 	grant(ssh)
 	host := f.entry("gates-host-"+f.suffix, "rdp", "ziti", 3389, `{}`)
 	app := f.scalar(`INSERT INTO windows_apps (org_id, host_entry_id, alias, display_name)

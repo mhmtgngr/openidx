@@ -123,6 +123,20 @@ func TestTrustRequestIsNotApprovedPastItsExpiryOrARevoke(t *testing.T) {
 		return yes
 	}
 
+	// An overdue request is over for a rejection as much as for an approval,
+	// and one still open can be rejected.
+	stale, err := svc.RequestOwnDeviceTrust(ctx, me, device("fp-stale", "stale"), "")
+	require.NoError(t, err)
+	_, err = db.Pool.Exec(ctx, `UPDATE device_trust_requests SET auto_expire_at = NOW() - INTERVAL '1 minute' WHERE id = $1`, stale.ID)
+	require.NoError(t, err)
+	assert.Error(t, svc.RejectDeviceTrustRequest(ctx, stale.ID, me, ""), "rejecting an overdue request")
+	var status string
+	require.NoError(t, db.Pool.QueryRow(ctx, `SELECT status FROM device_trust_requests WHERE id = $1`, stale.ID).Scan(&status))
+	assert.Equal(t, "expired", status)
+	open, err := svc.RequestOwnDeviceTrust(ctx, me, device("fp-open", "open"), "")
+	require.NoError(t, err)
+	assert.NoError(t, svc.RejectDeviceTrustRequest(ctx, open.ID, me, ""))
+
 	late := device("fp-late", "late")
 	req, err := svc.RequestOwnDeviceTrust(ctx, me, late, "")
 	require.NoError(t, err)

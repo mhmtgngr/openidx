@@ -42,6 +42,7 @@ import { useToast } from '../hooks/use-toast'
 import { ConfirmAction } from '../components/confirm-action'
 import { QueryError } from '../components/query-error'
 import { RelatedLinks } from '../components/related-links'
+import { ReviewerPicker } from '../components/reviewer-picker'
 
 interface Campaign {
   id: string
@@ -124,6 +125,7 @@ export function CertificationCampaignsPage() {
     schedule: 'quarterly',
     reviewer_strategy: 'manager',
     reviewer_role: '',
+    reviewer_id: '',
     auto_revoke: false,
     grace_period_days: 7,
     duration_days: 30,
@@ -150,12 +152,14 @@ export function CertificationCampaignsPage() {
   })
 
   const createMutation = useMutation({
-    mutationFn: (data: typeof newCampaign) => api.post('/api/v1/governance/campaigns', data),
+    // A reviewer is sent only with the strategy that reads it.
+    mutationFn: ({ reviewer_id, ...data }: typeof newCampaign) =>
+      api.post('/api/v1/governance/campaigns', data.reviewer_strategy === 'specific_user' ? { ...data, reviewer_id } : data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['campaigns'] })
       toast({ title: t('common.success'), description: t('pages.certCampaigns.toasts.created'), variant: 'success' })
       setCreateModal(false)
-      setNewCampaign({ name: '', description: '', type: 'user_access', schedule: 'quarterly', reviewer_strategy: 'manager', reviewer_role: '', auto_revoke: false, grace_period_days: 7, duration_days: 30 })
+      setNewCampaign({ name: '', description: '', type: 'user_access', schedule: 'quarterly', reviewer_strategy: 'manager', reviewer_role: '', reviewer_id: '', auto_revoke: false, grace_period_days: 7, duration_days: 30 })
     },
     onError: (error: Error) => toast({ title: t('common.error'), description: error.message, variant: 'destructive' }),
   })
@@ -495,6 +499,9 @@ export function CertificationCampaignsPage() {
                 <Input id="certification-campaigns-reviewer-role" value={newCampaign.reviewer_role} onChange={(e) => setNewCampaign(prev => ({ ...prev, reviewer_role: e.target.value }))} />
               </div>
             )}
+            {newCampaign.reviewer_strategy === 'specific_user' && (
+              <ReviewerPicker value={newCampaign.reviewer_id} onChange={(id) => setNewCampaign(prev => ({ ...prev, reviewer_id: id }))} />
+            )}
             <div className="flex items-center gap-4">
               <div className="flex items-center gap-2">
                 <input type="checkbox" id="auto_revoke" checked={newCampaign.auto_revoke} onChange={(e) => setNewCampaign(prev => ({ ...prev, auto_revoke: e.target.checked }))} className="rounded border-border" />
@@ -510,7 +517,7 @@ export function CertificationCampaignsPage() {
             </div>
             <div className="flex justify-end gap-2 pt-4">
               <Button type="button" variant="outline" onClick={() => setCreateModal(false)}>{t('common.cancel')}</Button>
-              <Button type="submit" disabled={createMutation.isPending}>
+              <Button type="submit" disabled={createMutation.isPending || (newCampaign.reviewer_strategy === 'specific_user' && !newCampaign.reviewer_id)}>
                 {createMutation.isPending ? t('pages.certCampaigns.createDialog.creating') : t('pages.certCampaigns.createCampaign')}
               </Button>
             </div>

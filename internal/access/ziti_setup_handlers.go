@@ -150,7 +150,8 @@ func routeWarnings(storedMode, effMode string, browzer bool, toURL string) []str
 // handleZitiReconcilerStatus exposes the reconciler's per-service converge
 // state (previously only visible in logs). GET /ziti/reconciler/status
 func (s *Service) handleZitiReconcilerStatus(c *gin.Context) {
-	if s.zitiReconciler == nil {
+	rec := s.reconciler()
+	if rec == nil {
 		c.JSON(http.StatusOK, gin.H{"enabled": false, "services": map[string]string{}})
 		return
 	}
@@ -160,8 +161,8 @@ func (s *Service) handleZitiReconcilerStatus(c *gin.Context) {
 	// mirror is deliberately partial rather than complete.
 	c.JSON(http.StatusOK, gin.H{
 		"enabled":  true,
-		"services": s.zitiReconciler.StatusSnapshot(),
-		"mirror":   s.zitiReconciler.MirrorStats(),
+		"services": rec.StatusSnapshot(),
+		"mirror":   rec.MirrorStats(),
 	})
 }
 
@@ -377,8 +378,8 @@ func (s *Service) handleZitiSetupStatus(c *gin.Context) {
 	hopHost, hopBase := ParseHopAddr(s.config.ZitiBrowZerHopAddr)
 	hopPorts := s.loadInstallWideHopPorts(ctx, hopBase)
 	var recState map[string]string
-	if s.zitiReconciler != nil {
-		recState = s.zitiReconciler.StatusSnapshot()
+	if rec := s.reconciler(); rec != nil {
+		recState = rec.StatusSnapshot()
 	}
 	routes, rerr := s.loadSetupRoutes(ctx, org.ID)
 	if rerr != nil {
@@ -404,7 +405,7 @@ func (s *Service) handleZitiSetupStatus(c *gin.Context) {
 			Warnings:       routeWarnings(r.StoredMode, eff, r.BrowZer, r.ToURL),
 		}
 		switch {
-		case s.zitiReconciler == nil:
+		case s.reconciler() == nil:
 			adv.ReconcileState = "reconciler_disabled"
 		case !r.Enabled:
 			adv.ReconcileState = "route_disabled"
@@ -442,7 +443,7 @@ func (s *Service) handleZitiSetupStatus(c *gin.Context) {
 	case errCount > 0:
 		stepRoutes.Status = setupError
 		stepRoutes.Detail = fmt.Sprintf("%d of %d route(s) failed to converge — see the route list below.", errCount, len(routes))
-	case s.zitiReconciler == nil:
+	case s.reconciler() == nil:
 		stepRoutes.Status = setupWarning
 		stepRoutes.Detail = fmt.Sprintf("%d route(s) configured, but the reconciler is disabled — provisioning is imperative-only.", len(routes))
 		stepRoutes.Remediation = "Remove ZITI_RECONCILER=false so routes continuously self-heal (the reconciler is on by default)."

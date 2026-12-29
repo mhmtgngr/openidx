@@ -348,6 +348,10 @@ func (s *Service) RejectDeviceTrustRequest(ctx context.Context, requestID, admin
 		return err
 	}
 
+	if err := s.expireOverdueTrustRequests(ctx, org.ID); err != nil {
+		return err
+	}
+
 	var userID, status string
 	err = s.db.Pool.QueryRow(ctx,
 		"SELECT user_id, status FROM device_trust_requests WHERE id = $1 AND org_id = $2",
@@ -500,20 +504,6 @@ func (s *Service) GetPendingRequestCount(ctx context.Context) (int, error) {
 		"SELECT COUNT(*) FROM device_trust_requests WHERE status = 'pending' AND org_id = $1", org.ID,
 	).Scan(&count)
 	return count, err
-}
-
-// ExpireOldRequests expires requests past their auto_expire_at
-func (s *Service) ExpireOldRequests(ctx context.Context) (int, error) {
-	result, err := s.db.Pool.Exec(ctx,
-		//orgscope:ignore background maintenance sweep across orgs; bounded by auto_expire_at, not tenant-scoped
-		`UPDATE device_trust_requests
-		SET status = 'expired'
-		WHERE status = 'pending' AND auto_expire_at IS NOT NULL AND auto_expire_at < NOW()`,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return int(result.RowsAffected()), nil
 }
 
 // Helper functions

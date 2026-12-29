@@ -37,6 +37,11 @@ volume. **Direct-mode brokered launches now work end-to-end.**
 
 Broker web consoles (for debugging): direct `:8086`, ziti `:8087`.
 
+A browser opens an overlay session at `GUACAMOLE_ZITI_PUBLIC_URL` (Helm:
+`pamBroker.zitiPublicUrl`), for example `https://broker.example.test/guacamole`.
+It is empty by default, which leaves the broker's internal address in the
+connect link.
+
 ## Kubernetes (Helm)
 
 Disabled by default. Enable and supply the broker secrets, on top of the

@@ -265,8 +265,10 @@ func TestARunOverdueBeforeTheUpgradeIsClosedWithoutRevoking(t *testing.T) {
 	if got := f.scalar(`SELECT status FROM access_reviews WHERE id = $1`, *old.ReviewID); got != "expired" {
 		t.Fatalf("the review is %q, want expired", got)
 	}
-	if got := f.count(`notifications WHERE user_id = $1 AND link = $2`, f.admin, "/reviews/"+*old.ReviewID); got != "1" {
-		t.Fatalf("the administrator has %s notifications, want 1", got)
+	// Beside what the run told them as its reviewer.
+	if got := f.count(`notifications WHERE user_id = $1 AND link = $2 AND title = 'An overdue certification was closed'`,
+		f.admin, "/reviews/"+*old.ReviewID); got != "1" {
+		t.Fatalf("the administrator was told of the closing %s times, want 1", got)
 	}
 
 	// A run whose deadline passes after the upgrade is revoked as configured.

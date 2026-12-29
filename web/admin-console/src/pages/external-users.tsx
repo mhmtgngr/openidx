@@ -18,6 +18,7 @@ import { TableSkeleton } from '../components/ui/skeleton'
 import { QueryError } from '../components/query-error'
 import { ConfirmAction } from '../components/confirm-action'
 import { api } from '../lib/api'
+import { listAllApplications } from '../lib/applications'
 import { useToast } from '../hooks/use-toast'
 import { SponsorPicker, apiErrorText, useVendors, vendorBody, type VendorOrg } from '../lib/external-access'
 export type { VendorOrg } from '../lib/external-access'
@@ -1152,10 +1153,7 @@ function VendorTargetsDialog({ vendor, onClose }: { vendor: VendorOrg; onClose: 
   const { data: apps = [] } = useQuery({
     queryKey: ['vendor-targets-apps'],
     enabled: editable && type === 'application',
-    queryFn: async () => {
-      const res = await api.getWithHeaders<Array<{ id: string; name: string }>>('/api/v1/applications')
-      return Array.isArray(res.data) ? res.data : []
-    },
+    queryFn: () => listAllApplications<{ id: string; name: string }>(),
   })
   const options = type === 'pam_entry' ? entries : type === 'application' ? apps : []
   const opened = new Set(targets.map((x) => `${x.target_type}:${x.target_id}`))

@@ -47,9 +47,13 @@ describe('EngagementsTab', () => {
       if (url.startsWith('/api/v1/identity/external-users')) {
         return { external_users: [{ id: 'u-1', username: 'ayse.vendor', first_name: 'Ayşe', last_name: 'Vendor', status: 'active' }] }
       }
+      // The second page holds the application: the picker must reach it.
+      if (url === '/api/v1/applications?limit=100&offset=0') {
+        return Array.from({ length: 100 }, (_, i) => ({ id: `other-${i}`, name: `Other ${i}` }))
+      }
+      if (url === '/api/v1/applications?limit=100&offset=100') return [{ id: 'a-1', name: 'Plant HMI' }]
       return []
     })
-    vi.mocked(api.getWithHeaders).mockResolvedValue({ data: [{ id: 'a-1', name: 'Plant HMI' }], headers: {} } as never)
     vi.mocked(api.pam.listEntries).mockResolvedValue({ entries: [] } as never)
     vi.mocked(api.post).mockResolvedValue({} as never)
   })
