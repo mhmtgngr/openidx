@@ -19,13 +19,15 @@ name: Agent Build & Release
 # left it blind exactly where the defect lives -- editing the Swift plugin would
 # not have run the census that exists to check the Swift plugin.
 # api/agent-v1* is there because the agent's contract test and the MSI journey
-# read those messages.
+# read those messages, and strings.dart because the agent checks that the app uses
+# its words for the device states.
 on:
   push:
     branches: [main]
     paths:
       - 'agent/**'
       - 'client/plugins/openidx_engine/**'
+      - 'client/lib/l10n/strings.dart'
       - 'api/agent-v1.yaml'
       - 'api/agent-v1/**'
       - '.github/workflows/windows-client-build.yml'
@@ -34,6 +36,7 @@ on:
     paths:
       - 'agent/**'
       - 'client/plugins/openidx_engine/**'
+      - 'client/lib/l10n/strings.dart'
       - 'api/agent-v1.yaml'
       - 'api/agent-v1/**'
       - '.github/workflows/windows-client-build.yml'
