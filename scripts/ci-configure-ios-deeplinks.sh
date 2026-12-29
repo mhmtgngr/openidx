@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Register the app's custom URL scheme in the GENERATED iOS Info.plist, so the
-# OAuth redirect can reach the app.
+# OAuth redirect can reach the app, and add the camera and Face ID usage
+# descriptions the app's plugins need.
 #
 # WHY THIS EXISTS. Two openidx:// links arrive from OUTSIDE the app and must be
 # routed by the operating system:
@@ -29,6 +30,12 @@
 # drifts from whatever the pinned Flutter version generates, breaking things
 # that have nothing to do with deep links. Patching what Flutter just generated
 # adds one key and cannot drift.
+#
+# THE USAGE DESCRIPTIONS are patched in for the same reason. iOS ends an app that
+# opens the camera (mobile_scanner, the QR scanners) without
+# NSCameraUsageDescription, and local_auth (the app lock) cannot use Face ID
+# without NSFaceIDUsageDescription. Flutter's template has neither. A
+# description already in the plist is kept.
 #
 # THE SCHEME IS DERIVED, not written here: it is read out of the Android
 # manifest, which is the committed declaration of the same thing. If the two
@@ -77,23 +84,35 @@ path, scheme = sys.argv[1], sys.argv[2]
 with open(path, "rb") as f:
     plist = plistlib.load(f)
 
+changed = []
+
 types = plist.setdefault("CFBundleURLTypes", [])
 
 # Idempotent: CI materializes the runner and patches it on every job, and a
 # developer may run this twice. Registering the scheme twice is not an error on
 # Apple's side, but a file that grows an entry per run is one nobody can read.
-for entry in types:
-    if scheme in entry.get("CFBundleURLSchemes", []):
-        print("ci-configure-ios-deeplinks: %s already registers %s://" % (path, scheme))
-        sys.exit(0)
+if not any(scheme in entry.get("CFBundleURLSchemes", []) for entry in types):
+    # CFBundleURLName is deliberately omitted. Apple documents it as an optional
+    # abstract name and the only required key is CFBundleURLSchemes; inventing an
+    # identifier here would be a second source of truth for the bundle id.
+    types.append({"CFBundleURLSchemes": [scheme]})
+    changed.append("%s://" % scheme)
 
-# CFBundleURLName is deliberately omitted. Apple documents it as an optional
-# abstract name and the only required key is CFBundleURLSchemes; inventing an
-# identifier here would be a second source of truth for the bundle id.
-types.append({"CFBundleURLSchemes": [scheme]})
+# The text is what iOS shows the user when it asks for permission.
+for key, text in (
+    ("NSCameraUsageDescription", "OpenIDX uses the camera to scan QR codes."),
+    ("NSFaceIDUsageDescription", "OpenIDX uses Face ID to unlock the app."),
+):
+    if not plist.get(key, "").strip():
+        plist[key] = text
+        changed.append(key)
+
+if not changed:
+    print("ci-configure-ios-deeplinks: %s is already configured" % path)
+    sys.exit(0)
 
 with open(path, "wb") as f:
     plistlib.dump(plist, f)
 
-print("ci-configure-ios-deeplinks: registered %s:// in %s" % (scheme, path))
+print("ci-configure-ios-deeplinks: added %s to %s" % (", ".join(changed), path))
 PYEOF

@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
 
 env:
-  FLUTTER_VERSION: "3.24.0"
+  FLUTTER_VERSION: "3.47.9" # the same in client-mobile-release.yml
   # Tracks agent/go.mod, which pins `toolchain go1.25.13` -- NOT the root
   # module's go1.26; nothing here builds the root module, gomobile binds
   # ./agent/mobile only. `1.25.x` resolves to the latest 1.25 patch, so it
@@ -152,7 +152,7 @@ jobs:
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
-          flutter-version: 3.47.9
+          flutter-version: ${{ env.FLUTTER_VERSION }}
 
       - name: Materialize platform runners
         working-directory: client
@@ -195,7 +195,7 @@ jobs:
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
-          flutter-version: 3.47.9
+          flutter-version: ${{ env.FLUTTER_VERSION }}
 
       - name: Download engine.aar
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -292,7 +292,7 @@ jobs:
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
-          flutter-version: 3.47.9
+          flutter-version: ${{ env.FLUTTER_VERSION }}
 
       - name: Download Engine.xcframework
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4

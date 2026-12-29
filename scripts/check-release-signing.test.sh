@@ -53,9 +53,47 @@ sed 's/\${{ steps.apk.outputs.suffix }}//g' "$REAL" > "$tmp/suffix-dropped.yml"
 expect red "a suffix that never reaches the release assets" "$tmp/suffix-dropped.yml"
 
 # 6. An iOS artifact published without admitting it is unsigned.
-sed 's/openidx-agent-ios-\${{ github.ref_name }}-unsigned/openidx-agent-ios-${{ github.ref_name }}/g' "$REAL" \
-  | sed 's/openidx-agent-ios-\${GITHUB_REF_NAME}-unsigned/openidx-agent-ios-${GITHUB_REF_NAME}/g' > "$tmp/ios-unmarked.yml"
+sed 's/-unsigned\.ipa/.ipa/g' "$REAL" > "$tmp/ios-unmarked.yml"
 expect red "an iOS artifact whose name omits 'unsigned'" "$tmp/ios-unmarked.yml"
+
+# 7. One universal APK again.
+sed 's/ --split-per-abi$//' "$REAL" > "$tmp/no-split.yml"
+expect red "a build without --split-per-abi" "$tmp/no-split.yml"
+
+# 8. One ABI's APK is built and never attached.
+sed '/dist\/openidx-client-android-x86_64/d' "$REAL" > "$tmp/abi-dropped.yml"
+expect red "an ABI missing from the release assets" "$tmp/abi-dropped.yml"
+
+# 9. The bundle is built whether or not there is an upload key.
+sed '/name: Build release AAB/{n;d;}' "$REAL" > "$tmp/aab-ungated.yml"
+expect red "an .aab built without the upload key" "$tmp/aab-ungated.yml"
+
+# 10. The bundle's signer is never read.
+sed 's/keytool -printcert -jarfile/true/' "$REAL" > "$tmp/aab-unchecked.yml"
+expect red "an .aab whose signer is not checked" "$tmp/aab-unchecked.yml"
+
+# 11. The client's files under the agent's name.
+sed 's/openidx-client-ios-/openidx-agent-ios-/g' "$REAL" > "$tmp/agent-name.yml"
+expect red "a client artifact named after the agent" "$tmp/agent-name.yml"
+
+# 12. The APK signer check is gone; the bundle's must not stand in for it.
+awk '/^      - name: Verify the APKs/{skip=1;next} /^      (- |#)/{skip=0} !skip' \
+  "$REAL" > "$tmp/no-apk-check.yml"
+expect red "a workflow whose APKs are never verified" "$tmp/no-apk-check.yml"
+
+# 13. The APK check no longer names the debug certificate; the bundle's still does.
+sed 's/grep -q "CN=Android Debug" \/tmp\/certs.txt/false/' \
+  "$REAL" > "$tmp/apk-debug-unchecked.yml"
+expect red "an APK check that accepts the debug certificate" "$tmp/apk-debug-unchecked.yml"
+
+# 14. Only one ABI's APK is verified.
+sed '/name: Verify the APKs/,/done/s/for abi in .*; do/for abi in arm64-v8a; do/' \
+  "$REAL" > "$tmp/one-abi-checked.yml"
+expect red "an ABI whose APK is never verified" "$tmp/one-abi-checked.yml"
+
+# 15. An unsigned bundle would pass the signer check.
+sed 's/"^Owner:"/""/' "$REAL" > "$tmp/aab-unsigned-ok.yml"
+expect red "an .aab check that accepts an unsigned bundle" "$tmp/aab-unsigned-ok.yml"
 
 echo "check-release-signing.test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

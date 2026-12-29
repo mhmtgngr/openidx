@@ -175,10 +175,10 @@ jobs:
         run: bash scripts/check-macos-pod-priming.test.sh
       - name: A macOS Flutter build must create its spec source first
         run: bash scripts/check-macos-pod-priming.sh
-      - name: Verify the iOS URL-scheme registration works and is idempotent
+      - name: Verify the iOS Info.plist configuration works and is idempotent
         # `flutter create` regenerates ios/ from a template with no
-        # CFBundleURLTypes, so the scheme is set by a step rather than by a
-        # committed file, and a step is a thing to forget. The configure script
+        # CFBundleURLTypes and no camera or Face ID usage description, so both
+        # are set by a step rather than by a committed file, and a step is a thing to forget. The configure script
         # is tested here (it must refuse a missing plist rather than no-op, and
         # must not eat the keys Flutter generated) and the guard below is what
         # notices the next iOS job that skips it.
