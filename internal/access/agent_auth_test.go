@@ -61,7 +61,8 @@ func TestAgentReportRequiresTheAgentsOwnCredential(t *testing.T) {
 			last_report_at    TIMESTAMPTZ,
 			-- read by the report path to decide whether a signature is due (v227)
 			device_public_key TEXT,
-			device_key_kind   VARCHAR(16)
+			device_key_kind   VARCHAR(16),
+			device_signs_requests_at TIMESTAMPTZ -- v281, read beside them
 		)`); err != nil {
 		t.Fatalf("create enrolled_agents: %v", err)
 	}

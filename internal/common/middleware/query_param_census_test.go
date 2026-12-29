@@ -61,6 +61,8 @@ var publicQueryParams = map[string]string{
 	// the fixed word "page", which asks for the signed-out page on the same
 	// host instead of a redirect. A mode, never a value about a person.
 	"signed_out": "request mode (answer with the signed-out page)",
+	// An agent's configuration request that takes its fleet commands: "1".
+	"commands": "request mode (1 when the agent takes fleet commands)",
 	// The network-resource CSV import's "validate only" switch: a boolean.
 	"dry_run":         "request mode (validate without writing)",
 	"version":         "list filter (agent build version string)",

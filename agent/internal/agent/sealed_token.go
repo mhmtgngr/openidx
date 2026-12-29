@@ -106,9 +106,7 @@ func (a *Agent) reenrolFromSealedToken() bool {
 	a.config = &cfg
 	a.client = transport.NewTransport(cfg.ServerURL, cfg.AuthToken, cfg.AgentID,
 		cfg.ZitiIdentityFile, cfg.ZitiServiceName, a.logger)
-	if a.deviceKey != nil {
-		transport.SetSigner(a.client, devicekey.Signer{Key: a.deviceKey, AgentID: cfg.AgentID})
-	}
+	a.useSigner()
 	a.logger.Info("the device enrolled itself again with its sealed enrollment token",
 		zap.String("agent_id", cfg.AgentID))
 	return true

@@ -754,7 +754,9 @@ func (a *app) claimAfterSignIn(t *sso.Tokens) {
 	if err != nil || cfg == nil || cfg.AgentID == "" || cfg.AuthToken == "" {
 		return
 	}
-	msg, err := sso.ClaimAfterSignIn(transport.NewClient(a.server(), cfg.AuthToken, cfg.AgentID), t)
+	client := transport.NewClient(a.server(), cfg.AuthToken, cfg.AgentID)
+	client.SetSigner(agent.RequestSigner(a.configDir, cfg.AgentID))
+	msg, err := sso.ClaimAfterSignIn(client, t)
 	if err != nil {
 		a.logger.Warn("tray: claiming the device after sign-in failed", zap.Error(err))
 	}

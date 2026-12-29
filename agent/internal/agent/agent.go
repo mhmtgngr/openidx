@@ -129,8 +129,10 @@ type Agent struct {
 	names    atomic.Pointer[tunnel.Names]
 	policyMu sync.Mutex
 
-	// deviceKey signs posture reports once loaded (device_key.go).
+	// deviceKey signs the agent's requests once loaded (device_key.go); signer
+	// does before that, and for the user's programs (request_signer.go).
 	deviceKey       devicekey.Key
+	signer          atomic.Pointer[deviceSigner]
 	deviceKeyFailed bool
 	lastKeyOffer    time.Time
 }
@@ -167,6 +169,7 @@ func NewAgent(logger *zap.Logger, configDir string) (*Agent, error) {
 		serverCfg: &defaultCfg,
 	}
 	a.overlay.Store(&client)
+	a.useSigner()
 
 	return a, nil
 }
@@ -432,6 +435,10 @@ type reportPayload struct {
 	// outcome, when the service ran one (B8.5).
 	AgentVersion string          `json:"agent_version,omitempty"`
 	UpdateResult *updater.Result `json:"update_result,omitempty"`
+	// SignsRequests tells the server that this agent signs every request it
+	// makes with the device key. A report without it is an older agent's, and
+	// the server stops asking that device to sign more than its reports.
+	SignsRequests bool `json:"signs_requests,omitempty"`
 }
 
 // engineResult is one result in the report, in the shape the access service
@@ -506,6 +513,8 @@ func (a *Agent) RunOnce(ctx context.Context) error {
 		Results:      results,
 		ReportedAt:   time.Now().UTC(),
 		TunnelStatus: a.TunnelStatus(),
+
+		SignsRequests: true,
 	}
 	if a.LoggedOnUser != nil {
 		payload.LoggedOnUser = a.LoggedOnUser()
@@ -580,9 +589,7 @@ func (a *Agent) reloadIfReenrolled() bool {
 		cfg.ZitiIdentityFile, cfg.ZitiServiceName, a.logger)
 	overlay := a.client
 	a.overlay.Store(&overlay)
-	if a.deviceKey != nil {
-		transport.SetSigner(a.client, devicekey.Signer{Key: a.deviceKey, AgentID: cfg.AgentID})
-	}
+	a.useSigner()
 	a.logger.Info("agent.json holds a new enrolment; using its credential",
 		zap.String("agent_id", cfg.AgentID))
 	return true

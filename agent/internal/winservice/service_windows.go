@@ -179,10 +179,10 @@ func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- svc.S
 			h.logger.Warn("service: ipc server stopped", zap.Error(err))
 		}
 	}()
-	// Overlay connections for the tray and the desktop app, which cannot read
-	// the device's overlay key.
+	// Overlay connections and signatures for the tray and the desktop app,
+	// which cannot read the device's overlay key or use its device key.
 	go func() {
-		if err := overlaypipe.Serve(ctx, h.dialOverlay); err != nil {
+		if err := overlaypipe.Serve(ctx, h.dialOverlay, h.signForSession); err != nil {
 			h.logger.Warn("service: overlay pipe stopped", zap.Error(err))
 		}
 	}()
@@ -225,6 +225,18 @@ func (h *handler) dialOverlay(service string) (net.Conn, error) {
 			zap.String("service", service), zap.Error(err))
 	}
 	return conn, err
+}
+
+// signForSession signs a request the signed-in user's program makes as this
+// device (agent.SignForSession says which).
+func (h *handler) signForSession(method, path string, body []byte) (timestamp, signature string, err error) {
+	h.mu.Lock()
+	a := h.agent
+	h.mu.Unlock()
+	if a == nil {
+		return "", "", errors.New("this device is not enrolled")
+	}
+	return a.SignForSession(method, path, body)
 }
 
 // IsWindowsService reports whether the process was started by the SCM.

@@ -238,6 +238,8 @@ func TestContractReport(t *testing.T) {
 		},
 		LoggedOnUser: "dana@example.test", AgentVersion: "0.6.0",
 		UpdateResult: &updater.Result{State: "failed", Version: "0.7.0", Error: "signature", At: "2026-12-01T09:00:00Z"},
+
+		SignsRequests: true,
 	}, "", "  ")
 	if err != nil {
 		t.Fatal(err)

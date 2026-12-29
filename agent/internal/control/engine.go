@@ -547,7 +547,9 @@ func (e *Engine) postureChecks() ([]checks.CheckConfig, string) {
 	if serverURL == "" {
 		return fallback, "default"
 	}
-	body, err := transport.NewClient(serverURL, cfg.AuthToken, cfg.AgentID).GetConfig()
+	client := transport.NewClient(serverURL, cfg.AuthToken, cfg.AgentID)
+	client.SetSigner(agent.RequestSigner(e.configDir, cfg.AgentID))
+	body, err := client.GetConfig()
 	if err != nil {
 		e.logger.Warn("posture: could not ask the server which checks to run", zap.Error(err))
 		return fallback, "default"

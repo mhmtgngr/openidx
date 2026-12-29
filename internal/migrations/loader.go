@@ -1987,5 +1987,12 @@ func allMigrations() []*Migration {
 			UpSQL:       remoteSupportPolicyUp,
 			DownSQL:     remoteSupportPolicyDown,
 		},
+		{
+			Version:     281,
+			Name:        "agent_signed_requests",
+			Description: "enrolled_agents gains device_signs_requests_at, when the device was first seen to sign requests beyond its reports; from then on every agent route needs its signature. agent_request_signatures holds the signatures already used until they expire, so that each is accepted once on any replica. Org-scoped under FORCE RLS.",
+			UpSQL:       agentSignedRequestsUp,
+			DownSQL:     agentSignedRequestsDown,
+		},
 	}
 }

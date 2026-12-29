@@ -746,6 +746,7 @@ func serverUpdateTarget() *updater.Target {
 	}
 	t := transport.NewTransport(cfg.ServerURL, cfg.AuthToken, cfg.AgentID,
 		cfg.ZitiIdentityFile, cfg.ZitiServiceName, zap.NewNop())
+	transport.SetSigner(t, agent.RequestSigner(configDir, cfg.AgentID))
 	data, err := t.GetConfig()
 	if err != nil {
 		return nil

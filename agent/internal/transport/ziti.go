@@ -97,19 +97,20 @@ func (c *ZitiClient) ReportResultsResponse(data []byte) ([]byte, error) {
 	return inner.ReportResultsResponse(data)
 }
 
-// SetSigner installs the device-key signer for posture reports.
+// SetSigner installs the device-key signer.
 func (c *ZitiClient) SetSigner(s RequestSigner) { c.signer = s }
 
 // GetConfig delegates to a Client using the Ziti-backed HTTP client.
 func (c *ZitiClient) GetConfig() ([]byte, error) {
 	inner := &Client{baseURL: c.baseURL, authToken: c.authToken, agentID: c.agentID, httpClient: c.httpClient,
-		acceptCommands: c.acceptCommands}
+		acceptCommands: c.acceptCommands, signer: c.signer}
 	return inner.GetConfig()
 }
 
 // SendConsent delegates to the inner HTTP client over the Ziti-backed transport.
 func (c *ZitiClient) SendConsent(sessionID, decision string) error {
-	inner := &Client{baseURL: c.baseURL, authToken: c.authToken, agentID: c.agentID, httpClient: c.httpClient}
+	inner := &Client{baseURL: c.baseURL, authToken: c.authToken, agentID: c.agentID, httpClient: c.httpClient,
+		signer: c.signer}
 	return inner.SendConsent(sessionID, decision)
 }
 

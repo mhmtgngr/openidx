@@ -42,7 +42,7 @@ type ResilientTransport struct {
 // avoid hammering a dead controller on every poll.
 const cooldownWindow = 60 * time.Second
 
-// SetSigner installs the device-key signer on both paths, so a report signs
+// SetSigner installs the device-key signer on both paths, so a request signs
 // the same way whichever path carries it.
 func (r *ResilientTransport) SetSigner(s RequestSigner) {
 	if r.ziti != nil {

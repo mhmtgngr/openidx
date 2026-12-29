@@ -84,7 +84,8 @@ runs itself instead of pasting JSON by hand:
   agent runs `Prepare-OpenIDXAppHost.ps1 -Report` on that cadence and POSTs the
   identical JSON to `POST /api/v1/access/agent/windows-apps/report`, authenticated
   with its own `X-Agent-ID` + `X-Auth-Token` (the same credentials as posture
-  reporting — **no tenant token**). The server resolves the host **and its
+  reporting — **no tenant token**). Once the device signs its requests with its
+  device key, this one needs the signature too (`api/agent-v1.yaml`). The server resolves the host **and its
   tenant** from the binding (`enrolled_agents.windows_app_host_entry_id`,
   migration v120) and upserts apps + posture through the same
   `importDiscoveredApps` / `upsertHostState` the paste path uses.

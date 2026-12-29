@@ -140,7 +140,7 @@ func TestFleetBelt_TenantRowsAreInvisibleAcrossTenantsAndThePublicDoorsStillOpen
 // are measured against the full chain in the fleet tenant isolation test.
 func registeredFleetBeltDDL(t *testing.T) string {
 	t.Helper()
-	var v43, v86, v93, v197, v227 string
+	var v43, v86, v93, v197, v227, v281 string
 	for _, m := range migrations.All() {
 		switch m.Version {
 		case 43:
@@ -153,6 +153,9 @@ func registeredFleetBeltDDL(t *testing.T) string {
 			v197 = m.UpSQL
 		case 227:
 			v227 = m.UpSQL // the device key the report path reads
+		case 281:
+			// whether the device signs its requests, read beside the key
+			v281 = regexp.MustCompile(`ALTER TABLE enrolled_agents ADD COLUMN[^;]*;`).FindString(m.UpSQL)
 		}
 	}
 	require.NotEmpty(t, v43)
@@ -160,6 +163,7 @@ func registeredFleetBeltDDL(t *testing.T) string {
 	require.NotEmpty(t, v93)
 	require.NotEmpty(t, v197)
 	require.NotEmpty(t, v227)
+	require.NotEmpty(t, v281)
 	var out []string
 	for _, table := range []string{"enrolled_agents", "agent_posture_results", "agent_enrollment_tokens"} {
 		re := regexp.MustCompile(`(?s)CREATE TABLE IF NOT EXISTS ` + table + ` \(.*?\);`)
@@ -167,7 +171,7 @@ func registeredFleetBeltDDL(t *testing.T) string {
 		require.NotEmpty(t, stmt, "v43 no longer creates %s", table)
 		out = append(out, stmt)
 	}
-	out = append(out, v86, v93, v227)
+	out = append(out, v86, v93, v227, v281)
 	for _, stmt := range strings.Split(v197, ";") {
 		s := strings.TrimSpace(stmt)
 		switch {

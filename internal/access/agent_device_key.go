@@ -34,6 +34,11 @@ import (
 // enrolled before it had one. From then on a report from the device must
 // carry a valid signature: a copy of the token is no longer enough to speak
 // for the device.
+//
+// The other routes that take the device's credential (configuration, claiming,
+// remote support, Windows app discovery) came later than the key, and an older
+// agent does not sign its requests to them. So they ask for a signature once
+// the device has shown it signs them: agent_request_signature.go.
 
 // deviceKeyRequest is an agent's public key as enrolment and registration
 // carry it.
@@ -46,8 +51,8 @@ const (
 	// agentRequestDomain must equal devicekey.requestDomain in the agent.
 	agentRequestDomain = "openidx-agent-request/v1"
 	// agentSignatureWindow bounds how far a signature's timestamp may be from
-	// the server's clock either way. It bounds the replay of a captured
-	// report as well as clock skew.
+	// the server's clock either way. Inside it a signature is accepted once
+	// (spendSignature).
 	agentSignatureWindow = 5 * time.Minute
 	// maxAgentReportBytes bounds a report body read whole for its signature.
 	maxAgentReportBytes = 4 << 20
@@ -59,7 +64,7 @@ const (
 	headerAgentKeySignature = "X-Agent-Key-Signature"
 )
 
-var errDeviceSignatureMissing = errors.New("this device's reports must be signed with its device key")
+var errDeviceSignatureMissing = errors.New("this device's requests must be signed with its device key")
 
 // parseDeviceKey accepts an ECDSA P-256 public key in base64 PKIX DER, of a
 // kind the agent can have.
@@ -160,23 +165,24 @@ func (r enrollRequest) provesKey(stored string) bool {
 	return err == nil && r.provenKey.Equal(pub)
 }
 
-// agentDeviceKey returns the key the server holds for an agent, or nil.
-func (h *AgentAPIHandler) agentDeviceKey(ctx context.Context, agentID string) (*ecdsa.PublicKey, error) {
+// agentDeviceKey returns the key the server holds for an agent, or nil, and
+// whether the device has shown that it signs every request.
+func (h *AgentAPIHandler) agentDeviceKey(ctx context.Context, agentID string) (pub *ecdsa.PublicKey, signsAll bool, err error) {
 	var b64, kind string
 	if err := h.db.Pool.QueryRow(ctx, `
-		SELECT COALESCE(device_public_key,''), COALESCE(device_key_kind,'')
+		SELECT COALESCE(device_public_key,''), COALESCE(device_key_kind,''), device_signs_requests_at IS NOT NULL
 		  FROM enrolled_agents WHERE agent_id = $1 AND org_id = $2`,
-		agentID, orgIDFrom(ctx)).Scan(&b64, &kind); err != nil {
-		return nil, err
+		agentID, orgIDFrom(ctx)).Scan(&b64, &kind, &signsAll); err != nil {
+		return nil, false, err
 	}
 	if b64 == "" {
-		return nil, nil
+		return nil, false, nil
 	}
-	pub, _, err := parseDeviceKey(deviceKeyRequest{PublicKey: b64, Kind: kind})
+	pub, _, err = parseDeviceKey(deviceKeyRequest{PublicKey: b64, Kind: kind})
 	if err != nil {
-		return nil, fmt.Errorf("the stored device key is unusable: %w", err)
+		return nil, false, fmt.Errorf("the stored device key is unusable: %w", err)
 	}
-	return pub, nil
+	return pub, signsAll, nil
 }
 
 // setAgentDeviceKey records the key an enrolment named, or clears it when the
@@ -200,7 +206,8 @@ func (h *AgentAPIHandler) setAgentDeviceKey(ctx context.Context, agentID string,
 	if _, err := h.db.Pool.Exec(ctx, `
 		UPDATE enrolled_agents
 		   SET device_public_key = NULLIF($3,''), device_key_kind = NULLIF($4,''),
-		       device_key_bound_at = CASE WHEN $3 = '' THEN NULL ELSE NOW() END
+		       device_key_bound_at = CASE WHEN $3 = '' THEN NULL ELSE NOW() END,
+		       device_signs_requests_at = NULL
 		 WHERE agent_id = $1 AND org_id = $2`,
 		agentID, orgIDFrom(ctx), b64, kind); err != nil {
 		h.logger.Warn("could not record the device key named at enrolment",
@@ -244,7 +251,7 @@ func (h *AgentAPIHandler) HandleRegisterDeviceKey(c *gin.Context) {
 			"code": "device_signature_invalid"})
 		return
 	}
-	held, err := h.agentDeviceKey(ctx, agentID)
+	held, _, err := h.agentDeviceKey(ctx, agentID)
 	if err != nil {
 		h.logger.Error("device key lookup failed", logsafe.String("agent_id", agentID), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to read the device"})
@@ -279,36 +286,4 @@ func (h *AgentAPIHandler) HandleRegisterDeviceKey(c *gin.Context) {
 	h.logAuditEvent("agent.device_key_bound", agentID, "success", "kind="+kind)
 	h.logAuditEventToDB(ctx, "agent.device_key_bound", agentID, "success", "kind="+kind)
 	c.JSON(http.StatusCreated, gin.H{"device_key_bound": true, "kind": kind})
-}
-
-// requireDeviceSignature checks a report's signature when the device has a
-// key. It answers 401 and reports false when the report must be refused.
-func (h *AgentAPIHandler) requireDeviceSignature(c *gin.Context, agentID string, body []byte) bool {
-	if h.db == nil || h.db.Pool == nil {
-		return true
-	}
-	ctx := c.Request.Context()
-	pub, err := h.agentDeviceKey(ctx, agentID)
-	if err != nil {
-		h.logger.Error("device key lookup failed; refusing the report",
-			logsafe.String("agent_id", agentID), zap.Error(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to read the device"})
-		return false
-	}
-	if pub == nil {
-		return true // no key on record: the token is the credential, as before
-	}
-	err = verifyAgentRequestSignature(pub, c.Request.Method, c.Request.URL.Path, agentID, body,
-		c.GetHeader(headerAgentKeyTimestamp), c.GetHeader(headerAgentKeySignature), time.Now())
-	if err == nil {
-		return true
-	}
-	code := "device_signature_invalid"
-	if errors.Is(err, errDeviceSignatureMissing) {
-		code = "device_signature_required"
-	}
-	h.logAuditEvent("agent.report_refused", agentID, "denied", err.Error())
-	h.logAuditEventToDB(ctx, "agent.report_refused", agentID, "denied", err.Error())
-	c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error(), "code": code})
-	return false
 }

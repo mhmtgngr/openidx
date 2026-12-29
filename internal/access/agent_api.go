@@ -1235,6 +1235,9 @@ type agentReport struct {
 	// its last update attempt (agent_updates.go). Both optional.
 	AgentVersion string             `json:"agent_version,omitempty"`
 	UpdateResult *agentUpdateResult `json:"update_result,omitempty"`
+	// SignsRequests is true from an agent that signs every request it makes
+	// with the device key, not its reports only (agent_request_signature.go).
+	SignsRequests bool `json:"signs_requests,omitempty"`
 }
 
 // checkResult represents a single posture check sent by the agent.
@@ -1399,6 +1402,9 @@ func (h *AgentAPIHandler) HandleReport(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error": "agent_id in the body does not match the authenticated agent"})
 		return
+	}
+	if c.GetBool(ctxAgentRequestSigned) && !report.SignsRequests {
+		h.recordSignsRequests(c.Request.Context(), agentID, false)
 	}
 
 	h.logger.Info("agent report received",
@@ -1843,8 +1849,11 @@ func (h *AgentAPIHandler) writeActiveAgentConfig(c *gin.Context, agentID string,
 	cfg.Unclaimed = h.agentUnclaimed(c.Request.Context(), agentID)
 	cfg.Update = h.updateBlockFor(c.Request.Context(), agentID)
 	// Only the process that runs commands (the service) takes them; the
-	// tray syncs with the same credential and must not drain the queue.
-	if c.GetHeader("X-Agent-Accept-Commands") == "1" {
+	// tray syncs with the same credential and must not drain the queue. A
+	// signature covers the query and not the header, so a signed request says
+	// it in both.
+	if c.GetHeader("X-Agent-Accept-Commands") == "1" &&
+		(!c.GetBool(ctxAgentRequestSigned) || c.Query("commands") == "1") {
 		cfg.Commands = h.deliverAgentCommands(c.Request.Context(), agentID)
 	}
 	c.JSON(http.StatusOK, cfg)
@@ -2106,6 +2115,10 @@ func (h *AgentAPIHandler) HandleConfig(c *gin.Context) {
 	//    policy and Windows-app discovery job by guessing an id.
 	agentID, ok := h.requireEnrolledAgent(c)
 	if !ok {
+		return
+	}
+
+	if !h.requireSignatureOnceShown(c, agentID, nil) {
 		return
 	}
 

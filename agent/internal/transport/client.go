@@ -54,6 +54,18 @@ var ErrAgentRevoked = errors.New("this device has been revoked")
 // a row (agent.authFailThreshold).
 var ErrAgentAuthInvalid = errors.New("the server does not accept this device's credential")
 
+// ErrDeviceSignatureRequired is returned when the server wants a request signed
+// with the device key and this process had nothing to sign it with: on Windows
+// the key is the service's, which signs for the tray while it runs. The
+// credential itself is good, so enrolling again is not the answer.
+var ErrDeviceSignatureRequired = errors.New("the server wants this request signed with the device key, which only the OpenIDX service can use; check that it is running")
+
+// ErrDeviceSignatureRefused is returned when the request was signed and the
+// server did not take the signature: this device's clock is wrong, the server
+// holds another key for it, or the request arrived twice. The credential is
+// good here too; a wrong clock must not make the device enroll again.
+var ErrDeviceSignatureRefused = errors.New("the server did not accept this request's device-key signature; check this device's clock, and enroll the device again if its key was replaced")
+
 // Client is an HTTP client for communicating with the OpenIDX access API.
 type Client struct {
 	// dialOverlay opens overlay connections for a process that may not read
@@ -64,7 +76,7 @@ type Client struct {
 	authToken  string
 	agentID    string
 	httpClient *http.Client
-	// signer signs posture reports with the device key, when there is one.
+	// signer signs every request with the device key, when there is one.
 	signer RequestSigner
 	// acceptCommands sends AcceptCommandsHeader on config syncs (commands.go).
 	acceptCommands bool
@@ -73,7 +85,7 @@ type Client struct {
 	enrollKey, enrollKeyKind string
 }
 
-// SetSigner installs the device-key signer for posture reports and enrolment.
+// SetSigner installs the device-key signer.
 func (c *Client) SetSigner(s RequestSigner) { c.signer = s }
 
 // SetEnrollmentDeviceKey makes Enroll send the device's public key (base64
@@ -209,6 +221,10 @@ func (c *Client) ReportResultsResponse(data []byte) ([]byte, error) {
 // raw response body.
 func (c *Client) GetConfig() ([]byte, error) {
 	url := c.baseURL + "/api/v1/access/agent/config"
+	if c.acceptCommands {
+		// The signature covers the query and not the header.
+		url += "?commands=1"
+	}
 
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -218,6 +234,9 @@ func (c *Client) GetConfig() ([]byte, error) {
 	req.Header.Set("X-Agent-ID", c.agentID)
 	if c.acceptCommands {
 		req.Header.Set(AcceptCommandsHeader, "1")
+	}
+	if err := sign(req, c.signer, nil); err != nil {
+		return nil, err
 	}
 
 	resp, err := c.httpClient.Do(req)
@@ -230,6 +249,13 @@ func (c *Client) GetConfig() ([]byte, error) {
 		return nil, ErrAgentRevoked
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		switch {
+		case strings.Contains(string(body), "device_signature_required"):
+			return nil, ErrDeviceSignatureRequired
+		case strings.Contains(string(body), "device_signature_"):
+			return nil, ErrDeviceSignatureRefused
+		}
 		return nil, ErrAgentAuthInvalid
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -259,6 +285,9 @@ func (c *Client) SendConsent(sessionID, decision string) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Agent-ID", c.agentID)
 	req.Header.Set("X-Auth-Token", c.authToken)
+	if err := sign(req, c.signer, body); err != nil {
+		return err
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -305,6 +334,9 @@ func (c *Client) Claim(accessToken string) (*ClaimResult, error) {
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("X-Agent-ID", c.agentID)
 	req.Header.Set("X-Auth-Token", c.authToken)
+	if err := sign(req, c.signer, nil); err != nil {
+		return nil, err
+	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("sending claim request: %w", err)

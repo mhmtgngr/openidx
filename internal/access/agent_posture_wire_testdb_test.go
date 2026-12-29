@@ -42,6 +42,7 @@ var postureWireSchema = []string{
 		-- without them every report is answered with a 500
 		device_public_key TEXT,
 		device_key_kind   VARCHAR(16),
+		device_signs_requests_at TIMESTAMPTZ, -- v281, read beside them
 		-- device tags (v250) the posture-check targeting (v255) matches
 		tags TEXT[])`,
 	`CREATE TABLE posture_checks (

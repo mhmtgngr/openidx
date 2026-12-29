@@ -4132,9 +4132,19 @@ paths:
         The device's posture-check list, report cadence and enforcement policy,
         plus what the server currently allows it to do. Authenticated with the
         agent's own credential (X-Agent-ID + X-Auth-Token). A revoked agent is
-        answered 403.
+        answered 403. A device whose key the server holds, and that has signed
+        a request other than a report before, must sign this one too (see
+        POST /agent/report); the same holds for the claim, remote-support and
+        windows-apps routes of an agent. X-Agent-Accept-Commands: 1 asks for
+        the queued fleet commands; a signed request must also carry commands=1,
+        which its signature covers.
       operationId: handleConfig
       x-openidx-handler: internal/access.(*AgentAPIHandler).HandleConfig
+      parameters:
+        - name: commands
+          in: query
+          description: Set to 1 beside X-Agent-Accept-Commands on a signed request
+          schema: {type: string}
       responses:
         '200':
           description: Success
@@ -4597,7 +4607,12 @@ paths:
         /agent/device-key), the report must also carry X-Agent-Key-Timestamp
         and X-Agent-Key-Signature over the exact body; without them it is
         refused 401 with code device_signature_required, and with a wrong or
-        stale signature 401 with code device_signature_invalid. An optional
+        stale signature 401 with code device_signature_invalid. A signature is
+        accepted once: a second use is refused 401 with code
+        device_signature_replayed. 503 when its use could not be recorded.
+        signs_requests says that the agent signs its other requests as well;
+        without it the server asks the device to sign its reports, command
+        results and diagnostics only. An optional
         tunnel_status object reports the OpenZiti tunneler: state
         (up, down, starting, stopped, off, not_installed or unknown; the Go
         agent's connected and degraded are read as up and down), version,

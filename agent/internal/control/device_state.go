@@ -85,7 +85,9 @@ func (e *Engine) DeviceState() (string, error) {
 		})
 	}
 
-	body, err := transport.NewClient(serverURL, cfg.AuthToken, cfg.AgentID).GetConfig()
+	client := transport.NewClient(serverURL, cfg.AuthToken, cfg.AgentID)
+	client.SetSigner(agent.RequestSigner(e.configDir, cfg.AgentID))
+	body, err := client.GetConfig()
 	if err != nil {
 		if isRevoked(err) {
 			// The one server answer that is a state rather than a failure.
@@ -107,10 +109,12 @@ func (e *Engine) DeviceState() (string, error) {
 				CheckedAt:       now,
 			})
 		}
-		e.logger.Warn("device state: could not reach the server", zap.Error(err))
+		e.logger.Warn("device state: the server did not give it", zap.Error(err))
 		return toJSON(deviceStatePayload{
-			Enrolled:  true,
-			State:     "unknown",
+			Enrolled: true,
+			State:    "unknown",
+			ServerReachable: errors.Is(err, transport.ErrDeviceSignatureRequired) ||
+				errors.Is(err, transport.ErrDeviceSignatureRefused),
 			Error:     err.Error(),
 			CheckedAt: now,
 		})

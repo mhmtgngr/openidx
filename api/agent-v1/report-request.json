@@ -51,5 +51,6 @@
     "version": "0.7.0",
     "error": "signature",
     "at": "2026-12-01T09:00:00Z"
-  }
+  },
+  "signs_requests": true
 }

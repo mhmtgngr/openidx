@@ -288,6 +288,25 @@ agent's device fingerprint, by enrollment token or by OAuth, is refused too
 the client's claim, so the enrollment credential, not the revoke, is what
 keeps a machine from enrolling again as a new agent.
 
+The Go agent also has a device key, in the TPM or the software key store on
+Windows and in a file its account alone can read elsewhere
+(`agent/internal/devicekey`). While the server holds the public half, a copy of
+the agent's token is not enough to report posture, answer a fleet command or
+send diagnostics as the device: each needs a signature by the key over the
+method, path, query and body. The other agent routes (configuration, claiming a
+device, remote-support consent and signalling, Windows app discovery) need it
+from the first one the server verifies there, so agents that sign only their
+reports keep working; the token alone cannot undo that, only a report signed
+with the key or a new enrollment
+(`internal/access/agent_request_signature.go`). A signature is accepted for
+five minutes either side of the server's clock and once: used ones are rows in
+PostgreSQL that every replica reads, and a request whose signature cannot be
+recorded is refused. Redis has no part in it, so losing Redis neither stops the
+fleet nor lets a request be replayed
+(`internal/access/agent_signed_requests_testdb_test.go`). On Windows the service
+signs for the tray and the desktop app, and only the requests those make. An
+agent without a key, the Android agent among them, is known by its token alone.
+
 ### 4.10 Supply chain and SDLC
 
 | Threat | Vector | Mitigation |
