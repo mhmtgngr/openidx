@@ -86,6 +86,9 @@ func EngagementFor(ctx context.Context, q Querier, orgID, userID, targetType, ta
 		          AND e.status = 'open' AND e.starts_at <= NOW() AND e.ends_at > NOW()
 		          AND (cardinality(e.member_user_ids) = 0 OR u.id = ANY (e.member_user_ids))
 		          AND t.target_type = $3 AND t.target_id = $4
+		          AND NOT EXISTS (SELECT 1 FROM vendor_access_exclusions x
+		                           WHERE x.engagement_id = e.id AND x.org_id = e.org_id AND x.user_id = u.id
+		                             AND x.target_type = t.target_type AND x.target_id = t.target_id)
 		        ORDER BY e.ends_at DESC
 		        LIMIT 1) e ON true
 		 WHERE u.id::text = $1 AND u.org_id = $2::uuid AND u.user_type = 'external'`,

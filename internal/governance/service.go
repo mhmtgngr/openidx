@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -518,12 +519,19 @@ func (s *Service) CreateAccessReview(ctx context.Context, review *AccessReview) 
 	review.CreatedAt = now
 	review.Status = ReviewStatusPending
 
+	// A vendor access review may name no reviewer: each item then goes to its
+	// identity's sponsor.
+	var reviewer any = review.ReviewerID
+	if review.Type == ReviewTypeVendorAccess && review.ReviewerID == "" {
+		reviewer = nil
+	}
+
 	_, err = s.db.Pool.Exec(ctx, `
 		INSERT INTO access_reviews (id, name, description, type, status, reviewer_id,
 		                           start_date, end_date, created_at, org_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 	`, review.ID, review.Name, review.Description, review.Type, review.Status,
-		review.ReviewerID, review.StartDate, review.EndDate, review.CreatedAt, org.ID)
+		reviewer, review.StartDate, review.EndDate, review.CreatedAt, org.ID)
 
 	return err
 }
@@ -570,7 +578,9 @@ func (s *Service) ListAccessReviewsFor(ctx context.Context, offset, limit int, s
 	}
 	if reviewerID != "" {
 		countArgs = append(countArgs, reviewerID)
-		countQuery += " AND reviewer_id::text = $" + strconv.Itoa(len(countArgs))
+		n := "$" + strconv.Itoa(len(countArgs))
+		countQuery += " AND (reviewer_id::text = " + n + " OR EXISTS (SELECT 1 FROM review_items i" +
+			" WHERE i.review_id = access_reviews.id AND i.org_id = access_reviews.org_id AND " + itemReviewedBy("i", n) + "))"
 	}
 
 	err = s.db.Pool.QueryRow(ctx, countQuery, countArgs...).Scan(&total)
@@ -597,7 +607,9 @@ func (s *Service) ListAccessReviewsFor(ctx context.Context, offset, limit int, s
 		paramIdx++
 	}
 	if reviewerID != "" {
-		baseQuery += " AND ar.reviewer_id::text = $" + strconv.Itoa(paramIdx)
+		n := "$" + strconv.Itoa(paramIdx)
+		baseQuery += " AND (ar.reviewer_id::text = " + n + " OR EXISTS (SELECT 1 FROM review_items i" +
+			" WHERE i.review_id = ar.id AND i.org_id = ar.org_id AND " + itemReviewedBy("i", n) + "))"
 		args = append(args, reviewerID)
 		paramIdx++
 	}
@@ -657,19 +669,26 @@ func (s *Service) SubmitReviewDecision(ctx context.Context, reviewID, itemID str
 	}
 	defer tx.Rollback(ctx)
 
-	tag, err := tx.Exec(ctx, `
-		UPDATE review_items
-		SET decision = $2, comments = $3, decided_by = $4, decided_at = $5
-		WHERE id = $1 AND review_id = $7 AND org_id = $6
-	`, itemID, decision, comments, decidedBy, now, org.ID, reviewID)
+	vendorReview, err := checkVendorDecision(ctx, tx, org.ID, reviewID, decision)
 	if err != nil {
 		return err
 	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE review_items
+		SET decision = $2, comments = $3, decided_by = $4, decided_at = $5
+		WHERE id = $1 AND review_id = $7 AND org_id = $6 AND NOT ($8 AND decision = 'revoked')
+	`, itemID, decision, comments, decidedBy, now, org.ID, reviewID, vendorReview)
+	if err != nil {
+		return err
+	}
+	if vendorReview && tag.RowsAffected() == 0 {
+		return errVendorItemRevoked
+	}
 
 	// Only enforce when a matching item was actually updated.
-	var revokedUserID string
+	var revokedUserIDs []string
 	if decision == ReviewDecisionRevoked && tag.RowsAffected() > 0 {
-		revokedUserID, err = s.revokeReviewItemAccess(ctx, tx, itemID, org.ID, decidedBy)
+		revokedUserIDs, err = s.revokeItem(ctx, tx, reviewID, itemID, org.ID, decidedBy)
 		if err != nil {
 			return err
 		}
@@ -681,8 +700,8 @@ func (s *Service) SubmitReviewDecision(ctx context.Context, reviewID, itemID str
 
 	// Redis is not transactional with Postgres, so invalidate the revoked user's
 	// sessions only after the revocation has committed.
-	if revokedUserID != "" {
-		s.killUserSessions(ctx, revokedUserID, "access_review")
+	for _, uid := range revokedUserIDs {
+		s.killUserSessions(ctx, uid, "access_review")
 	}
 	return nil
 }
@@ -1403,11 +1422,23 @@ func (s *Service) UpdateReviewStatus(ctx context.Context, reviewID string, newSt
 		}
 	}
 
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if review.Type == ReviewTypeVendorAccess && newStatus == ReviewStatusInProgress {
+		s.notifyVendorReviewers(ctx, org.ID, review)
+	}
+	return nil
 }
 
 // ListReviewItems returns the items for a specific review
 func (s *Service) ListReviewItems(ctx context.Context, reviewID string, offset, limit int, decisionFilter string) ([]ReviewItem, int, error) {
+	return s.listReviewItemsFor(ctx, reviewID, offset, limit, decisionFilter, "")
+}
+
+// listReviewItemsFor is ListReviewItems, narrowed to the items itemReviewer
+// decides when it is not empty.
+func (s *Service) listReviewItemsFor(ctx context.Context, reviewID string, offset, limit int, decisionFilter, itemReviewer string) ([]ReviewItem, int, error) {
 	s.logger.Debug("Listing review items", zap.String("review_id", reviewID))
 
 	org, err := orgctx.From(ctx)
@@ -1417,7 +1448,7 @@ func (s *Service) ListReviewItems(ctx context.Context, reviewID string, offset, 
 
 	// Build query based on filter
 	baseQuery := `
-		SELECT ri.id, ri.review_id, ri.user_id, ri.resource_type, ri.resource_id,
+		SELECT ri.id, ri.review_id, COALESCE(ri.user_id::text, ''), ri.resource_type, ri.resource_id,
 		       COALESCE(ri.resource_name, ''), ri.decision,
 		       COALESCE(ri.decided_by::text, ''), ri.decided_at, COALESCE(ri.comments, ''),
 		       COALESCE(u.first_name || ' ' || u.last_name, u.username, '') as user_name,
@@ -1436,6 +1467,13 @@ func (s *Service) ListReviewItems(ctx context.Context, reviewID string, offset, 
 		countQuery += " AND decision = $3"
 		args = append(args, decisionFilter)
 		countArgs = append(countArgs, decisionFilter)
+	}
+
+	if itemReviewer != "" {
+		args = append(args, itemReviewer)
+		countArgs = append(countArgs, itemReviewer)
+		baseQuery += " AND " + itemReviewedBy("ri", "$"+strconv.Itoa(len(args)))
+		countQuery += " AND " + itemReviewedBy("review_items", "$"+strconv.Itoa(len(countArgs)))
 	}
 
 	baseQuery += " ORDER BY ri.created_at DESC OFFSET $" + strconv.Itoa(len(args)+1) + " LIMIT $" + strconv.Itoa(len(args)+2)
@@ -1497,6 +1535,11 @@ func (s *Service) BatchSubmitDecisions(ctx context.Context, reviewID string, ite
 	}
 	defer tx.Rollback(ctx)
 
+	vendorReview, err := checkVendorDecision(ctx, tx, org.ID, reviewID, decision)
+	if err != nil {
+		return err
+	}
+
 	// Update each item, and for revocations remove the underlying access in the
 	// same transaction — otherwise a batch "revoke" only relabels rows.
 	var revokedUserIDs []string
@@ -1504,19 +1547,20 @@ func (s *Service) BatchSubmitDecisions(ctx context.Context, reviewID string, ite
 		tag, err := tx.Exec(ctx, `
 			UPDATE review_items
 			SET decision = $2, comments = $3, decided_by = $4, decided_at = $5
-			WHERE id = $1 AND review_id = $6 AND org_id = $7
-		`, itemID, decision, comments, decidedBy, now, reviewID, org.ID)
+			WHERE id = $1 AND review_id = $6 AND org_id = $7 AND NOT ($8 AND decision = 'revoked')
+		`, itemID, decision, comments, decidedBy, now, reviewID, org.ID, vendorReview)
 		if err != nil {
 			return err
 		}
+		if vendorReview && tag.RowsAffected() == 0 {
+			return errVendorItemRevoked
+		}
 		if decision == ReviewDecisionRevoked && tag.RowsAffected() > 0 {
-			uid, err := s.revokeReviewItemAccess(ctx, tx, itemID, org.ID, decidedBy)
+			uids, err := s.revokeItem(ctx, tx, reviewID, itemID, org.ID, decidedBy)
 			if err != nil {
 				return err
 			}
-			if uid != "" {
-				revokedUserIDs = append(revokedUserIDs, uid)
-			}
+			revokedUserIDs = append(revokedUserIDs, uids...)
 		}
 	}
 
@@ -1548,6 +1592,8 @@ func (s *Service) populateReviewItems(ctx context.Context, tx pgx.Tx, review *Ac
 	case ReviewTypePrivilegedAccess:
 		// Get privileged role assignments (admin, etc.)
 		return s.populatePrivilegedAccessItems(ctx, tx, review.ID)
+	case ReviewTypeVendorAccess:
+		return s.populateVendorAccessItems(ctx, tx, review)
 	default:
 		return nil
 	}
@@ -2002,7 +2048,7 @@ func (s *Service) handleGetReview(c *gin.Context) {
 		return
 	}
 	review, err := s.GetAccessReview(c.Request.Context(), c.Param("id"))
-	if err != nil || (reviewer != "" && review.ReviewerID != reviewer) {
+	if err != nil || (reviewer != "" && review.ReviewerID != reviewer && !s.reviewsAnItem(c.Request.Context(), review.ID, reviewer)) {
 		c.JSON(404, gin.H{"error": "review not found"})
 		return
 	}
@@ -2096,15 +2142,19 @@ func (s *Service) handleListReviewItems(c *gin.Context) {
 	if !ok {
 		return
 	}
+	itemReviewer := ""
 	if reviewer != "" {
 		review, err := s.GetAccessReview(c.Request.Context(), c.Param("id"))
-		if err != nil || review.ReviewerID != reviewer {
+		if err == nil && review.ReviewerID != reviewer && s.reviewsAnItem(c.Request.Context(), review.ID, reviewer) {
+			// An item reviewer reads their own items and nobody else's.
+			itemReviewer = reviewer
+		} else if err != nil || review.ReviewerID != reviewer {
 			c.JSON(404, gin.H{"error": "review not found"})
 			return
 		}
 	}
 
-	items, total, err := s.ListReviewItems(c.Request.Context(), c.Param("id"), offset, limit, decisionFilter)
+	items, total, err := s.listReviewItemsFor(c.Request.Context(), c.Param("id"), offset, limit, decisionFilter, itemReviewer)
 	if err != nil {
 		s.logger.Error("failed to list review items", zap.String("review_id", c.Param("id")), zap.Error(err))
 		c.JSON(500, gin.H{"error": "internal server error"})
@@ -2123,7 +2173,7 @@ func (s *Service) handleListReviewItems(c *gin.Context) {
 // revoke any review item (self-approve their own access, or silently rubber-stamp
 // someone else's certification). Returns true if authorized; otherwise it writes
 // the HTTP error and returns false.
-func (s *Service) authorizeReviewDecision(c *gin.Context, reviewID string) bool {
+func (s *Service) authorizeReviewDecision(c *gin.Context, reviewID string, itemIDs ...string) bool {
 	if isAdmin, _ := auth.HasRoleInContext(c, auth.RoleAdmin); isAdmin {
 		return true
 	}
@@ -2140,16 +2190,33 @@ func (s *Service) authorizeReviewDecision(c *gin.Context, reviewID string) bool 
 		return false
 	}
 
-	var reviewerID string
+	var reviewerID, reviewType string
 	err = s.db.Pool.QueryRow(c.Request.Context(),
-		`SELECT COALESCE(reviewer_id::text, '') FROM access_reviews WHERE id = $1 AND org_id = $2`,
-		reviewID, org.ID).Scan(&reviewerID)
+		`SELECT COALESCE(reviewer_id::text, ''), type FROM access_reviews WHERE id = $1 AND org_id = $2`,
+		reviewID, org.ID).Scan(&reviewerID, &reviewType)
 	if err != nil {
 		// Not found (or scoped out) — do not leak which; treat as forbidden.
 		c.JSON(http.StatusForbidden, gin.H{"error": "not authorized to decide this review"})
 		return false
 	}
+	external, err := s.refuseExternalReviewer(c.Request.Context(), org.ID, reviewType, callerID)
+	if err != nil {
+		s.logger.Error("could not check the reviewer's account", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+		return false
+	}
+	if external {
+		c.JSON(http.StatusForbidden, gin.H{"error": "an external user cannot decide a vendor access review", "code": "external_approver"})
+		return false
+	}
 	if reviewerID == "" || reviewerID != callerID {
+		mine, err := s.decidesEveryItem(c.Request.Context(), org.ID, reviewID, callerID, itemIDs)
+		if err != nil {
+			s.logger.Error("could not check the item reviewer", zap.Error(err))
+		}
+		if mine {
+			return true
+		}
 		c.JSON(http.StatusForbidden, gin.H{"error": "only the assigned reviewer or an administrator may decide this review"})
 		return false
 	}
@@ -2167,7 +2234,7 @@ func (s *Service) handleBatchDecision(c *gin.Context) {
 		return
 	}
 
-	if !s.authorizeReviewDecision(c, c.Param("id")) {
+	if !s.authorizeReviewDecision(c, c.Param("id"), req.ItemIDs...) {
 		return
 	}
 
@@ -2180,6 +2247,11 @@ func (s *Service) handleBatchDecision(c *gin.Context) {
 	}
 
 	if err := s.BatchSubmitDecisions(c.Request.Context(), c.Param("id"), req.ItemIDs, req.Decision, req.Comments, decidedBy); err != nil {
+		var refused decisionRefusal
+		if errors.As(err, &refused) {
+			c.JSON(http.StatusConflict, gin.H{"error": refused.Error()})
+			return
+		}
 		s.logger.Error("failed to batch submit decisions", zap.String("review_id", c.Param("id")), zap.Error(err))
 		c.JSON(500, gin.H{"error": "internal server error"})
 		return
@@ -2208,10 +2280,15 @@ func (s *Service) handleSubmitDecision(c *gin.Context) {
 		c.JSON(500, gin.H{"error": "invalid user ID format"})
 		return
 	}
-	if !s.authorizeReviewDecision(c, c.Param("id")) {
+	if !s.authorizeReviewDecision(c, c.Param("id"), c.Param("itemId")) {
 		return
 	}
 	if err := s.SubmitReviewDecision(c.Request.Context(), c.Param("id"), c.Param("itemId"), req.Decision, req.Comments, userIDStr); err != nil {
+		var refused decisionRefusal
+		if errors.As(err, &refused) {
+			c.JSON(http.StatusConflict, gin.H{"error": refused.Error()})
+			return
+		}
 		s.logger.Error("failed to submit review decision", zap.String("item_id", c.Param("itemId")), zap.Error(err))
 		c.JSON(500, gin.H{"error": "internal server error"})
 		return
@@ -2393,6 +2470,9 @@ func (s *Service) CreateCampaign(ctx context.Context, campaign *ScheduledCampaig
 	if campaign.Status == "" {
 		campaign.Status = "active"
 	}
+	if err := s.normalizeVendorCampaign(ctx, org.ID, campaign); err != nil {
+		return err
+	}
 	campaign.NextRunAt = computeNextRunAt(campaign.Schedule, now)
 
 	_, err = s.db.Pool.Exec(ctx, `
@@ -2498,6 +2578,9 @@ func (s *Service) UpdateCampaign(ctx context.Context, campaign *ScheduledCampaig
 
 	now := time.Now()
 	campaign.UpdatedAt = now
+	if err := s.normalizeVendorCampaign(ctx, org.ID, campaign); err != nil {
+		return err
+	}
 	campaign.NextRunAt = computeNextRunAt(campaign.Schedule, now)
 
 	_, err := s.db.Pool.Exec(ctx, `
@@ -2591,6 +2674,9 @@ func (s *Service) RunCampaign(ctx context.Context, campaignID string) (*Campaign
 
 	// Start the review to populate items
 	if err := s.UpdateReviewStatus(ctx, review.ID, ReviewStatusInProgress); err != nil {
+		if review.Type == ReviewTypeVendorAccess {
+			return nil, fmt.Errorf("start the vendor access review: %w", err)
+		}
 		s.logger.Warn("Failed to start review for campaign run",
 			zap.String("review_id", review.ID), zap.Error(err))
 	}
@@ -2721,6 +2807,11 @@ func (s *Service) handleCreateCampaign(c *gin.Context) {
 	}
 
 	if err := s.CreateCampaign(c.Request.Context(), &campaign); err != nil {
+		var refused campaignRefusal
+		if errors.As(err, &refused) {
+			c.JSON(400, gin.H{"error": refused.Error()})
+			return
+		}
 		s.logger.Error("failed to create campaign", zap.Error(err))
 		c.JSON(500, gin.H{"error": "internal server error"})
 		return
@@ -2746,6 +2837,11 @@ func (s *Service) handleUpdateCampaign(c *gin.Context) {
 	campaign.ID = c.Param("id")
 
 	if err := s.UpdateCampaign(c.Request.Context(), &campaign); err != nil {
+		var refused campaignRefusal
+		if errors.As(err, &refused) {
+			c.JSON(400, gin.H{"error": refused.Error()})
+			return
+		}
 		s.logger.Error("failed to update campaign", zap.String("id", campaign.ID), zap.Error(err))
 		c.JSON(500, gin.H{"error": "internal server error"})
 		return
@@ -2797,6 +2893,7 @@ func (s *Service) StartCampaignScheduler(ctx context.Context) {
 	leader.RunPeriodic(ctx, rdb, s.logger, "governance:campaign-scheduler", 1*time.Hour, func(ctx context.Context) {
 		s.checkCampaignSchedules(ctx)
 		s.checkCampaignDeadlines(ctx)
+		s.checkVendorReviewDeadlines(ctx)
 	})
 	<-ctx.Done()
 }
@@ -2849,7 +2946,9 @@ func (s *Service) checkCampaignDeadlines(ctx context.Context) {
 		//orgscope:ignore cross-org background deadline sweep; a run the sweep cannot see never expires, which is the direction of this control that must not be scoped
 		`SELECT cr.id, cr.campaign_id, cr.review_id
 		FROM campaign_runs cr
-		WHERE cr.status = 'in_progress' AND cr.deadline < NOW()`)
+		WHERE cr.status = 'in_progress' AND cr.deadline < NOW()
+		  AND NOT EXISTS (SELECT 1 FROM access_reviews ar
+		                   WHERE ar.id = cr.review_id AND ar.type = 'vendor_access')`)
 	if err != nil {
 		s.logger.Error("Failed to query expired campaign runs", zap.Error(err))
 		return

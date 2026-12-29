@@ -11870,6 +11870,84 @@ paths:
             Not one of the caller's: a request, session or moderation of an
             external user someone else sponsors answers as if it did not exist
 
+  /api/v1/access/sponsored/web-sessions:
+    get:
+      tags: [PAM Sponsor]
+      summary: List the live web sessions of the caller's external users
+      description: >
+        Live web sessions of the caller's external users through the identity-aware proxy, one per sign-in, each with its
+        newest journaled requests (time, method, path without query, status, application, client
+        address). `retention_days` and `requests_kept` are the journal's limits.
+      operationId: sponsorListWebSessions
+      x-openidx-handler: internal/access.(*Service).handleSponsorListWebSessions
+      responses:
+        '200':
+          description: The sessions
+
+  /api/v1/access/sponsored/web-sessions/{id}/end:
+    post:
+      tags: [PAM Sponsor]
+      summary: End a web session of the caller's external users
+      description: >
+        Ends the sign-in behind the session: every application host refuses its next request, open
+        connections are closed and the user signs in again. Needs a fresh second factor (`web_session.sponsor_end`).
+      operationId: sponsorEndWebSession
+      x-openidx-handler: internal/access.(*Service).handleSponsorEndWebSession
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Ended
+        '403':
+          description: A fresh second factor is required first (`step_up_required`)
+        '404':
+          description: No such live session within the caller's reach
+        '503':
+          description: The session could not be ended; retry
+
+  /api/v1/access/vendor-web-sessions:
+    get:
+      tags: [Sessions]
+      summary: List the live web sessions of the organization's external users
+      description: >
+        Live web sessions of the organization's external users through the identity-aware proxy, one per sign-in, each with its
+        newest journaled requests (time, method, path without query, status, application, client
+        address). `retention_days` and `requests_kept` are the journal's limits.
+      operationId: listVendorWebSessions
+      x-openidx-handler: internal/access.(*Service).handleListVendorWebSessions
+      responses:
+        '200':
+          description: The sessions
+        '403':
+          description: Admin role required
+
+  /api/v1/access/vendor-web-sessions/{id}/end:
+    post:
+      tags: [Sessions]
+      summary: End a web session of the organization's external users
+      description: >
+        Ends the sign-in behind the session: every application host refuses its next request, open
+        connections are closed and the user signs in again.
+      operationId: endVendorWebSession
+      x-openidx-handler: internal/access.(*Service).handleEndVendorWebSession
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Ended
+        '403':
+          description: Admin role required
+        '404':
+          description: No such live session within the caller's reach
+        '503':
+          description: The session could not be ended; retry
+
   /api/v1/access/pam/sponsored/moderation:
     get:
       tags: [PAM Sponsor]

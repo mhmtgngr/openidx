@@ -220,6 +220,43 @@ func TestSSOCallbackSyncsOnlyMappedGroups(t *testing.T) {
 	}
 }
 
+// A vendor's own provider cannot put its user back in a group an access review
+// removed them from; an approval, or no review at all, leaves the mapping on.
+func TestSSOGroupMappingDoesNotUndoAnAccessReview(t *testing.T) {
+	x := newExternalHarness(t)
+	org := middleware.DefaultOrgID
+	sponsor := x.seedUser(org, "rev-sponsor")
+	vendor := x.scalar(`INSERT INTO vendor_organizations (org_id, name) VALUES ($1::uuid, $2) RETURNING id::text`, org, "Rev "+x.suffix)
+	sub := "rev-ext-" + x.suffix
+	user := x.scalar(`INSERT INTO users (org_id, username, email, user_type, vendor_org_id, sponsor_user_id, account_expires_at, enabled, idp_id, external_user_id)
+		VALUES ($1::uuid, $2::text, $2::text || '@supplier.example.test', 'external', $3::uuid, $4::uuid, NOW() + interval '30 days', true, $5::uuid, $2::text)
+		RETURNING id::text`, org, sub, vendor, sponsor, x.idp)
+	group := x.scalar(`INSERT INTO groups (org_id, name, external_allowed) VALUES ($1::uuid, $2, true) RETURNING id::text`, org, "rev-"+x.suffix)
+	x.exec(`UPDATE identity_providers SET group_mapping = jsonb_build_array(
+		jsonb_build_object('claim_value','Support','group_id',$2::text)) WHERE id = $1::uuid`, x.idp, group)
+	signIn := func() string {
+		x.ssoSignIn(sub, "", map[string]interface{}{"groups": []string{"Support"}}, nil)
+		return x.scalar(`SELECT count(*)::text FROM group_memberships WHERE user_id = $1::uuid AND group_id = $2::uuid`, user, group)
+	}
+	decide := func(decision, ago string) {
+		x.exec(`INSERT INTO review_items (org_id, user_id, resource_type, resource_id, decision, decided_at)
+			VALUES ($1::uuid, $2::uuid, 'group', $3, $4, NOW() - $5::interval)`, org, user, group, decision, ago)
+	}
+	if got := signIn(); got != "1" {
+		t.Fatalf("mapped memberships before any review = %s, want 1", got)
+	}
+	x.exec(`DELETE FROM group_memberships WHERE user_id = $1::uuid`, user)
+	decide("approved", "2 hours")
+	decide("revoked", "1 hour")
+	if got := signIn(); got != "0" {
+		t.Fatalf("the vendor's claims put back a membership a review removed (%s)", got)
+	}
+	decide("approved", "1 minute")
+	if got := signIn(); got != "1" {
+		t.Fatalf("mapped memberships after a later approval = %s, want 1", got)
+	}
+}
+
 func TestSSOTrustUpstreamMFAOnlyForInternalUsers(t *testing.T) {
 	x := newExternalHarness(t)
 	org := middleware.DefaultOrgID

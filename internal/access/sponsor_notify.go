@@ -117,3 +117,43 @@ func (s *Service) notifySponsorOfSession(ctx context.Context, orgID, userID stri
 		s.logger.Warn("notify sponsor of a session: could not record it on the session", zap.Error(err))
 	}
 }
+
+// notifySponsorOfWebSession tells an external user's sponsor that the user
+// signed in to a web application through the proxy (invariant I6), and stamps
+// the session once the notification is written. As for a privileged session, a
+// sponsor who switched the type off is not told, and a failure is logged.
+func (s *Service) notifySponsorOfWebSession(ctx context.Context, orgID, userID, key string, route *ProxyRoute) {
+	acct, err := externalid.Load(ctx, s.db.Pool, orgID, userID)
+	if err != nil {
+		s.logger.Warn("notify sponsor of a web session: could not read the user's account", zap.Error(err))
+		return
+	}
+	if !acct.External() || acct.SponsorUserID == "" {
+		return
+	}
+	notif := notifications.NewService(s.db, s.logger)
+	if !notif.Enabled(ctx, acct.SponsorUserID, "in_app", notifications.TypeSponsoredAccess) {
+		return
+	}
+	var who string
+	if err := s.db.Pool.QueryRow(ctx,
+		`SELECT COALESCE(NULLIF(email, ''), username) FROM users WHERE id = $1::uuid AND org_id = $2`,
+		userID, orgID).Scan(&who); err != nil {
+		s.logger.Warn("notify sponsor of a web session: could not read the user's name", zap.Error(err))
+		return
+	}
+	body := fmt.Sprintf("%s signed in to a web application. You can watch the session or end it.", who)
+	if route != nil {
+		body = fmt.Sprintf("%s signed in to %s. You can watch the session or end it.", who, route.Name)
+	}
+	if err := notif.CreateMultiChannelNotification(ctx, acct.SponsorUserID, orgID, notifications.TypeSponsoredAccess,
+		"A vendor user you sponsor started a web session", body, "",
+		map[string]interface{}{"session_id": key, "user_id": userID, "kind": "web_session_started"}); err != nil {
+		s.logger.Warn("notify sponsor of a web session failed", zap.String("sponsor_id", acct.SponsorUserID), zap.Error(err))
+		return
+	}
+	if _, err := s.db.Pool.Exec(ctx,
+		`UPDATE vendor_web_sessions SET sponsor_notified_at = NOW() WHERE org_id = $1 AND session_key = $2`, orgID, key); err != nil {
+		s.logger.Warn("notify sponsor of a web session: could not record it on the session", zap.Error(err))
+	}
+}

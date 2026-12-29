@@ -96,6 +96,21 @@ func TestAVendorSupportsADeviceOnlyInsideItsEngagement(t *testing.T) {
 		t.Fatalf("someone else opening the vendor's viewer = %d, want 404", code)
 	}
 
+	// A review that removed this device from this person ends what the
+	// engagement allowed, and only while the record stands.
+	allowed := func() string {
+		return f.scalar(`SELECT count(*)::text FROM remote_support_sessions s WHERE s.id = $1 AND `+vendorSessionAllowed, id)
+	}
+	f.exec(`INSERT INTO vendor_access_exclusions (engagement_id, org_id, user_id, target_type, target_id)
+		VALUES ($1, $2, $3, 'device', $4)`, eng, f.org, f.external, agent)
+	if got := allowed(); got != "0" {
+		t.Fatalf("an excluded vendor's session is still allowed (%s)", got)
+	}
+	f.exec(`DELETE FROM vendor_access_exclusions WHERE engagement_id = $1`, eng)
+	if got := allowed(); got != "1" {
+		t.Fatalf("the session is not allowed without the exclusion (%s)", got)
+	}
+
 	// The engagement closes: the janitor ends the session.
 	f.exec(`UPDATE vendor_engagements SET status = 'closed', closed_at = NOW(), close_reason = 'closed' WHERE id = $1`, eng)
 	h.endLapsedVendorSessions(orgctx.WithBypassRLS(context.Background()))

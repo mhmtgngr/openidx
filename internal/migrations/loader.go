@@ -2001,5 +2001,19 @@ func allMigrations() []*Migration {
 			UpSQL:       unifiedAuditChainUp,
 			DownSQL:     unifiedAuditChainDown,
 		},
+		{
+			Version:     283,
+			Name:        "vendor_access_review",
+			Description: "review_items gains reviewer_id, the sponsor who may decide an item of a vendor access review. vendor_access_exclusions records that a review removed a target from one person inside an engagement, so the engagement's sync does not grant it again. Org-scoped under FORCE RLS.",
+			UpSQL:       vendorAccessReviewUp,
+			DownSQL:     vendorAccessReviewDown,
+		},
+		{
+			Version:     284,
+			Name:        "vendor_web_journal",
+			Description: "vendor_web_sessions and vendor_web_requests record the requests the identity-aware proxy carries for an external user's sign-in: time, method, path without query, status, application and client address. proxy_sessions gains login_session_id. Org-scoped under FORCE RLS.",
+			UpSQL:       vendorWebJournalUp,
+			DownSQL:     vendorWebJournalDown,
+		},
 	}
 }

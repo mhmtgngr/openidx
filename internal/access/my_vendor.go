@@ -91,6 +91,9 @@ func (s *Service) handleMyVendor(c *gin.Context) {
 		  LEFT JOIN enrolled_agents ag ON t.target_type = 'device' AND ag.agent_id = t.target_id AND ag.org_id = t.org_id
 		 WHERE e.org_id = $1 AND e.vendor_org_id = $2::uuid AND e.status = 'open' AND e.ends_at > NOW()
 		   AND (cardinality(e.member_user_ids) = 0 OR $3::uuid = ANY (e.member_user_ids))
+		   AND NOT EXISTS (SELECT 1 FROM vendor_access_exclusions x
+		                    WHERE x.engagement_id = e.id AND x.org_id = e.org_id AND x.user_id = $3::uuid
+		                      AND x.target_type = t.target_type AND x.target_id = t.target_id)
 		 ORDER BY e.starts_at, e.id, t.target_type, 11`, org.ID, vendorID, userID)
 	if err != nil {
 		s.logger.Error("my vendor: engagements failed", zap.Error(err))

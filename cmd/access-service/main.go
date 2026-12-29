@@ -504,6 +504,7 @@ func main() {
 	// Open connections on published applications close as soon as another
 	// service or replica signals a cut, and this replica answers for them.
 	accessService.StartLiveCutSubscriber(bgCtx)
+	accessService.StartVendorWebJournalPurger(bgCtx)
 
 	// Resolve the OpenZiti connection: persisted admin-panel settings win, else
 	// env (cfg.Ziti*). Lets a box that booted disabled be connected later from

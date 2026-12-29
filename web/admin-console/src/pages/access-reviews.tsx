@@ -67,6 +67,7 @@ const REVIEW_TYPES = [
   'role_assignment',
   'application_access',
   'privileged_access',
+  'vendor_access',
 ] as const
 
 export function AccessReviewsPage() {

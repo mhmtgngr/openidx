@@ -433,7 +433,17 @@ const engagementMembersCTE = `
 	at AS (
 		SELECT a.id AS app_id FROM vendor_engagement_targets t
 		  JOIN applications a ON a.id::text = t.target_id AND a.org_id = t.org_id
-		 WHERE t.engagement_id = $2::uuid AND t.org_id = $1 AND t.target_type = 'application')`
+		 WHERE t.engagement_id = $2::uuid AND t.org_id = $1 AND t.target_type = 'application'),
+	ptm AS (
+		SELECT m.id, pt.entry_id FROM m, pt
+		 WHERE NOT EXISTS (SELECT 1 FROM vendor_access_exclusions x
+		                    WHERE x.engagement_id = $2::uuid AND x.org_id = $1 AND x.user_id = m.id
+		                      AND x.target_type = 'pam_entry' AND x.target_id = pt.entry_id::text)),
+	atm AS (
+		SELECT m.id, at.app_id FROM m, at
+		 WHERE NOT EXISTS (SELECT 1 FROM vendor_access_exclusions x
+		                    WHERE x.engagement_id = $2::uuid AND x.org_id = $1 AND x.user_id = m.id
+		                      AND x.target_type = 'application' AND x.target_id = at.app_id::text))`
 
 // engagementAssignmentWindow is the window an application assignment takes
 // when engagement $2 writes EXCLUDED's: a standing row stays standing, a row
@@ -470,7 +480,7 @@ func syncEngagementGrants(ctx context.Context, q engagementDB, orgID, id string)
 		UPDATE pam_entry_grants g SET expires_at = NOW()
 		 WHERE g.engagement_id = $2::uuid AND g.org_id = $1
 		   AND (g.expires_at IS NULL OR g.expires_at > NOW())
-		   AND NOT EXISTS (SELECT 1 FROM m, pt WHERE pt.entry_id = g.entry_id AND m.id::text = g.principal_id)
+		   AND NOT EXISTS (SELECT 1 FROM ptm WHERE ptm.entry_id = g.entry_id AND ptm.id::text = g.principal_id)
 		RETURNING 1)
 		SELECT count(*) FROM cut`, orgID, id).Scan(&out.PamCut); err != nil {
 		return out, err
@@ -478,7 +488,7 @@ func syncEngagementGrants(ctx context.Context, q engagementDB, orgID, id string)
 	if err := q.QueryRow(ctx, engagementMembersCTE+`,
 	granted AS (
 		INSERT INTO pam_entry_grants (org_id, entry_id, principal_type, principal_id, actions, expires_at, engagement_id)
-		SELECT $1, pt.entry_id, 'user', m.id::text, ARRAY['connect'], e.ends_at, e.id FROM e, m, pt
+		SELECT $1, ptm.entry_id, 'user', ptm.id::text, ARRAY['connect'], e.ends_at, e.id FROM e, ptm
 		ON CONFLICT (engagement_id, entry_id, principal_id) WHERE engagement_id IS NOT NULL
 		DO UPDATE SET expires_at = EXCLUDED.expires_at
 		 WHERE pam_entry_grants.expires_at IS DISTINCT FROM EXCLUDED.expires_at
@@ -490,7 +500,7 @@ func syncEngagementGrants(ctx context.Context, q engagementDB, orgID, id string)
 	gone AS (
 		DELETE FROM vendor_engagement_app_grants g
 		 WHERE g.engagement_id = $2::uuid AND g.org_id = $1
-		   AND NOT EXISTS (SELECT 1 FROM m, at WHERE m.id = g.user_id AND at.app_id = g.application_id)
+		   AND NOT EXISTS (SELECT 1 FROM atm WHERE atm.id = g.user_id AND atm.app_id = g.application_id)
 		RETURNING g.user_id, g.application_id, g.written_until)
 		UPDATE user_application_assignments uaa SET expires_at = NOW()
 		  FROM gone
@@ -503,7 +513,7 @@ func syncEngagementGrants(ctx context.Context, q engagementDB, orgID, id string)
 	tag, err = q.Exec(ctx, engagementMembersCTE+`,
 	up AS (
 		INSERT INTO user_application_assignments (user_id, application_id, org_id, expires_at)
-		SELECT m.id, at.app_id, $1, e.ends_at FROM e, m, at
+		SELECT atm.id, atm.app_id, $1, e.ends_at FROM e, atm
 		ON CONFLICT (user_id, application_id) DO UPDATE SET expires_at = `+engagementAssignmentWindow+`
 		 WHERE user_application_assignments.expires_at IS DISTINCT FROM `+engagementAssignmentWindow+`
 		RETURNING user_id, application_id, expires_at)

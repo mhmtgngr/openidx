@@ -269,7 +269,10 @@ const vendorSessionAllowed = `(s.status IN ('pending', 'active') AND (s.expires_
 		 WHERE e.id = s.engagement_id AND e.status = 'open' AND e.starts_at <= NOW() AND e.ends_at > NOW()
 		   AND u.user_type = 'external' AND u.vendor_org_id = e.vendor_org_id
 		   AND u.account_status = 'active' AND COALESCE(u.enabled, false)
-		   AND (cardinality(e.member_user_ids) = 0 OR u.id = ANY (e.member_user_ids))))`
+		   AND (cardinality(e.member_user_ids) = 0 OR u.id = ANY (e.member_user_ids))
+		   AND NOT EXISTS (SELECT 1 FROM vendor_access_exclusions x
+		                    WHERE x.engagement_id = e.id AND x.org_id = e.org_id AND x.user_id = u.id
+		                      AND x.target_type = 'device' AND x.target_id = t.target_id)))`
 
 // HandleVendorWS — GET /my/remote-support/sessions/:id/ws: the vendor's
 // viewer, on their own live session only.

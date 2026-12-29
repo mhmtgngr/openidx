@@ -184,6 +184,15 @@ describe('AccessRequestsPage', () => {
     expect(urls.some((u) => u === '/api/v1/governance/requests' || u.startsWith('/api/v1/governance/requests?status'))).toBe(false)
   })
 
+  it('offers the approvals tab to a sponsor whose only work is a vendor web session', async () => {
+    authState.isAdmin = false
+    vi.mocked(api.get).mockImplementation((url: string) => (url === '/api/v1/access/sponsored/web-sessions'
+      ? Promise.resolve({ sessions: [{ id: 's-1', user_id: 'v-1', user: 'vendor@supplier.example.test', recent_requests: [] }] })
+      : routeGet(url)) as ReturnType<typeof api.get>)
+    render(<AccessRequestsPage />, { wrapper: createWrapper() })
+    expect(await screen.findByRole('tab', { name: /pending approvals/i })).toBeInTheDocument()
+  })
+
   it('shows a sponsor who is not an administrator the vendor launch waiting for them, in the approvals tab', async () => {
     authState.isAdmin = false
     // Not once: the page and its approvals tab read the same list, and the tab

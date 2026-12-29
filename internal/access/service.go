@@ -167,10 +167,12 @@ type ProxySession struct {
 	orgID string
 	// loginSessionID is the OpenIDX login session (the token's sid) this
 	// proxy session was signed in from: the fresh-factor condition reads
-	// sessions.mfa_verified_at through it (reach_decision.go). Kept in the
-	// Redis record only, so no column is needed; a session without one has no
-	// fresh factor to show.
+	// sessions.mfa_verified_at through it (reach_decision.go). A session
+	// without one has no fresh factor to show.
 	loginSessionID string
+	// external is whether the user is an external (vendor) user, noted at
+	// sign-in; externalKnown is false for a session an earlier release wrote.
+	external, externalKnown bool
 	// since is the date the session dates from: the grant time and issue time
 	// of the token it was signed in with, or the sign-in's own time when the
 	// token had neither. The user's revocation mark cuts a session it reaches
@@ -1062,6 +1064,13 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		api.GET("/pam/sponsored/sessions", svc.handlePamListSponsoredSessions)
 		api.POST("/pam/sponsored/sessions/:id/watch", svc.requireFreshMFA("pam.sponsor_watch"), svc.handlePamSponsorWatchSession)
 		api.POST("/pam/sponsored/sessions/:id/end", svc.requireFreshMFA("pam.sponsor_end"), svc.handlePamSponsorEndSession)
+		// An external user's web sessions through the proxy, with their recent
+		// requests: their sponsor watches and ends them, and administrators
+		// reach every one (vendor_web_sessions.go).
+		api.GET("/sponsored/web-sessions", svc.handleSponsorListWebSessions)
+		api.POST("/sponsored/web-sessions/:id/end", svc.requireFreshMFA("web_session.sponsor_end"), svc.handleSponsorEndWebSession)
+		api.GET("/vendor-web-sessions", adminOnly, svc.handleListVendorWebSessions)
+		api.POST("/vendor-web-sessions/:id/end", adminOnly, svc.handleEndVendorWebSession)
 		// And moderates their moderated sessions (entry_moderation.go).
 		api.GET("/pam/sponsored/moderation", svc.handlePamListSponsoredModeration)
 		api.POST("/pam/sponsored/moderation/:id/join", svc.requireFreshMFA("pam.sponsor_moderate"), svc.handlePamSponsorJoinModeration)
@@ -2894,6 +2903,24 @@ func (s *Service) forwardToApplication(c *gin.Context, route *ProxyRoute, sessio
 		json.NewEncoder(w).Encode(gin.H{"error": "upstream unavailable"})
 	}
 
+	// A vendor's request is recorded before it is sent (vendor_web_journal.go).
+	entry, ok := s.journalRequest(c, route, session)
+	if !ok {
+		return
+	}
+	if entry != nil {
+		respond := proxy.ModifyResponse
+		proxy.ModifyResponse = func(resp *http.Response) error {
+			// An upgrade is answered past the writer and stays open.
+			if resp.StatusCode == http.StatusSwitchingProtocols {
+				entry.status(resp.StatusCode)
+			}
+			return respond(resp)
+		}
+		// Deferred: an answer that breaks off panics out of the call.
+		defer func() { entry.status(c.Writer.Status()) }()
+	}
+
 	s.serveCuttable(c, route, session, proxy)
 	// The application's status is the answer, an empty 404 included: without
 	// this gin writes its own "404 page not found" after it.
@@ -3652,11 +3679,24 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 		return nil, fmt.Errorf("read the route of the sign-in's host: %w", rerr)
 	}
 
-	_, err := s.db.Pool.Exec(orgctx.WithBypassRLS(c.Request.Context()),
+	// An external user's sign-in is recorded before a session exists
+	// (vendor_web_journal.go).
+	external, err := s.isExternalUser(c.Request.Context(), userID)
+	if err != nil {
+		return nil, fmt.Errorf("read the account of the sign-in: %w", err)
+	}
+	newVendorSession := false
+	if external {
+		if newVendorSession, err = s.openVendorWebSession(c.Request.Context(), orgID, webSessionKey(loginSID, id), userID); err != nil {
+			return nil, fmt.Errorf("record the vendor's web session: %w", err)
+		}
+	}
+
+	_, err = s.db.Pool.Exec(orgctx.WithBypassRLS(c.Request.Context()),
 		//orgscope:ignore proxy data-plane login; the row is written with the organization of the route the callback's host resolves to, which may not be the request's resolved organization
-		`INSERT INTO proxy_sessions (id, user_id, session_token, ip_address, user_agent, expires_at, org_id, route_id)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		id, userID, tokenHash, c.ClientIP(), c.Request.UserAgent(), expiresAt, orgID, routeID)
+		`INSERT INTO proxy_sessions (id, user_id, session_token, ip_address, user_agent, expires_at, org_id, route_id, login_session_id)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''))`,
+		id, userID, tokenHash, c.ClientIP(), c.Request.UserAgent(), expiresAt, orgID, routeID, loginSID)
 	if err != nil {
 		return nil, err
 	}
@@ -3674,6 +3714,7 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 		"roles":         roles,
 		"org_id":        orgID,
 		"sid":           loginSID,
+		"external":      external,
 		"host":          sessionHost(s.browserHost(c)),
 		"expires":       expiresAt.Unix(),
 		"last_active":   time.Now().Unix(),
@@ -3684,6 +3725,8 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 
 	session := &ProxySession{
 		loginSessionID: loginSID,
+		external:       external,
+		externalKnown:  true,
 		ID:             id,
 		UserID:         userID,
 		SessionToken:   token,
@@ -3700,6 +3743,10 @@ func (s *Service) createSession(c *gin.Context, claims map[string]interface{}) (
 	}
 	if routeID != nil {
 		session.RouteID = *routeID
+	}
+	if newVendorSession {
+		s.notifySponsorOfWebSession(orgctx.With(c.Request.Context(), orgctx.Org{ID: orgID}),
+			orgID, userID, webSessionKey(loginSID, id), route)
 	}
 	return session, nil
 }
@@ -3807,8 +3854,11 @@ func (s *Service) getSessionFromRequest(c *gin.Context, host string) (*ProxySess
 
 	orgID, _ := sessionData["org_id"].(string)
 	loginSID, _ := sessionData["sid"].(string)
+	external, externalKnown := sessionData["external"].(bool)
 	return &ProxySession{
 		loginSessionID: loginSID,
+		external:       external,
+		externalKnown:  externalKnown,
 		ID:             fmt.Sprint(sessionData["id"]),
 		UserID:         userID,
 		Email:          fmt.Sprint(sessionData["email"]),
