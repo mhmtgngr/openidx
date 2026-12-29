@@ -38,6 +38,40 @@ import (
 // does not wait for a name whose last lookup gave no answer.
 var declaredOnlyHosts sync.Map
 
+// overlayHosts holds the hosts only the Ziti overlay is reached at. The
+// configuration names them on every install (ziti-controller, by default), so
+// while the overlay is not in use they follow the rules above: nothing dials
+// them, and a resolver that fails for a name it does not know would refuse every
+// target for good. While it is in use, or that is not known yet, they are hosts
+// the service dials.
+var overlayHosts sync.Map
+
+// hostIsDialed reports whether the service itself connects to this platform
+// host, so that targets are refused while its addresses are not known.
+func hostIsDialed(name string) bool {
+	if _, ok := declaredOnlyHosts.Load(name); ok {
+		return false
+	}
+	_, overlay := overlayHosts.Load(name)
+	return !overlay || !publishZitiOff.Load()
+}
+
+// registerOverlayHosts and registerDeclaredHosts register platform hosts under
+// the rule of overlayHosts or declaredOnlyHosts. A host already registered keeps
+// the rule it has.
+func registerOverlayHosts(hosts ...string)  { registerHostsAs(&overlayHosts, hosts) }
+func registerDeclaredHosts(hosts ...string) { registerHostsAs(&declaredOnlyHosts, hosts) }
+
+func registerHostsAs(kind *sync.Map, hosts []string) {
+	platformHostsMu.Lock()
+	defer platformHostsMu.Unlock()
+	before := len(platformHosts)
+	addPlatformHosts(hosts)
+	for _, h := range platformHosts[before:] {
+		kind.Store(h, true)
+	}
+}
+
 const (
 	declaredGrace   = 30 * time.Second
 	declaredRetry   = 5 * time.Second
@@ -169,11 +203,6 @@ func WarmPublishPlatform(ctx context.Context) {
 	}
 }
 
-func isDeclaredOnlyHost(name string) bool {
-	_, ok := declaredOnlyHosts.Load(name)
-	return ok
-}
-
 // declarePlatformHosts registers the comma-separated PUBLISH_PLATFORM_HOSTS.
 func declarePlatformHosts(list string, logger *zap.Logger) {
 	declaredLogger.Store(logger)
@@ -188,15 +217,7 @@ func declarePlatformHosts(list string, logger *zap.Logger) {
 			}
 			continue
 		}
-		platformHostsMu.Lock()
-		before := len(platformHosts)
-		platformHostsMu.Unlock()
-		SetNetworkTargetPlatformHosts(entry)
-		platformHostsMu.Lock()
-		for _, h := range platformHosts[before:] {
-			declaredOnlyHosts.Store(h, true)
-		}
-		platformHostsMu.Unlock()
+		registerDeclaredHosts(entry)
 	}
 }
 

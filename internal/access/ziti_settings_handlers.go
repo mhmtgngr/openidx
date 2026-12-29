@@ -93,7 +93,7 @@ func (s *Service) buildZitiConnParams(ctx context.Context) (ctrlURL, user, pwd, 
 	// controller's effective address (publish_target_guard.go).
 	st, ok, lerr := loadZitiConnSettings(ctx, s.db)
 	if lerr == nil && ok {
-		SetNetworkTargetPlatformHosts(st.ControllerURL)
+		registerOverlayHosts(st.ControllerURL)
 		noteZitiEnabled(st.Enabled)
 		p, derr := st.decryptPassword(s.config.EncryptionKey)
 		if derr != nil {
@@ -103,7 +103,7 @@ func (s *Service) buildZitiConnParams(ctx context.Context) (ctrlURL, user, pwd, 
 	}
 	// Env fallback (Phase-1 path). A setting that could not be read counts as
 	// enabled: the router hosts are then required.
-	SetNetworkTargetPlatformHosts(s.config.ZitiCtrlURL)
+	registerOverlayHosts(s.config.ZitiCtrlURL)
 	noteZitiEnabled(s.config.ZitiEnabled || lerr != nil)
 	return s.config.ZitiCtrlURL, s.config.ZitiAdminUser, s.config.ZitiAdminPassword,
 		s.config.ZitiIdentityDir, s.config.ZitiInsecureSkipVerify, s.config.ZitiEnabled, nil

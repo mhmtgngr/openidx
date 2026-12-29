@@ -256,3 +256,67 @@ func TestWarmingLooksTheDeclaredNamesUpBeforeTheFirstPublish(t *testing.T) {
 		t.Fatalf("the first publish after the grace period was refused: %v", err)
 	}
 }
+
+// The configuration names a controller and a BrowZer router on every install.
+// Where the overlay is off neither runs, and a resolver may fail for them rather
+// than answer "no such host": that must not refuse every target. Once the
+// overlay is in use, the controller is a host the service dials.
+func TestOverlayHostsDoNotRefuseEveryTargetWhileTheOverlayIsOff(t *testing.T) {
+	dns := newFakeDNS(map[string]string{"app.corp.example": "10.0.0.5"})
+	dns.fail("ziti-controller")
+	dns.fail("browzer-router")
+	pinPublishGuard(t, dns, &fakeNet{})
+	withPlatformHosts(t)
+	clearKinds := func() { declaredOnlyHosts.Clear(); overlayHosts.Clear() }
+	clearKinds()
+	t.Cleanup(clearKinds)
+	wasOff := publishZitiOff.Load()
+	t.Cleanup(func() { publishZitiOff.Store(wasOff) })
+	core, logs := observer.New(zap.WarnLevel)
+	cfg := &config.Config{ZitiCtrlURL: "https://ziti-controller:1280", BrowZerRouterHost: "browzer-router"}
+	setPublishPlatform(cfg, zap.New(core))
+	ctx := context.Background()
+	g := publishOutbound()
+
+	noteZitiEnabled(false)
+	mustRefuseDestination(t, g.CheckURL(ctx, "http://10.0.0.5/"), "unverifiable")
+	moveGuardClock(t, declaredGrace)
+	if err := g.CheckURL(ctx, "http://10.0.0.5/"); err != nil {
+		t.Fatalf("the overlay is off, and its hosts refused another target: %v", err)
+	}
+	for _, u := range []string{"https://ziti-controller:1280/", "http://browzer-router/"} {
+		mustRefuseDestination(t, g.CheckURL(ctx, u), "platform's own addresses")
+	}
+
+	noteZitiEnabled(true)
+	names := []string{"ziti-controller"}
+	moveGuardClock(t, declaredGrace+publishPlatformTTL)
+	if _, problem := platformAddrs(names); problem == "" {
+		t.Error("the overlay is in use and its controller cannot be looked up, but the addresses count as known")
+	}
+	if n := logs.FilterField(zap.String("host", "ziti-controller")).Len(); n != 1 {
+		t.Errorf("the controller's failed lookup was logged %d times, want once", n)
+	}
+	noteZitiEnabled(false)
+	if _, problem := platformAddrs(names); problem != "" {
+		t.Errorf("the overlay went off again: %q", problem)
+	}
+}
+
+// A host the service dials for another reason keeps the stricter rule when it is
+// the controller's host too.
+func TestAnOverlayHostTheServiceDialsAnywayStillFailsClosed(t *testing.T) {
+	dns := newFakeDNS(map[string]string{"app.corp.example": "10.0.0.5"})
+	dns.fail("shared")
+	pinPublishGuard(t, dns, &fakeNet{})
+	withPlatformHosts(t)
+	clearKinds := func() { declaredOnlyHosts.Clear(); overlayHosts.Clear() }
+	clearKinds()
+	t.Cleanup(clearKinds)
+	wasOff := publishZitiOff.Load()
+	t.Cleanup(func() { publishZitiOff.Store(wasOff) })
+	setPublishPlatform(&config.Config{RedisURL: "redis://shared:6379", ZitiCtrlURL: "https://shared:1280"}, zap.NewNop())
+	noteZitiEnabled(false)
+	moveGuardClock(t, declaredGrace)
+	mustRefuseDestination(t, publishOutbound().CheckURL(context.Background(), "http://10.0.0.5/"), "unverifiable")
+}
