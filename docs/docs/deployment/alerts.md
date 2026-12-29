@@ -2,12 +2,15 @@
 
 Every alert links to its section here (`runbook_url`). The rules are in:
 
-- the Helm chart, with `monitoring.enabled: true`;
-- `deployments/docker/prometheus/alert_rules.yml`, for the Compose installs;
-- `deployments/monitoring/alerts.yml`, for a Prometheus of your own next to a
-  systemd install.
+- `deployments/docker/prometheus/alert_rules.yml`, for the Compose installs and
+  for a Prometheus of your own next to a systemd install
+  (`deployments/monitoring`);
+- the Helm chart, with `monitoring.enabled: true`.
 
-A name that two of them share has one meaning and one section.
+A name that both have has one expression, duration and severity, apart from the
+chart's job filter and `OpenIDXBackupStale`, which reads what Kubernetes knows
+about the CronJob. Some rules are only in the chart, because they need
+Kubernetes.
 
 ## Service objectives
 
@@ -38,10 +41,6 @@ Prometheus cannot reach the service. Look at its state and last log lines:
 a service checks its settings at start and stops on a finding; the last line
 names the setting.
 
-### OpenIDXServiceDown
-
-As [ServiceDown](#servicedown), for a systemd install.
-
 ### ServiceHighRestartRate
 
 The service starts and stops repeatedly. Read the log of the run before:
@@ -61,10 +60,6 @@ More than 5 % of the answers are 5xx. The service's log carries the error with
 the request's ID. If several services do this at once, look at the database and
 Redis.
 
-### OpenIDXHighErrorRate
-
-As [HighErrorRate](#higherrorrate).
-
 ### HighClientErrorRate
 
 More than 20 % of the answers are 4xx. After an upgrade this is usually an
@@ -75,10 +70,6 @@ Overview** dashboard shows the path and the status.
 
 Requests take over two seconds. Look at the database first: slow queries, and
 connections in use against `DB_MAX_CONNS`.
-
-### OpenIDXHighLatencyP99
-
-As [HighRequestLatency](#highrequestlatency).
 
 ### HighRequestsInFlight
 
@@ -169,10 +160,12 @@ a full volume, S3 credentials and the database password. Then take one by hand:
 
 ### OpenIDXBackupStale
 
-No backup has succeeded for `backup.staleAfterHours` (26 by default). As
+No backup has succeeded for `backup.staleAfterHours` (7 by default, one missed
+run of the 6-hour schedule). As
 [OpenIDXBackupFailing](#openidxbackupfailing); also check that the schedule is
 not suspended. On a systemd install:
-`journalctl --user -u oidx-pg-backup.service`.
+`journalctl --user -u oidx-pg-backup.service`. The Compose install's
+`backup-scheduler` publishes no metric, so this does not watch its backups.
 
 ## Database replica and pooler
 

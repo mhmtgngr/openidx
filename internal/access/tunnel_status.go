@@ -26,7 +26,7 @@ import (
 // the last report that said "up", never the device's), shows it on the
 // Devices page, counts the dial failures for Prometheus, and exposes how many
 // devices are reporting in with their tunnel down, for the alert in
-// deployments/monitoring/alerts.yml.
+// deployments/docker/prometheus/alert_rules.yml.
 //
 // The report also says how the device applied the organization's tunnel
 // policy (tunnel_policy.go): the policy version it acted on, the mode it runs

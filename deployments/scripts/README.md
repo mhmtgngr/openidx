@@ -169,8 +169,9 @@ shows as failed.
     cat ~/oidx-runtime/backups/last-offbox.json
     ```
 
-**Alerting.** The `OpenIDXBackupStale` rule in `deployments/monitoring/alerts.yml`
-fires when either kind has not succeeded for 26 hours. It needs node-exporter
+**Alerting.** The `OpenIDXBackupStale` rule in
+`deployments/docker/prometheus/alert_rules.yml` fires when either kind has not
+succeeded for 7 hours; the timer runs every 6. It needs node-exporter
 reading the textfile directory, which the `node` job in `prometheus.yml`
 scrapes:
 

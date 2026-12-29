@@ -1,3 +1,7 @@
+# The alert rules of a Docker Compose install, and of a Prometheus next to a
+# systemd install (deployments/monitoring). This file is the source for the
+# rules the Helm chart shares with them: deployments/docker/alerts_drift_test.go
+# fails when a shared name has another expression, duration or severity there.
 groups:
   - name: service_availability
     rules:
@@ -9,7 +13,7 @@ groups:
         annotations:
           runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#servicedown"
           summary: "Service {{ $labels.job }} is down"
-          description: "{{ $labels.job }} has been unreachable for more than 1 minute."
+          description: "{{ $labels.job }} ({{ $labels.instance }}) has been unreachable for more than 1 minute."
 
       - alert: ServiceHighRestartRate
         expr: changes(process_start_time_seconds[15m]) > 2
@@ -20,6 +24,20 @@ groups:
           runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#servicehighrestartrate"
           summary: "Service {{ $labels.job }} is restarting frequently"
           description: "{{ $labels.job }} has restarted {{ $value }} times in the last 15 minutes."
+
+  - name: edge
+    rules:
+      - alert: OpenIDXRateLimitOnLocalFallback
+        # The rate-limit Redis is not answering and each replica counts for itself.
+        # Page before RATE_LIMIT_LOCAL_FALLBACK_MAX (60s) is spent.
+        expr: max by (instance, service) (openidx_rate_limit_local_fallback_seconds) > 10
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxratelimitonlocalfallback"
+          summary: "Rate limiter on local fallback on {{ $labels.instance }}"
+          description: "The rate-limit Redis has not answered for {{ $value }}s; auth requests are being limited per replica and will fail closed at RATE_LIMIT_LOCAL_FALLBACK_MAX."
 
   - name: latency_errors
     rules:
@@ -75,6 +93,16 @@ groups:
           summary: "High authentication failure rate"
           description: "Auth method {{ $labels.method }} is seeing {{ $value | humanize }}/min failures (threshold: 10/min)."
 
+      - alert: ForwardedClientIPDiscarded
+        expr: sum(rate(openidx_forwarded_for_from_untrusted_hop_total[10m])) * 60 > 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#forwardedclientipdiscarded"
+          summary: "Client IPs are being discarded at an untrusted hop"
+          description: "{{ $value | humanize }}/min requests arrive with X-Forwarded-For from a hop absent from OIDX_TRUSTED_PROXIES. Add the proxy's network to it; the services' logs name each hop."
+
       - alert: TokenRefreshFailures
         expr: sum(rate(openidx_token_operations_total{operation="refresh",outcome="failure"}[5m])) * 60 > 5
         for: 5m
@@ -127,6 +155,101 @@ groups:
           runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#circuitbreakeropen"
           summary: "Circuit breaker {{ $labels.name }} is open"
           description: "Circuit breaker {{ $labels.name }} has been open for more than 1 minute, indicating a downstream dependency failure."
+
+      - alert: OpenIDXDBPoolSaturation
+        expr: |
+          openidx_db_connections{state="acquired"}
+            / clamp_min(openidx_db_connections{state="max"}, 1)
+            > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxdbpoolsaturation"
+          summary: "DB pool >80% saturated on {{ $labels.service }}"
+          description: "{{ $labels.service }} is holding >80% of its database connections. Raise DB_MAX_CONNS while PostgreSQL's max_connections allows it, or put the transaction pooler in front (RLS_MODE=local only)."
+
+      - alert: OpenIDXGoroutineLeak
+        expr: openidx_process_goroutines > 5000
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxgoroutineleak"
+          summary: "Goroutine count high on {{ $labels.service }}"
+          description: "{{ $labels.service }} has >5000 goroutines for 15m, a possible leak."
+
+  - name: jwks_availability
+    rules:
+      - alert: JWKSRefreshFailing
+        expr: sum(rate(openidx_jwks_refresh_failures_total[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#jwksrefreshfailing"
+          summary: "JWKS refresh is failing"
+          description: "The OAuth JWKS endpoint has been unreachable for 10m. Tokens are still verified with the cached key set, but new signing keys do not propagate."
+
+      - alert: JWKSServingStale
+        expr: sum(rate(openidx_jwks_serve_stale_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#jwksservingstale"
+          summary: "Token verification is riding a stale JWKS cache"
+          description: "Services are validating tokens from a past-TTL JWKS cache because refresh is failing. Fix the issuer before JWKS_MAX_STALE is exceeded."
+
+      - alert: JWKSStaleNearExpiry
+        # JWKS_MAX_STALE is 12h by default; verification fails closed after it.
+        expr: max(openidx_jwks_stale_seconds) > 36000
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#jwksstalenearexpiry"
+          summary: "JWKS cache close to max-stale: verification will start failing"
+          description: "The served JWKS key set is {{ $value | humanizeDuration }} stale, approaching JWKS_MAX_STALE. Once exceeded, valid tokens are rejected."
+
+  # These have no series, so never fire, without a read replica.
+  - name: read_replica
+    rules:
+      - alert: OpenIDXReadReplicaOffloadLost
+        expr: max by (service) (openidx_db_replica_breaker_open) == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxreadreplicaoffloadlost"
+          summary: "Read offload lost on {{ $labels.service }}"
+          description: "The read replica has not answered for 5m, so {{ $labels.service }} is serving its read-mostly queries from the primary."
+
+      - alert: OpenIDXReadReplicaFlapping
+        expr: sum by (service) (rate(openidx_db_replica_fallback_total{reason="retry"}[5m])) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxreadreplicaflapping"
+          summary: "Read replica is flapping on {{ $labels.service }}"
+          description: "{{ $value | humanize }} reads/s are failing on the replica and being retried on the primary."
+
+  # The metric is written by deployments/scripts/pg-backup.sh to the
+  # node-exporter textfile collector. Backups run every 6 hours, the data-loss
+  # target, so 7h is one run that did not happen. The Compose backup-scheduler
+  # writes no metric, so this cannot fire for its backups.
+  - name: openidx-backups
+    rules:
+      - alert: OpenIDXBackupStale
+        expr: time() - openidx_backup_last_success_timestamp_seconds > 7 * 3600
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxbackupstale"
+          summary: "No successful {{ $labels.kind }} database backup in over 7h"
+          description: "The last successful {{ $labels.kind }} backup was {{ $value | humanizeDuration }} ago. Check `journalctl --user -u oidx-pg-backup.service` and, for kind=offbox, last-offbox.json in the backup directory (deployments/scripts/README.md)."
 
   - name: openidx-tunnel
     rules:

@@ -41,9 +41,12 @@ locally.
 0 */6 * * * DATABASE_URL=... BACKUP_DIR=/var/backups/openidx BACKUP_RETENTION_COUNT=120 /opt/openidx/backup create >> /var/log/openidx-backup.log 2>&1
 ```
 
-On Kubernetes the chart runs this as a `CronJob`: set `backup.enabled`. Its
-default schedule is once a day; set `backup.schedule: "0 */6 * * *"` for the
-target above.
+On Kubernetes the chart runs this as a `CronJob`: set `backup.enabled`. The
+Docker Compose production install and the systemd timer
+(`oidx-pg-backup.timer`) back up on their own. All three run every 6 hours by
+default, the target above. The chart alerts after `backup.staleAfterHours` (7)
+without a success, and so does the systemd install's Prometheus; the Compose
+install has no backup alert, so check its files.
 
 CI restores a backup of each kind and compares every definition, grant and row
 with the original (`scripts/db-lifecycle-drill.sh restore`). Run your own drill

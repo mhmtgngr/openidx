@@ -5,6 +5,9 @@ cluster has them (only a live cluster lists kinds, such as apps/v1/Deployment).
 */}}
 {{- $noOperator := and (.Capabilities.APIVersions.Has "apps/v1/Deployment") (not (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PrometheusRule")) }}
 {{- if and (.Values.monitoring.enabled) (not $noOperator) }}
+# A rule that the Compose installs have too is defined in
+# deployments/docker/prometheus/alert_rules.yml: change it there and here.
+# deployments/docker/alerts_drift_test.go fails when the two differ.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -45,13 +48,13 @@ spec:
         # once RATE_LIMIT_LOCAL_FALLBACK_MAX (60s) is spent they fail closed.
         # Page before that happens.
         - alert: OpenIDXRateLimitOnLocalFallback
-          expr: max by (service) (openidx_rate_limit_local_fallback_seconds) > 10
+          expr: max by (instance, service) (openidx_rate_limit_local_fallback_seconds) > 10
           for: 0m
           labels:
             severity: critical
           annotations:
             runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxratelimitonlocalfallback"
-            summary: "Rate limiter on local fallback for {{ "{{ $labels.service }}" }}"
+            summary: "Rate limiter on local fallback on {{ "{{ $labels.instance }}" }}"
             description: "The rate-limit Redis has not answered for {{ "{{ $value }}" }}s; auth requests are being limited per replica and will fail closed at RATE_LIMIT_LOCAL_FALLBACK_MAX."
         # The edge-cidr-sync Job is fail-safe: on any bad feed it keeps the
         # current list and exits non-zero. That is only safe if someone
@@ -190,6 +193,29 @@ spec:
             runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#circuitbreakeropen"
             summary: "Circuit breaker {{ "{{ $labels.name }}" }} is open"
             description: "Circuit breaker {{ "{{ $labels.name }}" }} has been open for more than 1 minute."
+
+        - alert: OpenIDXDBPoolSaturation
+          expr: |
+            openidx_db_connections{state="acquired"}
+              / clamp_min(openidx_db_connections{state="max"}, 1)
+              > 0.8
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxdbpoolsaturation"
+            summary: "DB pool >80% saturated on {{ "{{ $labels.service }}" }}"
+            description: "{{ "{{ $labels.service }}" }} is holding >80% of its database connections."
+
+        - alert: OpenIDXGoroutineLeak
+          expr: openidx_process_goroutines > 5000
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            runbook_url: "https://mhmtgngr.github.io/openidx/deployment/alerts/#openidxgoroutineleak"
+            summary: "Goroutine count high on {{ "{{ $labels.service }}" }}"
+            description: "{{ "{{ $labels.service }}" }} has >5000 goroutines for 15m, a possible leak."
 
     - name: openidx.jwks_availability
       rules:

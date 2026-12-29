@@ -313,7 +313,7 @@ Grafana answers on `http://localhost:3001`.
 
 ## Backup and Restore
 
-The database is backed up every night at 2 into
+The database is backed up every six hours into
 `deployments/docker/backups/postgres`, and backups older than seven days are
 deleted. Change that with `BACKUP_SCHEDULE` and `BACKUP_RETENTION_DAYS` in `.env`.
 

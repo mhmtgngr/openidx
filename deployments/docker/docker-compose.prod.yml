@@ -1118,7 +1118,7 @@ services:
       - POSTGRES_DB=openidx
       - PGSSLMODE=${DATABASE_SSL_MODE:-verify-full}
       - PGSSLROOTCERT=/internal-tls/trust/ca.crt
-      - BACKUP_SCHEDULE=${BACKUP_SCHEDULE:-0 2 * * *}
+      - BACKUP_SCHEDULE=${BACKUP_SCHEDULE:-0 */6 * * *}
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-7}
     logging:
       driver: "json-file"

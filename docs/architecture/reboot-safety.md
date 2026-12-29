@@ -15,7 +15,7 @@ how to verify.
 | **Overlay** | `container-oidx-ziti-controller.service`, `container-oidx-ziti-router.service`, `container-oidx-browzer.service`, `container-oidx-browzer-hop.service` | OpenZiti + BrowZer data plane. |
 | **PAM broker** | `oidx-pam-broker.service` (oneshot) | `podman start pam-guac-db pam-guacd pam-guacamole`. |
 | **App services** | `oidx-{identity,oauth,governance,provisioning,audit,admin-api,access,gateway}.service` | `Restart=always`, `RestartSec=5s`. |
-| **Backups** | `oidx-pg-backup.timer`, `oidx-pg-restore-verify.timer` | Daily / weekly, `Persistent=true`. |
+| **Backups** | `oidx-pg-backup.timer`, `oidx-pg-restore-verify.timer` | Every 6 hours / weekly, `Persistent=true`. |
 
 The container units reuse the **existing** containers (`ExecStart=podman start
 <name>`, generated with `podman generate systemd --name` — no `--new`), so a

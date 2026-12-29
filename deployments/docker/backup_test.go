@@ -99,9 +99,9 @@ func TestBackupScheduleDefaults(t *testing.T) {
 
 	contentStr := string(content)
 
-	// Validate default schedule (2 AM daily)
-	if !strings.Contains(contentStr, `BACKUP_SCHEDULE=${BACKUP_SCHEDULE:-0 2 * * *}`) {
-		t.Error("Should default to 2 AM daily schedule")
+	// Validate default schedule (every 6 hours)
+	if !strings.Contains(contentStr, `BACKUP_SCHEDULE=${BACKUP_SCHEDULE:-0 */6 * * *}`) {
+		t.Error("Should default to a backup every 6 hours")
 	}
 
 	// Validate retention variable in cron command

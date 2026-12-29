@@ -22,7 +22,7 @@ Defaults lowered to **`DB_MAX_CONNS=10`, `DB_MIN_CONNS=2`** per service:
 `80 < 100` leaves ~20 for migrations, admin/psql, and monitoring. Both are
 env-overridable — raise `DB_MAX_CONNS` for a genuinely hot service **and** bump
 Postgres `max_connections` to keep the fleet total under it. The
-`OpenIDXDBPoolSaturation` alert (`deployments/monitoring/alerts.yml`) fires when a
+`OpenIDXDBPoolSaturation` alert (`deployments/docker/prometheus/alert_rules.yml`) fires when a
 service holds >80% of its pool, so you size from evidence, not guesswork.
 
 ## ⚠️ Why NOT pgbouncer (in transaction mode)

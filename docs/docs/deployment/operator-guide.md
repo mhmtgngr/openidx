@@ -448,7 +448,7 @@ Platform:
 - Every service Ready; every service scraped; an alert reaches a human.
 - A test administrator action appears in the audit table and in the SIEM
   forwarder, and chain verification passes.
-- The backup ran in the last day and the latest restore-verify passed.
+- The backup ran in the last six hours and the latest restore-verify passed.
 - No `latest` image tags in the production values; every service pinned to
   the release tag. Digest pinning is not done anywhere in this repository
   yet, chart or Dockerfiles, so there is no box to tick for it.
