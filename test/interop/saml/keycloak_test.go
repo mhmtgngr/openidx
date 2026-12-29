@@ -246,22 +246,22 @@ func TestKeycloakServiceProvider(t *testing.T) {
 		unsolicited.acs = fmt.Sprintf("%s/broker/%s/endpoint/clients/%s", realmURL, kcUnsolAlias, kcSAMLClientName)
 		h.registerSP("Keycloak interop (unsolicited)", unsolicited, profile.encrypt)
 
-		// SP-initiated sign-on is not offered (B4.3): Keycloak's AuthnRequest
-		// is validated and then refused, so no brokered session (and so no
-		// SP-initiated or IdP-initiated SLO against one) can be set up here.
-		t.Run(profile.name+"/SP-initiated SSO is refused", func(t *testing.T) {
-			b, _ := h.signedInBrowser(alice, kcStop)
+		// Keycloak sends a signed AuthnRequest; the person signs in at the IdP
+		// and Keycloak brokers them to its own application.
+		t.Run(profile.name+"/SP-initiated SSO", func(t *testing.T) {
+			b := h.signedInBrowser(alice, kcStop)
 			p := b.get(authURL)
-			if p.status != 403 || !strings.Contains(p.body, "saml_sp_initiated_unsupported") {
-				t.Fatalf("Keycloak's AuthnRequest was not refused: %d at %s: %.800s", p.status, p.url, p.body)
+			if !strings.HasPrefix(p.stoppedAt, kcCallback) {
+				t.Fatalf("Keycloak did not accept the sign-on: %d at %s: %.800s", p.status, p.url, p.body)
 			}
-			if _, ok := p.lastResponse(); ok {
-				t.Fatal("a SAMLResponse reached Keycloak for an SP-initiated request")
+			_, _, claims := k.exchange(p.stoppedAt)
+			if claims.Email != alice.email || claims.GivenName != alice.first || claims.FamilyName != alice.last {
+				t.Fatalf("Keycloak holds the wrong person: %+v", claims)
 			}
 		})
 
 		t.Run(profile.name+"/IdP-initiated SSO", func(t *testing.T) {
-			b, _ := h.signedInBrowser(carol, kcStop)
+			b := h.signedInBrowser(carol, kcStop)
 			p := b.get(env.idpURL + "/saml/idp/sso/unsolicited?" + url.Values{"sp_entity_id": {unsolicited.entityID}}.Encode())
 			if p.stoppedAt != kcSAMLAppACS {
 				t.Fatalf("Keycloak did not accept the unsolicited Response: %d at %s: %.800s", p.status, p.url, p.body)
@@ -280,7 +280,7 @@ func TestKeycloakServiceProvider(t *testing.T) {
 		unsolicited.acs = fmt.Sprintf("%s/broker/%s/endpoint/clients/%s", realmURL, kcUnsolAlias, kcSAMLClientName)
 		h.registerSP("Keycloak interop (unsolicited)", unsolicited, false)
 		genuine := func() string {
-			b, _ := h.signedInBrowser(carol, unsolicited.acs)
+			b := h.signedInBrowser(carol, unsolicited.acs)
 			p := b.get(env.idpURL + "/saml/idp/sso/unsolicited?" + url.Values{"sp_entity_id": {unsolicited.entityID}}.Encode())
 			resp, ok := p.lastResponse()
 			if !ok || p.stoppedAt != unsolicited.acs {

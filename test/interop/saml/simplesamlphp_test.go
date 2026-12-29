@@ -62,7 +62,7 @@ func TestSimpleSAMLphpServiceProvider(t *testing.T) {
 	alice := h.seedUser("ssp-alice", "Alice", "Interop")
 	whoami := env.sspURL + "/app/whoami"
 
-	checkSession := func(t *testing.T, p *page, encrypted, unsolicited bool) {
+	checkSession := func(t *testing.T, p, flow *page, encrypted, unsolicited bool) {
 		t.Helper()
 		s := sspWhoami(t, p)
 		if !s.Authenticated {
@@ -72,7 +72,7 @@ func TestSimpleSAMLphpServiceProvider(t *testing.T) {
 			first(s.Attributes["firstName"]) != alice.first || first(s.Attributes["lastName"]) != alice.last {
 			t.Fatalf("SimpleSAMLphp holds the wrong subject: %+v", s)
 		}
-		resp, ok := p.lastResponse()
+		resp, ok := flow.lastResponse()
 		if !ok {
 			t.Fatal("no SAMLResponse was carried")
 		}
@@ -92,13 +92,22 @@ func TestSimpleSAMLphpServiceProvider(t *testing.T) {
 		writeSSPProfile(t, env, profile.encrypt)
 		h.registerSP("SimpleSAMLphp interop", md, profile.encrypt)
 
-		// SP-initiated sign-on is not offered (B4.3): the AuthnRequest is
-		// refused and SimpleSAMLphp holds no session.
-		t.Run(profile.name+"/SP-initiated SSO is refused", func(t *testing.T) {
-			b, _ := h.signedInBrowser(alice)
+		// SimpleSAMLphp sends a signed AuthnRequest; the person signs in at
+		// the IdP and SimpleSAMLphp accepts the answer to its own request.
+		t.Run(profile.name+"/SP-initiated SSO", func(t *testing.T) {
+			b := h.signedInBrowser(alice)
+			flow := b.get(env.sspURL + "/app/login")
+			checkSession(t, b.get(whoami), flow, profile.encrypt, false)
+		})
+
+		// The negative control: a request this IdP refuses signs nobody in.
+		t.Run(profile.name+"/SP-initiated SSO of a disabled provider is refused", func(t *testing.T) {
+			h.exec(`UPDATE saml_service_providers SET enabled = false WHERE entity_id = $1`, md.entityID)
+			defer h.exec(`UPDATE saml_service_providers SET enabled = true WHERE entity_id = $1`, md.entityID)
+			b := h.signedInBrowser(alice)
 			p := b.get(env.sspURL + "/app/login")
-			if p.status != 403 || !strings.Contains(p.body, "saml_sp_initiated_unsupported") {
-				t.Fatalf("SimpleSAMLphp's AuthnRequest was not refused: %d at %s: %.800s", p.status, p.url, p.body)
+			if _, ok := p.lastResponse(); ok || p.status != 403 {
+				t.Fatalf("a disabled provider was answered: %d at %s: %.800s", p.status, p.url, p.body)
 			}
 			if s := sspWhoami(t, b.get(whoami)); s.Authenticated {
 				t.Fatalf("signed in at SimpleSAMLphp after a refused AuthnRequest: %+v", s)
@@ -106,13 +115,19 @@ func TestSimpleSAMLphpServiceProvider(t *testing.T) {
 		})
 
 		t.Run(profile.name+"/IdP-initiated SSO then IdP-initiated SLO", func(t *testing.T) {
-			b, token := h.signedInBrowser(alice)
+			b := h.signedInBrowser(alice)
 			q := url.Values{"sp_entity_id": {md.entityID}, "RelayState": {whoami}}
-			checkSession(t, b.get(env.idpURL+"/saml/idp/sso/unsolicited?"+q.Encode()), profile.encrypt, true)
+			p := b.get(env.idpURL + "/saml/idp/sso/unsolicited?" + q.Encode())
+			checkSession(t, p, p, profile.encrypt, true)
+			session := h.sessionBehindSAML(alice)
 
-			p := b.get(env.idpURL + "/saml/idp/slo")
-			if p.status != 200 || h.sessionAlive(token) {
-				t.Fatalf("IdP-initiated logout answered %d; IdP session alive = %v", p.status, h.sessionAlive(token))
+			// Opening the address asks; the button on that page logs out.
+			if p = b.get(env.idpURL + "/saml/idp/slo"); p.status != 200 || !h.sessionAlive(session) {
+				t.Fatalf("the logout page answered %d; IdP session alive = %v", p.status, h.sessionAlive(session))
+			}
+			p = b.post(env.idpURL+"/saml/idp/slo", url.Values{})
+			if p.status != 200 || h.sessionAlive(session) {
+				t.Fatalf("IdP-initiated logout answered %d; IdP session alive = %v", p.status, h.sessionAlive(session))
 			}
 			// The IdP tells SimpleSAMLphp over the back channel; the SP ends the
 			// session it holds for this NameID and SessionIndex.
@@ -126,7 +141,7 @@ func TestSimpleSAMLphpServiceProvider(t *testing.T) {
 		writeSSPProfile(t, env, false)
 		h.registerSP("SimpleSAMLphp interop", md, false)
 		genuine := func() string {
-			b, _ := h.signedInBrowser(alice, md.acs)
+			b := h.signedInBrowser(alice, md.acs)
 			q := url.Values{"sp_entity_id": {md.entityID}, "RelayState": {whoami}}
 			p := b.get(env.idpURL + "/saml/idp/sso/unsolicited?" + q.Encode())
 			resp, ok := p.lastResponse()

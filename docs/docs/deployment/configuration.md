@@ -380,7 +380,7 @@ read scope holds with OPA off too.
 | `NTFY_TOKEN` | string | - | Bearer for that server. |
 | `NTFY_TOPIC_SECRET` | string | - | Secret from which per-device topics are derived. |
 | `MFA_INLINE_ENROLLMENT` | bool | `true` | When an MFA policy refuses a sign-in because the person has none of the methods it requires (the grace period is over, or an external user has no authenticator app, passkey or push device), let them add an authenticator app or a passkey on the login page and finish the sign-in, instead of refusing it with `mfa_enrollment_required`. Email codes are never offered to external users. Read by oauth-service. |
-| `SAML_IDP_ENABLED` | bool | `false` | Turn on IdP-initiated SAML sign-on (`GET /saml/idp/sso/unsolicited`). It issues an assertion from the browser session with no MFA policy, assignment gate or device gate in front of it. SP-initiated sign-on is refused with `saml_sp_initiated_unsupported` whatever this says. Read by oauth-service. |
+| `SAML_IDP_ENABLED` | bool | `false` | Turn on SAML sign-on to registered service providers, starting at the service provider (`/saml/idp/sso`) or at OpenIDX (`/saml/idp/sso/unsolicited`). Both apply the sign-in and application rules an OpenID Connect sign-in does. Helm: `config.samlIdpEnabled`. Read by oauth-service. |
 | `SAML_ALLOW_SHA1` | bool | `false` | Accept a SAML request or response that is signed with RSA-SHA1 or uses a SHA-1 digest. Such a message is refused by default. For a partner that cannot sign with RSA-SHA256 yet. |
 | `ADAPTIVE_MFA_ENABLED` | bool | `true` | Step up based on the login risk score. |
 | `SMS_ENABLED` | bool | `false` | Offer the SMS OTP factor. |

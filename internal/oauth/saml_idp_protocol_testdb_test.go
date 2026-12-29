@@ -100,8 +100,11 @@ type samlIdPHarness struct {
 	router *gin.Engine
 	idp    samlTestKey
 	userID string
-	token  string // the user's openidx_session cookie
-	email  string
+	// token is the user's openidx_session cookie and the value of their
+	// single sign-on cookie; sessionID is the session the latter names.
+	token     string
+	sessionID string
+	email     string
 }
 
 func newSAMLIdPHarness(t *testing.T) *samlIdPHarness {
@@ -140,6 +143,7 @@ func newSAMLIdPHarness(t *testing.T) *samlIdPHarness {
 		VALUES ($1, $2, NOW() + interval '1 hour', $3)`, h.userID, h.token, samlTestOrg); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
+	h.sessionID = h.signIn(h.token, "pwd")
 
 	h.router = gin.New()
 	h.router.Use(func(c *gin.Context) {
@@ -179,8 +183,42 @@ func (h *samlIdPHarness) registerSP(name string, opts func(*CreateSAMLServicePro
 	return sp
 }
 
-func (h *samlIdPHarness) do(method, target string, form url.Values, withSession bool) *httptest.ResponseRecorder {
+// signIn makes a browser session of the user, proven by methods, and binds
+// token to it as the single sign-on cookie does.
+func (h *samlIdPHarness) signIn(token string, methods ...string) string {
 	h.t.Helper()
+	ctx := context.Background()
+	id := uuid.NewString()
+	if _, err := h.db.Pool.Exec(ctx, `
+		INSERT INTO sessions (id, user_id, client_id, started_at, last_seen_at, expires_at, org_id, auth_methods)
+		VALUES ($1, $2, '', NOW(), NOW(), NOW() + interval '1 hour', $3, $4)`,
+		id, h.userID, samlTestOrg, methods); err != nil {
+		h.t.Fatalf("seed browser session: %v", err)
+	}
+	if err := h.svc.redis.Client.Set(ctx, ssoRedisPrefix+token, id, time.Hour).Err(); err != nil {
+		h.t.Fatal(err)
+	}
+	return id
+}
+
+// browser keeps cookies across the requests of one sign-on.
+type samlBrowser struct {
+	h       *samlIdPHarness
+	cookies map[string]string
+}
+
+func (h *samlIdPHarness) browser(withSession bool) *samlBrowser {
+	b := &samlBrowser{h: h, cookies: map[string]string{}}
+	if withSession {
+		b.cookies["openidx_session"] = h.token
+		b.cookies[h.svc.ssoCookieName()] = h.token
+	}
+	return b
+}
+
+// request sends one request and keeps the cookies of the answer.
+func (b *samlBrowser) request(method, target string, form url.Values) *httptest.ResponseRecorder {
+	b.h.t.Helper()
 	var body io.Reader
 	if form != nil {
 		body = strings.NewReader(form.Encode())
@@ -189,12 +227,38 @@ func (h *samlIdPHarness) do(method, target string, form url.Values, withSession 
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
-	if withSession {
-		req.AddCookie(&http.Cookie{Name: "openidx_session", Value: h.token})
+	for name, value := range b.cookies {
+		req.AddCookie(&http.Cookie{Name: name, Value: value})
 	}
 	w := httptest.NewRecorder()
-	h.router.ServeHTTP(w, req)
+	b.h.router.ServeHTTP(w, req)
+	for _, c := range w.Result().Cookies() {
+		if c.MaxAge < 0 {
+			delete(b.cookies, c.Name)
+			continue
+		}
+		b.cookies[c.Name] = c.Value
+	}
 	return w
+}
+
+// follow takes the redirects that stay inside the sign-on.
+func (b *samlBrowser) follow(w *httptest.ResponseRecorder) *httptest.ResponseRecorder {
+	b.h.t.Helper()
+	for i := 0; i < 5 && (w.Code == http.StatusFound || w.Code == http.StatusSeeOther); i++ {
+		loc, err := url.Parse(w.Header().Get("Location"))
+		if err != nil || (loc.Path != "/saml/idp/sso/continue" && loc.Path != "/saml/idp/sso/resume") {
+			break
+		}
+		w = b.request(http.MethodGet, loc.RequestURI(), nil)
+	}
+	return w
+}
+
+func (h *samlIdPHarness) do(method, target string, form url.Values, withSession bool) *httptest.ResponseRecorder {
+	h.t.Helper()
+	b := h.browser(withSession)
+	return b.follow(b.request(method, target, form))
 }
 
 func (h *samlIdPHarness) sessionAlive() bool {
@@ -215,7 +279,8 @@ func authnRequestXML(id, issuer, acs string) string {
 		acsAttr = ` AssertionConsumerServiceURL="` + acs + `"`
 	}
 	return `<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"` +
-		` ID="` + id + `" Version="2.0" IssueInstant="` + time.Now().UTC().Format(time.RFC3339) + `"` + acsAttr + `>` +
+		` ID="` + id + `" Version="2.0" IssueInstant="` + time.Now().UTC().Format(time.RFC3339) + `"` + acsAttr +
+		` Destination="` + samlTestIssuer + `/saml/idp/sso">` +
 		`<saml:Issuer>` + issuer + `</saml:Issuer></samlp:AuthnRequest>`
 }
 
@@ -490,15 +555,14 @@ func TestSAMLIdPRefusesAuthnRequestsItMustNotAnswer(t *testing.T) {
 			return sso(redirectQuery(t, "SAMLRequest", authnRequestXML(id(), open.entityID, ""), "rs", nil))
 		}, open},
 	}
-	// A request that passes every check is still refused: SP-initiated
-	// sign-on is not offered (saml_sp_initiated_unsupported), and no
-	// Response is ever produced on this path.
 	for _, tc := range accepted {
-		t.Run("valid but unsupported: "+tc.name, func(t *testing.T) {
-			w := tc.resp()
-			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), errSAMLSPInitiatedUnsupported) ||
-				strings.Contains(w.Body.String(), "SAMLResponse") {
-				t.Fatalf("answered %d: %s", w.Code, w.Body.String())
+		t.Run("answered: "+tc.name, func(t *testing.T) {
+			action, doc, _ := autoPost(t, tc.resp())
+			if action != tc.sp.acs {
+				t.Fatalf("posted to %q, want %q", action, tc.sp.acs)
+			}
+			if findAssertionElement(doc.Root()) == nil || doc.Root().SelectAttrValue("InResponseTo", "") == "" {
+				t.Fatal("not an assertion that answers the request")
 			}
 		})
 	}
@@ -520,7 +584,6 @@ func TestSAMLIdPResponsesAreSignedAndEncryptedAsRegistered(t *testing.T) {
 		r.EncryptionCertificate = "not a certificate"
 	})
 
-	// IdP-initiated: SP-initiated sign-on is refused (saml_sp_initiated_unsupported).
 	signOn := func(sp samlTestSP, _ string) *httptest.ResponseRecorder {
 		return h.do(http.MethodGet, "/saml/idp/sso/unsolicited?"+url.Values{
 			"sp_entity_id": {sp.entityID}, "RelayState": {"relay-1"}}.Encode(), nil, true)

@@ -352,10 +352,12 @@ export function ApplicationsPage() {
           name: formData.name,
           description: formData.description,
           base_url: formData.base_url,
-          redirect_uris: formData.redirect_uris.split('\n').filter(uri => uri.trim()),
-          pkce_required: formData.pkce_required,
-          back_channel_logout_uri: formData.back_channel_logout_uri.trim(),
-          post_logout_redirect_uris: formData.post_logout_redirect_uris.split('\n').filter(uri => uri.trim()),
+          ...(selectedApp.protocol !== 'saml' ? {
+            redirect_uris: formData.redirect_uris.split('\n').filter(uri => uri.trim()),
+            pkce_required: formData.pkce_required,
+            back_channel_logout_uri: formData.back_channel_logout_uri.trim(),
+            post_logout_redirect_uris: formData.post_logout_redirect_uris.split('\n').filter(uri => uri.trim()),
+          } : {}),
           // Sent only for an application with an OAuth client behind it, the
           // only kind that has the setting.
           ...(selectedApp.api_access !== undefined ? { api_access: formData.api_access } : {}),
@@ -533,14 +535,17 @@ export function ApplicationsPage() {
                                 <Copy className="mr-2 h-4 w-4" />
                                 {t('pages.applications.menu.copyClientId')}
                               </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => {
-                                setRegenerateApp(app)
-                                setNewSecret(null)
-                                setRegenerateModal(true)
-                              }}>
-                                <RefreshCw className="mr-2 h-4 w-4" />
-                                {t('pages.applications.menu.regenerateSecret')}
-                              </DropdownMenuItem>
+                              {/* A SAML application has no OAuth client, so no secret. */}
+                              {app.protocol !== 'saml' && (
+                                <DropdownMenuItem onClick={() => {
+                                  setRegenerateApp(app)
+                                  setNewSecret(null)
+                                  setRegenerateModal(true)
+                                }}>
+                                  <RefreshCw className="mr-2 h-4 w-4" />
+                                  {t('pages.applications.menu.regenerateSecret')}
+                                </DropdownMenuItem>
+                              )}
                               <DropdownMenuItem onClick={() => handleSsoSettings(app)}>
                                 <Settings className="mr-2 h-4 w-4" />
                                 {t('pages.applications.menu.ssoSettings')}
@@ -660,6 +665,7 @@ export function ApplicationsPage() {
                 {formData.type === 'native' && t('pages.applications.registerDialog.hintNative')}
                 {formData.type === 'service' && t('pages.applications.registerDialog.hintService')}
               </p>
+              <p className="text-xs text-muted-foreground">{t('pages.applications.registerDialog.samlElsewhere')}</p>
             </div>
             <div className="space-y-2">
               <Label htmlFor="redirect_uris">{t('pages.applications.registerDialog.redirectsLabel')}</Label>
@@ -805,57 +811,62 @@ export function ApplicationsPage() {
                 placeholder="https://example.com"
               />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="redirect_uris">{t('pages.applications.editDialog.redirectsLabel')}</Label>
-              <textarea
-                id="redirect_uris"
-                name="redirect_uris"
-                value={formData.redirect_uris}
-                onChange={handleInputChange}
-                rows={3}
-                className="w-full px-3 py-2 border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-blue-500"
-                placeholder="https://example.com/callback&#10;https://example.com/redirect"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit_back_channel_logout_uri">{t('pages.applications.registerDialog.backChannelLogoutLabel')}</Label>
-              <Input
-                id="edit_back_channel_logout_uri"
-                name="back_channel_logout_uri"
-                value={formData.back_channel_logout_uri}
-                onChange={handleInputChange}
-                placeholder="https://example.com/backchannel-logout"
-              />
-              <p className="text-xs text-muted-foreground">
-                {t('pages.applications.registerDialog.backChannelLogoutHint')}
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit_post_logout_redirect_uris">{t('pages.applications.registerDialog.postLogoutLabel')}</Label>
-              <textarea
-                id="edit_post_logout_redirect_uris"
-                name="post_logout_redirect_uris"
-                value={formData.post_logout_redirect_uris}
-                onChange={handleInputChange}
-                rows={3}
-                className="w-full px-3 py-2 border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-blue-500"
-                placeholder="https://example.com/signed-out"
-              />
-              <p className="text-xs text-muted-foreground">
-                {t('pages.applications.registerDialog.postLogoutHint')}
-              </p>
-            </div>
-            <div className="flex items-center space-x-2">
-              <input
-                type="checkbox"
-                id="edit_pkce_required"
-                name="pkce_required"
-                checked={formData.pkce_required}
-                onChange={(e) => setFormData(prev => ({ ...prev, pkce_required: e.target.checked }))}
-                className="rounded"
-              />
-              <Label htmlFor="edit_pkce_required">{t('pages.applications.registerDialog.pkce')}</Label>
-            </div>
+            {/* A SAML application has no OAuth client for these to apply to. */}
+            {selectedApp?.protocol !== 'saml' && (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="redirect_uris">{t('pages.applications.editDialog.redirectsLabel')}</Label>
+                  <textarea
+                    id="redirect_uris"
+                    name="redirect_uris"
+                    value={formData.redirect_uris}
+                    onChange={handleInputChange}
+                    rows={3}
+                    className="w-full px-3 py-2 border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                    placeholder="https://example.com/callback&#10;https://example.com/redirect"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit_back_channel_logout_uri">{t('pages.applications.registerDialog.backChannelLogoutLabel')}</Label>
+                  <Input
+                    id="edit_back_channel_logout_uri"
+                    name="back_channel_logout_uri"
+                    value={formData.back_channel_logout_uri}
+                    onChange={handleInputChange}
+                    placeholder="https://example.com/backchannel-logout"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {t('pages.applications.registerDialog.backChannelLogoutHint')}
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit_post_logout_redirect_uris">{t('pages.applications.registerDialog.postLogoutLabel')}</Label>
+                  <textarea
+                    id="edit_post_logout_redirect_uris"
+                    name="post_logout_redirect_uris"
+                    value={formData.post_logout_redirect_uris}
+                    onChange={handleInputChange}
+                    rows={3}
+                    className="w-full px-3 py-2 border border-border rounded-md focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                    placeholder="https://example.com/signed-out"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {t('pages.applications.registerDialog.postLogoutHint')}
+                  </p>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <input
+                    type="checkbox"
+                    id="edit_pkce_required"
+                    name="pkce_required"
+                    checked={formData.pkce_required}
+                    onChange={(e) => setFormData(prev => ({ ...prev, pkce_required: e.target.checked }))}
+                    className="rounded"
+                  />
+                  <Label htmlFor="edit_pkce_required">{t('pages.applications.registerDialog.pkce')}</Label>
+                </div>
+              </>
+            )}
             {selectedApp?.api_access !== undefined && (
               <div className="space-y-1">
                 <div className="flex items-center space-x-2">
@@ -904,28 +915,34 @@ export function ApplicationsPage() {
           </DialogHeader>
           <form onSubmit={handleSsoSubmit} className="space-y-4">
             <div className="space-y-3">
-              <div className="flex items-center space-x-2">
-                <input
-                  type="checkbox"
-                  id="enabled"
-                  name="enabled"
-                  checked={ssoSettings.enabled}
-                  onChange={handleSsoChange}
-                  className="rounded"
-                />
-                <Label htmlFor="enabled">{t('pages.applications.ssoDialog.enabled')}</Label>
-              </div>
-              <div className="flex items-center space-x-2">
-                <input
-                  type="checkbox"
-                  id="refreshToken"
-                  name="refreshToken"
-                  checked={ssoSettings.refreshToken}
-                  onChange={handleSsoChange}
-                  className="rounded"
-                />
-                <Label htmlFor="refreshToken">{t('pages.applications.ssoDialog.refreshTokens')}</Label>
-              </div>
+              {selectedApp?.protocol === 'saml' ? (
+                <p className="text-sm text-muted-foreground">{t('pages.applications.ssoDialog.samlNote')}</p>
+              ) : (
+                <>
+                  <div className="flex items-center space-x-2">
+                    <input
+                      type="checkbox"
+                      id="enabled"
+                      name="enabled"
+                      checked={ssoSettings.enabled}
+                      onChange={handleSsoChange}
+                      className="rounded"
+                    />
+                    <Label htmlFor="enabled">{t('pages.applications.ssoDialog.enabled')}</Label>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <input
+                      type="checkbox"
+                      id="refreshToken"
+                      name="refreshToken"
+                      checked={ssoSettings.refreshToken}
+                      onChange={handleSsoChange}
+                      className="rounded"
+                    />
+                    <Label htmlFor="refreshToken">{t('pages.applications.ssoDialog.refreshTokens')}</Label>
+                  </div>
+                </>
+              )}
               <div className="flex items-center space-x-2">
                 <input
                   type="checkbox"
@@ -938,28 +955,30 @@ export function ApplicationsPage() {
                 <Label htmlFor="consentRequired">{t('pages.applications.ssoDialog.consent')}</Label>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="accessTokenLifetime">{t('pages.applications.ssoDialog.accessLifetime')}</Label>
-                <Input
-                  id="accessTokenLifetime"
-                  name="accessTokenLifetime"
-                  type="number"
-                  value={ssoSettings.accessTokenLifetime}
-                  onChange={handleSsoChange}
-                />
+            {selectedApp?.protocol !== 'saml' && (
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="accessTokenLifetime">{t('pages.applications.ssoDialog.accessLifetime')}</Label>
+                  <Input
+                    id="accessTokenLifetime"
+                    name="accessTokenLifetime"
+                    type="number"
+                    value={ssoSettings.accessTokenLifetime}
+                    onChange={handleSsoChange}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="refreshTokenLifetime">{t('pages.applications.ssoDialog.refreshLifetime')}</Label>
+                  <Input
+                    id="refreshTokenLifetime"
+                    name="refreshTokenLifetime"
+                    type="number"
+                    value={ssoSettings.refreshTokenLifetime}
+                    onChange={handleSsoChange}
+                  />
+                </div>
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="refreshTokenLifetime">{t('pages.applications.ssoDialog.refreshLifetime')}</Label>
-                <Input
-                  id="refreshTokenLifetime"
-                  name="refreshTokenLifetime"
-                  type="number"
-                  value={ssoSettings.refreshTokenLifetime}
-                  onChange={handleSsoChange}
-                />
-              </div>
-            </div>
+            )}
             <div className="flex justify-end gap-2 pt-4">
               <Button type="button" variant="outline" onClick={() => setSsoSettingsModal(false)}>
                 {t('common.cancel')}

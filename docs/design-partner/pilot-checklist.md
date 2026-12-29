@@ -25,8 +25,8 @@ Example criteria. Change them to fit.
 | A removed person loses access within an agreed time | Run the kill switch with a session open, and time it | Each step is best effort; read the warnings in the response ([one kill switch](../docs/guide/who-it-is-for.md#one-kill-switch)) |
 | Users need a second factor | Sign in without one enrolled | |
 
-Check the fit before you agree. For example, SAML sign-on cannot be completed
-from a browser today ([SAML variant](../docs/guide/first-sso.md#saml-variant)).
+Check the fit before you agree. For example, SAML sign-on is off until you turn
+it on, and has its own limits ([SAML variant](../docs/guide/first-sso.md#saml-variant)).
 
 ## 2. Size the environment
 

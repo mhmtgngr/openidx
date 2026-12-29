@@ -52,6 +52,18 @@ CREATE TABLE IF NOT EXISTS saml_service_providers (
 	created_at TIMESTAMPTZ DEFAULT NOW(),
 	updated_at TIMESTAMPTZ DEFAULT NOW(),
 	last_used_at TIMESTAMPTZ);
+CREATE TABLE IF NOT EXISTS applications (
+	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+	client_id VARCHAR(255) UNIQUE NOT NULL,
+	name VARCHAR(255) NOT NULL,
+	description TEXT,
+	type VARCHAR(50) NOT NULL,
+	protocol VARCHAR(50) NOT NULL,
+	base_url VARCHAR(500),
+	redirect_uris TEXT[],
+	enabled BOOLEAN DEFAULT true,
+	org_id UUID NOT NULL,
+	updated_at TIMESTAMPTZ DEFAULT NOW());
 `
 
 const (

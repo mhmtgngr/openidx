@@ -170,13 +170,14 @@ are sent; the ID token is fully verified; users are linked by the provider's
 `external_id_claim`. The [inbound federation guide](../guides/FEDERATION-INBOUND.md)
 covers provider setup, the profile fields and the login page's error codes.
 
-**Applications sign in with OpenID Connect.** SP-initiated SAML sign-on is
-refused with `403 saml_sp_initiated_unsupported`, and IdP-initiated sign-on is
-off unless `SAML_IDP_ENABLED=true`: neither path applies MFA policies,
-application assignment or device trust yet.
+SAML sign-on to a registered service provider is off unless
+`SAML_IDP_ENABLED=true`. It starts at the service provider
+(`/saml/idp/sso`) or at OpenIDX (`/saml/idp/sso/unsolicited`), and goes
+through the same sign-in page and application rules as an OpenID Connect
+sign-in.
 
 The IdP metadata is at `/saml/idp/metadata`. Register a service provider in
-the Admin Console under **Applications > SAML Applications**, or import its
+the Admin Console under **Applications > SAML Providers**, or import its
 metadata through `POST /api/v1/saml/service-providers/import-metadata`.
 
 Every Response and every assertion is signed. Assertions are encrypted for

@@ -65,6 +65,9 @@ func readSAMLInbound(c *gin.Context, param string) (*samlInbound, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s is not base64: %w", param, err)
 		}
+		if len(decoded) > maxSAMLMessage {
+			return nil, errSAMLMessageTooLarge
+		}
 	}
 	doc := etree.NewDocument()
 	if err := doc.ReadFromBytes(decoded); err != nil {
@@ -73,9 +76,28 @@ func readSAMLInbound(c *gin.Context, param string) (*samlInbound, error) {
 	if doc.Root() == nil {
 		return nil, fmt.Errorf("%s has no root element", param)
 	}
+	// A SAML message is one element and no document type: a DTD defines
+	// entities, and a second element is one the signature does not cover.
+	if len(doc.ChildElements()) != 1 || hasDirective(&doc.Element) {
+		return nil, fmt.Errorf("%s is not a single element without a DTD", param)
+	}
 	msg.xml = decoded
 	msg.root = doc.Root()
 	return msg, nil
+}
+
+func hasDirective(el *etree.Element) bool {
+	for _, child := range el.Child {
+		switch t := child.(type) {
+		case *etree.Directive:
+			return true
+		case *etree.Element:
+			if hasDirective(t) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // signatureState is what verifyInboundSignature found.

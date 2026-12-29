@@ -21,7 +21,7 @@ Settings reference: `docs/docs/deployment/configuration.md`, `internal/common/co
 | Social provider | Provider sign-in, then a second factor when required | MFA evaluation | Yes, for a pending authorization request | `internal/oauth/social_login.go`, `external_signin_mfa.go` |
 | Upstream SSO (OIDC) | Provider sign-in, then a second factor when required | MFA evaluation | Yes | `internal/oauth/sso_federation.go` |
 | Existing browser session (`/oauth/authorize`) | Session cookie | Session live, `max_age`, application assignment gate | No new session | `internal/oauth/browser_session.go` |
-| SAML IdP, IdP-initiated | Session cookie | Off unless `SAML_IDP_ENABLED`; relies on the checks made when the browser session was created | No new session | `internal/oauth/saml.go` |
+| SAML IdP (SP- and IdP-initiated) | Existing browser session, or the sign-in page's methods | Off unless `SAML_IDP_ENABLED`; the same checks as `/oauth/authorize` for the service provider's application | As the method used | `internal/oauth/saml_sso.go` |
 | Device flow | A signed-in user approves a user code (10 minutes) | User must still be active at redemption | No session row is created | `internal/oauth/device_flow.go` |
 | Refresh token | Refresh token, plus client secret if the client has one | User active, session live, reuse revokes the token family, family lifetime cap | No new session | `internal/oauth/service.go` |
 | Client credentials | Confidential client secret | Registered scopes only | No session | `internal/oauth/service.go` |
@@ -31,7 +31,7 @@ Settings reference: `docs/docs/deployment/configuration.md`, `internal/common/co
 | Endpoint agent | Enrollment token, or an access token with `agent.enroll`; then the agent's own token, plus a device signature, accepted once, when a key is registered: on reports, command results and diagnostics always, on the other agent routes from the first one the device signs | Revoked agents refused; enrollment quota | No session | `internal/access/agent_api.go`, `agent_auth.go`, `agent_request_signature.go` |
 | AI agent (MCP) | OAuth client named by an active agent record | Per-organization allowlist | - | `internal/access/mcp_endpoint.go` |
 
-- SP-initiated SAML sign-on is refused (`internal/oauth/saml.go`).
+- A SAML AuthnRequest is answered once, and only to the registered ACS URL (`internal/oauth/saml.go`, `saml_sso.go`).
 - SAML messages signed with RSA-SHA1, or with a SHA-1 digest, are refused unless `SAML_ALLOW_SHA1=true` (`internal/oauth/saml_signing.go`).
 - Application assignment is checked when a browser authorization code is issued (`internal/oauth/service.go`).
 

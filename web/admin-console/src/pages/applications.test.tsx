@@ -249,6 +249,23 @@ describe('ApplicationsPage', () => {
       expect(consoleRow).toHaveTextContent('OpenIDX API')
     })
 
+    it('offers a SAML application no OAuth client settings, and sends none', async () => {
+      const user = await openEditDialogFor(app({ protocol: 'saml', api_access: undefined }))
+      for (const label of [/redirect uris/i, /back-channel logout/i, /pkce/i]) {
+        expect(screen.queryByLabelText(label)).not.toBeInTheDocument()
+      }
+      await user.click(screen.getByRole('button', { name: /update application/i }))
+      await waitFor(() => expect(api.put).toHaveBeenCalled())
+      expect(Object.keys(vi.mocked(api.put).mock.calls[0][1] as object).sort()).toEqual(['base_url', 'description', 'name'])
+    })
+
+    it('offers them for an OpenID Connect application', async () => {
+      await openEditDialogFor(app({ protocol: 'openid-connect' }))
+      expect(screen.getAllByLabelText(/redirect uris/i).length).toBeGreaterThan(0)
+      expect(screen.getByLabelText(/back-channel logout/i)).toBeInTheDocument()
+      expect(screen.getByLabelText(/pkce/i)).toBeInTheDocument()
+    })
+
     it("shows the application's setting and saves the change", async () => {
       const user = await openEditDialogFor(app({ api_access: false }))
       const box = screen.getByLabelText(/may call the openidx api/i) as HTMLInputElement
@@ -324,5 +341,32 @@ describe('ApplicationsPage', () => {
       await waitFor(() => expect(api.post).toHaveBeenCalled())
       expect(vi.mocked(api.post).mock.calls[0][1]).toMatchObject({ name: 'Desktop', api_access: true })
     })
+  })
+
+  it('offers a secret and token settings for an OpenID Connect application, not for a SAML one', async () => {
+    const open = async (protocol: string) => {
+      const apps = [{ ...mockApplications[0], protocol, redirect_uris: [], type: 'web' }]
+      vi.mocked(api.get).mockImplementation((url: string) =>
+        Promise.resolve(url.includes('sso-settings') ? {} : apps))
+      vi.mocked(api.getWithHeaders).mockResolvedValue({ data: apps, headers: {} })
+      const user = userEvent.setup()
+      const view = render(<ApplicationsPage />, { wrapper: createWrapper() })
+      const row = (await screen.findByText('Test App')).closest('tr') as HTMLElement
+      const buttons = within(row).getAllByRole('button')
+      await user.click(buttons[buttons.length - 1])
+      const secret = screen.queryByRole('menuitem', { name: /regenerate secret/i })
+      await user.click(screen.getByRole('menuitem', { name: /sso settings/i }))
+      const dialog = within(await screen.findByRole('dialog'))
+      const result = {
+        secret: !!secret,
+        consent: !!dialog.queryByLabelText(/require user consent/i),
+        lifetime: !!dialog.queryByLabelText(/access token lifetime/i),
+      }
+      view.unmount()
+      document.body.innerHTML = ''
+      return result
+    }
+    expect(await open('openid-connect')).toEqual({ secret: true, consent: true, lifetime: true })
+    expect(await open('saml')).toEqual({ secret: false, consent: true, lifetime: false })
   })
 })

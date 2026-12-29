@@ -1,26 +1,14 @@
 # SAML 2.0 Identity Provider - OpenIDX
 
 OpenIDX is a SAML 2.0 identity provider. The oauth-service publishes IdP
-metadata, validates AuthnRequests from registered service providers, starts
-unsolicited (IdP-initiated) sign-on when it is turned on, and takes part in
-Single Logout in both directions.
+metadata, signs people in to registered service providers (starting at the
+service provider or at OpenIDX), and takes part in Single Logout in both
+directions.
 
-> **Scope: applications use OpenID Connect.** SAML sign-on to applications is
-> narrowed until it runs the same gates as OIDC:
->
-> - **SP-initiated sign-on is not supported.** A valid AuthnRequest is
->   refused with `403 saml_sp_initiated_unsupported`. The request is still
->   checked first, so a forged or malformed one gets the errors listed below.
->   This path sent a browser with no session to a login page that never
->   resumed it, and issued an assertion to a signed-in one with no MFA policy,
->   assignment gate or device gate applied.
-> - **IdP-initiated sign-on is off by default.** `GET /saml/idp/sso/unsolicited`
->   answers `404 saml_idp_disabled` unless `SAML_IDP_ENABLED=true`. The same
->   gates are missing there, so turn it on only for a service provider you
->   accept that for.
->
-> Connect applications with OpenID Connect ([OAuth 2.0 & OIDC](OAUTH-OIDC.md)),
-> which applies MFA policies, `acr_values`, assignment and device trust.
+> **SAML sign-on is off until you turn it on.** Set `SAML_IDP_ENABLED=true` on
+> the oauth-service. Until then both ways of signing on answer
+> `404 saml_idp_disabled`. An installation that already set it for
+> IdP-initiated sign-on has SP-initiated sign-on too from this release.
 
 OpenIDX is not a SAML service provider. It does not consume assertions from
 another identity provider, so there is no assertion consumer service in
@@ -33,13 +21,58 @@ SAML messages OpenIDX does receive: AuthnRequests and LogoutRequests.
 | Endpoint | Binding | Purpose |
 | --- | --- | --- |
 | `GET /saml/idp/metadata` | | IdP metadata: entity ID, signing certificate, SSO and SLO endpoints |
-| `GET /saml/idp/sso`, `POST /saml/idp/sso` | HTTP-Redirect, HTTP-POST | SP-initiated sign-on: the AuthnRequest is validated, then refused with `403 saml_sp_initiated_unsupported` |
-| `GET /saml/idp/sso/unsolicited?sp_entity_id=<id>&RelayState=<state>` | | IdP-initiated sign-on to a registered service provider. Off unless `SAML_IDP_ENABLED=true` |
+| `GET /saml/idp/sso`, `POST /saml/idp/sso` | HTTP-Redirect, HTTP-POST | SP-initiated sign-on: receives the AuthnRequest |
+| `GET /saml/idp/sso/unsolicited?sp_entity_id=<id>&RelayState=<state>` | | IdP-initiated sign-on to a registered service provider |
+| `GET /saml/idp/sso/continue`, `GET /saml/idp/sso/resume` | | The browser's steps of a sign-on: before and after the sign-in page. Nothing else uses them |
 | `GET /saml/idp/slo`, `POST /saml/idp/slo` | HTTP-Redirect, HTTP-POST | Single Logout: a LogoutRequest from an SP, or a request from the signed-in user to log out everywhere |
 | `/api/v1/saml/service-providers` | | Management API: register, update, import metadata, rotate certificates. Needs the `admin` or `super_admin` role; any other caller gets `403`. With `STEPUP_GATE` on, a write also needs a recently verified second factor, as admin-api's writes do (`403 step_up_required`) |
 
-The code is in `internal/oauth/saml.go`, `internal/oauth/saml_slo.go`,
+The code is in `internal/oauth/saml.go`, `internal/oauth/saml_sso.go`,
+`internal/oauth/saml_slo.go`,
 `internal/oauth/saml_sp.go` and `internal/oauth/saml_metadata.go`.
+
+## Signing in
+
+A SAML sign-on goes through the same code as an OpenID Connect sign-in:
+
+1. The AuthnRequest is checked (below), kept on the server for ten minutes and
+   bound to the browser with a cookie.
+2. A browser with a live OpenIDX session is answered from it. Otherwise it goes
+   to the sign-in page, where the password, second factor, risk, temporary
+   password and session limit rules apply as they do for any application.
+3. OpenIDX posts a signed Response to the ACS URL registered for the service
+   provider, with `InResponseTo` naming the request. `RelayState` comes back
+   unchanged. A request is answered once.
+
+### The service provider's application
+
+Each service provider has an application under **Applications**, with protocol
+`saml`. Who may sign in is set there, as for any application: **Manage Access**
+and **Require assignment to sign in** (binding when
+`ACCESS_ASSIGNMENT_ENFORCE` is on), access conditions, and consent. MFA
+policies apply by user and group. A disabled application signs nobody in. If
+you delete the application, the provider signs nobody in, and the application
+is not created again; delete the service provider and register it again.
+Service providers registered before this release get their application on
+upgrade, with no assignment required.
+
+### What the service provider asked for
+
+| In the request | What OpenIDX does |
+| --- | --- |
+| `ForceAuthn="true"` | The person signs in again, even with a session |
+| `IsPassive="true"` | Answered from a session without showing anything, or with the status `NoPassive` |
+| `RequestedAuthnContext` | `PasswordProtectedTransport`, `Password`, `unspecified` and `https://refeds.org/profile/mfa` are supported, with `exact` or `minimum`. Asking for only the `mfa` class asks for a second factor. Anything else, or naming no class, is answered `NoAuthnContext`. The assertion names what the session proved, so a person who signed in with a passkey or an upstream provider does not meet `exact` `PasswordProtectedTransport`: have the service provider name no class |
+| `NameIDPolicy` | `emailAddress`, `persistent`, `transient` and `unspecified`. The format registered for the service provider wins |
+| `Subject` | Not supported (`RequestUnsupported`) |
+| `ProtocolBinding` | HTTP-POST only (`UnsupportedBinding`) |
+
+A refusal that comes from a genuine request is sent to the registered ACS URL
+as a signed Response with a status and no assertion: `NoPassive`,
+`NoAuthnContext`, `AuthnFailed`, `RequestDenied` (not allowed to use the
+application) and the ones above. A request that cannot be trusted gets an error
+page. A refusal the sign-in page itself makes (a wrong password, not assigned,
+device or risk) is shown on that page, as for an OpenID Connect application.
 
 ## What the IdP sends
 
@@ -71,10 +104,12 @@ not send that SP a plaintext assertion instead.
 
 ### AuthnRequest
 
-A request is refused (400 or 403) when:
+A request is refused with an error page, and nothing is sent to the service
+provider, when:
 
-- its issuer is not a registered service provider, or the service provider is
-  disabled;
+- it is not one SAML 2.0 `AuthnRequest` element, or it carries a DTD;
+- its issuer is not a service provider registered in this organization, or the
+  service provider is disabled;
 - it names an AssertionConsumerServiceURL the service provider did not
   register;
 - it carries a signature that does not verify against the service provider's
@@ -82,8 +117,15 @@ A request is refused (400 or 403) when:
   the HTTP-Redirect binding and an enveloped signature in the XML. A bad
   signature is refused even when signing is optional;
 - the service provider must sign its requests and the request is unsigned;
-- the signature algorithm is not RSA-SHA1, RSA-SHA256, RSA-SHA384 or
-  RSA-SHA512.
+- the signature algorithm is not RSA-SHA256, RSA-SHA384 or RSA-SHA512
+  (RSA-SHA1 only with `SAML_ALLOW_SHA1`);
+- its `Destination` is not this IdP's SSO endpoint, or it is signed and names
+  no `Destination`;
+- its `IssueInstant` is more than five minutes old or in the future (three
+  minutes of clock skew are allowed), or it is past its `NotOnOrAfter`;
+- its ID was used before. The record is kept in Redis; if Redis is
+  unavailable the request is refused;
+- its `RelayState` is longer than 2048 bytes or holds control characters.
 
 A service provider must sign its AuthnRequests when
 `require_signed_authn_requests` is set. Importing metadata that says
@@ -104,7 +146,13 @@ unless all of the following hold:
   Redis. If Redis is unavailable, the request is refused.
 
 A LogoutRequest ends only sessions that OpenIDX recorded for that service
-provider when it issued the assertion, matched by SessionIndex or NameID.
+provider when it issued the assertion, matched by SessionIndex or NameID, and
+with them the OpenIDX sign-in the assertion was issued from.
+
+### Logging out from OpenIDX
+
+`GET /saml/idp/slo` in a signed-in browser asks for confirmation; confirming
+ends the OpenIDX session and sends each service provider a LogoutRequest.
 
 ## Registering a service provider
 
@@ -161,15 +209,13 @@ Each service provider runs twice, once in each profile:
 
 | Flow | SimpleSAMLphp | Keycloak |
 | --- | --- | --- |
-| SP-initiated SSO (signed AuthnRequest over HTTP-Redirect, Response over HTTP-POST) | yes | yes (OIDC login with `kc_idp_hint`, brokered to OpenIDX) |
+| SP-initiated SSO (signed AuthnRequest over HTTP-Redirect, password sign-in, Response over HTTP-POST) | yes | yes (OIDC login with `kc_idp_hint`, brokered to OpenIDX) |
 | IdP-initiated SSO (`/saml/idp/sso/unsolicited`) | yes | yes (to the broker's `/endpoint/clients/<name>` URL) |
-| SP-initiated SLO (signed LogoutRequest, signed LogoutResponse) | yes | yes |
-| IdP-initiated SLO (signed LogoutRequest over the back channel) | yes | yes |
+| SP-initiated SLO (signed LogoutRequest, signed LogoutResponse) | Go tests only | Go tests only |
+| IdP-initiated SLO (signed LogoutRequest over the back channel) | yes | no |
 
-For each flow, the suite checks the resulting session on both sides. The
-identity at the SP must be the user OpenIDX asserted, with the same NameID and
-attributes. After logout, neither the IdP session nor the SP session may
-remain.
+For each sign-on, the identity at the SP must be the user OpenIDX asserted.
+After logout, neither the IdP session nor the SP session may remain.
 
 ### Negative controls
 
@@ -201,6 +247,8 @@ These tests run against the real routes and a migrated PostgreSQL. They are in
   (both bindings), a wrong key (both bindings), a request altered after
   signing (both bindings), a bad signature where signing is optional, and an
   unsupported SigAlg. It also checks that valid requests are answered.
+- `internal/oauth/saml_sso_testdb_test.go`: SP-initiated sign-on through the
+  sign-in page, and each refusal and request option listed above.
 - `TestSAMLIdPResponsesAreSignedAndEncryptedAsRegistered`: decrypts the
   assertion and verifies both signatures and their placement. It checks that
   the assertion is well-formed when read on its own. It checks that encryption
@@ -215,12 +263,10 @@ These tests run against the real routes and a migrated PostgreSQL. They are in
 
 ## Known limits
 
-- SP-initiated sign-on is refused (`saml_sp_initiated_unsupported`) and
-  IdP-initiated sign-on is off unless `SAML_IDP_ENABLED=true`. Neither path
-  applies MFA policies, application assignment or device trust, and
-  `AuthnContextClassRef`, `ForceAuthn` and `RequestedAuthnContext` are not
-  honoured.
-
+- Signing in by emailed link or QR code does not complete a SAML sign-on; use
+  the password, a passkey or an upstream provider.
+- `AllowCreate`, `Scoping`, `ProviderName` and requested attributes are
+  ignored.
 - OpenIDX signs with RSA keys only, and encrypts only to RSA certificates.
 - The Response is always sent over HTTP-POST. HTTP-Artifact is not supported.
 - OpenIDX sends LogoutRequests and LogoutResponses only over the

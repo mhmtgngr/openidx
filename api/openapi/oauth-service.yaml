@@ -3059,7 +3059,12 @@ paths:
   /saml/idp/slo:
     get:
       tags: [SAML]
-      summary: ID pslo
+      summary: SAML single logout
+      description: |
+        A signed LogoutRequest from a service provider ends the SAML session and
+        the sign-in it was issued from. Without a message, a browser that holds
+        a single sign-on session is asked to confirm (GET) and the confirming
+        same-origin POST ends it and tells the service providers.
       operationId: idPSLO
       x-openidx-handler: internal/oauth.(*Service).handleIdPSLO
       responses:
@@ -3108,29 +3113,66 @@ paths:
   /saml/idp/sso:
     get:
       tags: [SAML]
-      summary: SP-initiated SAML sign-on (not supported)
+      summary: SP-initiated SAML sign-on (HTTP-Redirect binding)
       description: |
-        The AuthnRequest is validated (known and enabled SP, signature, ACS
-        URL) and a valid one is then refused with 403
-        `saml_sp_initiated_unsupported`. No SAML Response is issued on this
-        path. Connect applications with OpenID Connect.
+        Receives an AuthnRequest from a registered, enabled service provider.
+        The request is checked (signature where the provider registered that it
+        signs, ACS URL, Destination, age, replay), kept server-side for ten
+        minutes, bound to the browser with a cookie, and the browser is sent to
+        /saml/idp/sso/continue. Off unless SAML_IDP_ENABLED=true (404
+        `saml_idp_disabled`). Errors are an HTML page for a browser and JSON
+        otherwise.
       operationId: idPSSO
       x-openidx-handler: internal/oauth.(*Service).handleIdPSSO
+      security: []
+      parameters:
+        - name: SAMLRequest
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: RelayState
+          in: query
+          required: false
+          description: Returned unchanged; at most 2048 bytes, no control characters
+          schema:
+            type: string
+        - name: SigAlg
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: Signature
+          in: query
+          required: false
+          schema:
+            type: string
       responses:
+        '200':
+          description: An HTML form that posts a signed SAML status Response to the registered ACS URL
+          content:
+            text/html:
+              schema:
+                type: string
+        '303':
+          description: The request was accepted; on to /saml/idp/sso/continue
         '400':
           $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/ServerError'
+        '503':
+          description: The request could not be recorded
     post:
       tags: [SAML]
-      summary: SP-initiated SAML sign-on, POST binding (not supported)
-      description: Same as GET; a valid AuthnRequest is answered 403 `saml_sp_initiated_unsupported`.
+      summary: SP-initiated SAML sign-on (HTTP-POST binding)
+      description: Same as GET, with SAMLRequest and RelayState in a form posted by the service provider's page.
       operationId: idPSSO2
       x-openidx-handler: internal/oauth.(*Service).handleIdPSSO
+      security: []
       requestBody:
         required: false
         content:
@@ -3139,12 +3181,103 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        '200':
+          description: An HTML form that posts a signed SAML status Response to the registered ACS URL
+          content:
+            text/html:
+              schema:
+                type: string
+        '303':
+          description: The request was accepted; on to /saml/idp/sso/continue
         '400':
           $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          description: The request could not be recorded
+
+  /saml/idp/sso/continue:
+    get:
+      tags: [SAML]
+      summary: Answer a pending SAML sign-on from the browser session, or send the browser to sign in
+      description: |
+        Only for the browser that brought the request (cookie). A live browser
+        session that meets the application's rules is answered at once;
+        otherwise the browser goes to the login page, and from there to
+        /saml/idp/sso/resume.
+      operationId: idPSSOContinue
+      x-openidx-handler: internal/oauth.(*Service).handleIdPSSOContinue
+      security: []
+      parameters:
+        - name: request
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: An HTML form that posts a signed SAML status Response to the registered ACS URL
+          content:
+            text/html:
+              schema:
+                type: string
+        '302':
+          description: On to the login page or to /saml/idp/sso/resume
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          description: A dependency is unavailable
+
+  /saml/idp/sso/resume:
+    get:
+      tags: [SAML]
+      summary: Finish a SAML sign-on after the person signed in
+      description: |
+        Spends the authorization code the sign-in ended in, once, for the
+        browser that started the sign-on, and posts the signed Response to the
+        service provider's registered ACS URL.
+      operationId: idPSSOResume
+      x-openidx-handler: internal/oauth.(*Service).handleIdPSSOResume
+      security: []
+      parameters:
+        - name: state
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: An HTML form that posts the SAML Response to the registered ACS URL
+          content:
+            text/html:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/ServerError'
 
@@ -3154,10 +3287,9 @@ paths:
       summary: IdP-initiated (unsolicited) single sign-on to a registered service provider
       description: |
         Issues a signed SAML Response with no InResponseTo to the ACS URL
-        registered for the service provider, and to no other URL. A caller who
-        is not signed in is sent to the login page first. Off unless
-        SAML_IDP_ENABLED=true (404 `saml_idp_disabled`): the assertion is
-        issued with no MFA policy, assignment gate or device gate in front of it.
+        registered for the service provider, and to no other URL, after the
+        same sign-in and application rules as an AuthnRequest. Off unless
+        SAML_IDP_ENABLED=true (404 `saml_idp_disabled`).
       operationId: idPInitiatedSSO
       x-openidx-handler: internal/oauth.(*Service).handleIdPInitiatedSSO
       security: []
@@ -3175,14 +3307,8 @@ paths:
           schema:
             type: string
       responses:
-        '200':
-          description: An HTML form that posts the SAML Response to the service provider's ACS URL
-          content:
-            text/html:
-              schema:
-                type: string
-        '302':
-          description: Not signed in; redirect to the login page
+        '303':
+          description: Accepted; on to /saml/idp/sso/continue
         '400':
           $ref: '#/components/responses/BadRequest'
         '403':
@@ -3191,6 +3317,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/ServerError'
+        '503':
+          description: The request could not be recorded
 
   /ssf/events:
     post:

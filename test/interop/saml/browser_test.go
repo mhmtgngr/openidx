@@ -3,6 +3,7 @@
 package saml_test
 
 import (
+	"encoding/json"
 	"html"
 	"io"
 	"net/http"
@@ -25,6 +26,10 @@ type browser struct {
 	// cookies added to every request to a host, as a browser that already
 	// holds them would send them.
 	extraCookies map[string]string
+	// loginAt, username and password, when set, are what the browser does at
+	// the IdP's sign-in page: the page itself is not what this suite tests,
+	// so the password is posted to the endpoint the page posts it to.
+	loginAt, username, password string
 }
 
 // localhostJar is a cookie jar that keeps cookies marked Secure usable over
@@ -155,6 +160,9 @@ func (b *browser) run(resp *http.Response) *page {
 					return p
 				}
 			}
+			if b.username != "" && loc.Path == "/login" && loc.Query().Get("login_session") != "" {
+				loc = b.signIn(loc.Query().Get("login_session"))
+			}
 			req, _ := http.NewRequest(http.MethodGet, loc.String(), nil)
 			resp = b.do(req)
 			continue
@@ -182,6 +190,34 @@ func (b *browser) run(resp *http.Response) *page {
 	}
 	b.t.Fatalf("the flow did not settle; last page %d %s", p.status, p.url)
 	return nil
+}
+
+// signIn finishes the pending sign-in with the password and returns where the
+// IdP sends the browser next.
+func (b *browser) signIn(loginSession string) *url.URL {
+	b.t.Helper()
+	raw, _ := json.Marshal(map[string]string{
+		"username": b.username, "password": b.password, "login_session": loginSession})
+	req, err := http.NewRequest(http.MethodPost, b.loginAt+"/oauth/login", strings.NewReader(string(raw)))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp := b.do(req)
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	var out struct {
+		RedirectURL string `json:"redirect_url"`
+	}
+	next, err := url.Parse(b.loginAt)
+	if json.Unmarshal(body, &out) != nil || out.RedirectURL == "" || err != nil {
+		b.t.Fatalf("sign-in answered %d: %s", resp.StatusCode, body)
+	}
+	next, err = next.Parse(out.RedirectURL)
+	if err != nil {
+		b.t.Fatalf("sign-in sent the browser to %q: %v", out.RedirectURL, err)
+	}
+	return next
 }
 
 // lastResponse is the last SAMLResponse the browser carried.

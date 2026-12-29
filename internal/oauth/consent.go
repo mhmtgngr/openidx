@@ -155,6 +155,14 @@ func (s *Service) beginConsent(c *gin.Context, oauthParams map[string]string, us
 	clientName := oauthParams["client_id"]
 	if client, cerr := s.GetClient(c.Request.Context(), oauthParams["client_id"]); cerr == nil && client.Name != "" {
 		clientName = client.Name
+	} else if org, oerr := orgctx.From(c.Request.Context()); oerr == nil {
+		// An application with no OAuth client (a SAML service provider) is
+		// still named to the person asked to approve it.
+		var name string
+		if s.db.Pool.QueryRow(c.Request.Context(), "SELECT name FROM applications WHERE client_id = $1 AND org_id = $2",
+			oauthParams["client_id"], org.ID).Scan(&name) == nil {
+			clientName = name
+		}
 	}
 
 	c.JSON(200, gin.H{

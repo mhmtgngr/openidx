@@ -2947,6 +2947,7 @@ const tr: typeof en = {
         hintWeb: 'Sunucu tarafı web uygulamaları (gizli istemci)',
         hintNative: 'Mobil veya masaüstü uygulamalar (PKCE kullanan genel istemci)',
         hintService: 'İstemci kimlik bilgileri kullanan arka uç servisleri',
+        samlElsewhere: 'SAML uygulamaları burada değil, SAML Sağlayıcıları altında kaydedilir.',
         redirectsLabel: "Yönlendirme URI'leri * (her satıra bir tane)",
         redirectsHint: "Uygulamanız için geçerli OAuth 2.0 yönlendirme URI'leri",
         backChannelLogoutLabel: "Back-channel logout URI'si (isteğe bağlı)",
@@ -2977,6 +2978,7 @@ const tr: typeof en = {
         update: 'Uygulamayı Güncelle',
       },
       ssoDialog: {
+        samlNote: 'Bu bir SAML uygulaması: bu ayarlardan yalnızca onay ona uygulanır. Kimin oturum açabileceği Erişimi Yönet altında belirlenir.',
         title: 'SSO Ayarları - {{name}}',
         enabled: 'SSO Etkin',
         refreshTokens: 'Yenileme Jetonları Kullan',
@@ -3422,6 +3424,8 @@ const tr: typeof en = {
     },
     samlProviders: {
       title: 'SAML Servis Sağlayıcıları',
+      signOnOn: 'SAML ile oturum açma açık. Bir sağlayıcıda kimin oturum açabileceği, Uygulamalar altındaki uygulamasında belirlenir.',
+      signOnOff: 'SAML ile oturum açma bu sunucuda kapalı: bu sayfadaki hiçbir sağlayıcı kimsenin oturumunu açamaz. Bir işletmen SAML_IDP_ENABLED=true ile açar.',
       resourceName: 'SAML servis sağlayıcıları',
       subtitle: 'SSO için SAML 2.0 servis sağlayıcı kayıtlarını yönetin',
       downloadMetadata: 'IdP Meta Verisini İndir',

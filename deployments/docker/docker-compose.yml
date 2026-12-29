@@ -638,6 +638,8 @@ services:
       - GEOIP_SERVICE_URL=${GEOIP_SERVICE_URL:-}
       - PASSWORD_BREACH_CHECK=${PASSWORD_BREACH_CHECK:-true}
       - SAML_ALLOW_SHA1=${SAML_ALLOW_SHA1:-false}
+      # SAML sign-on to registered service providers; off unless set to true.
+      - SAML_IDP_ENABLED=${SAML_IDP_ENABLED:-false}
       - APP_ENV=development
       # Enforcement switches (#956). The fallbacks keep an install whose .env
       # predates them on today's behaviour; scripts/generate-secrets.sh writes
