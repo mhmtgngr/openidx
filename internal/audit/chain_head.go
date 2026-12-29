@@ -109,7 +109,7 @@ func (s *ChainSealer) chainStart(ctx context.Context, tx pgx.Tx, t chainTrail, o
 		}
 	}
 	if problem != "" {
-		s.log.Error("audit chain head not advanced: "+problem,
+		s.log.Error("audit chain head not advanced", zap.String("problem", problem),
 			zap.String("org_id", orgID), zap.String("table", t.table), zap.Int64("head", head.Sequence))
 	}
 	return seq, hash, head, problem == "", nil
