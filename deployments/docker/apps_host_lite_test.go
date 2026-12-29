@@ -130,7 +130,7 @@ func TestAppsHostLiteEdgeDropsClientSentForwardingHeaders(t *testing.T) {
 	// forwarding headers it does send (X-Forwarded-For, -Proto, -Host and
 	// X-Real-IP) replace the client's copy, because proxy_set_header overwrites
 	// rather than appends; the check for those is the set list below.
-	for _, name := range []string{"X-Org-Slug", "Forwarded"} {
+	for _, name := range []string{"X-Org-Slug", "X-Org-ID", "Forwarded", "X-Forwarded-Prefix"} {
 		want := "proxy_set_header " + name + ` "";`
 		if !strings.Contains(block, want) {
 			t.Errorf("the application block must delete a client-sent %s with %q", name, want)
@@ -147,6 +147,40 @@ func TestAppsHostLiteEdgeDropsClientSentForwardingHeaders(t *testing.T) {
 	for name, want := range own {
 		if !strings.Contains(block, want) {
 			t.Errorf("the application block must set its own %s: %q", name, want)
+		}
+	}
+}
+
+// The three application edges stop the same client-sent headers: what the
+// production edge writes or deletes, and what the Helm ingress clears, the lite
+// edge does too.
+func TestAppsHostLiteEdgeCoversTheOtherEdgesHeaders(t *testing.T) {
+	lite := nginxSetHeaders(appsWildcardBlock(t))
+	prod, err := os.ReadFile("nginx/apps.conf.template")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for name := range nginxSetHeaders(string(prod)) {
+		names = append(names, name)
+	}
+	ingress, err := os.ReadFile("../kubernetes/helm/openidx/templates/app-hosts-ingress.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleared := regexp.MustCompile(`(?m)^\s*more_clear_input_headers (.*);$`).FindSubmatch(ingress)
+	if cleared == nil {
+		t.Fatal("the Helm ingress clears no client header; this test reads the wrong thing")
+	}
+	for _, name := range strings.Fields(string(cleared[1])) {
+		names = append(names, strings.Trim(name, `"`))
+	}
+	if len(names) < 12 {
+		t.Fatalf("read only %v from the other edges", names)
+	}
+	for _, name := range names {
+		if _, ok := lite[name]; !ok {
+			t.Errorf("a client-sent %s passes the lite edge and no other", name)
 		}
 	}
 }
@@ -666,6 +700,8 @@ func TestAppsHostLiteEdgeAgainstAStubUpstream(t *testing.T) {
 		"GET /app/ok HTTP/1.1\r\n"+
 			"Host: "+edgeName+"\r\n"+
 			"X-Org-Slug: other-org\r\n"+
+			"X-Org-ID: other-org\r\n"+
+			"X-Forwarded-Prefix: /other\r\n"+
 			"Forwarded: for=198.51.100.7;host=evil.example.test\r\n"+
 			"X-Forwarded-For: 198.51.100.7\r\n"+
 			"X-Forwarded-Proto: http\r\n"+
@@ -683,7 +719,7 @@ func TestAppsHostLiteEdgeAgainstAStubUpstream(t *testing.T) {
 	if got.Host != edgeName || got.Path != "/app/ok" {
 		t.Errorf("forwarded Host %q path %q, want %q /app/ok", got.Host, got.Path, edgeName)
 	}
-	for _, h := range []string{"X-Org-Slug", "Forwarded"} {
+	for _, h := range []string{"X-Org-Slug", "X-Org-ID", "Forwarded", "X-Forwarded-Prefix"} {
 		if v := got.Header.Values(h); len(v) != 0 {
 			t.Errorf("client-sent %s reached access-service: %q", h, v)
 		}

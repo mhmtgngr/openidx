@@ -339,8 +339,10 @@ two things a plain application role does not have:
 2. **Ownership of the schema.** Migrations create and alter every table, and the
    RLS belt is `FORCE`d, so the owner is subject to its own policies. The
    migrator sets `app.bypass_rls` for the duration of each migration
-   transaction, which is what lets a non-superuser owner run the seeds; you do
-   not need to grant `BYPASSRLS` to anything.
+   transaction, which is what lets a non-superuser owner run the seeds. Give
+   the owner `BYPASSRLS` as well, before the first install: without it migration
+   231 leaves the `app.bypass_rls` clause in the policies
+   ([the bypass, by install type](https://github.com/mhmtgngr/openidx/blob/main/docs/SECURITY-TENANCY.md#the-bypass-by-install-type)).
 
 `redis.enabled=false` needs nothing beyond a reachable URL.
 

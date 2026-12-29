@@ -44,8 +44,10 @@ not as a multi-connector integration project.
 > context yields zero rows — and a merge-blocking CI linter (`tools/orgscope`)
 > fails the build on any tenant-table query missing an `org_id` predicate. See
 > [docs/SECURITY-TENANCY.md](./docs/SECURITY-TENANCY.md) for the trust boundary.
-> Background work that crosses tenants uses a separate database role; in
-> production the application's own role cannot switch the bypass on
+> In production, background work that crosses tenants uses a separate database
+> role. On a new install with the bundled PostgreSQL the application's own role
+> cannot switch the bypass on; an older install, or one on its own database, may
+> have [one step left](./docs/SECURITY-TENANCY.md#the-bypass-by-install-type)
 > ([#964](https://github.com/mhmtgngr/openidx/issues/964)).
 
 ### Why OpenIDX?
@@ -124,6 +126,7 @@ checked against the code, the tests and the docs on `main` on 2026-09-24.
 | Feature | Level | Why | Evidence |
 |---|---|---|---|
 | Dark services over OpenZiti | Beta (GA candidate) | The Dial policy the reconciler writes follows assignment, tested both ways against a fake controller. The overlay is optional in an install. | [display = enforcement][dee], [PUBLISHING_A_SERVICE.md](docs/PUBLISHING_A_SERVICE.md) |
+| Access proxy and application publishing | Beta | The one zero-install path to web applications ([ADR 0005](docs/adr/0005-web-access-through-the-identity-aware-proxy.md)). A published application admits the people assigned to it and refuses others, and the kill switch ends their sessions and open connections; tested both ways in CI with a real PostgreSQL. Application hosts are off until an apps domain and a wildcard certificate are set. The ten-application compatibility run used a list the maintainer did not choose. | [demonstration test](internal/access/zero_install_demonstration_testdb_test.go), [display = enforcement][dee], [compatibility run](docs/evidence/2026-12-24-application-compatibility.md), [`published-app-smoke.sh`](scripts/published-app-smoke.sh) |
 | BrowZer clientless access | Beta | Being retired ([ADR 0005](docs/adr/0005-web-access-through-the-identity-aware-proxy.md)): OpenZiti archived BrowZer in December 2026, and the identity-aware proxy becomes the only zero-install path. The targets, routes and virtual hosts it needs are generated and tested; BrowZer itself is not tested here. | [network access guide](docs/docs/guide/network-access.md), [`browzer_targets_test.go`](internal/access/browzer_targets_test.go) |
 | Device posture and device trust | Beta | Only a device's own credential may report its posture; tested. The gate that lets posture decide access (`POSTURE_DEVICE_TRUST_GATE`) is off by default. | [display = enforcement][dee], [`network_access_test.go`](test/integration/network_access_test.go) |
 | Cross-pillar kill switch | Beta | Cuts tokens, sessions, vault checkouts, privileged sessions and overlay access; tested, and the leaver journey runs against the services in CI. No drill on a live install has been recorded. | [`kill_switch_test.go`](internal/access/kill_switch_test.go), [`leaver_test.go`](test/integration/leaver_test.go), [operational controls][ops] |
@@ -141,7 +144,7 @@ checked against the code, the tests and the docs on `main` on 2026-09-24.
 
 | Feature | Level | Why | Evidence |
 |---|---|---|---|
-| Multi-tenancy | Beta (GA candidate) | FORCE row-level security on every tenant table, tested in CI with a role that cannot bypass it. The bypass is a setting the application's role can change ([#964]). | [SECURITY-TENANCY.md](docs/SECURITY-TENANCY.md), [#964] |
+| Multi-tenancy | Beta (GA candidate) | FORCE row-level security on every tenant table, tested in CI with a role that cannot bypass it. The application's role cannot switch the bypass on in a new install with the bundled PostgreSQL; an older install, or one on its own database, may have one step left ([#964]). | [SECURITY-TENANCY.md](docs/SECURITY-TENANCY.md), [#964] |
 | Audit trail and SIEM forwarding | Beta | Each tenant's events are HMAC-chained, and an edited or deleted row breaks the chain; tested. Elasticsearch search is optional. | [`audit_chain_test.go`](test/integration/audit_chain_test.go) |
 | Compliance reports: SOC 2, ISO 27001, GDPR | Beta | Computed from the product's own data, tested against the migrated schema. They are evidence for an audit, not a certification. | [COMPLIANCE-CONTROL-MAPPING.md](docs/COMPLIANCE-CONTROL-MAPPING.md) |
 | API keys and service accounts | Beta | Keys are stored as hashes, expire and can be revoked; tested. With OPA enforcing, a key reaches the routes open to every signed-in user, as it does without OPA. | [`apikeys_test.go`](internal/apikeys/apikeys_test.go) |

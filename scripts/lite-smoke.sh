@@ -19,6 +19,10 @@
 #   LITE_BUDGET_MIB          what the running containers' limits may add up to
 #                            (default 2304: the core stack's budget, see the
 #                            compose file's header; raise it for profiles).
+#   LITE_SMOKE_APP=1         also publish an application and check who reaches
+#                            it (scripts/published-app-smoke.sh). Needs docker,
+#                            and an install started with OPENIDX_APPS_DOMAIN,
+#                            OPENIDX_APPS_TLS_CERT and OPENIDX_APPS_TLS_KEY.
 #
 # What it proves, in order:
 #   1. the console is served, and discovery on the console's own origin names
@@ -29,7 +33,9 @@
 #   4. every core service answers an authenticated admin call through the
 #      console's edge, and refuses the same call without a token;
 #   5. no host port but the console's is published beyond 127.0.0.1, every
-#      container has a memory limit, and the limits fit the budget.
+#      container has a memory limit, and the limits fit the budget;
+#   6. with LITE_SMOKE_APP=1, a published application admits the person assigned
+#      to it and refuses one who is not.
 #
 # Requires curl, jq, openssl and python3. Exit status is non-zero if any check
 # fails.
@@ -287,6 +293,28 @@ if containers_visible; then
   echo
   echo "   Measured memory use (docker stats, one sample):"
   docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}' "${ids[@]}" | sort | sed 's/^/     /' || true
+  echo
+fi
+
+if [ "${LITE_SMOKE_APP:-0}" = "1" ]; then
+  echo "6. A published application"
+  # shellcheck source=scripts/lib/smoke-app.sh
+  . scripts/lib/smoke-app.sh
+  apps_domain="${OPENIDX_APPS_DOMAIN:-$(env_value OPENIDX_APPS_DOMAIN)}"
+  apps_cert="${OPENIDX_APPS_TLS_CERT:-$(env_value OPENIDX_APPS_TLS_CERT)}"
+  apps_port="${OPENIDX_APPS_PORT:-$(env_value OPENIDX_APPS_PORT)}"
+  token_file="$(umask 077 && mktemp)"
+  trap 'rm -f "$token_file"; smoke_upstream_stop' EXIT
+  printf '%s' "$TOKEN" > "$token_file"
+  if smoke_upstream_start "$(docker compose -f "$COMPOSE_FILE" ps -q access-service)" \
+    "$(docker compose -f "$COMPOSE_FILE" ps -q admin-console)" &&
+    ADMIN_TOKEN_FILE="$token_file" APP_SMOKE_DOMAIN="$apps_domain" APP_SMOKE_CACERT="$apps_cert" \
+      APP_SMOKE_CONNECT="127.0.0.1:${apps_port:-443}" APP_SMOKE_UPSTREAM="http://$SMOKE_UPSTREAM_NAME:8080" \
+      bash scripts/published-app-smoke.sh "$URL"; then
+    pass "the published application admits the assigned person and refuses the other"
+  else
+    fail "published application" "see above"
+  fi
   echo
 fi
 

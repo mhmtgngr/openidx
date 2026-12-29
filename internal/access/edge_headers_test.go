@@ -28,7 +28,8 @@ func TestAnEdgeRouteRemovesWhatTheBuiltInProxyRemoves(t *testing.T) {
 		}
 		sent := []string{"X_Forwarded_User", "X_Forwarded-User", "X-Forwarded_User", "X-Forwarded-User",
 			"Remote-User", "Remote_User", "X_WEBAUTH_USER", "SSL_Client_Verify", "X_Auth_Request_Email",
-			"X_Forwarded_For", "X_Real_IP", "X-Original-URL"}
+			"X_Forwarded_For", "X_Real_IP", "X-Original-URL",
+			"X-Org-Slug", "X-Org-ID", "X_Org_ID"}
 		for _, h := range sent {
 			if !slices.Contains(removed, h) {
 				t.Errorf("%s: %s reaches the application", name, h)

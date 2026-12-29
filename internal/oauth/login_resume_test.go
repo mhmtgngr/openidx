@@ -370,3 +370,42 @@ func TestAuthorizeV2HintsResumeAndStashesPrompt(t *testing.T) {
 		t.Fatalf("v2 resume: want the consent challenge, got %d %s", w.Code, w.Body.String())
 	}
 }
+
+// A session does not outlast its account's right to sign in: with the account
+// disabled neither the fast path nor the resume uses it, and the pending login
+// stays for the form.
+func TestADisabledAccountsBrowserSessionIsRefused(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	svc, db := ssoSetupDB(t)
+	requireConsent(t, db)
+	userID := uuid.New().String()
+	_, token := ssoSession(t, svc, db, ssoTestOrg, userID, time.Minute, time.Hour, false)
+	ls, resume := loginSessionOf(t, ssoAuthorize(t, svc, token, nil))
+	if !resume {
+		t.Fatal("the enabled account's session cannot be resumed; the test would prove nothing")
+	}
+	enable := func(on bool) {
+		t.Helper()
+		if _, err := db.Pool.Exec(context.Background(), `UPDATE users SET enabled = $2 WHERE id = $1`, userID, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	enable(false)
+	w := resumeLogin(t, svc, token, resumeBody(ls))
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), ErrorLoginRequired) {
+		t.Errorf("resume for a disabled account: want 401 login_required, got %d %s", w.Code, w.Body.String())
+	}
+	if !clearedSSOCookie(w) {
+		t.Error("the refused session's cookie is not cleared")
+	}
+	stashOf(t, svc, ls)
+	if _, resume := loginSessionOf(t, ssoAuthorize(t, svc, token, nil)); resume {
+		t.Error("/oauth/authorize offers to resume a disabled account's session")
+	}
+
+	enable(true)
+	if w := resumeLogin(t, svc, token, resumeBody(ls)); w.Code != http.StatusOK {
+		t.Errorf("resume for an enabled account: %d %s", w.Code, w.Body.String())
+	}
+}

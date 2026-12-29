@@ -1256,7 +1256,7 @@ jobs:
           # What the production Compose install runs: its files and scripts, the
           # Go code, and the console's image. Not the console's own source: the
           # install serves it and no more, and the lite install covers that.
-          if echo "$CHANGED_FILES" | grep -qE '^deployments/docker/|^deployments/ci/lite/|^scripts/(prod-|lite-smoke|lite-ci-images|end-user-smoke|admin-second-factor|fill-env-secrets|ci-retry|lib/)|\.(go|mod|sum)$|^\.github/workflows/ci\.yml$'; then
+          if echo "$CHANGED_FILES" | grep -qE '^deployments/docker/|^deployments/ci/lite/|^scripts/(prod-|lite-smoke|published-app-smoke|lite-ci-images|end-user-smoke|admin-second-factor|fill-env-secrets|ci-retry|lib/)|\.(go|mod|sum)$|^\.github/workflows/ci\.yml$'; then
             echo "prod_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "prod_changed=false" >> "$GITHUB_OUTPUT"
@@ -1264,7 +1264,7 @@ jobs:
 
           # The files that make up the lite install itself: its compose file
           # and the configs, scripts and images it uses, and this workflow.
-          LITE_FILES='^deployments/docker/|^deployments/ci/lite/|^scripts/(lite-|generate-secrets\.sh|ci-retry\.sh)|^\.github/workflows/ci\.yml$'
+          LITE_FILES='^deployments/docker/|^deployments/ci/lite/|^scripts/(lite-|published-app-smoke|lib/smoke-|generate-secrets\.sh|ci-retry\.sh)|^\.github/workflows/ci\.yml$'
           if echo "$CHANGED_FILES" | grep -qE "$LITE_FILES"; then
             echo "lite_files_changed=true" >> "$GITHUB_OUTPUT"
           else
@@ -3084,6 +3084,22 @@ jobs:
           cmp "$OPENIDX_ADMIN_PASSWORD_FILE" /tmp/lite-admin-password.first
           grep -q 'the one set on an earlier run' /tmp/lite-up-2.log
           bash scripts/lite-smoke.sh
+
+      # Application hosts as GETTING-STARTED has them: an apps domain, a
+      # wildcard certificate, and lite-up.sh. Then an application is published
+      # and opened through the built-in proxy. The next step's lite-up.sh runs
+      # without these, which takes the application port away again.
+      - name: A published application admits only the assigned person
+        env:
+          OPENIDX_APPS_DOMAIN: apps.openidx.test
+          OPENIDX_APPS_TLS_CERT: /tmp/lite-apps-tls/fullchain.pem
+          OPENIDX_APPS_TLS_KEY: /tmp/lite-apps-tls/privkey.pem
+        run: |
+          set -euo pipefail
+          . scripts/lib/smoke-app.sh
+          smoke_app_cert /tmp/lite-apps-tls "$OPENIDX_APPS_DOMAIN"
+          ./scripts/lite-up.sh
+          LITE_SMOKE_APP=1 bash scripts/lite-smoke.sh
 
       # The case of a VM reached by its address: the redirect URI the seed job
       # registers, and tokens issued for that origin.

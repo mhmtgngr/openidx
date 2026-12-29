@@ -1129,9 +1129,9 @@ func writeFileAtomic(path string, data []byte) error {
 // sits behind OpenIDX -- believed whatever the caller wrote. The hop even set
 // Remote-User from the caller's own header, and X-Forwarded-For was the
 // caller's chain with the peer appended. Every identity header the proxy
-// strips (namedIdentityHeaders, the list proxy_credentials.go keeps) and
-// Remote-User are set empty, which nginx does by not sending them, and
-// X-Forwarded-For is the peer's address alone.
+// strips (namedIdentityHeaders, the list proxy_credentials.go keeps), the
+// organization headers and Remote-User are set empty, which nginx does by not
+// sending them, and X-Forwarded-For is the peer's address alone.
 func writeBrowZerCallerHeaders(b *strings.Builder) {
 	b.WriteString("        proxy_set_header X-Forwarded-For $remote_addr;\n")
 	for _, h := range browzerBlankedHeaders() {
@@ -1141,7 +1141,7 @@ func writeBrowZerCallerHeaders(b *strings.Builder) {
 
 // browzerBlankedHeaders is what writeBrowZerCallerHeaders sets empty.
 func browzerBlankedHeaders() []string {
-	return append(namedIdentityHeaders(), "Remote-User")
+	return append(append(namedIdentityHeaders(), organizationHeaders...), "Remote-User")
 }
 
 // publishRejudgeAfter is how long after a target could not be checked the

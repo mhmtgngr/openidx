@@ -554,6 +554,10 @@ func (s *Service) RemediateAccountLock(ctx context.Context, userID string) error
 		s.logger.Error("account locked, but its outstanding access tokens were not revoked",
 			zap.String("user_id", userID), zap.Error(err))
 	}
+	if err := sessionend.EndUser(ctx, s.db.Pool, org.ID, userID); err != nil {
+		s.logger.Error("account locked, but its sessions were not all ended",
+			zap.String("user_id", userID), zap.Error(err))
+	}
 
 	s.logger.Info("Account locked via auto-remediation", zap.String("user_id", userID))
 	return nil

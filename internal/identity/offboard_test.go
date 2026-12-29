@@ -42,7 +42,7 @@ func TestOffboardingIsAllOrNothing(t *testing.T) {
 		CREATE TABLE sessions (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID, org_id UUID,
 			client_id VARCHAR(255) NOT NULL DEFAULT 'rp-a', revoked BOOLEAN DEFAULT false);
 		CREATE TABLE oauth_refresh_tokens (token VARCHAR(500) PRIMARY KEY, client_id VARCHAR(255),
-			user_id UUID, session_id UUID, org_id UUID);
+			user_id UUID, session_id UUID, org_id UUID, revoked_at TIMESTAMPTZ);
 	`); err != nil {
 		t.Fatalf("schema: %v", err)
 	}
@@ -74,6 +74,8 @@ func TestOffboardingIsAllOrNothing(t *testing.T) {
 	seed(`INSERT INTO group_memberships (user_id, group_id, org_id) VALUES ($1, gen_random_uuid(), $2)`)
 	seed(`INSERT INTO user_roles (user_id, role_id, org_id) VALUES ($1, gen_random_uuid(), $2)`)
 	seed(`INSERT INTO sessions (user_id, org_id) VALUES ($1, $2)`)
+	// Bound to no session, as the device authorization grant issues them.
+	seed(`INSERT INTO oauth_refresh_tokens (token, client_id, user_id, org_id) VALUES ('rt', 'rp-a', $1, $2)`)
 
 	gin.SetMode(gin.TestMode)
 	svc := &Service{db: db, logger: zap.NewNop()}
@@ -169,8 +171,14 @@ func TestOffboardingIsAllOrNothing(t *testing.T) {
 	})
 
 	t.Run("a complete offboarding removes everything", func(t *testing.T) {
+		if n := count(`SELECT COUNT(*) FROM oauth_refresh_tokens WHERE user_id=$1 AND revoked_at IS NULL`); n != 1 {
+			t.Errorf("the offboardings that failed revoked the refresh token (%d live, want 1)", n)
+		}
 		if code := offboard(); code != http.StatusOK {
 			t.Fatalf("offboard answered %d, want 200", code)
+		}
+		if n := count(`SELECT COUNT(*) FROM oauth_refresh_tokens WHERE user_id=$1 AND revoked_at IS NULL`); n != 0 {
+			t.Errorf("the leaver holds %d live refresh token(s)", n)
 		}
 		keys, groups, roles, sessions, enabled := stillHeld()
 		if enabled || keys != 0 || groups != 0 || roles != 0 || sessions != 0 {

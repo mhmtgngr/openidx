@@ -248,7 +248,7 @@ func BuildEdgeRoutesForApplicationHosts(ctx context.Context, db *database.Postgr
 			"priority":         r.priority,
 			"enable_websocket": true,
 			"plugins": map[string]interface{}{"proxy-rewrite": map[string]interface{}{
-				"headers": map[string]interface{}{"remove": namedIdentityHeaders()},
+				"headers": map[string]interface{}{"remove": append(namedIdentityHeaders(), organizationHeaders...)},
 			}},
 			"upstream": accessServiceUpstream(decide),
 		})

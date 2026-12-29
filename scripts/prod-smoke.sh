@@ -6,7 +6,8 @@
 #
 # It runs scripts/prod-up.sh as the guide has it, signs in through the edge,
 # checks that administrative writes wait for a second factor, enrols one, and runs
-# an administrator's and an end user's journeys. Then it stops OPA to show
+# an administrator's and an end user's journeys, and publishes an application on
+# an apps domain (scripts/published-app-smoke.sh). Then it stops OPA to show
 # that OPA is what decides, and runs prod-up.sh again.
 #
 # It refuses to run where an install already exists. It leaves its own running.
@@ -18,7 +19,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 HOST="${PROD_SMOKE_DOMAIN:-openidx.test}"
 URL="https://$HOST"
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+# shellcheck source=scripts/lib/smoke-app.sh
+. scripts/lib/smoke-app.sh
+trap 'rm -rf "$WORK"; smoke_upstream_stop' EXIT
 say() { printf '\n== %s\n' "$*"; }
 die() { echo "prod-smoke: $*" >&2; exit 1; }
 
@@ -30,6 +33,11 @@ export ENABLE_OPA_AUTHZ=true OPA_AUTHZ_MODE=enforce
 # their own on 127.0.0.2:443, and then the edge cannot have every address.
 export EDGE_BIND_ADDRESS="${EDGE_BIND_ADDRESS:-127.0.0.1}"
 export OPENIDX_ADMIN_PASSWORD_FILE="$WORK/password" ADMIN_TOKEN_FILE="$WORK/token"
+
+# Application hosts, as README.PRODUCTION.md has them: a wildcard certificate
+# and the apps domain, before the install starts.
+export ACCESS_APPS_DOMAIN="apps.$HOST" OPENIDX_APPS_TLS_DIR="$WORK/apps-tls"
+smoke_app_cert "$OPENIDX_APPS_TLS_DIR" "$ACCESS_APPS_DOMAIN"
 
 say "first run"
 start=$SECONDS
@@ -74,6 +82,12 @@ echo "  PASS let through with the second factor"
 
 say "journeys with OPA enforcing"
 bash scripts/end-user-smoke.sh "$URL"
+
+say "a published application"
+smoke_upstream_start openidx-access-service openidx-admin-console
+APP_SMOKE_DOMAIN="$ACCESS_APPS_DOMAIN" APP_SMOKE_CACERT="$OPENIDX_APPS_TLS_DIR/fullchain.pem" \
+  APP_SMOKE_CONNECT="$EDGE_BIND_ADDRESS:443" APP_SMOKE_UPSTREAM="http://$SMOKE_UPSTREAM_NAME:8080" \
+  bash scripts/published-app-smoke.sh "$URL"
 
 # The refusals above could be the services' own. An administrator, whom they
 # would let through, is refused while OPA is away and served when it is back.

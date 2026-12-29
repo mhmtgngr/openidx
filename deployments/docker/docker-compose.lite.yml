@@ -70,13 +70,14 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
-    # 7 services x DB_MAX_CONNS=5, plus migrate, seed and a psql of your own.
-    command: ["postgres", "-c", "max_connections=60"]
+    # 7 services x 2 roles x DB_MAX_CONNS=5, plus migrate, seed and a psql of your own.
+    command: ["postgres", "-c", "max_connections=100"]
     environment:
       POSTGRES_DB: openidx
       POSTGRES_USER: openidx
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required - run scripts/lite-up.sh}
       OPENIDX_APP_PASSWORD: ${OPENIDX_APP_PASSWORD:?OPENIDX_APP_PASSWORD required - run scripts/lite-up.sh}
+      OPENIDX_BYPASS_PASSWORD: ${OPENIDX_BYPASS_PASSWORD:?OPENIDX_BYPASS_PASSWORD required - run scripts/lite-up.sh}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./bootstrap.sql:/docker-entrypoint-initdb.d/00-bootstrap.sql:ro
@@ -151,6 +152,37 @@ services:
           memory: 64M
     logging: *logging
 
+  # The two runtime roles and their passwords from .env, on every start: the
+  # initdb hooks of postgres run only on an empty volume, and an install made
+  # before the bypass role had a password here must get one.
+  db-roles:
+    image: postgres:16-alpine
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        psql -v ON_ERROR_STOP=1 -q --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" -f /roles/bootstrap.sql
+        sh /roles/set-app-role-password.sh
+    environment:
+      PGHOST: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required - run scripts/lite-up.sh}
+      POSTGRES_USER: openidx
+      POSTGRES_DB: openidx
+      OPENIDX_APP_PASSWORD: ${OPENIDX_APP_PASSWORD:?OPENIDX_APP_PASSWORD required - run scripts/lite-up.sh}
+      OPENIDX_BYPASS_PASSWORD: ${OPENIDX_BYPASS_PASSWORD:?OPENIDX_BYPASS_PASSWORD required - run scripts/lite-up.sh}
+    volumes:
+      - ./bootstrap.sql:/roles/bootstrap.sql:ro
+      - ./set-app-role-password.sh:/roles/set-app-role-password.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    logging: *logging
+
   # Schema first (the Helm chart's migration Job runs the same command from
   # the same image), then the seed rows migrations do not create.
   migrate:
@@ -160,8 +192,8 @@ services:
     environment:
       - DATABASE_URL=postgres://openidx:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required - run scripts/lite-up.sh}@postgres:5432/openidx?sslmode=disable
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-roles:
+        condition: service_completed_successfully
     restart: "no"
     deploy:
       resources:
@@ -229,6 +261,9 @@ services:
       - LOG_LEVEL=${OPENIDX_LOG_LEVEL:-info}
       - GOMEMLIMIT=144MiB
       - DATABASE_URL=postgres://openidx_app:${OPENIDX_APP_PASSWORD:?OPENIDX_APP_PASSWORD required - run scripts/lite-up.sh}@postgres:5432/openidx?sslmode=disable
+      # Lookups that come before the organization is known, and background jobs
+      # that cover all of them, run as this role (bootstrap.sql).
+      - DATABASE_BYPASS_URL=postgres://openidx_bypass:${OPENIDX_BYPASS_PASSWORD:?OPENIDX_BYPASS_PASSWORD required - run scripts/lite-up.sh}@postgres:5432/openidx?sslmode=disable
       - DB_MAX_CONNS=5
       - DB_MIN_CONNS=1
       - RLS_MODE=session
@@ -287,6 +322,9 @@ services:
       - LOG_LEVEL=${OPENIDX_LOG_LEVEL:-info}
       - GOMEMLIMIT=96MiB
       - DATABASE_URL=postgres://openidx_app:${OPENIDX_APP_PASSWORD:?OPENIDX_APP_PASSWORD required - run scripts/lite-up.sh}@postgres:5432/openidx?sslmode=disable
+      # Lookups that come before the organization is known, and background jobs
+      # that cover all of them, run as this role (bootstrap.sql).
+      - DATABASE_BYPASS_URL=postgres://openidx_bypass:${OPENIDX_BYPASS_PASSWORD:?OPENIDX_BYPASS_PASSWORD required - run scripts/lite-up.sh}@postgres:5432/openidx?sslmode=disable
       - DB_MAX_CONNS=5
       - DB_MIN_CONNS=1
       - RLS_MODE=session
@@ -340,6 +378,9 @@ services:
       - LOG_LEVEL=${OPENIDX_LOG_LEVEL:-info}
       - GOMEMLIMIT=96MiB
       - DATABASE_URL=postgres://openidx_app:${OPENIDX_APP_PASSWORD:?OPENIDX_APP_PASSWORD required - run scripts/lite-up.sh}@postgres:5432/openidx?sslmode=disable
+      # Lookups that come before the organization is known, and background jobs
+      # that cover all of them, run as this role (bootstrap.sql).
+      - DATABASE_BYPASS_URL=postgres://openidx_bypass:${OPENIDX_BYPASS_PASSWORD:?OPENIDX_BYPASS_PASSWORD required - run scripts/lite-up.sh}@postgres:5432/openidx?sslmode=disable
       - DB_MAX_CONNS=5
       - DB_MIN_CONNS=1
       - RLS_MODE=session
@@ -390,6 +431,9 @@ services:
       - LOG_LEVEL=${OPENIDX_LOG_LEVEL:-info}
       - GOMEMLIMIT=120MiB
       - DATABASE_URL=postgres://openidx_app:${OPENIDX_APP_PASSWORD:?OPENIDX_APP_PASSWORD required - run scripts/lite-up.sh}@postgres:5432/openidx?sslmode=disable
+      # Lookups that come before the organization is known, and background jobs
+      # that cover all of them, run as this role (bootstrap.sql).
+      - DATABASE_BYPASS_URL=postgres://openidx_bypass:${OPENIDX_BYPASS_PASSWORD:?OPENIDX_BYPASS_PASSWORD required - run scripts/lite-up.sh}@postgres:5432/openidx?sslmode=disable
       - DB_MAX_CONNS=5
       - DB_MIN_CONNS=1
       - RLS_MODE=session
@@ -452,6 +496,9 @@ services:
       - LOG_LEVEL=${OPENIDX_LOG_LEVEL:-info}
       - GOMEMLIMIT=144MiB
       - DATABASE_URL=postgres://openidx_app:${OPENIDX_APP_PASSWORD:?OPENIDX_APP_PASSWORD required - run scripts/lite-up.sh}@postgres:5432/openidx?sslmode=disable
+      # Lookups that come before the organization is known, and background jobs
+      # that cover all of them, run as this role (bootstrap.sql).
+      - DATABASE_BYPASS_URL=postgres://openidx_bypass:${OPENIDX_BYPASS_PASSWORD:?OPENIDX_BYPASS_PASSWORD required - run scripts/lite-up.sh}@postgres:5432/openidx?sslmode=disable
       - DB_MAX_CONNS=5
       - DB_MIN_CONNS=1
       - RLS_MODE=session
@@ -512,6 +559,9 @@ services:
       - LOG_LEVEL=${OPENIDX_LOG_LEVEL:-info}
       - GOMEMLIMIT=192MiB
       - DATABASE_URL=postgres://openidx_app:${OPENIDX_APP_PASSWORD:?OPENIDX_APP_PASSWORD required - run scripts/lite-up.sh}@postgres:5432/openidx?sslmode=disable
+      # Lookups that come before the organization is known, and background jobs
+      # that cover all of them, run as this role (bootstrap.sql).
+      - DATABASE_BYPASS_URL=postgres://openidx_bypass:${OPENIDX_BYPASS_PASSWORD:?OPENIDX_BYPASS_PASSWORD required - run scripts/lite-up.sh}@postgres:5432/openidx?sslmode=disable
       - DB_MAX_CONNS=5
       - DB_MIN_CONNS=1
       - RLS_MODE=session
@@ -577,6 +627,9 @@ services:
       - LOG_LEVEL=${OPENIDX_LOG_LEVEL:-info}
       - GOMEMLIMIT=144MiB
       - DATABASE_URL=postgres://openidx_app:${OPENIDX_APP_PASSWORD:?OPENIDX_APP_PASSWORD required - run scripts/lite-up.sh}@postgres:5432/openidx?sslmode=disable
+      # Lookups that come before the organization is known, and background jobs
+      # that cover all of them, run as this role (bootstrap.sql).
+      - DATABASE_BYPASS_URL=postgres://openidx_bypass:${OPENIDX_BYPASS_PASSWORD:?OPENIDX_BYPASS_PASSWORD required - run scripts/lite-up.sh}@postgres:5432/openidx?sslmode=disable
       - DB_MAX_CONNS=5
       - DB_MIN_CONNS=1
       - RLS_MODE=session
@@ -594,7 +647,7 @@ services:
       - CSRF_TRUSTED_DOMAIN=${CSRF_TRUSTED_DOMAIN:-}
       # This install's services: none of them can be published. Add your own with
       # PUBLISH_PLATFORM_HOSTS_EXTRA.
-      - PUBLISH_PLATFORM_HOSTS=postgres,redis,redis-ratelimit,redis-revocation,migrate,seed,identity-service,governance-service,provisioning-service,audit-service,admin-api,oauth-service,access-service,admin-console,elasticsearch,guacamole-db-init,recordings-init,guacd,guacamole,ziti-controller,browzer-cert-init,ziti-router-init,ziti-router,ziti-trust-init,prometheus,alertmanager,grafana,loki,promtail,jaeger,${PUBLISH_PLATFORM_HOSTS_EXTRA:-}
+      - PUBLISH_PLATFORM_HOSTS=postgres,db-roles,redis,redis-ratelimit,redis-revocation,migrate,seed,identity-service,governance-service,provisioning-service,audit-service,admin-api,oauth-service,access-service,admin-console,elasticsearch,guacamole-db-init,recordings-init,guacd,guacamole,ziti-controller,browzer-cert-init,ziti-router-init,ziti-router,ziti-trust-init,prometheus,alertmanager,grafana,loki,promtail,jaeger,${PUBLISH_PLATFORM_HOSTS_EXTRA:-}
       - OAUTH_ISSUER=${OPENIDX_PUBLIC_URL:-http://localhost:3000}
       - OAUTH_JWKS_URL=http://oauth-service:8006/.well-known/jwks.json
       - GOVERNANCE_URL=http://governance-service:8002

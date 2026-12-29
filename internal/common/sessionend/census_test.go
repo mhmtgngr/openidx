@@ -203,11 +203,6 @@ func TestEveryPathThatEndsSessionsCapturesThemForBackChannelLogout(t *testing.T)
 // the run, so it can only shrink.
 var refreshTokensSurvive = map[string]string{
 	"internal/identity/session_repository.go#Terminate": "the row removal and nothing else; its one caller, Service.TerminateSession, revokes the session's refresh tokens first (revokeSessionRefreshTokens)",
-	"internal/identity/service.go#deprovisionUser": "the same call disables or deletes the account, and the refresh grant refuses every token of a disabled or missing user (userIsActive). " +
-		"The rows survive: an account enabled again refreshes on its tokens bound to no session (the grant's session check refuses those bound to the sessions revoked or deleted here). " +
-		"Every disable path shares that, most of them without touching a session, so it is to be closed in one place -- a trigger on users.enabled -- rather than here",
-	"internal/identity/service.go#handleOffboardUser":  "disables the account in the same transaction; see internal/identity/service.go#deprovisionUser",
-	"internal/provisioning/service.go#deprovisionUser": "disables or deletes the account in the same call; see internal/identity/service.go#deprovisionUser",
 }
 
 func TestEveryPathThatEndsSessionsRevokesTheirRefreshTokens(t *testing.T) {
@@ -242,4 +237,184 @@ func TestEveryPathThatEndsSessionsRevokesTheirRefreshTokens(t *testing.T) {
 			t.Errorf("refreshTokensSurvive names %q, which no longer ends sessions; remove it", key)
 		}
 	}
+}
+
+// AND EVERY PATH THAT DISABLES AN ACCOUNT ENDS ITS SESSIONS. An account
+// enabled again must not find its old devices signed in, so a function that
+// writes enabled = false on users ends the sessions and the refresh tokens in
+// the same body, or is registered here with the place that does. Where the
+// statement is in a case of a switch, that case or the code around the switch
+// ends them: another action's case says nothing about this one.
+var disablingStatement = regexp.MustCompile(`(?is)UPDATE\s+users\s+SET\s[^;]*\benabled\s*=\s*(false|\$\d+)`)
+
+// accountEnders are the calls that end both an account's sessions and its
+// refresh tokens. A body without one ends each by itself: the sessions with a
+// severing statement or sessionEnders, the tokens with a statement or
+// tokenEnders.
+var accountEnders = map[string]bool{
+	"EndUser":                 true,
+	"endSessions":             true, // directory: EndUser, logged
+	"endSessionsAfterDisable": true, // admin: EndUser, logged
+	"revokeUserSessions":      true, // admin containment
+	"severExternal":           true, // identity: deprovisionUser and the signal
+	"deprovisionUser":         true,
+}
+
+var sessionEnders = map[string]bool{
+	"revokeAllUserSessions": true, // oauth's own
+}
+
+var tokenEnders = map[string]bool{
+	"RevokeUserRefreshTokens":    true,
+	"revokeAllUserRefreshTokens": true, // oauth's own
+}
+
+var endedElsewhere = map[string]string{
+	"internal/identity/user_repository.go#Update":           "writes the row; its caller, Service.UpdateUser, calls deprovisionUser when the account ends up disabled",
+	"internal/identity/external_sweep.go#externalSweepMove": "builds the statement; severDepartedExternals severs every account it moves, in the same sweep",
+}
+
+func TestEveryPathThatDisablesAnAccountEndsItsSessions(t *testing.T) {
+	root := repoRoot(t)
+	found, seen := 0, map[string]bool{}
+	err := filepath.Walk(filepath.Join(root, "internal"), func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		if info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") ||
+			strings.HasPrefix(rel, "internal/migrations/") {
+			return nil
+		}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			disables, ends := disablesAndEnds(fn.Body)
+			if !disables {
+				continue
+			}
+			found++
+			key := rel + "#" + fn.Name.Name
+			if _, ok := endedElsewhere[key]; ok {
+				seen[key] = true
+				continue
+			}
+			if !ends {
+				t.Errorf("%s (line %d) disables an account and leaves its sessions and refresh tokens. "+
+					"Call sessionend.EndUser after the statement, or register the function in endedElsewhere with the place that ends them.",
+					key, fset.Position(fn.Pos()).Line)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found < 15 {
+		t.Fatalf("found only %d disabling functions under internal/; this census is looking at the wrong thing", found)
+	}
+	for key := range endedElsewhere {
+		if !seen[key] {
+			t.Errorf("endedElsewhere names %q, which no longer disables accounts; remove it", key)
+		}
+	}
+}
+
+// ended is what a place in the code ends for the account.
+type ended struct{ sessions, tokens bool }
+
+// disablesAndEnds reports whether body disables an account, and whether every
+// place that does has the account's sessions and refresh tokens ended.
+func disablesAndEnds(body ast.Node) (disables, ends bool) {
+	places := disablingPlaces(body)
+	for _, p := range places {
+		if !p.sessions || !p.tokens {
+			return true, false
+		}
+	}
+	return len(places) > 0, true
+}
+
+// disablingPlaces is what is ended for each place in body that disables an
+// account: in its own case, or in the code around the switch.
+func disablingPlaces(body ast.Node) []ended {
+	var places []ended
+	var around ended
+	here := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.CaseClause:
+			if n == body {
+				return true
+			}
+			places = append(places, disablingPlaces(x)...)
+			return false
+		case *ast.BasicLit:
+			if x.Kind == token.STRING {
+				here = here || disablingStatement.MatchString(x.Value)
+				around.sessions = around.sessions || severingStatement.MatchString(x.Value)
+				around.tokens = around.tokens || refreshTokenStatement.MatchString(x.Value)
+			}
+		case *ast.BinaryExpr:
+			// A statement put together from pieces.
+			here = here || disablingStatement.MatchString(joinedLiterals(x))
+		case *ast.SelectorExpr:
+			name := x.Sel.Name
+			around.sessions = around.sessions || accountEnders[name] || sessionEnders[name]
+			around.tokens = around.tokens || accountEnders[name] || tokenEnders[name]
+		}
+		return true
+	})
+	if here {
+		places = append(places, ended{})
+	}
+	for i := range places {
+		places[i].sessions = places[i].sessions || around.sessions
+		places[i].tokens = places[i].tokens || around.tokens
+	}
+	return places
+}
+
+func TestDisablingCensusReadsEachCaseAndBothHalves(t *testing.T) {
+	const disable = "db.Exec(\"UPDATE users SET enabled = false WHERE id = $1\")\n"
+	for name, tc := range map[string]struct {
+		body           string
+		disables, ends bool
+	}{
+		"ends the account":       {disable + "sessionend.EndUser()", true, true},
+		"ends nothing":           {disable, true, false},
+		"refresh tokens alone":   {disable + "sessionend.RevokeUserRefreshTokens()", true, false},
+		"sessions alone":         {disable + "db.Exec(\"DELETE FROM sessions WHERE user_id = $1\")", true, false},
+		"another case ends it":   {"switch a {\ncase 1:\n" + disable + "case 2:\nsessionend.EndUser()\n}", true, false},
+		"its own case ends it":   {"switch a {\ncase 1:\n" + disable + "sessionend.EndUser()\ncase 2:\n}", true, true},
+		"ended after the switch": {"switch a {\ncase 1:\n" + disable + "}\nsessionend.EndUser()", true, true},
+		"disables nobody":        {"sessionend.EndUser()", false, true},
+	} {
+		f, err := parser.ParseFile(token.NewFileSet(), "x.go", "package x\nfunc f() {\n"+tc.body+"\n}", 0)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if d, e := disablesAndEnds(f.Decls[0].(*ast.FuncDecl).Body); d != tc.disables || e != tc.ends {
+			t.Errorf("%s: disables=%v ends=%v, want %v %v", name, d, e, tc.disables, tc.ends)
+		}
+	}
+}
+
+// joinedLiterals is the text of the string literals in a concatenation.
+func joinedLiterals(e ast.Expr) string {
+	switch x := e.(type) {
+	case *ast.BasicLit:
+		return x.Value
+	case *ast.BinaryExpr:
+		return joinedLiterals(x.X) + joinedLiterals(x.Y)
+	}
+	return ""
 }

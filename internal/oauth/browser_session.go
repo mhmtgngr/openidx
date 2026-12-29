@@ -185,9 +185,9 @@ type browserSession struct {
 // resolveBrowserSession turns a cookie token into a live session. usable is
 // false — with err nil — for every stale shape: a token Redis has forgotten,
 // a session row that is missing (terminated / offboarded), revoked, expired,
-// or belonging to another tenant. A stale Redis mapping is deleted on the way
-// out. err is set only for a real dependency failure, which the caller must
-// not read as "no session".
+// belonging to another tenant, or whose account is disabled. A stale Redis
+// mapping is deleted on the way out. err is set only for a real dependency
+// failure, which the caller must not read as "no session".
 func (s *Service) resolveBrowserSession(ctx context.Context, token string) (sess *browserSession, usable bool, err error) {
 	if token == "" || !isValidBase64URLToken(token) || s.redis == nil || s.db == nil {
 		return nil, false, nil
@@ -229,6 +229,12 @@ func (s *Service) resolveBrowserSession(ctx context.Context, token string) (sess
 	if revoked || native || !expiresAt.After(time.Now()) {
 		s.redis.Client.Del(ctx, ssoRedisPrefix+token)
 		return nil, false, nil
+	}
+	// A disabled account has no browser session. The mapping stays, so that
+	// signing out still finds the row to revoke.
+	active, aerr := s.userIsActive(ctx, userID)
+	if aerr != nil || !active {
+		return nil, false, aerr
 	}
 	return &browserSession{ID: sessionID, UserID: userID, StartedAt: startedAt, IPAddress: address}, true, nil
 }

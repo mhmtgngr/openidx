@@ -230,3 +230,37 @@ func TestTheNamedIdentityHeadersAreTheOnesTheProxyStrips(t *testing.T) {
 		}
 	}
 }
+
+// An edge that sends an application host to the access service names no
+// organization on the client's behalf.
+func TestAnApplicationHostsEdgeRouteRemovesTheOrganizationHeaders(t *testing.T) {
+	f := newAdminGateFixture(t)
+	var id string
+	if err := f.db.Pool.QueryRow(f.ctx, `
+		INSERT INTO proxy_routes (org_id, name, from_url, to_url, require_auth)
+		VALUES ($1::uuid, $2, $3, 'http://10.0.0.9:8080', true) RETURNING id::text`,
+		f.orgA, "wiki-"+f.suffix, "https://wiki-"+f.suffix+".example.test").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	routes, err := BuildEdgeRoutesForApplicationHosts(context.Background(), f.db, zap.NewNop(),
+		"http://access-service:8007/api/v1/access/auth/decide", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range routes {
+		if route.name != edgeRouteName(id) {
+			continue
+		}
+		var r renderedEdge
+		if err := json.Unmarshal(route.body, &r); err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range []string{"X-Org-Slug", "X-Org-ID", "X-Forwarded-User"} {
+			if r.Plugins.ProxyRewrite == nil || !contains(r.Plugins.ProxyRewrite.Headers.Remove, h) {
+				t.Errorf("the edge passes the client's %s on", h)
+			}
+		}
+		return
+	}
+	t.Fatalf("no edge route for the application host among %d", len(routes))
+}
