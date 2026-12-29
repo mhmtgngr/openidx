@@ -72,3 +72,42 @@ func TestTeardownRemovesTheProxyDialPolicy(t *testing.T) {
 		t.Errorf("the service's proxy dial policy was left: %v", ctrl.policies)
 	}
 }
+
+// Teardown by name removes the same policies: the organization's and the access
+// proxy's dial with the rest, and nothing of another service.
+func TestTeardownByNameRemovesThatServicesDialPolicies(t *testing.T) {
+	f := newExternalPamFixture(t)
+	svc, other := "mail"+f.suffix, "chat"+f.suffix
+	own := []string{"openidx-bind-" + svc, "openidx-dial-" + svc, "openidx-orgdial-" + svc,
+		"openidx-dial-" + svc + "-proxy"}
+	kept := []string{"openidx-orgdial-x-" + svc, "openidx-bind-" + other, "openidx-dial-" + other,
+		"openidx-orgdial-" + other, "openidx-dial-" + other + "-proxy"}
+	run := func(services []ZitiServiceInfo, service string, names []string) []string {
+		ctrl := &fakeController{services: services}
+		for i, name := range names {
+			ctrl.policies = append(ctrl.policies, ZitiServicePolicyInfo{ID: "p" + string(rune('a'+i)), Name: name, Type: "Dial"})
+		}
+		zm, stop := newFakeZiti(t, ctrl, f.db)
+		defer stop()
+		if err := zm.TeardownZitiServiceByName(f.octx(), service); err != nil {
+			t.Fatal(err)
+		}
+		var left []string
+		for _, p := range ctrl.policies {
+			left = append(left, p.Name)
+		}
+		slices.Sort(left)
+		return left
+	}
+
+	left := run(nil, svc, append(slices.Clone(own), kept...))
+	if want := slices.Sorted(slices.Values(kept)); !slices.Equal(left, want) {
+		t.Errorf("policies left %v, want %v", left, want)
+	}
+	// With a service named "<svc>-proxy", its dial policy is that service's.
+	proxied := "openidx-dial-" + svc + "-proxy"
+	left = run([]ZitiServiceInfo{{ID: "zs-p", Name: svc + "-proxy"}}, svc, []string{proxied, "openidx-orgdial-" + svc})
+	if !slices.Equal(left, []string{proxied}) {
+		t.Errorf("policies left %v, want only %s", left, proxied)
+	}
+}

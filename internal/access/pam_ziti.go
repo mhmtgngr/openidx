@@ -374,10 +374,12 @@ func (s *Service) handlePamEnableZiti(c *gin.Context) {
 
 	var entryType, hostname, reachMode string
 	var port int
+	var gateway string
 	err = s.db.Pool.QueryRow(ctx, `
-		SELECT entry_type, COALESCE(hostname,''), COALESCE(port,0), reach_mode
+		SELECT entry_type, COALESCE(hostname,''), COALESCE(port,0), reach_mode,
+		       COALESCE(settings->>'gateway-hostname','')
 		  FROM pam_entries WHERE id = $1 AND org_id = $2`, entryID, org.ID).
-		Scan(&entryType, &hostname, &port, &reachMode)
+		Scan(&entryType, &hostname, &port, &reachMode, &gateway)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "entry not found"})
@@ -399,6 +401,15 @@ func (s *Service) handlePamEnableZiti(c *gin.Context) {
 	}
 	if reachMode == "ziti" {
 		c.JSON(http.StatusOK, gin.H{"id": entryID, "reach_mode": "ziti", "message": "already enabled"})
+		return
+	}
+
+	if refusedJudgement(c, "hostname", pamTargetRefusal(ctx, hostname, true)) {
+		return
+	}
+	if gateway != "" {
+		c.JSON(http.StatusConflict, gin.H{"error": "this entry uses an RDP gateway, which an entry on the OpenZiti overlay cannot; remove the gateway settings first",
+			"code": "gateway_on_overlay"})
 		return
 	}
 

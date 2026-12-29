@@ -15,14 +15,22 @@ func TestPamSessionPolicyReachesTheBroker(t *testing.T) {
 	f := newExternalPamFixture(t)
 	const fp = "sha256:eb:45:51:d6:9b:99:39:35:3d:29:f3:49:1b:39:75:8b:fc:2e:c0:83:5b:69:0b:c3:60:c6:65:cc:88:24:85:1b"
 
-	// Settings that try to open everything the policy owns.
-	code, body := f.call(f.admin, http.MethodPost, "/pam/entries", `{"name":"policy-rdp-`+f.suffix+`",
-		"entry_type":"rdp","hostname":"rdp.example.test","username":"deploy",
-		"settings":{"ignore-cert":"true","security":"any","enable-drive":"true","drive-path":"/etc","disable-copy":"false"}}`, "admin")
+	// Settings that try to open everything the policy owns: refused when saved,
+	// and ignored on an entry that already holds them.
+	const open = `{"ignore-cert":"true","security":"any","enable-drive":"true","drive-path":"/etc","disable-copy":"false"}`
+	create := func(settings string) (int, map[string]interface{}) {
+		return f.call(f.admin, http.MethodPost, "/pam/entries", `{"name":"policy-rdp-`+f.suffix+`",
+			"entry_type":"rdp","hostname":"rdp.example.test","username":"deploy","settings":`+settings+`}`, "admin")
+	}
+	if code, body := create(open); code != http.StatusBadRequest || body["code"] != "setting_not_allowed" {
+		t.Fatalf("create with the policy's settings: %d %v, want 400 setting_not_allowed", code, body)
+	}
+	code, body := create("{}")
 	entry, _ := body["id"].(string)
 	if code != http.StatusCreated || entry == "" {
 		t.Fatalf("create: %d %v", code, body)
 	}
+	f.exec(`UPDATE pam_entries SET settings = $2 WHERE id = $1`, entry, open)
 	f.exec(`INSERT INTO pam_entry_grants (org_id, entry_id, principal_type, principal_id, actions)
 		VALUES ($1, $2, 'user', $3, '{view,connect,edit}')`, f.org, entry, f.operator)
 
@@ -78,26 +86,29 @@ func TestPamSessionPolicyReachesTheBroker(t *testing.T) {
 		}
 	})
 
-	t.Run("an editor tightens, and cannot loosen", func(t *testing.T) {
-		if code, body := update(f.operator, `"allow_copy":false`); code != http.StatusOK {
-			t.Fatalf("editor closes copy: %d %v", code, body)
-		}
-		if !f.audit.has("pam.entry_policy_changed", "success", map[string]interface{}{"loosened": false}) {
-			t.Error("tightening was not audited")
-		}
+	t.Run("an editor neither tightens nor loosens", func(t *testing.T) {
 		for name, pol := range map[string]string{
+			"copy closed":   `"allow_copy":false`,
 			"ignore":        `"rdp_cert_mode":"ignore"`,
 			"pin":           `"rdp_cert_mode":"pin","rdp_cert_fingerprints":["` + fp + `"]`,
-			"copy back":     `"allow_copy":true`,
 			"file transfer": `"allow_file_transfer":true`,
 		} {
 			code, body := update(f.operator, pol)
-			if code != http.StatusForbidden || body["code"] != "session_policy_admin_only" {
-				t.Errorf("editor %s: %d %v, want 403 session_policy_admin_only", name, code, body)
+			if code != http.StatusForbidden || body["code"] != "entry_policy_admin_only" {
+				t.Errorf("editor %s: %d %v, want 403 entry_policy_admin_only", name, code, body)
 			}
 		}
-		if get()["allow_copy"] != false {
+		if get()["allow_copy"] != true {
 			t.Error("a refused update changed the entry")
+		}
+		if code, body := update(f.operator, `"allow_copy":true,"allow_file_transfer":false`); code != http.StatusOK {
+			t.Fatalf("editor sends the policy as it is: %d %v", code, body)
+		}
+		if code, body := update(f.admin, `"allow_copy":false`, "admin"); code != http.StatusOK {
+			t.Fatalf("admin closes copy: %d %v", code, body)
+		}
+		if !f.audit.has("pam.entry_policy_changed", "success", map[string]interface{}{"loosened": false}) {
+			t.Error("tightening was not audited")
 		}
 	})
 

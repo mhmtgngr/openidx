@@ -908,6 +908,8 @@ func (rec *ZitiReconciler) reconcileOnce(ctx context.Context) {
 	rec.reconcileNetworkServices(ctx, zm)
 	// The access service's own dial on PAM SSH entries' overlay services.
 	zm.reconcilePamDialPolicies(ctx)
+	// A PAM entry's host.v1 target follows the address its row holds.
+	rec.reconcilePamHostTargets(ctx, zm)
 	// Dark-platform: converge OpenIDX's own surfaces as tier'd overlay-only
 	// services. No-op unless a DARK_MODE tier populated darkServices.
 	if len(rec.darkServices) > 0 {

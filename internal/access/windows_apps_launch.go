@@ -178,6 +178,9 @@ func (s *Service) handleWindowsAppLaunch(c *gin.Context) {
 	if s.refuseExternalLaunch(c, &entry) {
 		return
 	}
+	if s.refuseEntryTarget(c, &entry, userID) {
+		return
+	}
 	// The host's moderation gate, as at connect: refused before an approval
 	// is spent, claimed just before the launch, given back if it fails.
 	if s.refuseUnmoderatedLaunch(c, org.ID, &entry, userID) {

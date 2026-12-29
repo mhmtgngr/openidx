@@ -74,6 +74,37 @@ for the lack of one.
    "which of my entries accept any host key" is a question you can answer.
    Set `PAM_SSH_REQUIRE_HOST_KEY=true` to refuse unpinned entries outright, in
    the browser terminal and in Guacamole sessions.
+   A user with an `edit` grant describes an entry and keeps its connection
+   details: name, description, username, domain, a new secret, and the settings
+   that only change how a session looks and types (`color-depth`,
+   `color-scheme`, fonts, size, keyboard layout, locale, time zone). What
+   protects the entry is an administrator's, and a save that would change any of
+   it gets a 403 (`entry_policy_admin_only`, with the `field`):
+   - `allow_reveal`, `require_approval`, `record_session`,
+     `require_moderator`, `dual_control_required`, `exclusive_checkout`,
+     `break_glass_enabled`, `renderer`;
+   - `rdp_cert_mode`, `rdp_cert_fingerprints`, `allow_copy`, `allow_paste`,
+     `allow_file_transfer`, in either direction;
+   - `folder_id` and `tags`, because command rules are scoped to them;
+   - every other entry of `settings`, among them the pinned SSH host key
+     (`ssh_host_key`, `host-key`), the RDP gateway (`gateway-*`),
+     `password-regex`, `security`, `read-only`, `command` and the RemoteApp
+     keys;
+   - `hostname` and `port` of an entry on the OpenZiti overlay.
+
+   Sending a value back unchanged passes. A boolean, `folder_id`, `tags` or a
+   setting that is left out of the save counts as a change when the entry holds
+   one, so a client sends back what it read.
+   An `edit` grant also does not move a stored credential to another machine
+   or account: changing the hostname, port, URL origin (scheme, host and port),
+   username or domain of an entry that keeps one needs a new secret in the same save
+   (`target_change_needs_credential`), and only an administrator links an entry
+   to a credential entry (`credential_link_admin_only`) or moves an entry whose
+   own secret has a rotation policy (`target_change_rotated_credential`).
+   A secret kept in an entry's `settings` (a name holding `password`,
+   `passphrase`, `private-key`, `secret`, `token` and the like, at any depth)
+   is never sent back, to an administrator either: it reads as
+   `__openidx_stored_secret__`, and saving that value keeps the stored one.
 6. **Recordings & retention.** A recording is encrypted once its session has
    ended, when `RECORDINGS_ENCRYPTION_KEY` is set (the install scripts and the
    Helm chart generate one). It is kept until the period you set, with retention policies and **legal holds**. The session broker records;

@@ -102,6 +102,12 @@ function readFileText(file: File): Promise<string> {
   })
 }
 
+// Refusals of a save that the console explains in the reader's language.
+const saveRefusals = [
+  'target_change_needs_credential', 'target_change_rotated_credential',
+  'credential_link_admin_only', 'entry_policy_admin_only',
+]
+
 export function PamConnectionsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -201,6 +207,12 @@ export function PamConnectionsPage() {
 
   const selectedType = entryTypes.find((t) => t.type === form.entry_type)
 
+  // An editor who is not an administrator describes an entry; its protection is
+  // the administrator's, and the API refuses a save that changes it
+  // (entry_policy_admin_only). The address of an overlay entry is part of that.
+  const policyLocked = !!editingId && !canGrant
+  const addressLocked = policyLocked && !!entries.find((e) => e.id === editingId)?.ziti_enabled
+
   // RemoteApp (single published Windows app instead of a full desktop). These
   // are plain Guacamole RDP parameters carried in the entry's settings JSON —
   // the backend already forwards non-reserved settings to guacd, so SSMS &co
@@ -250,7 +262,8 @@ export function PamConnectionsPage() {
     mutationFn: () => {
       const body: PamEntryInput = {
         ...form,
-        folder_id: form.folder_id || selectedFolder || undefined,
+        // A new entry goes into the folder on screen; a saved one stays where it is.
+        folder_id: form.folder_id || (editingId ? undefined : selectedFolder) || undefined,
         port: form.port ? Number(form.port) : undefined,
         secret: form.secret || undefined,
         credential_entry_id: form.credential_entry_id || undefined,
@@ -275,12 +288,16 @@ export function PamConnectionsPage() {
           : t('pages.pamConnections.toasts.entryCreated'),
       })
     },
-    onError: (e: Error) =>
+    onError: (e: Error) => {
+      const code = String(apiErrorBody(e)?.code)
       toast({
         title: t('pages.pamConnections.toasts.saveFailed'),
-        description: e.message,
+        description: saveRefusals.includes(code)
+          ? t(`pages.pamConnections.toasts.saveRefused.${code}`, { field: String(apiErrorBody(e)?.field ?? '') })
+          : e.message,
         variant: 'destructive',
-      }),
+      })
+    },
   })
 
   const createFolder = useMutation({
@@ -460,6 +477,10 @@ export function PamConnectionsPage() {
       allow_reveal: entry.allow_reveal, require_approval: entry.require_approval,
       require_moderator: !!entry.require_moderator,
       record_session: entry.record_session, renderer: entry.renderer,
+      // Not in the form: sent back as read, so that a save does not clear them.
+      dual_control_required: entry.dual_control_required,
+      exclusive_checkout: entry.exclusive_checkout,
+      break_glass_enabled: entry.break_glass_enabled,
       // An older service sends none of these; leaving them undefined keeps
       // them out of the update, so the server keeps what the entry has.
       rdp_cert_mode: entry.rdp_cert_mode,
@@ -733,6 +754,12 @@ export function PamConnectionsPage() {
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
+            {policyLocked && (
+              <p role="note" className="flex items-start gap-2 rounded-md border bg-muted/40 p-3 text-xs">
+                <Lock className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                {t('pages.pamConnections.entryDialog.adminOnlyNote')}
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label htmlFor="pam-connections-type" className="text-sm font-medium">{t('pages.pamConnections.entryDialog.type')}</label>
@@ -755,11 +782,11 @@ export function PamConnectionsPage() {
               <div className="grid grid-cols-3 gap-4">
                 <div className="col-span-2">
                   <label className="text-sm font-medium">{t('pages.pamConnections.entryDialog.hostname')}</label>
-                  <Input value={form.hostname} onChange={(e) => setForm((f) => ({ ...f, hostname: e.target.value }))} placeholder={t('pages.pamConnections.entryDialog.hostnamePlaceholder')} />
+                  <Input value={form.hostname} disabled={addressLocked} onChange={(e) => setForm((f) => ({ ...f, hostname: e.target.value }))} placeholder={t('pages.pamConnections.entryDialog.hostnamePlaceholder')} />
                 </div>
                 <div>
                   <label className="text-sm font-medium">{t('pages.pamConnections.entryDialog.port')}</label>
-                  <Input type="number" value={form.port || ''} onChange={(e) => setForm((f) => ({ ...f, port: Number(e.target.value) }))} placeholder={t('pages.pamConnections.entryDialog.portPlaceholder')} />
+                  <Input type="number" value={form.port || ''} disabled={addressLocked} onChange={(e) => setForm((f) => ({ ...f, port: Number(e.target.value) }))} placeholder={t('pages.pamConnections.entryDialog.portPlaceholder')} />
                 </div>
               </div>
             )}
@@ -795,6 +822,7 @@ export function PamConnectionsPage() {
                   </p>
                   <Select
                     value={settingStr('security') || 'default'}
+                    disabled={policyLocked}
                     onValueChange={(v) => setSetting('security', v === 'default' ? '' : v)}
                   >
                     <SelectTrigger aria-label={t('pages.pamConnections.entryDialog.securityModeLabel')}><SelectValue /></SelectTrigger>
@@ -817,6 +845,7 @@ export function PamConnectionsPage() {
                   <label className="text-sm font-medium">{t('pages.pamConnections.entryDialog.preset')}</label>
                   <Select
                     value="custom"
+                    disabled={policyLocked}
                     onValueChange={(v) => {
                       const preset = remoteAppPresets.find((p) => p.alias === v)
                       if (!preset) return
@@ -847,6 +876,7 @@ export function PamConnectionsPage() {
                     <Input
                       value={settingStr('remote-app').replace(/^\|\|/, '')}
                       onChange={(e) => setRemoteAppAlias(e.target.value)}
+                      disabled={policyLocked}
                       placeholder="SSMS"
                     />
                   </div>
@@ -855,6 +885,7 @@ export function PamConnectionsPage() {
                     <Input
                       value={settingStr('remote-app-dir')}
                       onChange={(e) => setSetting('remote-app-dir', e.target.value)}
+                      disabled={policyLocked}
                       placeholder="C:\Users\Public"
                     />
                   </div>
@@ -864,6 +895,7 @@ export function PamConnectionsPage() {
                   <Input
                     value={settingStr('remote-app-args')}
                     onChange={(e) => setSetting('remote-app-args', e.target.value)}
+                    disabled={policyLocked}
                     placeholder="-S sql01.corp.local -E"
                     aria-invalid={remoteAppArgsLookSecret(settingStr('remote-app-args'))}
                     className={remoteAppArgsLookSecret(settingStr('remote-app-args')) ? 'border-destructive' : undefined}
@@ -921,11 +953,11 @@ export function PamConnectionsPage() {
 
             <div className="flex flex-wrap gap-4 pt-2">
               <label className="flex items-center gap-2 text-sm">
-                <Checkbox checked={form.allow_reveal} onCheckedChange={(v) => setForm((f) => ({ ...f, allow_reveal: !!v }))} />
+                <Checkbox checked={form.allow_reveal} disabled={policyLocked} onCheckedChange={(v) => setForm((f) => ({ ...f, allow_reveal: !!v }))} />
                 {t('pages.pamConnections.entryDialog.allowReveal')}
               </label>
               <label className="flex items-center gap-2 text-sm">
-                <Checkbox checked={form.require_approval} onCheckedChange={(v) => setForm((f) => ({ ...f, require_approval: !!v }))} />
+                <Checkbox checked={form.require_approval} disabled={policyLocked} onCheckedChange={(v) => setForm((f) => ({ ...f, require_approval: !!v }))} />
                 {t('pages.pamConnections.entryDialog.requireApproval')}
               </label>
               <label className="flex items-center gap-2 text-sm">
@@ -934,6 +966,7 @@ export function PamConnectionsPage() {
                     the terminal off. */}
                 <Checkbox
                   checked={form.record_session}
+                  disabled={policyLocked}
                   onCheckedChange={(v) => setForm((f) => ({ ...f, record_session: !!v, renderer: v && f.renderer === 'wasm-ssh' ? 'guacamole' : f.renderer }))}
                 />
                 {t('pages.pamConnections.entryDialog.recordSession')}
@@ -943,7 +976,7 @@ export function PamConnectionsPage() {
               <label className="flex items-center gap-2 text-sm" title={t('pages.pamConnections.entryDialog.requireModeratorHint')}>
                 <Checkbox
                   checked={!!form.require_moderator}
-                  disabled={!selectedType?.protocol}
+                  disabled={policyLocked || !selectedType?.protocol}
                   onCheckedChange={(v) => setForm((f) => ({ ...f, require_moderator: !!v, renderer: v && f.renderer === 'wasm-ssh' ? 'guacamole' : f.renderer }))}
                 />
                 {t('pages.pamConnections.entryDialog.requireModerator')}
@@ -951,22 +984,21 @@ export function PamConnectionsPage() {
             </div>
             {/* The session policy (v239): what crosses the session besides
                 the screen, and for RDP how the target's certificate is
-                checked. Loosening any of it is an administrator's call; the
-                API refuses an editor with session_policy_admin_only. */}
+                checked. An administrator's to change. */}
             {selectedType?.protocol && form.allow_copy !== undefined && (
               <div className="rounded-md border p-3 space-y-3" aria-label={t('pages.pamConnections.entryDialog.sessionPolicy.title')}>
                 <p className="text-sm font-medium">{t('pages.pamConnections.entryDialog.sessionPolicy.title')}</p>
                 <div className="flex flex-wrap gap-4">
                   <label className="flex items-center gap-2 text-sm">
-                    <Checkbox checked={!!form.allow_copy} onCheckedChange={(v) => setForm((f) => ({ ...f, allow_copy: !!v }))} />
+                    <Checkbox checked={!!form.allow_copy} disabled={policyLocked} onCheckedChange={(v) => setForm((f) => ({ ...f, allow_copy: !!v }))} />
                     {t('pages.pamConnections.entryDialog.sessionPolicy.allowCopy')}
                   </label>
                   <label className="flex items-center gap-2 text-sm">
-                    <Checkbox checked={!!form.allow_paste} onCheckedChange={(v) => setForm((f) => ({ ...f, allow_paste: !!v }))} />
+                    <Checkbox checked={!!form.allow_paste} disabled={policyLocked} onCheckedChange={(v) => setForm((f) => ({ ...f, allow_paste: !!v }))} />
                     {t('pages.pamConnections.entryDialog.sessionPolicy.allowPaste')}
                   </label>
                   <label className="flex items-center gap-2 text-sm" title={t('pages.pamConnections.entryDialog.sessionPolicy.fileTransferHint')}>
-                    <Checkbox checked={!!form.allow_file_transfer} onCheckedChange={(v) => setForm((f) => ({ ...f, allow_file_transfer: !!v }))} />
+                    <Checkbox checked={!!form.allow_file_transfer} disabled={policyLocked} onCheckedChange={(v) => setForm((f) => ({ ...f, allow_file_transfer: !!v }))} />
                     {t('pages.pamConnections.entryDialog.sessionPolicy.allowFileTransfer')}
                   </label>
                 </div>
@@ -977,6 +1009,7 @@ export function PamConnectionsPage() {
                     </label>
                     <Select
                       value={form.rdp_cert_mode}
+                      disabled={policyLocked}
                       onValueChange={(v) => setForm((f) => ({ ...f, rdp_cert_mode: v as PamRdpCertMode }))}
                     >
                       <SelectTrigger id="pam-connections-cert-mode"><SelectValue /></SelectTrigger>
@@ -1006,11 +1039,12 @@ export function PamConnectionsPage() {
                           className="font-mono text-xs"
                           placeholder="sha256:ab:cd:…"
                           value={pinText}
+                          disabled={policyLocked}
                           onChange={(e) => setPinText(e.target.value)}
                         />
                       </div>
                     )}
-                    {editingId && (
+                    {editingId && !policyLocked && (
                       <div className="space-y-2">
                         <Button
                           type="button"
@@ -1085,7 +1119,7 @@ export function PamConnectionsPage() {
               <label className="flex items-center gap-2 text-sm pt-1" title={t('pages.pamConnections.entryDialog.browserTerminalHint')}>
                 <Checkbox
                   checked={form.renderer === 'wasm-ssh'}
-                  disabled={form.record_session || !!form.require_moderator}
+                  disabled={policyLocked || form.record_session || !!form.require_moderator}
                   onCheckedChange={(v) => setForm((f) => ({ ...f, renderer: v ? 'wasm-ssh' : 'guacamole' }))}
                 />
                 {t('pages.pamConnections.entryDialog.browserTerminal')}

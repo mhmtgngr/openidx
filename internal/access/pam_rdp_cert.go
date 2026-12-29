@@ -78,8 +78,8 @@ type rdpCertificate struct {
 func readRDPCertificate(ctx context.Context, addr, host string) (*rdpCertificate, error) {
 	ctx, cancel := context.WithTimeout(ctx, rdpCertReadLimit)
 	defer cancel()
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "tcp", addr)
+	// The guard's dialer judges the address the name has at this moment.
+	conn, err := publishOutbound().DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("could not reach the target: %w", err)
 	}
@@ -229,6 +229,9 @@ func (s *Service) handlePamReadRDPCertificate(c *gin.Context) {
 	}
 	if port == 0 {
 		port = 3389
+	}
+	if refusedJudgement(c, "hostname", pamTargetRefusal(ctx, hostname, false)) {
+		return
 	}
 	cert, rerr := readRDPCertificate(ctx, net.JoinHostPort(hostname, strconv.Itoa(port)), hostname)
 	audit := map[string]interface{}{"entry_id": entryID, "target": logsafe.Clean(hostname), "port": port}

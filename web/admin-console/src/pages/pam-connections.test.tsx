@@ -408,6 +408,85 @@ describe('PamConnectionsPage', () => {
     }
   })
 
+  it('explains a save the service refuses an editor', async () => {
+    for (const code of [
+      'target_change_needs_credential', 'target_change_rotated_credential',
+      'credential_link_admin_only', 'entry_policy_admin_only',
+    ]) {
+      toastSpy.mockClear()
+      pam.updateEntry.mockRejectedValue({ message: 'Request failed', response: { data: { code, field: 'allow_reveal', error: 'refused by the service' } } })
+      const view = renderPage()
+      fireEvent.click((await screen.findAllByTitle('Edit'))[0])
+      fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+      await waitFor(() => expect(toastSpy).toHaveBeenCalled())
+      expect(toastSpy.mock.calls[0][0].description).toMatch(/administrator/i)
+      view.unmount()
+    }
+  })
+
+  const protectedControls = [
+    /allow password reveal/i, /require approval to connect/i, /record session/i, /require a moderator/i,
+    'Copy out of the session', 'Paste into the session', 'File transfer',
+  ]
+  const guarded = {
+    ...rdpEntry, folder_id: 'f1', tags: ['prod'], dual_control_required: true, exclusive_checkout: true,
+    break_glass_enabled: true, require_moderator: false, rdp_cert_mode: 'verify', rdp_cert_fingerprints: [],
+    allow_copy: true, allow_paste: true, allow_file_transfer: false,
+  }
+
+  async function openEditorOf(entry: Record<string, unknown>) {
+    pam.listEntries.mockResolvedValue({ entries: [entry] })
+    pam.updateEntry.mockResolvedValue({ id: 'e1' })
+    renderPage()
+    fireEvent.click((await screen.findAllByTitle('Edit'))[0])
+    return screen.findByRole('dialog')
+  }
+
+  it('locks an entry\'s protection for an editor who is not an administrator, and says why', async () => {
+    roles.held = ['operator']
+    try {
+      const dialog = within(await openEditorOf(guarded))
+      expect(dialog.getByRole('note')).toHaveTextContent(/only an administrator/i)
+      for (const name of protectedControls) expect(dialog.getByRole('checkbox', { name })).toBeDisabled()
+      expect(dialog.getByPlaceholderText('SSMS')).toBeDisabled()
+      expect(dialog.getByRole('combobox', { name: /security mode/i })).toBeDisabled()
+      expect(dialog.getByLabelText('Description')).toBeEnabled()
+      fireEvent.click(dialog.getByRole('button', { name: /^save$/i }))
+      await waitFor(() => expect(pam.updateEntry).toHaveBeenCalled())
+    } finally {
+      roles.held = ['admin']
+    }
+  })
+
+  it('leaves the protection open to an administrator', async () => {
+    const dialog = within(await openEditorOf(guarded))
+    expect(dialog.queryByRole('note')).not.toBeInTheDocument()
+    for (const name of protectedControls) expect(dialog.getByRole('checkbox', { name })).toBeEnabled()
+    expect(dialog.getByPlaceholderText('SSMS')).toBeEnabled()
+  })
+
+  it('sends back the folder and the controls the form does not show', async () => {
+    const dialog = within(await openEditorOf(guarded))
+    fireEvent.click(dialog.getByRole('button', { name: /^save$/i }))
+    await waitFor(() => expect(pam.updateEntry).toHaveBeenCalled())
+    expect(pam.updateEntry.mock.calls[0][1]).toMatchObject({
+      folder_id: 'f1', tags: ['prod'],
+      dual_control_required: true, exclusive_checkout: true, break_glass_enabled: true,
+    })
+  })
+
+  it('sends stored secret settings back as it read them', async () => {
+    const settings = { 'gateway-password': '__openidx_stored_secret__', 'color-depth': '16' }
+    pam.listEntries.mockResolvedValue({ entries: [{ ...rdpEntry, settings }] })
+    pam.updateEntry.mockResolvedValue({ id: 'e1' })
+    renderPage()
+    fireEvent.click((await screen.findAllByTitle('Edit'))[0])
+    fireEvent.change(screen.getByPlaceholderText('SSMS'), { target: { value: 'SSMS' } })
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+    await waitFor(() => expect(pam.updateEntry).toHaveBeenCalled())
+    expect(pam.updateEntry.mock.calls[0][1].settings).toEqual({ ...settings, 'remote-app': '||SSMS' })
+  })
+
   it('saves RemoteApp fields into entry settings with the || alias prefix', async () => {
     pam.createEntry.mockResolvedValue({ id: 'e9' })
     renderPage()

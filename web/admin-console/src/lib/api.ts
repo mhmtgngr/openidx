@@ -871,6 +871,9 @@ export interface PamEntryInput {
   require_approval?: boolean
   require_moderator?: boolean
   record_session?: boolean
+  dual_control_required?: boolean
+  exclusive_checkout?: boolean
+  break_glass_enabled?: boolean
   renderer?: string
   // Left out on update, the server keeps what the entry has.
   rdp_cert_mode?: PamRdpCertMode

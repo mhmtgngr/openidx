@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -343,11 +344,19 @@ func severCensus(t *testing.T) (severs []string, satisfied, grantShape, signalli
 	// generous: a function is credited when SOMETHING with that name revokes.
 	// Generous in the safe direction -- it under-reports rather than accusing
 	// a path that is fine -- and the register carries what it gets wrong.
+	//
+	// An unexported name is only looked for in the caller's own package, the
+	// one place Go lets it be called from. Without that, one QueryRow reached
+	// a signalling function through begin, open and run in packages it has
+	// nothing to do with, and with it every function that runs a statement.
 	for changed := true; changed; {
 		changed = false
 		for _, f := range ordered {
 			for c := range f.calls {
 				for _, g := range byName[c] {
+					if !ast.IsExported(c) && path.Dir(f.key) != path.Dir(g.key) {
+						continue
+					}
 					if g.revokes && !f.revokes {
 						f.revokes, changed = true, true
 					}

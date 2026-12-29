@@ -1,6 +1,8 @@
 package access
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -9,8 +11,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"go.uber.org/zap"
+
+	"github.com/openidx/openidx/internal/vault"
 )
 
 // hostConfigController is a controller that holds one service and its host.v1
@@ -34,8 +39,9 @@ func (h *hostConfigController) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/services/svc-1"):
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"configs": []string{"cfg-1"}}})
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/configs"):
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"id": "cfg-1", "name": h.service + "-host",
-			"data": map[string]any{"protocol": "tcp", "address": h.address, "port": h.port}}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"meta": map[string]any{"pagination": map[string]any{"totalCount": 1}},
+			"data": []any{map[string]any{"id": "cfg-1", "name": h.service + "-host",
+				"data": map[string]any{"protocol": "tcp", "address": h.address, "port": h.port}}}})
 	case r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/configs/cfg-1"):
 		if h.refuse {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -262,5 +268,117 @@ func TestEnablingZitiReachRefusesAnEntryMovedMeanwhile(t *testing.T) {
 	}
 	if got := f.scalar(`SELECT reach_mode FROM pam_entries WHERE id = $1`, moving); got != "direct" {
 		t.Errorf("the moved entry is on %s reach, want direct", got)
+	}
+}
+
+// A save that is refused leaves the vault as it was: no new version of the
+// entry's secret, and no secret for an entry that had none.
+func TestARefusedSaveLeavesNoNewSecret(t *testing.T) {
+	f := newExternalPamFixture(t)
+	ring, err := vault.KeyringFromConfig(vault.KeyConfig{
+		KEK: base64.StdEncoding.EncodeToString([]byte("pam-retarget-test-kek-0123456789")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vaultSvc, err := vault.NewService(f.db, ring, nil, time.Minute, zap.NewNop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.SetVaultService(vaultSvc)
+	id := f.entry("rt-secret", "ssh", "ziti", 22, "{}")
+	svc := pamZitiServiceName(id)
+	f.exec(`UPDATE pam_entries SET hostname = '192.0.2.10', ziti_service_name = $2 WHERE id = $1`, id, svc)
+	ctrl := &hostConfigController{service: svc, address: "192.0.2.10", port: 22}
+	f.controller(ctrl)
+	put := func(folder string) int {
+		body, _ := json.Marshal(map[string]any{"name": "rt-" + f.suffix, "entry_type": "ssh",
+			"hostname": "192.0.2.20", "port": 22, "folder_id": folder, "secret": "s3cret-" + folder})
+		code, _ := f.call(f.admin, http.MethodPut, "/pam/entries/"+id, string(body), "admin")
+		return code
+	}
+	const noFolder = "7f2f5b1e-3f0b-4c58-8a39-0d6a4b1c2d3e"
+	versions := func() string {
+		return f.scalar(`SELECT count(*)::text FROM vault_secret_versions v JOIN vault_secrets s ON s.id = v.secret_id
+			WHERE s.name = 'pam:' || $1`, id)
+	}
+
+	if code := put(noFolder); code != http.StatusInternalServerError {
+		t.Fatalf("a save the database refuses: %d, want 500", code)
+	}
+	if got := versions(); got != "0" {
+		t.Errorf("a refused save of an entry with no secret left %s versions", got)
+	}
+	if code := put(""); code != http.StatusOK || versions() != "1" {
+		t.Fatalf("the first secret: %d, %s versions; want 200 and 1", code, versions())
+	}
+	if code := put(noFolder); code != http.StatusInternalServerError || versions() != "1" {
+		t.Errorf("a refused rotation: %d, %s versions; want 500 and 1", code, versions())
+	}
+	f.exec(`UPDATE pam_entries SET hostname = '192.0.2.10' WHERE id = $1`, id)
+	ctrl.address = "192.0.2.10"
+	ctrl.meanwhile = func() { f.exec(`UPDATE pam_entries SET hostname = '192.0.2.40' WHERE id = $1`, id) }
+	if code := put(""); code != http.StatusConflict || versions() != "1" {
+		t.Errorf("a rotation that lost a race: %d, %s versions; want 409 and 1", code, versions())
+	}
+	// The database can still refuse at the commit, after everything is written.
+	fn := "refuse_commit_" + f.suffix
+	f.exec(`CREATE FUNCTION ` + fn + `() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
+	f.exec(`CREATE CONSTRAINT TRIGGER ` + fn + ` AFTER UPDATE ON pam_entries DEFERRABLE INITIALLY DEFERRED
+		FOR EACH ROW WHEN (NEW.id = '` + id + `') EXECUTE FUNCTION ` + fn + `()`)
+	code := put("")
+	f.exec(`DROP FUNCTION ` + fn + ` CASCADE`)
+	if code != http.StatusInternalServerError || versions() != "1" {
+		t.Errorf("a rotation refused at the commit: %d, %s versions; want 500 and 1", code, versions())
+	}
+	if code := put(""); code != http.StatusOK || versions() != "2" {
+		t.Errorf("a rotation: %d, %s versions; want 200 and 2", code, versions())
+	}
+}
+
+// An entry whose address changed before the overlay followed it still has the
+// old target on the controller. The reconcile points it at the row's address
+// and records that; it does not write a target that may not be reached.
+func TestTheReconcileRepairsAnOverlayEntrysTarget(t *testing.T) {
+	f := newExternalPamFixture(t)
+	pinPublishGuard(t, newFakeDNS(nil), &fakeNet{})
+	id := f.entry("rt-repair", "ssh", "ziti", 22, "{}")
+	svc := pamZitiServiceName(id)
+	f.exec(`UPDATE pam_entries SET hostname = '10.0.0.20', ziti_service_name = $2 WHERE id = $1`, id, svc)
+	ctrl := &hostConfigController{service: svc, address: "10.0.0.10", port: 22}
+	f.controller(ctrl)
+	f.svc.ziti().initialized = true
+	rec := NewZitiReconciler(f.db, zap.NewNop(), f.svc.zitiProvider, "")
+	pass := func() { rec.reconcileOnce(context.Background()) }
+	audits := func() string {
+		return f.scalar(`SELECT count(*)::text FROM unified_audit_events
+			WHERE event_type = 'pam.overlay_target_repaired' AND org_id = $1 AND details->>'entry_id' = $2`, f.org, id)
+	}
+
+	ctrl.refuse = true
+	pass()
+	if ctrl.target() != "10.0.0.10:22" || audits() != "0" {
+		t.Errorf("a controller that refuses: %s, %s audit rows", ctrl.target(), audits())
+	}
+	ctrl.refuse = false
+	pass()
+	if ctrl.target() != "10.0.0.20:22" || audits() != "1" {
+		t.Errorf("after the pass: %s, %s audit rows; want the row's target and 1", ctrl.target(), audits())
+	}
+	pass()
+	if audits() != "1" {
+		t.Errorf("a config that agrees was repaired again: %s audit rows", audits())
+	}
+	f.exec(`UPDATE pam_entries SET hostname = '127.0.0.1' WHERE id = $1`, id)
+	pass()
+	if ctrl.target() != "10.0.0.20:22" || audits() != "1" {
+		t.Errorf("a platform address: %s, %s audit rows; want the target left alone", ctrl.target(), audits())
+	}
+	// An entry that is not a PAM service of this kind is not touched.
+	f.exec(`UPDATE pam_entries SET hostname = '10.0.0.30', ziti_service_name = 'a-route' WHERE id = $1`, id)
+	ctrl.service = "a-route"
+	pass()
+	if ctrl.target() != "10.0.0.20:22" {
+		t.Errorf("another service's config was changed to %s", ctrl.target())
 	}
 }

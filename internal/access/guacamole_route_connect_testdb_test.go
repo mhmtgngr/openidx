@@ -213,6 +213,44 @@ func TestRouteConnectIsTheEntryLaunch(t *testing.T) {
 		}
 	})
 
+	// What an administrator asked for on the entry itself is not undone by a
+	// user's launch or request through the route; a save on the route is an
+	// administrator's and does set it.
+	t.Run("a launch keeps approval and recording set on the entry", func(t *testing.T) {
+		flags := func() string {
+			t.Helper()
+			var got string
+			if err := db.Pool.QueryRow(ctx, `SELECT require_approval || ' ' || record_session FROM pam_entries
+				WHERE id = $1::uuid`, entryID).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		if _, err := db.Pool.Exec(ctx, `UPDATE pam_entries SET require_approval = true, record_session = true
+			WHERE id = $1::uuid`, entryID); err != nil {
+			t.Fatal(err)
+		}
+		if code, body := call(as(org, stranger), http.MethodPost, "/guacamole/connections/"+routeID+"/request", `{}`); code != http.StatusForbidden {
+			t.Errorf("a request from an ungranted user = %d %v, want 403", code, body)
+		}
+		if code, body := connect(granted); code != http.StatusForbidden || body["approval_required"] != true {
+			t.Errorf("connect without an approval = %d %v, want 403 approval_required", code, body)
+		}
+		if got := flags(); got != "true true" {
+			t.Errorf("approval and recording after the launch: %s, want both kept", got)
+		}
+		if code, body := call(adminAPI, http.MethodPut, "/guacamole/connections/"+routeID+"/credential",
+			`{"require_approval":false,"record_session":false}`); code != http.StatusOK {
+			t.Fatalf("set credential: %d %v", code, body)
+		}
+		if got := flags(); got != "false false" {
+			t.Errorf("approval and recording after an administrator turned them off on the route: %s", got)
+		}
+		if code, body := connect(granted); code != http.StatusOK {
+			t.Errorf("connect = %d %v, want 200", code, body)
+		}
+	})
+
 	// The route's credential settings reach the entry: with approval required,
 	// the granted user needs a request approved by somebody else, once.
 	t.Run("approval saved on the route gates the entry launch, single use", func(t *testing.T) {

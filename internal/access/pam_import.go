@@ -388,6 +388,13 @@ func (s *Service) handlePamImportRDM(c *gin.Context) {
 			continue
 		}
 
+		if pamEntryTypeByName[item.EntryType].Protocol != "" {
+			if err := pamTargetRefusal(ctx, item.Hostname, false); err != nil {
+				result.Skipped = append(result.Skipped, PamImportSkip{Name: item.Name, Reason: "target refused: " + err.Error()})
+				continue
+			}
+		}
+
 		entryID := uuid.New().String()
 
 		vaultSecretID := ""

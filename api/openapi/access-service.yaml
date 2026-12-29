@@ -2684,7 +2684,9 @@ paths:
     get:
       tags: [PAM Entries]
       summary: Get entry
-      description: Requires a `view` grant (or admin). Never returns secret material.
+      description: >-
+        Requires a `view` grant (or admin). Never returns secret material: a
+        secret held in `settings` reads as `__openidx_stored_secret__`.
       operationId: pamGetEntry
       parameters:
         - $ref: '#/components/parameters/IdPath'
@@ -2723,16 +2725,46 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '403':
           description: >-
-            Not permitted, or `session_policy_admin_only`: an editor who is not an
-            administrator tried to weaken the certificate check, pin a new
-            certificate or open a clipboard or file channel.
+            Not permitted, or `entry_policy_admin_only`: an editor who is not an
+            administrator would have changed the entry's protection, named in
+            `field`: `folder_id`, `tags`, `allow_reveal`, `require_approval`,
+            `record_session`, `require_moderator`, `dual_control_required`,
+            `exclusive_checkout`, `break_glass_enabled`, `renderer`,
+            `rdp_cert_mode`, `rdp_cert_fingerprints`, `allow_copy`,
+            `allow_paste`, `allow_file_transfer`, `hostname` or `port` (of an
+            entry on the OpenZiti overlay), or `settings.<key>` for a setting
+            other than those for how a session looks and types (`color-depth`,
+            `color-scheme`, fonts, size, keyboard layout, locale, time zone and
+            the like). An unchanged value passes. A boolean, `folder_id`, `tags`
+            or setting left out counts as a change when the entry holds one;
+            `require_moderator` and the five session-policy fields are kept when
+            left out. Or
+            `target_change_needs_credential`: they changed the hostname, port,
+            URL origin, username or domain of an entry that keeps a stored credential without sending
+            a new `secret` (a linked credential overrides one), or
+            `target_change_rotated_credential`: they changed one of those on an
+            entry whose own secret has a rotation policy, or
+            `credential_link_admin_only`: they linked a credential entry.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  code:
+                    type: string
+                  field:
+                    type: string
+                    description: Sent with `entry_policy_admin_only`.
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
           description: >-
-            The entry was moved, put on or taken off the overlay, or removed
-            while it was being saved, so it was not saved. A `secret` in the
-            request is already stored. Load the entry again.
+            The entry's address, URL, settings, secret, credential link, folder,
+            tags or protection changed, it was put on or taken off the overlay,
+            or it was removed while it was being saved, so it was not saved, nor was a `secret` in
+            the request. Load the entry again.
         '502':
           description: >-
             The entry is on the OpenZiti overlay and its new hostname or port
@@ -2740,8 +2772,9 @@ paths:
         '503':
           description: >-
             The entry is on the OpenZiti overlay, its hostname or port would
-            change and OpenZiti is not connected (`ziti_unavailable`), or the
-            credential vault is not available. The entry is unchanged.
+            change and OpenZiti is not connected (`ziti_unavailable`), the
+            credential vault is not available, or the hostname cannot be judged
+            yet (`target_refused`). The entry is unchanged.
     delete:
       tags: [PAM Entries]
       summary: Delete entry
@@ -2960,7 +2993,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/PamDualControlPending'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Not permitted, or `target_refused`: the entry's hostname or RDP
+            gateway may not be reached. No approval is spent.
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -3034,7 +3069,9 @@ paths:
         '101':
           description: Switching protocols (WebSocket session established)
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Not permitted, or `target_refused`: the entry's hostname or RDP
+            gateway may not be reached. No approval is spent.
         '404':
           $ref: '#/components/responses/NotFound'
 
@@ -3990,8 +4027,14 @@ paths:
                   reach_mode: {type: string, enum: [ziti]}
                   ziti_service_name: {type: string}
                   ziti_intercept_port: {type: integer}
+        '400':
+          description: >-
+            Not an entry that can be put on the overlay, or `target_refused`: its
+            hostname may not be reached.
         '409':
-          description: No free broker loopback port available
+          description: >-
+            No free broker loopback port available, or `gateway_on_overlay`: the
+            entry uses an RDP gateway.
           content:
             application/json:
               schema:
@@ -13702,6 +13745,11 @@ components:
         url: {type: string}
         settings:
           type: object
+          description: >-
+            A non-empty value whose name marks a secret (`password`,
+            `passphrase`, `private-key`, `client-key`, `secret`, `token`,
+            `preconnection-blob` and the like, at any depth) is returned as
+            `__openidx_stored_secret__`, to every caller.
           additionalProperties: true
         has_secret: {type: boolean}
         credential_entry_id: {type: string, format: uuid}
@@ -13767,6 +13815,14 @@ components:
           description: Required for website entries
         settings:
           type: object
+          description: >-
+            Guacamole connection parameters. One that would move the connection,
+            write on the broker or override the entry's own fields is refused
+            (`setting_not_allowed`); `gateway-*`, `password-regex`,
+            `ssh_host_key` and `host-key` are an administrator's, and an entry on the overlay takes no gateway.
+            `__openidx_stored_secret__` in a secret setting keeps the value
+            stored under that name; where there is none the save is refused
+            (400 `setting_placeholder_unknown`).
           additionalProperties: true
         secret:
           type: string
