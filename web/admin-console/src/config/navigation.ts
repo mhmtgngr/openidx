@@ -233,6 +233,7 @@ export const navigation: NavDomainGroup[] = [
               { name: 'Network Topology', nameKey: 'nav.items.networkTopology', href: '/network-topology', icon: Share2, minRole: 'operator', keywords: ['map', 'overlay', 'graph', 'topology'] },
               { name: 'Connectors', nameKey: 'nav.items.connectors', href: '/connectors', icon: Server, minRole: 'admin', keywords: ['connector', 'bağlayıcı', 'edge router', 'site', 'enroll'] },
               { name: 'Network Setup', nameKey: 'nav.items.networkSetup', href: '/ziti-setup', icon: Server, minRole: 'admin', keywords: ['ziti setup', 'controller', 'router'] },
+              { name: 'Network Path', nameKey: 'nav.items.networkPath', href: '/network-path', icon: Share2, minRole: 'admin', keywords: ['trace', 'diagnose', 'unreachable', 'router'] },
               { name: 'Ziti Discovery', nameKey: 'nav.items.zitiDiscovery', href: '/ziti-discovery', icon: Search, minRole: 'admin', keywords: ['scan', 'discover services'] },
               { name: 'AI Insights', nameKey: 'nav.items.aiInsights', href: '/ziti-ai-insights', icon: Brain, minRole: 'admin', keywords: ['anomaly', 'risk score', 'quarantine', 'ai'] },
             ],

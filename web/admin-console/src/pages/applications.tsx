@@ -43,6 +43,7 @@ import { PublishToVendorDialog } from '../components/publish-to-vendor-dialog'
 import { AccessPlansSection } from '../components/access-plans-section'
 import { AppRequestsSection } from '../components/app-requests-section'
 import { OperatorAssistantCard } from '../components/operator-assistant-card'
+import { RouterCoverageWarning } from '../components/router-coverage-warning'
 
 interface Application {
   id: string
@@ -435,6 +436,8 @@ export function ApplicationsPage() {
           <Plus className="mr-2 h-4 w-4" /> {t('pages.applications.register')}
         </Button>
       </div>
+
+      <RouterCoverageWarning />
 
       <Card>
         <CardHeader>

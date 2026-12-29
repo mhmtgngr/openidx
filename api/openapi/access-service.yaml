@@ -570,6 +570,83 @@ paths:
         '403': { description: Not an admin }
         '404': { description: The resource has no target }
 
+  /api/v1/access/network-path:
+    get:
+      tags: [OpenZiti Overlay]
+      summary: Trace the path from a device or person to an application
+      description: >-
+        Admin role. Seven hops in order (identity, controller, router,
+        service, policy, terminator, target), each ok, fail or unknown with
+        a reason code, and the first failing hop. Read-only: stored state and
+        the controller's management API. The application, device and person
+        are the caller's organization's; anything else is 404. No router,
+        terminator or address is named. For a person, subject.via says what
+        dials for them, one of their devices or the access service.
+      operationId: traceNetworkPath
+      x-openidx-handler: internal/access.(*Service).handleNetworkPath
+      parameters:
+        - name: app
+          in: query
+          required: true
+          description: Application id.
+          schema:
+            type: string
+        - name: device
+          in: query
+          required: false
+          description: Agent id. Exactly one of device or user.
+          schema:
+            type: string
+        - name: user
+          in: query
+          required: false
+          description: User id. Exactly one of device or user.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/access/network-path/router-coverage:
+    get:
+      tags: [OpenZiti Overlay]
+      summary: Applications that depend on one router or have none
+      description: >-
+        Admin role. The organization's overlay applications that fewer than
+        two online routers host, or that a client may enter by fewer than two,
+        and how many could not be checked.
+      operationId: networkRouterCoverage
+      x-openidx-handler: internal/access.(*Service).handleRouterCoverage
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
   /api/v1/access/network-policy:
     get:
       tags: [Network Resources]

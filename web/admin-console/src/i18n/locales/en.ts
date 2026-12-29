@@ -1106,6 +1106,7 @@ const en = {
       zitiNetwork: 'Ziti Network',
       networkTopology: 'Network Topology',
       zitiDiscovery: 'Ziti Discovery',
+      networkPath: 'Network Path',
       aiInsights: 'AI Insights',
       browzer: 'BrowZer',
       appPublish: 'App Publish',
@@ -10041,6 +10042,215 @@ const en = {
     },
     // Ziti service discovery. Protocol names, host:port pairs, the controller's
     // service id and the URL-path example are wire values and stay raw.
+    networkPath: {
+      title: 'Network path',
+      subtitle: 'Why one device or person can or cannot reach one application, hop by hop. Nothing is changed.',
+      resource: 'the path',
+      whatToDo: 'What to do',
+      pick: {
+        title: 'Choose the two ends',
+        description: 'A device or a person, and an application.',
+        kind: 'From',
+        device: 'Device',
+        user: 'Person',
+        app: 'Application',
+        search: 'Search people',
+        hint: 'Choose both ends to see the path.',
+      },
+      summary: {
+        failing: 'First failing hop: {{hop}}',
+        unknown: 'No hop failed, but {{n}} could not be checked',
+        ok: 'Every hop is in place',
+      },
+      status: {
+        ok: 'OK',
+        fail: 'Failing',
+        unknown: 'Unknown',
+      },
+      hops: {
+        identity: 'Identity is valid',
+        controller: 'Controller is reachable',
+        router: 'A router is reachable',
+        service: 'The service exists',
+        policy: 'Policy allows the connection',
+        terminator: 'The service is being served',
+        target: 'The target answers',
+      },
+      coverage: {
+        resource: 'router coverage',
+        title: 'Applications that stop if one router does',
+        one: 'depends on one router',
+        none: 'no online router serves it',
+        advice: 'Put a router in every network that holds an application, and at least two where it matters.',
+        unchecked: 'Router coverage could not be checked for {{n}} applications.',
+      },
+      via: {
+        device: 'Traced through this person\'s device: {{name}}',
+        access_service: 'The access service makes this connection for the person.',
+      },
+      codes: {
+        no_device: {
+          is: 'This application is reached from an enrolled device, and the person has none.',
+          todo: 'Have the person enrol a device.',
+        },
+        proxy_identity_missing: {
+          is: 'The controller has no identity for the access service.',
+          todo: 'Check the Network Setup page: the access service enrols its own identity when it connects.',
+        },
+        no_engagement: {
+          is: 'The person is external and has no running engagement that covers this application.',
+          todo: 'Check the vendor\'s engagements.',
+        },
+        judged_at_connect: {
+          is: 'The overlay allows it, but the access rules are judged only when the person connects.',
+          todo: 'If the connection is refused, check the application\'s access conditions.',
+        },
+        terminator_unhealthy: {
+          is: 'Every terminator on an online router ({{total}} in all) is marked failed by its health check.',
+          todo: 'Check that the target is running and reachable from the router that hosts it.',
+        },
+        device_quarantined: {
+          is: 'The device is quarantined.',
+          todo: 'Release it in Agent Fleet once the reason is dealt with.',
+        },
+        device_not_active: {
+          is: 'The device is not active (pending, suspended, revoked or retired).',
+          todo: 'Check the device in Agent Fleet; enrol it again if it was revoked.',
+        },
+        user_disabled: {
+          is: 'The account is disabled.',
+          todo: 'Enable the account on the Users page.',
+        },
+        no_overlay_identity: {
+          is: 'There is no overlay identity for this device or person.',
+          todo: 'Enrol the device again, or run the user sync on the Overlay Network page.',
+        },
+        identity_missing: {
+          is: 'The controller no longer has this identity.',
+          todo: 'Enrol the device again, or run the user sync.',
+        },
+        identity_disabled: {
+          is: 'The identity is disabled on the controller.',
+          todo: 'Check why it was disabled before enabling it again.',
+        },
+        identity_not_enrolled: {
+          is: 'The identity was made but never enrolled.',
+          todo: 'Open the agent on the device and let it finish enrolment.',
+        },
+        identity_no_credential: {
+          is: 'The identity has no way to sign in to the controller.',
+          todo: 'Enrol the device again.',
+        },
+        identity_valid: {
+          is: 'The identity exists and is enrolled.',
+          todo: 'Nothing to do.',
+        },
+        controller_answers: {
+          is: 'The controller answers.',
+          todo: 'Nothing to do.',
+        },
+        controller_unavailable: {
+          is: 'Not checked: the controller cannot be asked.',
+          todo: 'Fix the controller hop first.',
+        },
+        controller_read_failed: {
+          is: 'The controller did not answer this question.',
+          todo: 'Try again; if it repeats, check the access service log.',
+        },
+        overlay_not_configured: {
+          is: 'The overlay network is not connected.',
+          todo: 'Set it up on the Network Setup page.',
+        },
+        controller_unreachable: {
+          is: 'The controller cannot be reached from the access service.',
+          todo: 'Check that the controller is running and that the access service can reach it.',
+        },
+        router_not_checked: {
+          is: 'Not checked: the identity or the service is not known.',
+          todo: 'Fix the failing hop first.',
+        },
+        no_common_router: {
+          is: 'No router may carry this identity to this service.',
+          todo: 'Check the edge router policies of both.',
+        },
+        routers_offline: {
+          is: 'None of the {{total}} shared routers is online.',
+          todo: 'Start a router, or check that routers can reach the controller.',
+        },
+        identity_connected: {
+          is: 'The identity is connected to a router; {{n}} of {{total}} shared routers are online.',
+          todo: 'Nothing to do.',
+        },
+        tunnel_not_running: {
+          is: 'The device reports its tunnel is not running.',
+          todo: 'Start the agent\'s tunnel on the device.',
+        },
+        identity_not_connected: {
+          is: '{{n}} of {{total}} shared routers are online, but the identity is not connected to one now. Whether this device can reach them cannot be seen from here.',
+          todo: 'With the client running on the device, run "openidx-agent doctor --app <service>" there.',
+        },
+        service_exists: {
+          is: 'The application has a service on the overlay.',
+          todo: 'Nothing to do.',
+        },
+        app_disabled: {
+          is: 'The application is disabled.',
+          todo: 'Enable it on the Applications page.',
+        },
+        app_not_on_overlay: {
+          is: 'The application is not published on the overlay.',
+          todo: 'Publish it on the overlay first.',
+        },
+        service_missing: {
+          is: 'The controller has no service for this application.',
+          todo: 'Save the application again, then check the reconciler status on the Network Setup page.',
+        },
+        not_assigned: {
+          is: 'The person is not assigned to this application.',
+          todo: 'Assign the application to the person or one of their groups.',
+        },
+        policy_not_checked: {
+          is: 'Not checked: the identity or the service is not known.',
+          todo: 'Fix the failing hop first.',
+        },
+        dial_not_allowed: {
+          is: 'No dial policy lets this identity reach the service.',
+          todo: 'Check who is assigned to the application and the device\'s compliance.',
+        },
+        posture_judged_at_dial: {
+          is: 'A dial policy allows it, but a posture check is judged only when the device connects.',
+          todo: 'If the connection is refused, check the device\'s posture results.',
+        },
+        dial_allowed: {
+          is: 'A dial policy allows this identity to reach the service.',
+          todo: 'Nothing to do.',
+        },
+        terminator_not_checked: {
+          is: 'Not checked: the service is not known.',
+          todo: 'Fix the service hop first.',
+        },
+        no_terminator: {
+          is: 'Nothing is serving the service: it has no terminator.',
+          todo: 'Check that the router or access service that hosts it is running and may bind it.',
+        },
+        terminator_router_offline: {
+          is: 'Every terminator of the service ({{total}}) is on a router that is offline.',
+          todo: 'Start the router that hosts the service.',
+        },
+        terminator_present: {
+          is: '{{n}} of {{total}} terminators are on an online router.',
+          todo: 'Nothing to do.',
+        },
+        device_reports_dial_failures: {
+          is: 'The device reports {{n}} failed connections to this service in its last report.',
+          todo: 'Check that the target is running and reachable from the router that hosts it.',
+        },
+        target_not_observable: {
+          is: 'Whether the target answers cannot be seen from here.',
+          todo: 'Try it from the device, or run "openidx-agent doctor --app <service>" there.',
+        },
+      },
+    },
     zitiDiscovery: {
       selectService: 'Select {{name}}',
       title: 'Ziti Service Discovery',

@@ -1,0 +1,76 @@
+name: Live OpenZiti
+
+# A real OpenZiti controller and router, at the version the compose files pin,
+# against this repository's code (#1172 F2-8): the access service's Ziti
+# manager makes a service, the agent's own code enrols a device and dials it,
+# the grant is removed, and the same device's dial is refused while the service
+# stays up. The other Ziti tests stand in for the controller, so they cannot
+# tell what a real one does with what is sent to it.
+#
+# scripts/live-ziti-test.sh starts the two from the release binary, pinned by
+# SHA-256, and refuses to run when the compose files pin another version.
+# Actions are pinned to a commit and the database image to a digest.
+
+on:
+  pull_request:
+    paths:
+      - "internal/access/**"
+      - "agent/**"
+      - "internal/migrations/**"
+      - "scripts/live-ziti-test.sh"
+      - "deployments/docker/docker-compose.yml"
+      - ".github/workflows/live-openziti.yml"
+      - "go.mod"
+      - "go.sum"
+  push:
+    branches: [main]
+    paths:
+      - "internal/access/**"
+      - "agent/**"
+      - "internal/migrations/**"
+      - "scripts/live-ziti-test.sh"
+      - "deployments/docker/docker-compose.yml"
+      - ".github/workflows/live-openziti.yml"
+      - "go.mod"
+      - "go.sum"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-openziti-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    name: Service dial and revocation on a real controller
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16.15-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        env:
+          POSTGRES_DB: openidx_live
+          POSTGRES_PASSWORD: test_secret
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+
+      - name: Dial, revoke, and be refused
+        env:
+          TEST_POSTGRES_DSN: postgres://postgres:test_secret@127.0.0.1:5433/openidx_live?sslmode=disable
+        run: bash scripts/live-ziti-test.sh

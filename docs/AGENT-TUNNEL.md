@@ -268,6 +268,10 @@ when the tunnel is not connected, the reason first.
 
 ## Troubleshooting
 
+- **For one application that does not open**, run
+  `openidx-agent doctor --app <service>`: it uses the device's own identity to
+  check the controller, the service, the right to connect and the terminator,
+  then opens a connection, and stops at the first step that fails.
 - **Start with `openidx-agent doctor`.** It checks, on the device alone and
   without the server's help, the agent's setup, the path to the server (name
   lookup, connection, TLS, proxy, clock), the device's Ziti identity, the agent

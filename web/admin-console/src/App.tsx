@@ -50,7 +50,7 @@ import {
   ZitiNetwork,
   NetworkTopology,
   OpsCockpit,
-  ZitiDiscovery,
+  NetworkPath, ZitiDiscovery,
   ZitiAIInsights,
   BrowzerManagement,
   Certificates,
@@ -317,6 +317,7 @@ function App() {
         <Route path="network-topology" element={<NetworkTopology />} />
         <Route path="ops-cockpit" element={<OpsCockpit />} />
         <Route path="ziti-discovery" element={<ZitiDiscovery />} />
+        <Route path="network-path" element={<AdminRoute><NetworkPath /></AdminRoute>} />
         <Route path="ziti-ai-insights" element={<ZitiAIInsights />} />
         <Route path="browzer-management" element={<BrowzerManagement />} />
         <Route path="app-publish" element={<AppPublish />} />

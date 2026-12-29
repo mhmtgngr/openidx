@@ -112,6 +112,7 @@ nav:
       - Alerts and Service Objectives: deployment/alerts.md
       - AWS (Terraform): deployment/aws.md
       - Split-site Azure Router: deployment/split-site-azure-router.md
+      - OpenZiti on Compose (backup, signer rotation): deployment/ziti-controller-runbook.md
       - Configuration Reference: deployment/configuration.md
 
   - Release Notes:
