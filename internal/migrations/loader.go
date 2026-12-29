@@ -2043,5 +2043,12 @@ func allMigrations() []*Migration {
 			UpSQL:       campaignDeadlineCutoverUp,
 			DownSQL:     campaignDeadlineCutoverDown,
 		},
+		{
+			Version:     289,
+			Name:        "cli_oauth_client",
+			Description: "Seed the openidx-cli public (PKCE) OAuth client for the openidx command's sign-in, with the loopback redirect http://127.0.0.1/callback (any port), refresh tokens and access to OpenIDX's APIs.",
+			UpSQL:       cliClientUp,
+			DownSQL:     cliClientDown,
+		},
 	}
 }

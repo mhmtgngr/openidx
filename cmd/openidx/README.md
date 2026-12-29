@@ -1,6 +1,26 @@
 # OpenIDX CLI
 
-The unified developer CLI tool for OpenIDX provides a convenient interface for common development tasks.
+One command for two audiences: the person who uses an OpenIDX server, and the
+developer or operator who runs it.
+
+## Using a server
+
+```bash
+openidx login --server https://openidx.example.com
+openidx whoami
+openidx apps
+openidx requests
+openidx requests create --type pam_entry --id <entry id> --duration 1h
+openidx ssh build-box
+openidx logout
+```
+
+Sign-in goes through the system browser (authorization code with PKCE and a
+loopback redirect on `127.0.0.1`). Tokens are kept in one file only you can
+read. `openidx ssh` uses a certificate made for that one connection. Output is
+plain text, or JSON with `--json`. The details, and how an administrator
+registers the OAuth client, are in
+[the guide](../../docs/docs/guides/CLI.md). The code is in `userclient/`.
 
 ## Installation
 
@@ -218,6 +238,7 @@ openidx status -w -i 5
 
 - `0` - Success
 - `1` - Error or failed health check
+- `openidx ssh` exits with `ssh`'s own status once `ssh` has run
 
 ## Configuration
 
