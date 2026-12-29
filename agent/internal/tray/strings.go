@@ -1,8 +1,15 @@
 package tray
 
+import (
+	"github.com/openidx/openidx/agent/internal/desktoppam"
+	"github.com/openidx/openidx/agent/internal/sso"
+)
+
 // strs is every user-facing string the tray shows: menu labels, tooltips,
-// status lines and notifications. One table per language, so a new item
-// cannot be added in English only without a test noticing (see strings_test).
+// status lines, dialogs and notifications. One table per language, so a new
+// item cannot be added in English only, or with different placeholders,
+// without a test noticing (see strings_test). The device states' words are
+// shared with `openidx-agent status` (internal/devicestate).
 type strs struct {
 	Lang string
 
@@ -16,8 +23,8 @@ type strs struct {
 	// is signed in (which only My Connections, device claiming and a fresh second
 	// factor need). SignedOutNote is the second said as information, not as a
 	// fault.
-	DevEnrolled, DevRevoked, DevNotAccepted, DevUnknown, SignedOutNote string
-	ConnSignIn, ConnSignInTip                                          string
+	DevicePrefix, DevNoService, ReEnrollHint, SignedOutNote string
+	ConnSignIn, ConnSignInTip                               string
 
 	ClaimSignIn, ClaimNow, ClaimTip string
 
@@ -44,6 +51,24 @@ type strs struct {
 	// Why a connection did not open (9b): the server's ladder in the tray's
 	// own words, and waiting for the device's next report after a fix.
 	DiagNothingWrong, RecheckAsk, RecheckNoReport, RecheckFixed string
+
+	// Device health and the local refusal to launch.
+	RefusalSuspended, RefusalCritical, RefusalFooter, HowToFix string
+	NotCompliant, HealthIssueOne, HealthIssuesN                string
+	CheckNames, Severities, Results                            map[string]string
+
+	ConsentCaption, ConsentView, ConsentControl string
+
+	JustifyPrompt, JustifyTooShort, JustifyTooLong, SignInFirst, RequestSentReason, RequestReason string
+
+	UpdateNotConfigured, UpdateCheckFailed, UpdateNoManifest, UpdateAvailable, UpdateCurrent string
+
+	AboutVersion, AboutChannel, AboutPaused, AboutUpdateFailed, AboutInstalling, AboutUpToDate string
+	AboutServer, AboutNotEnrolled, AboutAgentID, AboutDeviceID, AboutConfig                    string
+	AboutSignedIn, AboutSignedOut, AboutUnclaimed                                              string
+
+	Claimed, ClaimOwnedByAnother string
+	Connect                      desktoppam.Words
 }
 
 var enStrings = strs{
@@ -55,8 +80,8 @@ var enStrings = strs{
 	SignOut: "Sign out", SignOutTip: "Sign out",
 	SignInFailed: "Sign-in failed",
 
-	DevEnrolled: "device: enrolled", DevRevoked: "device: REVOKED by an administrator",
-	DevNotAccepted: "device: NOT ACCEPTED · enroll it again", DevUnknown: "device: unknown",
+	DevicePrefix: "device: %s", DevNoService: "device: the OpenIDX service is not answering",
+	ReEnrollHint:  "enroll it again",
 	SignedOutNote: "not signed in (only My Connections needs it)",
 	ConnSignIn:    "Sign in to see My Connections…", ConnSignInTip: "Sign in once; your connections are then listed",
 
@@ -108,6 +133,59 @@ var enStrings = strs{
 		"device's next check and tells you the result.",
 	RecheckNoReport: "Your device has not reported yet. Make sure it is on and connected, then try again.",
 	RecheckFixed:    "Your device passes its checks now. Click the connection again.",
+
+	RefusalSuspended: "An administrator has suspended this device, so privileged connections " +
+		"cannot be started from it.\n\nContact your administrator.",
+	RefusalCritical: "This device fails a critical security check, so privileged connections " +
+		"cannot be started from it until it is fixed.",
+	RefusalFooter: "Device health in the OpenIDX menu lists what to do.",
+	HowToFix:      "How to fix it:",
+	NotCompliant:  "NOT COMPLIANT", HealthIssueOne: "1 health issue", HealthIssuesN: "%d health issues",
+	CheckNames: map[string]string{
+		"disk_encryption": "Disk encryption", "firewall": "Firewall", "antivirus": "Antivirus",
+		"edr": "Endpoint protection", "os_version": "Windows version", "patch_level": "Windows updates",
+		"screen_lock": "Screen lock", "domain_joined": "Domain membership",
+		"process_running": "Required software", "integrity": "Agent integrity",
+		"agent_version": "OpenIDX agent version",
+	},
+	Severities: map[string]string{"critical": "critical", "high": "high", "medium": "medium", "low": "low"},
+	Results:    map[string]string{"fail": "fail", "error": "error", "warn": "warn"},
+
+	ConsentCaption: "OpenIDX remote support",
+	ConsentView: "An OpenIDX administrator is asking for remote support on this device.\n\n" +
+		"If you allow it, the administrator will see your screen until the session ends. " +
+		"The OpenIDX icon shows a banner for as long as it lasts.\n\nAllow remote support?",
+	ConsentControl: "An OpenIDX administrator is asking for remote support on this device.\n\n" +
+		"If you allow it, the administrator will see your screen and control this device until the session ends. " +
+		"The OpenIDX icon shows a banner for as long as it lasts.\n\nAllow remote support?",
+
+	JustifyPrompt: "This connection asks why you are opening it.\n\n" +
+		"Write what you need to do and why (%d to %d characters). Your approver reads it.",
+	JustifyTooShort:   "Please write at least %d characters: what you need to do and why.",
+	JustifyTooLong:    "Please keep the reason under %d characters.",
+	SignInFirst:       "Sign in first, then open the connection again.",
+	RequestSentReason: "Your request was sent with your reason. You can connect once it is approved.",
+	RequestReason:     "Requested from the OpenIDX tray on %s",
+
+	UpdateNotConfigured: "Automatic updates are not configured on this device.\n\nYou are on OpenIDX %s.",
+	UpdateCheckFailed:   "The update server could not be checked.\n\n%s",
+	UpdateNoManifest:    "The update server answered with no manifest.",
+	UpdateAvailable: "OpenIDX %s is available; you are on %s.\n\n" +
+		"The OpenIDX service installs updates on its own, within six hours.",
+	UpdateCurrent: "OpenIDX %s is up to date.",
+
+	AboutVersion: "OpenIDX agent %s", AboutChannel: "Update channel: %s",
+	AboutPaused: "(updates paused by your organization)", AboutUpdateFailed: "Last update: failed",
+	AboutInstalling: "Last update: installing", AboutUpToDate: "Last update check: up to date",
+	AboutServer: "Server: %s", AboutNotEnrolled: "(not enrolled)", AboutAgentID: "Agent ID: %s",
+	AboutDeviceID: "Device ID: %s", AboutConfig: "Configuration: %s",
+	AboutSignedIn:  "Signed in: yes",
+	AboutSignedOut: "Signed in: no (the network works without it; My Connections needs it)",
+	AboutUnclaimed: "Owner: nobody yet. Sign in to claim this device.",
+
+	Claimed:             sso.ClaimedMessage,
+	ClaimOwnedByAnother: sso.ClaimOwnedByAnotherMsg,
+	Connect:             desktoppam.EnglishWords,
 }
 
 var trStrings = strs{
@@ -119,8 +197,8 @@ var trStrings = strs{
 	SignOut: "Oturumu kapat", SignOutTip: "Oturumu kapat",
 	SignInFailed: "Oturum açılamadı",
 
-	DevEnrolled: "cihaz: kayıtlı", DevRevoked: "cihaz: yönetici tarafından İPTAL EDİLDİ",
-	DevNotAccepted: "cihaz: KABUL EDİLMİYOR · yeniden kaydedin", DevUnknown: "cihaz: bilinmiyor",
+	DevicePrefix: "cihaz: %s", DevNoService: "cihaz: OpenIDX servisi yanıt vermiyor",
+	ReEnrollHint:  "yeniden kaydedin",
 	SignedOutNote: "oturum açık değil (yalnızca Bağlantılarım için gerekir)",
 	ConnSignIn:    "Bağlantılarımı görmek için oturum aç…", ConnSignInTip: "Bir kez oturum açın; bağlantılarınız listelenir",
 
@@ -174,6 +252,67 @@ var trStrings = strs{
 		"denetimini en fazla bir dakika bekler ve sonucu söyler.",
 	RecheckNoReport: "Cihazınız henüz rapor göndermedi. Açık ve bağlı olduğundan emin olup yeniden deneyin.",
 	RecheckFixed:    "Cihazınız artık denetimleri geçiyor. Bağlantıya yeniden tıklayın.",
+
+	RefusalSuspended: "Bir yönetici bu cihazı askıya aldı; bu yüzden buradan ayrıcalıklı bağlantı " +
+		"başlatılamaz.\n\nYöneticinize başvurun.",
+	RefusalCritical: "Bu cihaz kritik bir güvenlik denetiminden geçemiyor; sorun giderilene kadar " +
+		"buradan ayrıcalıklı bağlantı başlatılamaz.",
+	RefusalFooter: "Yapmanız gerekenler OpenIDX menüsünde Cihaz sağlığı altında listelenir.",
+	HowToFix:      "Nasıl düzeltilir:",
+	NotCompliant:  "UYUMSUZ", HealthIssueOne: "1 sağlık sorunu", HealthIssuesN: "%d sağlık sorunu",
+	CheckNames: map[string]string{
+		"disk_encryption": "Disk şifreleme", "firewall": "Güvenlik duvarı", "antivirus": "Virüsten koruma",
+		"edr": "Uç nokta koruması", "os_version": "Windows sürümü", "patch_level": "Windows güncellemeleri",
+		"screen_lock": "Ekran kilidi", "domain_joined": "Etki alanı üyeliği",
+		"process_running": "Gerekli yazılım", "integrity": "Ajan bütünlüğü",
+		"agent_version": "OpenIDX ajan sürümü",
+	},
+	Severities: map[string]string{"critical": "kritik", "high": "yüksek", "medium": "orta", "low": "düşük"},
+	Results:    map[string]string{"fail": "başarısız", "error": "denetlenemedi", "warn": "uyarı"},
+
+	ConsentCaption: "OpenIDX uzaktan destek",
+	ConsentView: "Bir OpenIDX yöneticisi bu cihaza uzaktan destek vermek istiyor.\n\n" +
+		"İzin verirseniz yönetici, oturum bitene kadar ekranınızı görebilecek. " +
+		"Oturum sürdükçe OpenIDX simgesinde bir uyarı gösterilir.\n\nUzaktan desteğe izin veriyor musunuz?",
+	ConsentControl: "Bir OpenIDX yöneticisi bu cihaza uzaktan destek vermek istiyor.\n\n" +
+		"İzin verirseniz yönetici, oturum bitene kadar ekranınızı görebilecek ve bu cihazı denetleyebilecek. " +
+		"Oturum sürdükçe OpenIDX simgesinde bir uyarı gösterilir.\n\nUzaktan desteğe izin veriyor musunuz?",
+
+	JustifyPrompt: "Bu bağlantıyı neden açtığınızı belirtmeniz gerekiyor.\n\n" +
+		"Ne yapacağınızı ve nedenini yazın (%d ile %d karakter arası). Onaylayan kişi bunu okur.",
+	JustifyTooShort:   "Lütfen en az %d karakter yazın: ne yapacağınız ve nedeni.",
+	JustifyTooLong:    "Lütfen gerekçeyi en fazla %d karakterle yazın.",
+	SignInFirst:       "Önce oturum açın, sonra bağlantıyı yeniden açın.",
+	RequestSentReason: "İsteğiniz gerekçenizle birlikte gönderildi. Onaylandığında bağlanabilirsiniz.",
+	RequestReason:     "%s bilgisayarındaki OpenIDX tepsisinden istendi",
+
+	UpdateNotConfigured: "Bu cihazda otomatik güncelleme yapılandırılmamış.\n\nKullandığınız sürüm: OpenIDX %s.",
+	UpdateCheckFailed:   "Güncelleme sunucusu denetlenemedi.\n\n%s",
+	UpdateNoManifest:    "Güncelleme sunucusu sürüm bilgisi göndermedi.",
+	UpdateAvailable: "OpenIDX %s yayınlandı; sizdeki sürüm %s.\n\n" +
+		"OpenIDX servisi güncellemeyi altı saat içinde kendisi kurar.",
+	UpdateCurrent: "OpenIDX %s güncel.",
+
+	AboutVersion: "OpenIDX ajanı %s", AboutChannel: "Güncelleme kanalı: %s",
+	AboutPaused: "(güncellemeler kuruluşunuz tarafından duraklatıldı)", AboutUpdateFailed: "Son güncelleme: başarısız",
+	AboutInstalling: "Son güncelleme: kuruluyor", AboutUpToDate: "Son güncelleme denetimi: sürüm güncel",
+	AboutServer: "Sunucu: %s", AboutNotEnrolled: "(kayıtlı değil)", AboutAgentID: "Ajan kimliği: %s",
+	AboutDeviceID: "Cihaz kimliği: %s", AboutConfig: "Yapılandırma: %s",
+	AboutSignedIn:  "Oturum açık: evet",
+	AboutSignedOut: "Oturum açık: hayır (ağ oturum olmadan da çalışır; Bağlantılarım için gerekir)",
+	AboutUnclaimed: "Sahibi: henüz yok. Bu cihazı sahiplenmek için oturum açın.",
+
+	Claimed:             "Bu cihaz artık sizin.",
+	ClaimOwnedByAnother: "Bu cihaz kuruluşunuzdaki başka bir kişiye ait. Bir yönetici cihazı size aktarabilir.",
+	Connect: desktoppam.Words{
+		StepUp:         "Bu bağlantı yakın zamanda doğrulanmış bir ikinci faktör gerektiriyor. Oturumu kapatıp yeniden açın ve tekrar deneyin.",
+		Justify:        "Bu bağlantıyı neden açtığınızı belirtmeniz gerekiyor. Bir gerekçe yazıp isteği gönderin.",
+		Approval:       "Bu bağlantı onaylanmış bir erişim isteği gerektiriyor. Yöneticinize başvurun ya da OpenIDX portalından istek açın.",
+		SessionExpired: "Oturumunuzun süresi doldu. Yeniden oturum açın.",
+		Refused:        "Sunucu bağlantıyı reddetti: %s",
+		RefusedStatus:  "Sunucu bağlantıyı reddetti (HTTP %d).",
+		Failed:         "Bağlantı başlatılamadı: %s",
+	},
 }
 
 // langTurkish is the primary language id of Turkish (LANG_TURKISH).

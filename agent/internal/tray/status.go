@@ -1,6 +1,34 @@
 package tray
 
-import "github.com/openidx/openidx/agent/internal/ipc"
+import (
+	"fmt"
+
+	"go.uber.org/zap"
+
+	"github.com/openidx/openidx/agent/internal/devicestate"
+	"github.com/openidx/openidx/agent/internal/ipc"
+)
+
+// StatusLogMessage and StatusLogField are the log line LogStatus writes.
+const (
+	StatusLogMessage = "tray: status"
+	StatusLogField   = "device"
+)
+
+// LogStatus records what the status line shows. The tray calls it when that
+// changes: the menu itself can only be read by looking at the screen. The state
+// is its key, which does not follow the display language.
+func LogStatus(logger *zap.Logger, state devicestate.State, line string) {
+	logger.Info(StatusLogMessage, zap.String(StatusLogField, string(state)), zap.String("line", line))
+}
+
+// shownState is the state behind the status line composeStatus writes.
+func shownState(serverKnown bool, st *ipc.Status) devicestate.State {
+	if st == nil && !serverKnown {
+		return devicestate.NotEnrolled
+	}
+	return devicestate.FromService(st)
+}
 
 // composeStatus is the tray's one-line status, from the sign-in state, whether
 // a server is known (the device is enrolled, or --server was passed), and the
@@ -18,22 +46,28 @@ func composeStatus(signedIn, serverKnown bool, st *ipc.Status) string {
 	if signedIn {
 		person = T.SignedIn
 	}
-	switch {
-	case st != nil && st.Revoked:
-		return T.DevRevoked + " · " + person
-	case needsReEnrollment(st):
-		return T.DevNotAccepted + " · " + person
-	case st != nil && st.Enrolled:
-		dev := T.DevEnrolled
+	if st == nil {
+		if !serverKnown {
+			return T.NotEnrolledStatus
+		}
+		return T.DevNoService + " · " + person
+	}
+	state := devicestate.FromService(st)
+	dev := fmt.Sprintf(T.DevicePrefix, state.In(T.Lang).Word)
+	switch state {
+	case devicestate.NotEnrolled:
+		return T.NotEnrolledStatus
+	case devicestate.Revoked:
+	case devicestate.CredentialInvalid:
+		dev += " · " + T.ReEnrollHint
+	default:
 		if st.ZitiEnrolled {
 			dev += " · ziti"
 		}
-		if note := postureNote(st); note != "" {
+		// A suspended device's posture note is its state, already said.
+		if note := postureNote(st); note != "" && state != devicestate.Suspended {
 			dev += " · " + note
 		}
-		return dev + " · " + person
-	case st != nil && !st.Enrolled, !serverKnown:
-		return T.NotEnrolledStatus
 	}
-	return T.DevUnknown + " · " + person
+	return dev + " · " + person
 }

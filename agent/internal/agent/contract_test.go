@@ -274,6 +274,7 @@ func TestContractConfig(t *testing.T) {
 			{Type: "disk_encryption", Severity: "critical", Disabled: true},
 		},
 		ReportInterval: "1h", EnforcementPolicy: "enforce", OrgNetworkPolicy: &policy, Unclaimed: true,
+		EnrollmentStatus: "active", DeviceTrusted: true,
 		RemoteSupport: &RemoteSupportBlock{
 			SessionID: "session-1", Mode: "control", WSPath: "/api/v1/access/agent/remote-support/sessions/session-1/ws",
 			Recording: true, ConsentRequired: true, ConsentStatus: "pending",

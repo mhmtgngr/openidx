@@ -268,7 +268,7 @@ disk. S3 backend inherits the same framing.
 | Elevation | A signed-in user who is not an administrator registers, lists, tests or deletes the organization's audit-event webhook subscriptions | `/api/v1/audit/webhooks` needs `admin` or `super_admin` (`requireWebhookAdmin`, `internal/audit/stream.go`); `internal/audit/webhook_admin_gate_testdb_test.go` drives each route through the routes as `cmd/audit-service` mounts them |
 | DoS | Audit backend down ⇒ silent audit loss | Health/readiness endpoints per service; operational control §5.2 requires verifying a test admin action lands in `unified_audit_events` |
 
-### 4.9 Agents (desktop Go agent, Android)
+### 4.9 Clients (endpoint agent, companion app, Android agent)
 
 Enrollment is QR + OAuth; Android adds **Play Integrity** verification
 (`internal/access/play_integrity.go`) and posture checks feed policy. Remote
@@ -306,6 +306,38 @@ fleet nor lets a request be replayed
 (`internal/access/agent_signed_requests_testdb_test.go`). On Windows the service
 signs for the tray and the desktop app, and only the requests those make. An
 agent without a key, the Android agent among them, is known by its token alone.
+
+#### The companion app (`client/`, Flutter)
+
+The app is a shell over the same Go engine as the agent: in the app's own
+process on Android and iOS (`agent/mobile`, gomobile), and through a local
+`openidx-agent serve` process on a desktop.
+
+| Threat | Vector | Mitigation |
+|---|---|---|
+| Info disclosure | The stored session or the agent's credential read out of a phone's files or a backup | The engine seals both with a key held in the Android Keystore or the iOS Keychain, and does not start on a phone without one (`agent/mobile/keystore.go`, `resealExisting` in `agent/mobile/mobile.go`). Android backup and device-to-device transfer are off, and on iOS the engine's directory is excluded from backup (`scripts/check-mobile-secrets-at-rest.sh`). The app's own secrets, authenticator seeds among them, are held through the platform keystore or keychain (`client/lib/state/api_providers.dart`) |
+| Spoofing | Another app receives the sign-in redirect, whose `openidx://` scheme any app can register | Authorization code with PKCE (S256): the code is exchanged only with the verifier the engine kept, and only for the `state` it issued (`StartMobileLogin`, `MobileLogin.Exchange`, `agent/internal/sso/sso.go`). A session on a device enrolled to the person signing in is bound to it, so revoking the device ends the session |
+| Spoofing, elevation | Another account on a desktop talks to the engine's local control API, or answers in its place | macOS and Linux: a Unix socket in a directory of the user's own, which hands out only connections from the user the engine runs as. Windows: a loopback port that requires a random bearer token, written to a file only that user, SYSTEM and Administrators can open (`agent/internal/control`) |
+| Elevation | Someone holding an unlocked phone opens the app | An app lock with the device's biometrics or credential, which the person can turn on; its strict setting keeps the app locked when the device cannot authenticate (`client/lib/mobile/app_lock.dart`) |
+
+The app's posture summary comes from the engine's checks: a check with no
+implementation for the platform is marked unsupported, and compliance is then
+not claimed (`ComplianceOf`, `agent/internal/agent/posture.go`).
+
+#### The agent's update chain
+
+An update is an installer the agent runs with administrator rights, so what
+the feed says is not believed on its own. This is about self-update
+(`agent/internal/updater`); the Windows service checks about every six hours,
+and elsewhere an update is installed by `openidx-agent update --apply` or a fleet command.
+
+| Threat | Vector | Mitigation |
+|---|---|---|
+| Spoofing, tampering | Whoever serves or rewrites the update feed names their own installer and its digest | The manifest is signed, over its version, URL, digest and expiry, and verified against a publisher certificate built into the agent before anything is downloaded; a manifest without a valid signature installs nothing (`agent/internal/updater/trust.go`). An operator who publishes their own builds replaces that certificate with `update_trusted_cert` in `agent.json`, which the Windows service obeys only when no account but SYSTEM and administrators could have written the file |
+| Tampering | The installer changed in transit or on disk | The manifest and artifact URLs must be `https` (`http` to loopback only); the download is checked against the signed SHA-256, kept under a random name in a directory other accounts cannot write, and checked again before it is applied (`agent/internal/updater/updater.go`) |
+| Tampering | An old, correctly signed manifest served to hold devices on an old version, or to move them back | A manifest past its expiry is refused, and without a pin a device only moves forward. A version the server names for the device installs from that version's own manifest whatever its age, and moves a device back only when the server allows it (`agent/internal/updater/rings.go`) |
+| Elevation | A server, or an administrator of one, directs devices to another feed | The server chooses the feed, the version and a pause; which publisher a device trusts is not something it sends |
+| Info disclosure | The release signing key reaches a build that is not a release | In CI only release builds and the monthly re-signing of the release channel's manifest read it, in the `release-signing` environment (`.github/workflows/windows-client-build.yml`, `.github/workflows/agent-channel-refresh.yml`). A server that mirrors the channel signs each answer itself with `AGENT_MANIFEST_SIGNING_KEY` (`internal/access/agent_mirror.go`), so that server and its key are part of this chain |
 
 ### 4.10 Supply chain and SDLC
 

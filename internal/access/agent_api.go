@@ -2195,6 +2195,14 @@ func (h *AgentAPIHandler) HandleConfig(c *gin.Context) {
 		return
 
 	case "active":
+		// The default list, when there is none of the organization's own to
+		// send. The device is still told what it is.
+		fallback := func() agentConfigResponse {
+			cfg := h.defaultConfigWithSupport(ctx, agentID)
+			cfg.EnrollmentStatus, cfg.DeviceTrusted = status, trusted
+			return cfg
+		}
+
 		// 5. Query enabled posture checks ordered by severity, filtered to the
 		//    agent's platform when one was recorded at enrollment. platforms
 		//    is a JSONB array (see migration 202605150002); the ? operator
@@ -2222,7 +2230,7 @@ func (h *AgentAPIHandler) HandleConfig(c *gin.Context) {
 		if queryErr != nil {
 			h.logger.Warn("HandleConfig: could not query posture_checks",
 				logsafe.String("agent_id", agentID), zap.Error(queryErr))
-			h.writeActiveAgentConfig(c, agentID, h.defaultConfigWithSupport(ctx, agentID))
+			h.writeActiveAgentConfig(c, agentID, fallback())
 			return
 		}
 		defer rows.Close()
@@ -2261,7 +2269,7 @@ func (h *AgentAPIHandler) HandleConfig(c *gin.Context) {
 		// has a support session (and, for attended support, could never grant
 		// consent). checks stays empty; the rest of the config is the default.
 		if len(checks) == 0 {
-			h.writeActiveAgentConfig(c, agentID, h.defaultConfigWithSupport(ctx, agentID))
+			h.writeActiveAgentConfig(c, agentID, fallback())
 			return
 		}
 

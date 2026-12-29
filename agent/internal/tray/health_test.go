@@ -58,7 +58,7 @@ func TestPostureNoteAndTransition(t *testing.T) {
 	cases := map[string]*ipc.Status{
 		"":               {ComplianceStatus: "compliant"},
 		"NOT COMPLIANT":  {ComplianceStatus: "non_compliant", Issues: []ipc.PostureIssue{bitlocker}},
-		"SUSPENDED":      {ComplianceStatus: "compliant", EnforcementPolicy: "block"},
+		"On hold":        {ComplianceStatus: "compliant", EnforcementPolicy: "block"},
 		"1 health issue": {ComplianceStatus: "at_risk", Issues: []ipc.PostureIssue{{Check: "firewall"}}},
 		"2 health issues": {ComplianceStatus: "unknown",
 			Issues: []ipc.PostureIssue{{Check: "a"}, {Check: "b"}}},

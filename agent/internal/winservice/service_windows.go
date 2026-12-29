@@ -43,12 +43,14 @@ func (h *handler) statusProvider() ipc.Status {
 	var posture *agent.PostureSummary
 	var tun *tunnel.Status
 	var tunDetail string
-	var unclaimed, namesByAgent bool
+	var unclaimed, namesByAgent, trusted bool
+	var enrollmentStatus string
 	var target *updater.Target
 	var lastUpdate *updater.Result
 	h.mu.Lock()
 	if h.agent != nil {
 		unclaimed = h.agent.Unclaimed()
+		enrollmentStatus, trusted = h.agent.EnrollmentState()
 		target = h.agent.UpdateTarget()
 		lastUpdate = h.agent.LastUpdateResult()
 		rsActive, rsControlled = h.agent.RemoteSupportState()
@@ -75,6 +77,7 @@ func (h *handler) statusProvider() ipc.Status {
 		NamesByAgent:            namesByAgent,
 	}
 	st.Unclaimed = unclaimed
+	st.EnrollmentStatus, st.DeviceTrusted = enrollmentStatus, trusted
 	if target != nil {
 		st.UpdateChannel, st.UpdatePaused = target.Channel, target.Paused
 	}

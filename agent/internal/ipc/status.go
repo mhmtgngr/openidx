@@ -33,6 +33,11 @@ type Status struct {
 	// Revoked is true once the server has refused this device as revoked by
 	// an administrator. The tray shows it and offers no connections.
 	Revoked bool `json:"revoked,omitempty"`
+	// EnrollmentStatus is the server's word at the last config sync (pending,
+	// active, suspended) and DeviceTrusted its device-trust flag. Empty and
+	// false while the server has not answered.
+	EnrollmentStatus string `json:"enrollment_status,omitempty"`
+	DeviceTrusted    bool   `json:"device_trusted,omitempty"`
 	// AuthInvalid is true once the server has refused this device's credential
 	// (401) on several syncs in a row. Not revoked: enrolling the device again
 	// fixes it, and the tray says how.

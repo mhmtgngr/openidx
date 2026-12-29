@@ -1,8 +1,15 @@
 package tray
 
 import (
+	"os"
 	"reflect"
+	"regexp"
+	"slices"
 	"testing"
+
+	"github.com/openidx/openidx/agent/internal/desktoppam"
+	"github.com/openidx/openidx/agent/internal/ipc"
+	"github.com/openidx/openidx/agent/internal/sso"
 )
 
 func TestStringsFor(t *testing.T) {
@@ -23,18 +30,98 @@ func TestStringsFor(t *testing.T) {
 	}
 }
 
-// Every field is filled in both languages, so no label falls back to blank.
-func TestStringTablesComplete(t *testing.T) {
-	for _, tab := range []strs{enStrings, trStrings} {
-		v := reflect.ValueOf(tab)
+// Tests read the English table whatever the locale they run under.
+func TestMain(m *testing.M) {
+	T = &enStrings
+	os.Exit(m.Run())
+}
+
+// flatten lists a table's entries by key: every string field, and the entries
+// of its maps and nested tables.
+func flatten(prefix string, v reflect.Value, out map[string]string) {
+	switch v.Kind() {
+	case reflect.String:
+		out[prefix] = v.String()
+	case reflect.Struct:
 		for i := 0; i < v.NumField(); i++ {
-			if v.Field(i).String() == "" {
-				t.Errorf("%s: %s is empty", tab.Lang, v.Type().Field(i).Name)
+			flatten(prefix+"."+v.Type().Field(i).Name, v.Field(i), out)
+		}
+	case reflect.Map:
+		for _, k := range v.MapKeys() {
+			e := v.MapIndex(k)
+			flatten(prefix+"["+k.String()+"]", e, out)
+		}
+	default:
+		out[prefix] = "" // an entry this test cannot read fails as empty
+	}
+}
+
+var placeholder = regexp.MustCompile(`%[-+# 0-9.]*[a-zA-Z%]`)
+
+// Both languages have the same keys, none empty, each with the same
+// placeholders in the same order: fmt fills them by position.
+func TestStringTablesMatch(t *testing.T) {
+	tables := map[string][2]map[string]string{}
+	add := func(name string, en, tr any) {
+		a, b := map[string]string{}, map[string]string{}
+		flatten(name, reflect.ValueOf(en), a)
+		flatten(name, reflect.ValueOf(tr), b)
+		tables[name] = [2]map[string]string{a, b}
+	}
+	add("strs", enStrings, trStrings)
+	add("causes", causeWordsEN, causeWordsTR)
+	add("stages", stageWordsEN, stageWordsTR)
+	for _, pair := range tables {
+		en, tr := pair[0], pair[1]
+		for key := range tr {
+			if _, ok := en[key]; !ok {
+				t.Errorf("en has no %s", key)
+			}
+		}
+		for key, text := range en {
+			other, ok := tr[key]
+			if !ok {
+				t.Errorf("tr has no %s", key)
+				continue
+			}
+			if text == "" || other == "" {
+				t.Errorf("%s is empty", key)
+			}
+			if a, b := placeholder.FindAllString(text, -1), placeholder.FindAllString(other, -1); !slices.Equal(a, b) {
+				t.Errorf("%s: placeholders %v in en, %v in tr", key, a, b)
 			}
 		}
 	}
 	if trStrings.SignIn == enStrings.SignIn || trStrings.Network == enStrings.Network {
 		t.Error("tr table is not translated")
+	}
+}
+
+// The dialogs that used to be English whatever the language now follow T.
+func TestDialogsFollowTheLanguage(t *testing.T) {
+	old := T
+	defer func() { T = old }()
+	texts := func() []string {
+		return []string{
+			launchRefusal(&ipc.Status{EnforcementPolicy: "block"}),
+			launchRefusal(&ipc.Status{ComplianceStatus: "non_compliant"}),
+			issueTitle(ipc.PostureIssue{Check: "firewall", Severity: "critical", Status: "fail"}),
+			issueDetail(ipc.PostureIssue{Check: "firewall", Status: "fail", Remediation: "x"}),
+			postureNote(&ipc.Status{ComplianceStatus: "non_compliant"}),
+			validJustification("short"),
+			updateMessage("1.0.0", "", nil, nil),
+			aboutText("1.0.0", "", "a", "d", "/x", &ipc.Status{Unclaimed: true}, false),
+			claimText(sso.ClaimedMessage),
+			T.Connect.Message(desktoppam.ErrNotSignedIn),
+		}
+	}
+	T = &enStrings
+	en := texts()
+	T = &trStrings
+	for i, tr := range texts() {
+		if tr == "" || tr == en[i] {
+			t.Errorf("text %d is not Turkish: %q", i, tr)
+		}
 	}
 }
 

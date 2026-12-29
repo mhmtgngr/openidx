@@ -5,6 +5,7 @@ package tray
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -53,10 +54,10 @@ func (a *app) justifyAndRequest(entryID string) {
 	t := a.tokens
 	a.mu.Unlock()
 	if t == nil {
-		a.tell("Sign in first, then open the connection again.")
+		a.tell(T.SignInFirst)
 		return
 	}
-	prompt := "This connection asks why you are opening it.\n\nWrite what you need to do and why (10 to 500 characters). Your approver reads it."
+	prompt := fmt.Sprintf(T.JustifyPrompt, justifyMinLen, justifyMaxLen)
 	for {
 		reason, ok := askText(prompt)
 		if !ok {
@@ -71,10 +72,10 @@ func (a *app) justifyAndRequest(entryID string) {
 		cancel()
 		if err != nil {
 			a.logger.Warn("tray: justified access request failed", zap.String("entry", entryID), zap.Error(err))
-			a.tell("The request could not be sent.\n\n" + desktoppam.UserMessage(err))
+			a.tell(T.AccessSendFail + T.Connect.Message(err))
 			return
 		}
-		a.tell("Your request was sent with your reason. You can connect once it is approved.")
+		a.tell(T.RequestSentReason)
 		return
 	}
 }

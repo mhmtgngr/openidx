@@ -2,5 +2,13 @@
 
 package tray
 
-// uiLanguage is 0 off Windows, which selects English.
-func uiLanguage() uint16 { return 0 }
+import "github.com/openidx/openidx/agent/internal/doctor"
+
+// uiLanguage follows the locale off Windows (see doctor.DetectLang): the
+// Turkish language id for a Turkish one, 0, which selects English, otherwise.
+func uiLanguage() uint16 {
+	if doctor.DetectLang() == doctor.LangTR {
+		return langTurkish
+	}
+	return 0
+}

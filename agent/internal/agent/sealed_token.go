@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -30,6 +31,11 @@ import (
 
 const sealedTokenFileName = "enroll-token"
 
+// InstallTokenFileName is the other sealed copy of the fleet token: the one an
+// enrolment with --keep-token (the MSI's default) leaves for the service to
+// finish it with (enrollment.SealToken). A revoke deletes it too.
+const InstallTokenFileName = "enroll-token.sealed"
+
 // SealedTokenPath is where the sealed enrollment token lives in dir.
 func SealedTokenPath(dir string) string { return filepath.Join(dir, sealedTokenFileName) }
 
@@ -56,16 +62,21 @@ func LoadSealedToken(dir string) string {
 // RemoveSealedToken deletes the sealed enrollment token.
 func RemoveSealedToken(dir string) error { return secretfile.Remove(SealedTokenPath(dir)) }
 
-// forgetSealedToken is the agent's answer to a revoke.
+// forgetSealedToken is the agent's answer to a revoke: it deletes both sealed
+// copies of the fleet token, whether or not this account can read them.
 func (a *Agent) forgetSealedToken() {
-	if LoadSealedToken(a.configDir) == "" {
-		return
+	for _, name := range []string{sealedTokenFileName, InstallTokenFileName} {
+		path := filepath.Join(a.configDir, name)
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err := secretfile.Remove(path); err != nil {
+			a.logger.Warn("could not delete the sealed enrollment token after a revoke",
+				zap.String("file", name), zap.Error(err))
+			continue
+		}
+		a.logger.Info("the device was revoked; its sealed enrollment token is deleted", zap.String("file", name))
 	}
-	if err := RemoveSealedToken(a.configDir); err != nil {
-		a.logger.Warn("could not delete the sealed enrollment token after a revoke", zap.Error(err))
-		return
-	}
-	a.logger.Info("the device was revoked; its sealed enrollment token is deleted")
 }
 
 // reenrolFromSealedToken enrols the device again with its sealed token and

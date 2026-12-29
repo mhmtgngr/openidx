@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -108,4 +110,23 @@ func TestNoSealedTokenStaysAuthInvalid(t *testing.T) {
 		_ = a.RunOnce(context.Background())
 	}
 	require.True(t, a.AuthInvalid())
+}
+
+// The copy an install leaves for the service (--keep-token) goes too, also
+// when it is the only one.
+func TestRevokedDeviceForgetsTheInstallToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	saveTestConfig(t, dir, &AgentConfig{ServerURL: srv.URL, AgentID: "a1", DeviceID: "d1", AuthToken: "t"})
+	path := filepath.Join(dir, InstallTokenFileName)
+	require.NoError(t, os.WriteFile(path, []byte("sealed"), 0o600))
+	a, err := NewAgent(zap.NewNop(), dir)
+	require.NoError(t, err)
+	a.DisableRemoteSupport = true
+	_ = a.RunOnce(context.Background())
+	require.True(t, a.Revoked())
+	require.NoFileExists(t, path)
 }

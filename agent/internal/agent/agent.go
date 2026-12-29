@@ -57,6 +57,8 @@ type Agent struct {
 	remoteSupportControlled atomic.Bool
 	// lastPosture is the outcome of the latest posture cycle, for the tray.
 	lastPosture atomic.Pointer[PostureSummary]
+	// enrollment is what the server last said this device is.
+	enrollment atomic.Pointer[enrollmentState]
 	// Version is the running build, reported to the server (B8.5).
 	Version string
 	// RunCommands makes this process ask for and run fleet commands (B8.6).
@@ -279,6 +281,10 @@ func (a *Agent) SyncConfig(ctx context.Context) error {
 	// Set on every sync: a re-enrolment replaces the client.
 	transport.SetAcceptCommands(a.client, a.RunCommands)
 	data, err := a.client.GetConfig()
+	if err != nil {
+		// What the server last said is no longer known to hold.
+		a.enrollment.Store(nil)
+	}
 	if errors.Is(err, transport.ErrAgentAuthInvalid) && a.reloadIfReenrolled() {
 		transport.SetAcceptCommands(a.client, a.RunCommands)
 		// The device was enrolled again while this process ran (a code or
@@ -340,6 +346,7 @@ func (a *Agent) acceptConfig(data []byte) error {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		def := DefaultServerConfig()
 		a.serverCfg = &def
+		a.enrollment.Store(nil)
 		a.logger.Warn("failed to parse server config, using defaults", zap.Error(err))
 		return fmt.Errorf("parsing server config: %w", err)
 	}
@@ -347,6 +354,7 @@ func (a *Agent) acceptConfig(data []byte) error {
 	a.serverCfg = &cfg
 	a.updateTarget.Store(cfg.Update)
 	a.unclaimed.Store(cfg.Unclaimed)
+	a.enrollment.Store(&enrollmentState{status: cfg.EnrollmentStatus, trusted: cfg.DeviceTrusted})
 	if a.RunCommands && len(cfg.Commands) > 0 {
 		a.runCommands(cfg.Commands)
 	}
@@ -656,6 +664,21 @@ func (a *Agent) SetUpdateResult(r updater.Result) { a.lastUpdate.Store(&r) }
 
 // LastUpdateResult is the latest update check's outcome, nil before one ran.
 func (a *Agent) LastUpdateResult() *updater.Result { return a.lastUpdate.Load() }
+
+// enrollmentState is the server's view of this device at one config sync.
+type enrollmentState struct {
+	status  string
+	trusted bool
+}
+
+// EnrollmentState is the server's enrollment status and device-trust flag at
+// the last config sync, "" and false when that sync failed or none has run.
+func (a *Agent) EnrollmentState() (status string, trusted bool) {
+	if s := a.enrollment.Load(); s != nil {
+		return s.status, s.trusted
+	}
+	return "", false
+}
 
 // Unclaimed reports whether the server said, at the last config sync, that
 // nobody owns this device yet.
