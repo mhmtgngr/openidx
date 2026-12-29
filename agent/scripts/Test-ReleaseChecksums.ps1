@@ -81,3 +81,5 @@ try {
 }
 if ($failed) { throw "$failed case(s) failed" }
 Write-Host 'Test-ReleaseChecksums: ok'
+# The stand-in's last exit code (1, for the bad signature) is not this test's.
+exit 0
