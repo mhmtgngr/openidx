@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../../features/totp.dart';
+import '../../../l10n/strings.dart';
 import '../../../state/api_providers.dart';
 
 /// Offline TOTP authenticator: the user's saved accounts with live 6-digit
@@ -42,13 +43,14 @@ class _AuthenticatorScreenState extends ConsumerState<AuthenticatorScreen> {
   @override
   Widget build(BuildContext context) {
     final accounts = ref.watch(authenticatorProvider);
+    final l10n = Strings.of(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Codes')),
+      appBar: AppBar(title: Text(l10n.t(Msg.codes))),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _openAdd,
         icon: const Icon(Icons.add),
-        label: const Text('Add'),
+        label: Text(l10n.t(Msg.add)),
       ),
       body: accounts.isEmpty
           ? const _EmptyCodes()
@@ -73,7 +75,9 @@ class _AuthenticatorScreenState extends ConsumerState<AuthenticatorScreen> {
     } on FormatException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Invalid otpauth URI: ${e.message}')),
+          SnackBar(
+              content: Text(Strings.of(context)
+                  .t(Msg.invalidOtp, {'error': e.message}))),
         );
       }
     }
@@ -128,7 +132,7 @@ class _CodeTile extends ConsumerWidget {
         onTap: () {
           Clipboard.setData(ClipboardData(text: code));
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Code copied')),
+            SnackBar(content: Text(Strings.of(context).t(Msg.codeCopied))),
           );
         },
         onLongPress: () => _confirmRemove(context, ref),
@@ -137,18 +141,19 @@ class _CodeTile extends ConsumerWidget {
   }
 
   Future<void> _confirmRemove(BuildContext context, WidgetRef ref) async {
+    final l10n = Strings.of(context);
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Remove account?'),
+        title: Text(l10n.t(Msg.removeAccount)),
         content: Text('${account.issuer} (${account.account})'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel')),
+              child: Text(l10n.t(Msg.cancel))),
           FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Remove')),
+              child: Text(l10n.t(Msg.remove))),
         ],
       ),
     );
@@ -186,47 +191,49 @@ class _AddSheetState extends State<_AddSheet> {
   @override
   Widget build(BuildContext context) {
     final insets = MediaQuery.of(context).viewInsets;
+    final l10n = Strings.of(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + insets.bottom),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('Add account',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+          Text(l10n.t(Msg.addAccount),
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
           const SizedBox(height: 4),
-          const Text(
-            'Scan the QR code shown on your computer, or paste the setup key.',
-            style: TextStyle(fontSize: 13, color: Colors.black54),
+          Text(
+            l10n.t(Msg.addAccountHelp),
+            style: const TextStyle(fontSize: 13, color: Colors.black54),
           ),
           const SizedBox(height: 12),
           FilledButton.icon(
             onPressed: _scan,
             icon: const Icon(Icons.qr_code_scanner),
-            label: const Text('Scan QR code'),
+            label: Text(l10n.t(Msg.scanQrCode)),
           ),
           const SizedBox(height: 16),
-          const Row(children: [
-            Expanded(child: Divider()),
+          Row(children: [
+            const Expanded(child: Divider()),
             Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8),
-              child: Text('or paste', style: TextStyle(fontSize: 12)),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Text(l10n.t(Msg.orPaste),
+                  style: const TextStyle(fontSize: 12)),
             ),
-            Expanded(child: Divider()),
+            const Expanded(child: Divider()),
           ]),
           const SizedBox(height: 8),
           TextField(
             controller: _controller,
-            decoration: const InputDecoration(
-              labelText: 'otpauth:// URI',
+            decoration: InputDecoration(
+              labelText: l10n.t(Msg.otpUriLabel),
               hintText: 'otpauth://totp/Issuer:you@example.com?secret=…',
-              border: OutlineInputBorder(),
+              border: const OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: 12),
           OutlinedButton(
             onPressed: () => Navigator.pop(context, _controller.text.trim()),
-            child: const Text('Add from pasted URI'),
+            child: Text(l10n.t(Msg.addPasted)),
           ),
         ],
       ),
@@ -275,12 +282,13 @@ class _OtpQrScanScreenState extends State<_OtpQrScanScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = Strings.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Scan authenticator QR'),
+        title: Text(l10n.t(Msg.scanAuthenticatorQr)),
         actions: [
           IconButton(
-            tooltip: 'Toggle flash',
+            tooltip: l10n.t(Msg.toggleFlash),
             icon: const Icon(Icons.flash_on),
             onPressed: () => _controller.toggleTorch(),
           ),
@@ -301,14 +309,14 @@ class _OtpQrScanScreenState extends State<_OtpQrScanScreen> {
               ),
             ),
           ),
-          const Positioned(
+          Positioned(
             left: 0,
             right: 0,
             bottom: 48,
             child: Center(
               child: Text(
-                'Point at the MFA QR on your computer screen',
-                style: TextStyle(color: Colors.white, fontSize: 14),
+                l10n.t(Msg.pointAtQr),
+                style: const TextStyle(color: Colors.white, fontSize: 14),
               ),
             ),
           ),
@@ -323,16 +331,16 @@ class _EmptyCodes extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Center(
+    final l10n = Strings.of(context);
+    return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.qr_code_2, size: 48),
-          SizedBox(height: 12),
-          Text('No authenticator accounts yet'),
-          SizedBox(height: 4),
-          Text('Tap Add to paste an otpauth:// URI',
-              style: TextStyle(fontSize: 12)),
+          const Icon(Icons.qr_code_2, size: 48),
+          const SizedBox(height: 12),
+          Text(l10n.t(Msg.noAccounts)),
+          const SizedBox(height: 4),
+          Text(l10n.t(Msg.tapAdd), style: const TextStyle(fontSize: 12)),
         ],
       ),
     );

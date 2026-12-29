@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../l10n/strings.dart';
 import '../../state/providers.dart';
 import 'enroll_screen.dart';
 
@@ -41,7 +42,7 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
   Future<void> _signIn() async {
     final server = _serverController.text.trim();
     if (server.isEmpty) {
-      setState(() => _error = 'Enter the server URL.');
+      setState(() => _error = Strings.of(context).t(Msg.enterServerUrl));
       return;
     }
     setState(() {
@@ -72,6 +73,7 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
   @override
   Widget build(BuildContext context) {
     if (_showEnroll) return const EnrollScreen();
+    final l10n = Strings.of(context);
 
     return Scaffold(
       body: Center(
@@ -90,8 +92,7 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
                     style: Theme.of(context).textTheme.headlineSmall),
                 const SizedBox(height: 8),
                 Text(
-                  'Sign in to use this phone as your authenticator. '
-                  'No code needed — approving your logins is set up automatically.',
+                  l10n.t(Msg.welcomeHelp),
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
@@ -101,10 +102,10 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
                   enabled: !_busy,
                   keyboardType: TextInputType.url,
                   autocorrect: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Server URL',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.dns_outlined),
+                  decoration: InputDecoration(
+                    labelText: l10n.t(Msg.serverUrl),
+                    border: const OutlineInputBorder(),
+                    prefixIcon: const Icon(Icons.dns_outlined),
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -117,7 +118,7 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.login),
-                  label: const Text('Sign in'),
+                  label: Text(l10n.t(Msg.signIn)),
                 ),
                 if (_error != null) ...[
                   const SizedBox(height: 16),
@@ -136,7 +137,7 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
                 TextButton.icon(
                   onPressed: _busy ? null : () => setState(() => _showEnroll = true),
                   icon: const Icon(Icons.vpn_key_outlined),
-                  label: const Text('Have an enrollment code? Set up device access'),
+                  label: Text(l10n.t(Msg.haveCode)),
                 ),
               ],
             ),

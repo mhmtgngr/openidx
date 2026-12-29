@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../api/api_client.dart';
 import '../../../api/mfa.dart';
+import '../../../l10n/strings.dart';
 import '../../../state/api_providers.dart';
 
 /// Number-match push approval. Reached via the `openidx://approve/<challengeId>`
@@ -56,6 +57,7 @@ class _PushApproveScreenState extends ConsumerState<PushApproveScreen> {
       isPushChallengeCode(_code.text);
 
   Future<void> _decide(PushDecision decision) async {
+    final l10n = Strings.of(context);
     setState(() {
       _submitting = true;
       _problem = null;
@@ -67,18 +69,21 @@ class _PushApproveScreenState extends ConsumerState<PushApproveScreen> {
             challengeCode: decision == PushDecision.approve ? _code.text : null,
           );
       if (!mounted) return;
-      final label = switch (decision) {
-        PushDecision.approve => 'Approved',
-        PushDecision.deny => 'Denied',
-        PushDecision.report => 'Reported',
-      };
+      final label = l10n.t(switch (decision) {
+        PushDecision.approve => Msg.approved,
+        PushDecision.deny => Msg.denied,
+        PushDecision.report => Msg.reported,
+      });
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(label)));
       Navigator.of(context).maybePop();
     } on ApiException catch (e) {
       if (mounted) _showRefusal(e);
     } catch (e) {
-      if (mounted) setState(() => _problem = 'Could not send your answer: $e');
+      if (mounted) {
+        setState(
+            () => _problem = l10n.t(Msg.answerFailed, {'error': e}));
+      }
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -89,42 +94,38 @@ class _PushApproveScreenState extends ConsumerState<PushApproveScreen> {
   /// VerifyPushMFAChallenge return (internal/identity/handlers_mfa.go and
   /// pushmfa.go): the server sends no error codes, only these.
   void _showRefusal(ApiException e) {
+    final l10n = Strings.of(context);
     setState(() {
       if (e.status == 400 && e.message.contains('too many attempts')) {
         // The server denies the request after too many wrong numbers.
-        _problem = 'Too many wrong numbers, so this sign-in request was '
-            'denied. Start the sign-in again if it was you.';
+        _problem = l10n.t(Msg.tooManyNumbers);
         _closed = true;
       } else if (e.status == 400 &&
           e.message.startsWith('invalid challenge code')) {
         // The request stays open, so the field is cleared for the right
         // number to be typed in fresh.
-        _problem = 'That number does not match the one on the sign-in '
-            'screen. Check it and type it again.';
+        _problem = l10n.t(Msg.numberMismatch);
         _code.clear();
       } else if (e.status == 403) {
-        _problem = 'This sign-in cannot be approved from this device. The '
-            'request belongs to another account, or this device is no longer '
-            'allowed to approve sign-ins.';
+        _problem = l10n.t(Msg.cannotApproveHere);
         _approveRefused = true;
       } else if (e.status == 400) {
         // Expired, already answered, or no longer known to the server.
-        _problem = 'This sign-in request has expired or was already '
-            'answered. Start the sign-in again if it was you.';
+        _problem = l10n.t(Msg.requestExpired);
         _closed = true;
       } else if (e.status == 401) {
-        _problem = 'You are signed out of OpenIDX on this phone. Sign in '
-            'again, then answer the request.';
+        _problem = l10n.t(Msg.signedOutOnPhone);
       } else {
-        _problem = 'Could not send your answer: ${e.message}. Try again.';
+        _problem = l10n.t(Msg.answerFailedRetry, {'error': e.message});
       }
     });
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = Strings.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Approve sign-in')),
+      appBar: AppBar(title: Text(l10n.t(Msg.approveSignIn))),
       body: FutureBuilder<PushChallenge>(
         future: _challenge,
         builder: (context, snap) {
@@ -132,7 +133,9 @@ class _PushApproveScreenState extends ConsumerState<PushApproveScreen> {
             return const Center(child: CircularProgressIndicator());
           }
           if (snap.hasError) {
-            return Center(child: Text('Could not load challenge: ${snap.error}'));
+            return Center(
+                child: Text(l10n.t(Msg.challengeLoadFailed,
+                    {'error': snap.error.toString()})));
           }
           final c = snap.data!;
           return _body(context, c);
@@ -143,6 +146,7 @@ class _PushApproveScreenState extends ConsumerState<PushApproveScreen> {
 
   Widget _body(BuildContext context, PushChallenge c) {
     final canAnswer = !_submitting && !_closed;
+    final l10n = Strings.of(context);
     // A ListView rather than a fixed Column, so the keyboard the number field
     // opens cannot push the buttons off a small screen.
     return ListView(
@@ -150,8 +154,7 @@ class _PushApproveScreenState extends ConsumerState<PushApproveScreen> {
       children: [
         _contextCard(context, c),
         const SizedBox(height: 24),
-        const Text('Type the number shown on the sign-in screen',
-            textAlign: TextAlign.center),
+        Text(l10n.t(Msg.typeNumber), textAlign: TextAlign.center),
         const SizedBox(height: 12),
         Center(
           child: SizedBox(
@@ -187,19 +190,19 @@ class _PushApproveScreenState extends ConsumerState<PushApproveScreen> {
         FilledButton.icon(
           onPressed: _canApprove ? () => _decide(PushDecision.approve) : null,
           icon: const Icon(Icons.check),
-          label: const Text('Approve'),
+          label: Text(l10n.t(Msg.approve)),
         ),
         const SizedBox(height: 24),
         OutlinedButton.icon(
           onPressed: canAnswer ? () => _decide(PushDecision.deny) : null,
           icon: const Icon(Icons.close),
-          label: const Text('Deny'),
+          label: Text(l10n.t(Msg.deny)),
         ),
         const SizedBox(height: 8),
         TextButton.icon(
           onPressed: canAnswer ? () => _decide(PushDecision.report) : null,
           icon: const Icon(Icons.report_gmailerrorred),
-          label: const Text('It wasn’t me — Report'),
+          label: Text(l10n.t(Msg.notMeReport)),
         ),
       ],
     );
@@ -212,7 +215,10 @@ class _PushApproveScreenState extends ConsumerState<PushApproveScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(c.appName.isEmpty ? 'Sign-in request' : c.appName,
+            Text(
+                c.appName.isEmpty
+                    ? Strings.of(context).t(Msg.signInRequest)
+                    : c.appName,
                 style: const TextStyle(
                     fontSize: 18, fontWeight: FontWeight.w600)),
             const SizedBox(height: 8),

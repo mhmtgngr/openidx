@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../l10n/strings.dart';
 import '../../mobile/deep_links.dart';
 import 'mobile/qr_login_approve_screen.dart';
 
@@ -66,17 +67,18 @@ class _QrScanScreenState extends State<QrScanScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = Strings.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Scan QR code'),
+        title: Text(l10n.t(Msg.scanQrCode)),
         actions: [
           IconButton(
-            tooltip: 'Toggle flash',
+            tooltip: l10n.t(Msg.toggleFlash),
             icon: const Icon(Icons.flash_on),
             onPressed: () => _controller.toggleTorch(),
           ),
           IconButton(
-            tooltip: 'Switch camera',
+            tooltip: l10n.t(Msg.switchCamera),
             icon: const Icon(Icons.cameraswitch),
             onPressed: () => _controller.switchCamera(),
           ),
@@ -117,18 +119,17 @@ class _QrScanScreenState extends State<QrScanScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text(
-                    'Aim at the QR in your OpenIDX console. Hold ~15–20 cm away; '
-                    'turn the flash OFF for a bright screen.',
+                  Text(
+                    l10n.t(Msg.qrAim),
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white),
+                    style: const TextStyle(color: Colors.white),
                   ),
                   const SizedBox(height: 8),
                   TextButton.icon(
                     onPressed: _manualEntry,
                     icon: const Icon(Icons.keyboard, color: Colors.white),
-                    label: const Text('Enter code manually',
-                        style: TextStyle(color: Colors.white)),
+                    label: Text(l10n.t(Msg.enterCodeManually),
+                        style: const TextStyle(color: Colors.white)),
                   ),
                 ],
               ),
@@ -148,6 +149,7 @@ class _CameraError extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = Strings.of(context);
     return ColoredBox(
       color: Theme.of(context).colorScheme.surface,
       child: Center(
@@ -158,20 +160,21 @@ class _CameraError extends StatelessWidget {
             children: [
               const Icon(Icons.no_photography_outlined, size: 48),
               const SizedBox(height: 12),
-              const Text(
-                'Camera unavailable',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+              Text(
+                l10n.t(Msg.cameraUnavailable),
+                style:
+                    const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 8),
-              const Text(
-                'Grant camera permission, or enter the enrollment code manually.',
+              Text(
+                l10n.t(Msg.cameraHelp),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 16),
               FilledButton.icon(
                 onPressed: onManual,
                 icon: const Icon(Icons.keyboard),
-                label: const Text('Enter code manually'),
+                label: Text(l10n.t(Msg.enterCodeManually)),
               ),
             ],
           ),

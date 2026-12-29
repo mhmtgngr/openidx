@@ -6,6 +6,7 @@ import '../../api/access.dart';
 import '../../api/governance.dart';
 import '../../api/portal.dart';
 import '../../engine/models.dart';
+import '../../l10n/strings.dart';
 import '../../state/api_providers.dart';
 import '../../state/providers.dart';
 import '../widgets/connect_assistant_panel.dart';
@@ -53,6 +54,7 @@ class _MyAccessScreenState extends ConsumerState<MyAccessScreen> {
     final resources = ref.watch(myResourcesProvider);
     final pam = ref.watch(pamEntriesProvider);
     final requests = ref.watch(myRequestsProvider);
+    final l10n = Strings.of(context);
 
     // A section that failed to load is left out rather than shown as an error
     // block: one unavailable backend must not hide the access the user does
@@ -90,11 +92,11 @@ class _MyAccessScreenState extends ConsumerState<MyAccessScreen> {
           const ConnectAssistantPanel(),
           const SizedBox(height: 12),
           TextField(
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
-              hintText: 'Search apps and resources',
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search),
+              hintText: l10n.t(Msg.searchAccess),
               isDense: true,
-              border: OutlineInputBorder(),
+              border: const OutlineInputBorder(),
             ),
             onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
           ),
@@ -110,7 +112,7 @@ class _MyAccessScreenState extends ConsumerState<MyAccessScreen> {
             _Section(
               icon: Icons.apps,
               color: const Color(0xFF2563EB),
-              title: 'Sign in',
+              title: l10n.t(Msg.signIn),
               children: [for (final a in appList) _AppTile(app: a)],
             ),
 
@@ -118,7 +120,7 @@ class _MyAccessScreenState extends ConsumerState<MyAccessScreen> {
             _Section(
               icon: Icons.verified_user,
               color: const Color(0xFF15803D),
-              title: 'Apps over the network',
+              title: l10n.t(Msg.appsOverNetwork),
               children: [for (final s in zitiList) _ZitiTile(service: s)],
             ),
 
@@ -126,7 +128,7 @@ class _MyAccessScreenState extends ConsumerState<MyAccessScreen> {
             _Section(
               icon: Icons.lan,
               color: const Color(0xFF7C3AED),
-              title: 'Connect over the network',
+              title: l10n.t(Msg.connectOverNetwork),
               children: [for (final r in resourceList) _ResourceTile(resource: r)],
             ),
 
@@ -134,26 +136,26 @@ class _MyAccessScreenState extends ConsumerState<MyAccessScreen> {
             _Section(
               icon: Icons.vpn_key,
               color: const Color(0xFFB45309),
-              title: 'Privileged access',
+              title: l10n.t(Msg.privilegedAccess),
               children: [for (final e in pamList) _PamTile(entry: e)],
             ),
 
           if (!anyLoading && nothingToShow)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 32),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 32),
               child: Center(
                 child: Text(
-                  'Nothing is assigned to you yet.\n'
-                  'Ask an administrator for access.',
+                  l10n.t(Msg.nothingAssigned),
                   textAlign: TextAlign.center,
                 ),
               ),
             ),
 
-          const Padding(
-            padding: EdgeInsets.only(top: 8, bottom: 8, left: 4),
-            child: Text('Access requests',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+          Padding(
+            padding: const EdgeInsets.only(top: 8, bottom: 8, left: 4),
+            child: Text(l10n.t(Msg.accessRequests),
+                style: const TextStyle(
+                    fontWeight: FontWeight.w600, fontSize: 16)),
           ),
           requests.when(
             loading: () => const Padding(
@@ -162,13 +164,14 @@ class _MyAccessScreenState extends ConsumerState<MyAccessScreen> {
             ),
             error: (e, _) => Padding(
               padding: const EdgeInsets.all(24),
-              child: Center(child: Text('Could not load requests: $e')),
+              child: Center(
+                  child: Text(l10n.t(Msg.requestsFailed, {'error': e}))),
             ),
             data: (items) {
               if (items.isEmpty) {
-                return const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Center(child: Text('You have no access requests')),
+                return Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Center(child: Text(l10n.t(Msg.noRequests))),
                 );
               }
               return Column(
@@ -188,7 +191,7 @@ class _MyAccessScreenState extends ConsumerState<MyAccessScreen> {
 
     if (!widget.showAppBar) return body;
     return Scaffold(
-      appBar: AppBar(title: const Text('My Access')),
+      appBar: AppBar(title: Text(l10n.t(Msg.myAccess))),
       body: body,
     );
   }
@@ -238,15 +241,15 @@ void _say(ScaffoldMessengerState messenger, String message) {
   messenger.showSnackBar(SnackBar(content: Text(message)));
 }
 
-Future<void> _openUrl(
-    ScaffoldMessengerState messenger, String url, String name) async {
+Future<void> _openUrl(ScaffoldMessengerState messenger, Strings l10n,
+    String url, String name) async {
   final uri = Uri.tryParse(url);
   if (uri == null) {
-    _say(messenger, 'Could not open $name: bad address');
+    _say(messenger, l10n.t(Msg.badAddress, {'name': name}));
     return;
   }
   if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-    _say(messenger, 'Could not open $name');
+    _say(messenger, l10n.t(Msg.couldNotOpen, {'name': name}));
   }
 }
 
@@ -256,6 +259,7 @@ class _AppTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = Strings.of(context);
     return Card(
       child: ListTile(
         leading: const CircleAvatar(
@@ -267,9 +271,9 @@ class _AppTile extends StatelessWidget {
         subtitle: app.description.isEmpty ? null : Text(app.description),
         trailing: app.canOpen
             ? TextButton(
-                onPressed: () => _openUrl(
-                    ScaffoldMessenger.of(context), app.url, app.name),
-                child: const Text('Open'),
+                onPressed: () => _openUrl(ScaffoldMessenger.of(context), l10n,
+                    app.url, app.name),
+                child: Text(l10n.t(Msg.open)),
               )
             : null,
       ),
@@ -302,7 +306,7 @@ class _ZitiTile extends ConsumerWidget {
         ),
         trailing: TextButton(
           onPressed: () => _connect(context, ref),
-          child: const Text('Connect'),
+          child: Text(Strings.of(context).t(Msg.connect)),
         ),
       ),
     );
@@ -310,16 +314,18 @@ class _ZitiTile extends ConsumerWidget {
 
   Future<void> _connect(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
+    final l10n = Strings.of(context);
     try {
       final where = await ref.read(engineClientProvider).zitiDial(service.name);
       _say(
         messenger,
         where.isEmpty
-            ? 'Connected to ${service.name}'
-            : 'Connect ${service.name} at $where',
+            ? l10n.t(Msg.connectedTo, {'name': service.name})
+            : l10n.t(Msg.connectAt, {'name': service.name, 'where': where}),
       );
     } catch (e) {
-      _say(messenger, 'Could not connect to ${service.name}: $e');
+      _say(messenger,
+          l10n.t(Msg.couldNotConnect, {'name': service.name, 'error': e}));
     }
   }
 }
@@ -370,33 +376,39 @@ class _ResourceTile extends ConsumerWidget {
 
   Future<void> _act(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
+    final l10n = Strings.of(context);
     switch (resource.actionKind) {
       case 'open_url':
-        await _openUrl(messenger, resource.actionUrl, resource.name);
+        await _openUrl(messenger, l10n, resource.actionUrl, resource.name);
       case 'broker_connect':
         try {
           final result = await ref
               .read(engineClientProvider)
               .pamConnect(resource.actionTarget);
           if (result.url.isNotEmpty) {
-            await _openUrl(messenger, result.url, resource.name);
+            await _openUrl(messenger, l10n, result.url, resource.name);
           } else {
-            _say(messenger, 'Connected to ${resource.name}');
+            _say(messenger,
+                l10n.t(Msg.connectedTo, {'name': resource.name}));
           }
         } catch (e) {
-          _say(messenger, 'Could not connect to ${resource.name}: $e');
+          _say(
+              messenger,
+              l10n.t(Msg.couldNotConnect,
+                  {'name': resource.name, 'error': e}));
         }
       case 'request':
         try {
           await ref.read(engineClientProvider).pamRequest(
-              resource.actionTarget, 'Requested from the OpenIDX app');
-          _say(messenger, 'Request sent for ${resource.name}');
+              resource.actionTarget, l10n.t(Msg.requestedFromApp));
+          _say(messenger,
+              l10n.t(Msg.requestSentFor, {'name': resource.name}));
           ref.invalidate(myRequestsProvider);
         } catch (e) {
-          _say(messenger, 'Could not send the request: $e');
+          _say(messenger, l10n.t(Msg.requestNotSent, {'error': e}));
         }
       default:
-        _say(messenger, 'Nothing to do for ${resource.name}');
+        _say(messenger, l10n.t(Msg.nothingToDo, {'name': resource.name}));
     }
   }
 }
@@ -423,7 +435,8 @@ class _PamTile extends ConsumerWidget {
           onPressed: () => entry.requireApproval
               ? _request(context, ref)
               : _connect(context, ref),
-          child: Text(entry.requireApproval ? 'Request' : 'Connect'),
+          child: Text(Strings.of(context)
+              .t(entry.requireApproval ? Msg.request : Msg.connect)),
         ),
       ),
     );
@@ -431,28 +444,31 @@ class _PamTile extends ConsumerWidget {
 
   Future<void> _connect(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
+    final l10n = Strings.of(context);
     try {
       final result = await ref.read(engineClientProvider).pamConnect(entry.id);
       if (result.url.isNotEmpty) {
-        await _openUrl(messenger, result.url, entry.name);
+        await _openUrl(messenger, l10n, result.url, entry.name);
       } else {
-        _say(messenger, 'Session opened for ${entry.name}');
+        _say(messenger, l10n.t(Msg.sessionOpened, {'name': entry.name}));
       }
     } catch (e) {
-      _say(messenger, 'Could not connect to ${entry.name}: $e');
+      _say(messenger,
+          l10n.t(Msg.couldNotConnect, {'name': entry.name, 'error': e}));
     }
   }
 
   Future<void> _request(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
+    final l10n = Strings.of(context);
     try {
       await ref
           .read(engineClientProvider)
-          .pamRequest(entry.id, 'Requested from the OpenIDX app');
-      _say(messenger, 'Request sent for ${entry.name}');
+          .pamRequest(entry.id, l10n.t(Msg.requestedFromApp));
+      _say(messenger, l10n.t(Msg.requestSentFor, {'name': entry.name}));
       ref.invalidate(myRequestsProvider);
     } catch (e) {
-      _say(messenger, 'Could not send the request: $e');
+      _say(messenger, l10n.t(Msg.requestNotSent, {'error': e}));
     }
   }
 }
@@ -463,16 +479,18 @@ class _RequestTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = Strings.of(context);
     return Card(
       child: ListTile(
-        title: Text(request.title,
+        title: Text(
+            request.title.isEmpty ? l10n.t(Msg.accessRequest) : request.title,
             style: const TextStyle(fontWeight: FontWeight.w600)),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (request.resource.isNotEmpty) Text(request.resource),
             if (request.requestedAt.isNotEmpty)
-              Text('Requested ${request.requestedAt}',
+              Text(l10n.t(Msg.requestedAt, {'time': request.requestedAt}),
                   style: const TextStyle(fontSize: 12)),
           ],
         ),
@@ -497,7 +515,8 @@ class _StatusBadge extends StatelessWidget {
     };
     return Chip(
       avatar: Icon(icon, size: 16, color: color),
-      label: Text(status, style: TextStyle(fontSize: 12, color: color)),
+      label: Text(Strings.of(context).value(status),
+          style: TextStyle(fontSize: 12, color: color)),
       visualDensity: VisualDensity.compact,
     );
   }

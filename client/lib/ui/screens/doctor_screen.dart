@@ -1,11 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../engine/engine_client.dart';
 import '../../engine/models.dart';
+import '../../l10n/strings.dart';
 import '../../state/providers.dart';
 
 /// "Why can't I connect?": runs the agent's own diagnosis on this device and
@@ -29,8 +28,7 @@ class _DoctorScreenState extends ConsumerState<DoctorScreen> {
 
   /// The agent words the report in this language. Turkish and English are the
   /// ones it knows; anything else gets English.
-  String get _lang =>
-      Platform.localeName.toLowerCase().startsWith('tr') ? 'tr' : 'en';
+  String get _lang => Strings.system().lang;
 
   @override
   void initState() {
@@ -59,8 +57,9 @@ class _DoctorScreenState extends ConsumerState<DoctorScreen> {
   @override
   Widget build(BuildContext context) {
     final report = _report;
+    final l10n = Strings.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text("Why can't I connect?")),
+      appBar: AppBar(title: Text(l10n.t(Msg.whyCantConnect))),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -77,14 +76,15 @@ class _DoctorScreenState extends ConsumerState<DoctorScreen> {
               OutlinedButton.icon(
                 onPressed: _busy ? null : () => _run(fix: false),
                 icon: const Icon(Icons.refresh),
-                label: Text(report == null ? 'Check' : 'Check again'),
+                label: Text(
+                    l10n.t(report == null ? Msg.check : Msg.checkAgain)),
               ),
               const SizedBox(width: 12),
               if (report != null && !report.healthy && report.canRepair)
                 FilledButton.icon(
                   onPressed: _busy ? null : () => _run(fix: true),
                   icon: const Icon(Icons.build_outlined),
-                  label: const Text('Try to fix'),
+                  label: Text(l10n.t(Msg.tryToFix)),
                 ),
               if (_busy && report != null) ...[
                 const SizedBox(width: 12),
@@ -106,15 +106,14 @@ class _DoctorScreenState extends ConsumerState<DoctorScreen> {
 
   List<Widget> _reportBody(BuildContext context, DoctorReport report) {
     final theme = Theme.of(context);
+    final l10n = Strings.of(context);
     return [
       if (report.healthy)
         Card(
           child: ListTile(
             leading: Icon(Icons.check_circle, color: theme.colorScheme.primary),
-            title: const Text('No problem found'),
-            subtitle: const Text(
-                'This device can reach OpenIDX. If one application still does '
-                'not open, tell IT which one.'),
+            title: Text(l10n.t(Msg.noProblem)),
+            subtitle: Text(l10n.t(Msg.noProblemDetail)),
           ),
         )
       else
@@ -133,7 +132,7 @@ class _DoctorScreenState extends ConsumerState<DoctorScreen> {
           ),
       if (report.repairs.isNotEmpty) ...[
         const SizedBox(height: 12),
-        Text('Repairs', style: theme.textTheme.titleSmall),
+        Text(l10n.t(Msg.repairs), style: theme.textTheme.titleSmall),
         for (final r in report.repairs)
           ListTile(
             dense: true,
@@ -149,7 +148,7 @@ class _DoctorScreenState extends ConsumerState<DoctorScreen> {
           ),
       ],
       const SizedBox(height: 12),
-      Text('Checks', style: theme.textTheme.titleSmall),
+      Text(l10n.t(Msg.checks), style: theme.textTheme.titleSmall),
       for (final i in report.items)
         ListTile(
           dense: true,
@@ -185,21 +184,22 @@ class _SupportCode extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = Strings.of(context);
     return Card(
       child: ListTile(
-        title: const Text('Support code'),
+        title: Text(l10n.t(Msg.supportCode)),
         subtitle: SelectableText(
           code,
           style: const TextStyle(fontFamily: 'monospace', fontSize: 16),
         ),
         trailing: IconButton(
-          tooltip: 'Copy',
+          tooltip: l10n.t(Msg.copy),
           icon: const Icon(Icons.copy),
           onPressed: () async {
             await Clipboard.setData(ClipboardData(text: code));
             if (context.mounted) {
               ScaffoldMessenger.of(context)
-                  .showSnackBar(const SnackBar(content: Text('Copied')));
+                  .showSnackBar(SnackBar(content: Text(l10n.t(Msg.copied))));
             }
           },
         ),
@@ -219,7 +219,7 @@ class _ErrorCard extends StatelessWidget {
       child: ListTile(
         leading: Icon(Icons.error_outline,
             color: Theme.of(context).colorScheme.error),
-        title: const Text('The check could not run'),
+        title: Text(Strings.of(context).t(Msg.checkCouldNotRun)),
         subtitle: Text(message),
       ),
     );

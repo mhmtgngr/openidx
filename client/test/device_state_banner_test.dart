@@ -76,6 +76,8 @@ void main() {
 
     expect(find.text('This device has been revoked'), findsOneWidget);
     expect(find.textContaining('sign-in have both ended'), findsOneWidget);
+    expect(find.textContaining('administrator to reinstate'), findsOneWidget);
+    expect(find.textContaining('Enrol again'), findsNothing);
   });
 
   testWidgets('a refused credential says to enrol again, not that it was revoked',

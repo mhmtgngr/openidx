@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../l10n/strings.dart';
 import '../../mobile/app_lock.dart';
 import '../../state/providers.dart';
 import 'doctor_screen.dart';
@@ -16,19 +17,18 @@ class StrictLockTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = Strings.of(context);
     return SwitchListTile(
       secondary: const Icon(Icons.lock_outline),
-      title: const Text('Never skip the lock'),
-      subtitle: const Text(
-          'No "Continue" when unlocking fails. If this phone cannot unlock, '
-          'you cannot reach your codes on it.'),
+      title: Text(l10n.t(Msg.neverSkipLock)),
+      subtitle: Text(l10n.t(Msg.neverSkipLockHelp)),
       value: ref.watch(appLockProvider).strict,
       onChanged: (v) async {
         final messenger = ScaffoldMessenger.of(context);
         final done = await ref.read(appLockProvider.notifier).setStrict(v);
         if (!done) {
-          messenger.showSnackBar(const SnackBar(
-              content: Text('Not changed: unlock once to turn this on.')));
+          messenger.showSnackBar(
+              SnackBar(content: Text(l10n.t(Msg.lockNotChanged))));
         }
       },
     );
@@ -40,6 +40,7 @@ class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
   Future<void> _signOut(BuildContext context, WidgetRef ref) async {
+    final l10n = Strings.of(context);
     try {
       await ref.read(engineActionsProvider).logout();
       // On desktop Settings is a pushed page: close it. On a phone it is a tab
@@ -52,7 +53,8 @@ class SettingsScreen extends ConsumerWidget {
     } on Object catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Sign out failed: $e')));
+            .showSnackBar(SnackBar(
+            content: Text(l10n.t(Msg.signOutFailed, {'error': e}))));
       }
     }
   }
@@ -68,26 +70,27 @@ class SettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final status = ref.watch(currentStatusProvider);
+    final l10n = Strings.of(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: AppBar(title: Text(l10n.t(Msg.settings))),
       body: ListView(
         children: [
           ListTile(
             leading: const Icon(Icons.cloud_outlined),
-            title: const Text('Server'),
+            title: Text(l10n.t(Msg.server)),
             subtitle: Text(status.serverUrl.isEmpty ? '—' : status.serverUrl),
           ),
           ListTile(
             leading: const Icon(Icons.badge_outlined),
-            title: const Text('Signed in as'),
+            title: Text(l10n.t(Msg.signedInAs)),
             subtitle: Text(
               status.userEmail.isNotEmpty ? status.userEmail : status.userSub,
             ),
           ),
           ListTile(
             leading: const Icon(Icons.devices_other_outlined),
-            title: const Text('Device ID'),
+            title: Text(l10n.t(Msg.deviceId)),
             subtitle: Text(status.deviceId.isEmpty ? '—' : status.deviceId),
           ),
           // Network access (OpenZiti) is a separate step from the authenticator:
@@ -98,10 +101,10 @@ class SettingsScreen extends ConsumerWidget {
             status.enrolled
                 ? ListTile(
                     leading: const Icon(Icons.hub_outlined),
-                    title: const Text('Network access'),
-                    subtitle: Text(status.zitiEnrolled
-                        ? 'OpenZiti overlay connected'
-                        : 'Device enrolled'),
+                    title: Text(l10n.t(Msg.networkAccess)),
+                    subtitle: Text(l10n.t(status.zitiEnrolled
+                        ? Msg.zitiConnected
+                        : Msg.deviceEnrolled)),
                     trailing: Icon(
                       status.zitiEnrolled ? Icons.check_circle : Icons.check,
                       color: Theme.of(context).colorScheme.primary,
@@ -109,9 +112,8 @@ class SettingsScreen extends ConsumerWidget {
                   )
                 : ListTile(
                     leading: const Icon(Icons.hub_outlined),
-                    title: const Text('Set up network access'),
-                    subtitle: const Text(
-                        'Enroll this device for OpenZiti access (needs a code)'),
+                    title: Text(l10n.t(Msg.setUpNetwork)),
+                    subtitle: Text(l10n.t(Msg.setUpNetworkHelp)),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
@@ -125,9 +127,8 @@ class SettingsScreen extends ConsumerWidget {
           if (Platform.isIOS || Platform.isAndroid)
             SwitchListTile(
               secondary: const Icon(Icons.fingerprint),
-              title: const Text('Require biometric unlock'),
-              subtitle: const Text(
-                  'Lock the app with Face ID / fingerprint / device PIN'),
+              title: Text(l10n.t(Msg.requireBiometric)),
+              subtitle: Text(l10n.t(Msg.requireBiometricHelp)),
               value: ref.watch(appLockProvider).enabled,
               onChanged: (v) => ref.read(appLockProvider.notifier).setEnabled(v),
             ),
@@ -139,8 +140,8 @@ class SettingsScreen extends ConsumerWidget {
           if (Platform.isIOS || Platform.isAndroid)
             ListTile(
               leading: const Icon(Icons.article_outlined),
-              title: const Text('Control logs'),
-              subtitle: const Text('Engine / control-plane activity'),
+              title: Text(l10n.t(Msg.controlLogs)),
+              subtitle: Text(l10n.t(Msg.controlLogsHelp)),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
@@ -153,8 +154,8 @@ class SettingsScreen extends ConsumerWidget {
           // wrong and what to do.
           ListTile(
             leading: const Icon(Icons.medical_services_outlined),
-            title: const Text("Why can't I connect?"),
-            subtitle: const Text('Check this device and see how to fix it'),
+            title: Text(l10n.t(Msg.whyCantConnect)),
+            subtitle: Text(l10n.t(Msg.whyCantConnectHelp)),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const DoctorScreen()),
@@ -162,7 +163,7 @@ class SettingsScreen extends ConsumerWidget {
           ),
           ListTile(
             leading: const Icon(Icons.logout),
-            title: const Text('Sign out'),
+            title: Text(l10n.t(Msg.signOut)),
             onTap: () => _signOut(context, ref),
           ),
           // "Quit" is a desktop-only concept (mobile apps are backgrounded,
@@ -170,7 +171,7 @@ class SettingsScreen extends ConsumerWidget {
           if (!Platform.isIOS && !Platform.isAndroid)
             ListTile(
               leading: const Icon(Icons.power_settings_new),
-              title: const Text('Quit OpenIDX'),
+              title: Text(l10n.t(Msg.quitOpenidx)),
               onTap: () => _quit(context, ref),
             ),
         ],

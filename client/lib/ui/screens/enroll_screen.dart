@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../l10n/strings.dart';
 import '../../mobile/deep_links.dart';
 import '../../state/providers.dart';
 import 'qr_scan_screen.dart';
@@ -25,6 +26,7 @@ class _EnrollScreenState extends ConsumerState<EnrollScreen> {
       //   flutter build ... --dart-define=OPENIDX_DEFAULT_SERVER=https://idp.example.com
       TextEditingController(text: const String.fromEnvironment('OPENIDX_DEFAULT_SERVER'));
   bool _busy = false;
+  bool _asking = false;
   String? _error;
   StreamSubscription<OpenidxDeepLink>? _linkSub;
 
@@ -47,18 +49,83 @@ class _EnrollScreenState extends ConsumerState<EnrollScreen> {
     });
   }
 
-  void _applyEnrollLink(EnrollLink link) {
-    if (_busy) return;
+  /// A link (or QR) can come from anyone, so when there is a server to enrol
+  /// with, nothing is sent and the form is left as it was until the person has
+  /// seen that address and said yes.
+  Future<void> _applyEnrollLink(EnrollLink link) async {
+    if (!mounted || _busy || _asking) return;
+    if (link.server.isNotEmpty && !_readsAsItGoes(link.server.trim())) {
+      setState(() => _error = Strings.of(context).t(Msg.badLinkServer));
+      return;
+    }
+    final server =
+        (link.server.isNotEmpty ? link.server : _serverController.text).trim();
+    // With no server there is nothing to ask about: _enroll asks for one.
+    if (server.isNotEmpty) {
+      _asking = true;
+      final agreed = await _confirmEnroll(server);
+      _asking = false;
+      if (!agreed || !mounted) return;
+    }
     _controller.text = link.code;
-    if (link.server.isNotEmpty) _serverController.text = link.server;
-    _enroll();
+    _serverController.text = server;
+    await _enroll();
+  }
+
+  /// Whether a link's server address goes where it reads: a web address in
+  /// plain ASCII (nothing that hides or reorders characters, or looks like
+  /// another letter) with no `name@` in front of the host.
+  static bool _readsAsItGoes(String server) {
+    if (!RegExp(r'^[\x21-\x7E]+$').hasMatch(server) || server.contains(r'\')) {
+      return false;
+    }
+    final uri = Uri.tryParse(server);
+    return uri != null &&
+        (uri.scheme == 'https' || uri.scheme == 'http') &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty;
+  }
+
+  Future<bool> _confirmEnroll(String server) async {
+    final l10n = Strings.of(context);
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.t(Msg.consentTitle)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.t(Msg.consentBody)),
+              const SizedBox(height: 12),
+              Text(server, style: const TextStyle(fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('enroll-consent-no'),
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(l10n.t(Msg.cancel)),
+          ),
+          FilledButton(
+            key: const Key('enroll-consent-yes'),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(l10n.t(Msg.enroll)),
+          ),
+        ],
+      ),
+    );
+    // Back, or a tap outside, is a no.
+    return agreed == true;
   }
 
   Future<void> _scanQr() async {
     final link = await Navigator.of(context).push<EnrollLink>(
       MaterialPageRoute<EnrollLink>(builder: (_) => const QrScanScreen()),
     );
-    if (link != null && mounted) _applyEnrollLink(link);
+    if (link != null && mounted) await _applyEnrollLink(link);
   }
 
   @override
@@ -79,11 +146,11 @@ class _EnrollScreenState extends ConsumerState<EnrollScreen> {
         .replaceAll(RegExp(r'[^A-Z0-9]'), '');
     final server = _serverController.text.trim();
     if (code.isEmpty) {
-      setState(() => _error = 'Enter an enrollment code.');
+      setState(() => _error = Strings.of(context).t(Msg.enterEnrollCode));
       return;
     }
     if (server.isEmpty) {
-      setState(() => _error = 'Enter the server URL.');
+      setState(() => _error = Strings.of(context).t(Msg.enterServerUrl));
       return;
     }
     setState(() {
@@ -108,6 +175,7 @@ class _EnrollScreenState extends ConsumerState<EnrollScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = Strings.of(context);
     return Scaffold(
       // Scrollable so the on-screen keyboard doesn't overflow the layout.
       body: Center(
@@ -122,14 +190,13 @@ class _EnrollScreenState extends ConsumerState<EnrollScreen> {
                 const Icon(Icons.qr_code_2, size: 56),
                 const SizedBox(height: 16),
                 Text(
-                  'Enroll this device',
+                  l10n.t(Msg.enrollThisDevice),
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Scan the QR in your OpenIDX console, tap the enrollment link '
-                  'on this phone, or paste the code below.',
+                  l10n.t(Msg.enrollHelp),
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
@@ -139,17 +206,17 @@ class _EnrollScreenState extends ConsumerState<EnrollScreen> {
                   OutlinedButton.icon(
                     onPressed: _busy ? null : _scanQr,
                     icon: const Icon(Icons.qr_code_scanner),
-                    label: const Text('Scan QR code'),
+                    label: Text(l10n.t(Msg.scanQrCode)),
                   ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _controller,
                   autofocus: false,
                   enabled: !_busy,
-                  decoration: const InputDecoration(
-                    labelText: 'Enrollment code',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.vpn_key_outlined),
+                  decoration: InputDecoration(
+                    labelText: l10n.t(Msg.enrollCode),
+                    border: const OutlineInputBorder(),
+                    prefixIcon: const Icon(Icons.vpn_key_outlined),
                   ),
                   onSubmitted: (_) => _enroll(),
                 ),
@@ -159,10 +226,10 @@ class _EnrollScreenState extends ConsumerState<EnrollScreen> {
                   enabled: !_busy,
                   keyboardType: TextInputType.url,
                   autocorrect: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Server URL',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.dns_outlined),
+                  decoration: InputDecoration(
+                    labelText: l10n.t(Msg.serverUrl),
+                    border: const OutlineInputBorder(),
+                    prefixIcon: const Icon(Icons.dns_outlined),
                   ),
                   onSubmitted: (_) => _enroll(),
                 ),
@@ -176,7 +243,7 @@ class _EnrollScreenState extends ConsumerState<EnrollScreen> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.check),
-                  label: const Text('Enroll'),
+                  label: Text(l10n.t(Msg.enroll)),
                 ),
                 if (_error != null) ...[
                   const SizedBox(height: 16),

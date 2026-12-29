@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../api/qr_login.dart';
+import '../../../l10n/strings.dart';
 import '../../../state/api_providers.dart';
 
 /// Approve (or deny) a desktop "sign in with QR" request. Reached after the
@@ -26,7 +27,9 @@ class _QrLoginApproveScreenState extends ConsumerState<QrLoginApproveScreen> {
   QrLoginContext? _ctx;
   bool _busy = true;
   bool _done = false;
-  String? _error;
+  /// What went wrong, worded when it is drawn: [_scan] starts in initState,
+  /// where there is no language to ask for yet.
+  Msg? _error;
 
   @override
   void initState() {
@@ -74,30 +77,30 @@ class _QrLoginApproveScreenState extends ConsumerState<QrLoginApproveScreen> {
     }
   }
 
-  String _friendly(Object e) {
+  Msg _friendly(Object e) {
     final s = e.toString();
-    if (s.contains('expired')) return 'This sign-in request has expired. Refresh the QR and try again.';
-    if (s.contains('qr_login') || s.contains('disabled')) {
-      return 'QR sign-in is disabled for your account.';
-    }
-    return 'Could not complete the sign-in request.';
+    if (s.contains('expired')) return Msg.qrExpired;
+    if (s.contains('qr_login') || s.contains('disabled')) return Msg.qrDisabled;
+    return Msg.qrFailed;
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = Strings.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Sign-in request')),
+      appBar: AppBar(title: Text(l10n.t(Msg.signInRequest))),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: _done
-              ? const Column(
+              ? Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.check_circle, size: 56, color: Colors.green),
-                    SizedBox(height: 12),
-                    Text('Done — check your computer.',
-                        style: TextStyle(fontSize: 16)),
+                    const Icon(Icons.check_circle,
+                        size: 56, color: Colors.green),
+                    const SizedBox(height: 12),
+                    Text(l10n.t(Msg.checkYourComputer),
+                        style: const TextStyle(fontSize: 16)),
                   ],
                 )
               : Column(
@@ -106,12 +109,12 @@ class _QrLoginApproveScreenState extends ConsumerState<QrLoginApproveScreen> {
                   children: [
                     const Icon(Icons.desktop_windows_outlined, size: 56),
                     const SizedBox(height: 16),
-                    Text('Sign in on your computer?',
+                    Text(l10n.t(Msg.signInOnComputer),
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.headlineSmall),
                     const SizedBox(height: 8),
                     Text(
-                      'Only approve if you started this sign-in.',
+                      l10n.t(Msg.onlyIfYouStarted),
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
@@ -119,7 +122,7 @@ class _QrLoginApproveScreenState extends ConsumerState<QrLoginApproveScreen> {
                     if (_ctx != null) _contextCard(_ctx!),
                     if (_error != null) ...[
                       const SizedBox(height: 16),
-                      Text(_error!,
+                      Text(l10n.t(_error!),
                           textAlign: TextAlign.center,
                           style: TextStyle(
                               color: Theme.of(context).colorScheme.error)),
@@ -131,13 +134,13 @@ class _QrLoginApproveScreenState extends ConsumerState<QrLoginApproveScreen> {
                       FilledButton.icon(
                         onPressed: () => _decide(true),
                         icon: const Icon(Icons.check),
-                        label: const Text('Approve'),
+                        label: Text(l10n.t(Msg.approve)),
                       ),
                       const SizedBox(height: 8),
                       OutlinedButton.icon(
                         onPressed: () => _decide(false),
                         icon: const Icon(Icons.close),
-                        label: const Text('Deny'),
+                        label: Text(l10n.t(Msg.deny)),
                       ),
                     ],
                   ],

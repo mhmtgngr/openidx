@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../api/assist.dart';
 import '../../api/diagnose_words.dart';
+import '../../l10n/strings.dart';
 import '../../state/api_providers.dart';
 
 /// "Where do you want to go?" — the connect assistant in the app, on phone
@@ -67,6 +68,7 @@ class _ConnectAssistantPanelState extends ConsumerState<ConnectAssistantPanel> {
   Future<void> _find() async {
     final q = _query.text.trim();
     if (q.isEmpty) return;
+    final l10n = Strings.of(context);
     await _guard(() async {
       final found = await ref.read(assistApiProvider).destinations(q);
       if (mounted) {
@@ -79,12 +81,13 @@ class _ConnectAssistantPanelState extends ConsumerState<ConnectAssistantPanel> {
           _failed.clear();
         });
       }
-    }, 'The search could not be run. Try again in a moment.');
+    }, l10n.t(Msg.searchFailed));
   }
 
   Future<void> _ask() async {
     final q = _query.text.trim();
     if (q.isEmpty) return;
+    final l10n = Strings.of(context);
     await _guard(() async {
       final answer = await ref
           .read(assistApiProvider)
@@ -95,32 +98,36 @@ class _ConnectAssistantPanelState extends ConsumerState<ConnectAssistantPanel> {
           if (answer.sessionId.isNotEmpty) _sessionId = answer.sessionId;
         });
       }
-    }, 'The assistant could not answer. Try again in a moment.');
+    }, l10n.t(Msg.assistantFailed));
   }
 
   Future<void> _press(AssistCard card) async {
     final url = card.browserUrl;
     if (url != null) return _open(url);
-    final outcome = await ref.read(assistApiProvider).run(card);
+    if (!mounted) return;
+    final l10n = Strings.of(context);
+    final outcome = await ref
+        .read(assistApiProvider)
+        .run(card, reason: l10n.t(Msg.requestReason));
     if (outcome.requested) {
       if (mounted) {
-        setState(() => _note =
-            'Your request was sent. You can connect once it is approved.');
+        setState(() => _note = l10n.t(Msg.requestSentWait));
       }
       return;
     }
     final open = outcome.openUrl;
     if (open != null) return _open(open);
-    if (mounted) setState(() => _note = 'There was nothing to open for this place.');
+    if (mounted) setState(() => _note = l10n.t(Msg.nothingToOpen));
   }
 
   Future<void> _pressPlace(Destination place) async {
+    final l10n = Strings.of(context);
     await _guard(() async {
       try {
         final kind = place.needsRequest ? CardKind.requestAccess : CardKind.connect;
         final card = await ref.read(assistApiProvider).card(place.id, kind);
         if (card == null) {
-          if (mounted) setState(() => _note = 'Open it from the list below.');
+          if (mounted) setState(() => _note = l10n.t(Msg.openFromList));
           return;
         }
         await _press(card);
@@ -129,10 +136,11 @@ class _ConnectAssistantPanelState extends ConsumerState<ConnectAssistantPanel> {
         if (mounted) setState(() => _failed.add(place.id));
         rethrow;
       }
-    }, 'That did not work. Press “Why?” to see what stands in the way.');
+    }, l10n.t(Msg.didNotWorkWhy));
   }
 
   Future<void> _explain(Destination place) async {
+    final l10n = Strings.of(context);
     setState(() {
       _whyFor = place.id;
       _why = null;
@@ -140,22 +148,25 @@ class _ConnectAssistantPanelState extends ConsumerState<ConnectAssistantPanel> {
     await _guard(() async {
       final d = await ref.read(assistApiProvider).diagnoseTarget(place.id);
       if (mounted && _whyFor == place.id) setState(() => _why = d);
-    }, 'The checks could not be run. Try again in a moment.');
+    }, l10n.t(Msg.checksFailed));
   }
 
   Widget _placeTile(Destination place) {
+    final l10n = Strings.of(context);
     final canPress = place.ready || place.needsRequest;
     final offersWhy = !canPress || _failed.contains(place.id);
     final why = TextButton(
-        onPressed: _busy ? null : () => _explain(place), child: const Text('Why?'));
+        onPressed: _busy ? null : () => _explain(place),
+        child: Text(l10n.t(Msg.why)));
     final press = FilledButton(
       onPressed: _busy ? null : () => _pressPlace(place),
-      child: Text(place.needsRequest ? 'Request access' : 'Connect'),
+      child: Text(
+          l10n.t(place.needsRequest ? Msg.requestAccess : Msg.connect)),
     );
     final answer = _whyFor == place.id ? _why : null;
     final about = [
       if (place.group.isNotEmpty) place.group.join(' / '),
-      if (!canPress) 'Not available',
+      if (!canPress) l10n.t(Msg.notAvailable),
     ].join(' · ');
     // The buttons go under the name, not beside it: a narrow phone with large
     // text has no room for a name and two buttons on one line.
@@ -180,21 +191,22 @@ class _ConnectAssistantPanelState extends ConsumerState<ConnectAssistantPanel> {
   Widget build(BuildContext context) {
     final found = _found;
     final answer = _answer;
+    final l10n = Strings.of(context);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Where do you want to go?',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+            Text(l10n.t(Msg.whereToGo),
+                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
             const SizedBox(height: 8),
             TextField(
               key: const Key('connect-assistant-query'),
               controller: _query,
               maxLength: 200,
-              decoration: const InputDecoration(
-                hintText: 'For example: PRTG, payroll, HR applications',
+              decoration: InputDecoration(
+                hintText: l10n.t(Msg.assistHint),
                 counterText: '',
               ),
               onSubmitted: (_) => _find(),
@@ -202,33 +214,38 @@ class _ConnectAssistantPanelState extends ConsumerState<ConnectAssistantPanel> {
             const SizedBox(height: 8),
             Wrap(spacing: 8, children: [
               FilledButton.tonal(
-                  onPressed: _busy ? null : _find, child: const Text('Find')),
+                  onPressed: _busy ? null : _find,
+                  child: Text(l10n.t(Msg.find))),
               OutlinedButton(
                   onPressed: _busy ? null : _ask,
-                  child: const Text('Ask the assistant')),
+                  child: Text(l10n.t(Msg.askAssistant))),
             ]),
             if (_busy) const LinearProgressIndicator(),
             if (answer != null) ...[
               const SizedBox(height: 8),
               Text(answer.assistant && answer.reply.isNotEmpty
                   ? answer.reply
-                  : 'The assistant is not available here. Use Find: it shows only places you can open.'),
+                  : l10n.t(Msg.assistantUnavailable)),
               for (final card in answer.cards)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(card.name),
                   subtitle: card.group.isEmpty ? null : Text(card.group.join(' / ')),
                   trailing: FilledButton(
-                    onPressed: _busy ? null : () => _guard(() => _press(card), 'That did not work.'),
-                    child: Text(card.kind == CardKind.requestAccess ? 'Request access' : 'Connect'),
+                    onPressed: _busy
+                        ? null
+                        : () => _guard(
+                            () => _press(card), l10n.t(Msg.didNotWork)),
+                    child: Text(l10n.t(card.kind == CardKind.requestAccess
+                        ? Msg.requestAccess
+                        : Msg.connect)),
                   ),
                 ),
             ],
             if (found != null && answer == null) ...[
               const SizedBox(height: 8),
               if (found.isEmpty)
-                const Text(
-                    'I could not find a place by that name that you can open. If you need it, ask IT for access.'),
+                Text(l10n.t(Msg.noSuchPlace)),
               for (final place in found) _placeTile(place),
             ],
             if (_note != null) ...[
@@ -280,7 +297,11 @@ class DiagnosisView extends StatelessWidget {
     final code = (failing != null && failing.causes.isNotEmpty)
         ? failing.causes.first
         : d.causes.where((c) => !advice.contains(c)).firstOrNull;
-    final words = code == null ? null : (causeWords[code] ?? causeWords['UNKNOWN']!);
+    final l10n = Strings.of(context);
+    final turkish = l10n.lang == 'tr';
+    final causes = turkish ? causeWordsTr : causeWords;
+    final stages = turkish ? stageWordsTr : stageWords;
+    final words = code == null ? null : (causes[code] ?? causes['UNKNOWN']!);
     final muted = TextStyle(color: Theme.of(context).hintColor);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -288,13 +309,15 @@ class DiagnosisView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (final r in d.ladder)
-            Text('${_marks[r.state] ?? '?'} ${stageWords[r.stage] ?? 'Another check'}'),
+            Text('${_marks[r.state] ?? '?'} '
+                '${stages[r.stage] ?? l10n.t(Msg.anotherCheck)}'),
           if (d.healthy && words == null)
-            const Text('Nothing stands in the way of this place.'),
+            Text(l10n.t(Msg.nothingInTheWay)),
           if (words != null) ...[
             const SizedBox(height: 4),
             if (failing != null && _deviceStages.contains(failing.stage) && d.deviceName.isNotEmpty)
-              Text('Device: ${d.deviceName}', style: muted),
+              Text(l10n.t(Msg.deviceNamed, {'name': d.deviceName}),
+                  style: muted),
             Text(words.title, style: const TextStyle(fontWeight: FontWeight.w600)),
             Text(words.action, style: muted),
           ],

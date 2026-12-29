@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:openidx_engine/openidx_engine.dart';
 
+import '../../../l10n/strings.dart';
+
 /// In-app viewer for the on-device engine/control log (`control.log`), so users
 /// can inspect control-plane activity without adb. Mobile-only: the engine runs
 /// in-process via the gomobile plugin, which persists a rolling tail to the app
@@ -26,9 +28,10 @@ class _ControlLogsScreenState extends State<ControlLogsScreen> {
   Future<String> _load() async {
     try {
       final s = await _engine.logs();
-      return s.trim().isEmpty ? 'No control logs yet.' : s;
+      return s.trim().isEmpty ? Strings.system().t(Msg.noControlLogs) : s;
     } on Object catch (e) {
-      return 'Failed to read control logs: $e';
+      // Called from initState, so there is no context to ask for the language.
+      return Strings.system().t(Msg.logsReadFailed, {'error': e});
     }
   }
 
@@ -36,18 +39,19 @@ class _ControlLogsScreenState extends State<ControlLogsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = Strings.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Control logs'),
+        title: Text(l10n.t(Msg.controlLogs)),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            tooltip: 'Refresh',
+            tooltip: l10n.t(Msg.refresh),
             onPressed: _refresh,
           ),
           IconButton(
             icon: const Icon(Icons.copy_all_outlined),
-            tooltip: 'Copy',
+            tooltip: l10n.t(Msg.copy),
             onPressed: () async {
               // Resolve the messenger *before* the awaits: looking it up off
               // `context` afterwards is a use across an async gap, which the
@@ -57,7 +61,7 @@ class _ControlLogsScreenState extends State<ControlLogsScreen> {
               await Clipboard.setData(ClipboardData(text: s));
               if (!mounted) return;
               messenger.showSnackBar(
-                const SnackBar(content: Text('Control logs copied')),
+                SnackBar(content: Text(l10n.t(Msg.logsCopied))),
               );
             },
           ),

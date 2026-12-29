@@ -12,6 +12,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Flutter's own widgets (text menus, back button, dates) in Turkish. From the
+  # SDK; the app's words are in lib/l10n/strings.dart.
+  flutter_localizations:
+    sdk: flutter
 
   # Desktop shell: window chrome + system tray + open external URLs.
   # (Pub resolves these on all platforms; they are only invoked on desktop.)
