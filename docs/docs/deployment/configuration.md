@@ -206,8 +206,8 @@ gate without seeing which gates are open.
 |----------|------|---------|-------------|
 | `ACCESS_ASSIGNMENT_ENFORCE` | bool | `false`; fresh installs `true` | Deny an unassigned user at `/oauth/authorize`, at the access proxy and at the Ziti dial, rather than logging the decision. A published application is not covered by this setting: assignment always binds on it. `scripts/generate-secrets.sh` and the Helm chart set it to `true` on a fresh install; an existing install keeps its value (see [Turning the gates on for an existing install](#turning-the-gates-on-for-an-existing-install)). |
 | `ABAC_ENFORCE` | string | `off`; fresh installs `observe` | `off`, `observe` or `enforce` for attribute-based policies at `/oauth/authorize` and the access proxy. Fresh installs start in `observe`, which audits every would-be denial and refuses no one, and they stay there: no install is switched to `enforce` for you (decided in [#956](https://github.com/mhmtgngr/openidx/issues/956)). You turn it on after reviewing the `access.abac.would_deny` records (step 2 of [Turning the gates on for an existing install](#turning-the-gates-on-for-an-existing-install)). |
-| `ENABLE_OPA_AUTHZ` | bool | `false` | Put OPA in the request path of admin-api, governance-service and provisioning-service. Read the [OPA section](#opa) first. |
-| `OPA_AUTHZ_MODE` | string | `enforce` | With OPA in the path: `enforce` refuses what the policy does not grant, `observe` logs it. |
+| `ENABLE_OPA_AUTHZ` | bool | `false`; fresh installs `true` | Put OPA in the request path of admin-api, governance-service and provisioning-service. Read the [OPA section](#opa) first. |
+| `OPA_AUTHZ_MODE` | string | `enforce`; fresh installs `observe` | With OPA in the path: `enforce` refuses what the policy does not grant, `observe` logs it. |
 | `PAM_SESSION_RISK_GATE` | string | `off` | `off`, `observe` or `enforce` for the PAM session risk score. |
 | `PAM_SESSION_RISK_THRESHOLD` | int | `70` | Score at or above which the gate bites. |
 | `PAM_SSH_REQUIRE_HOST_KEY` | bool | `false` | Refuse an SSH session to a host whose key is not pinned. |
@@ -276,12 +276,13 @@ gates on in this order, one at a time:
    them. When they name only the people a policy is meant to stop, set
    `enforce` the same way and restart those services. From then on a refusal
    is recorded as `access.abac.denied`.
-3. **OPA.** Not yet; see [#980](https://github.com/mhmtgngr/openidx/issues/980).
+3. **OPA.** Put it in `observe`, read the log, then set `enforce`: see
+   [OPA](#opa).
 
 With Helm, a render made by `helm template` cannot see the running release, and
 that includes the GitOps tools that render this way. In that case, set
-`config.accessAssignmentEnforce` and `config.abacEnforce` explicitly, so that a
-redeploy does not decide them for you.
+`config.accessAssignmentEnforce`, `config.abacEnforce` and `config.opaAuthz`
+explicitly, so that a redeploy does not decide them for you.
 
 ### OPA
 
@@ -290,8 +291,8 @@ redeploy does not decide them for you.
 | `OPA_URL` | string | - | OPA server URL. The decision path is fixed at `/v1/data/openidx/authz`. |
 | `OPA_DECISION_CACHE_TTL_SECONDS` | int | `5` | How long a decision is cached. `0` disables caching. |
 
-There is no `OPA_DEV_MODE`. When OPA is unreachable the middleware fails closed
-in production and open elsewhere, which is a property of `APP_ENV` rather than a
+There is no `OPA_DEV_MODE`. When OPA enforces and is unreachable the middleware
+fails closed in production and open elsewhere, which is a property of `APP_ENV` rather than a
 switch of its own.
 
 The policy the services query is `deployments/docker/opa/policies/authz.rego`.
@@ -301,7 +302,7 @@ your own. CI checks that the policy parses and runs its tests
 (`deployments/docker/opa/tests`), and the kind job asks the running OPA for a
 decision.
 
-Without OPA, governance-service still keeps the writes that run the
+Unless OPA enforces, governance-service itself keeps the writes that run the
 governance program to an administrator (`admin` or `super_admin`): approval,
 ABAC and governance policies, campaigns, creating, editing and moving access
 reviews, and the SoD, privileged-account and entitlement jobs. Anyone else
@@ -312,9 +313,15 @@ each. Reading the program's own data, the policies, campaigns, SoD violations,
 privileged accounts and entitlements, needs an administrator, an operator or
 an auditor (`reader_required` for anyone else); a user's requests and
 approvals, and the reviews they are the reviewer of, stay theirs to read. With
-OPA on, the policy's role table decides these writes and reads as before.
+OPA enforcing, the policy's role table decides these writes and reads instead.
 
-To put OPA in the request path:
+A fresh install puts OPA in the request path in `observe`: it logs what the
+policy would refuse, and the services' own checks decide, as without OPA. The
+generated `.env` and the Helm chart set that. An existing install keeps what it
+has: the compose files fall back to `false` when `.env` does not name
+`ENABLE_OPA_AUTHZ`, and a Helm upgrade keeps the running release's values. The
+lite install runs no OPA. No install is switched to `enforce` for you. On a
+fresh install, start at step 2:
 
 1. Set `ENABLE_OPA_AUTHZ=true` and `OPA_AUTHZ_MODE=observe` (Helm:
    `config.opaAuthz: observe`). Nothing is refused, and the services' own checks
@@ -329,14 +336,23 @@ The policy grants every signed-in user the routes the services themselves open
 to them (`signed_in_routes`): their access requests, approvals, reviews and
 notifications, the application catalogue and their organizations. The service
 then checks each caller against the request itself. An identity provider's
-machine credential reaches the SCIM server.
+machine credential reaches the SCIM server. An API key that a service accepts
+reaches the signed-in routes, within its scopes.
+
+The services also tell OPA what was delegated to the caller in the organization
+the request acts in (`input.user.delegated_permissions`, as `resource:action`),
+so a policy of your own can use it. A delegation made with a scope narrower
+than the organization is sent without that scope. The shipped policy grants a delegate the
+routes that a service guards with that same permission (`delegated_routes`), and
+the service's other checks on the route still apply. governance-service and
+provisioning-service guard no route that way.
 
 In production a service with OPA enforcing does not start until OPA answers with
 a decision; one that is running without the policy does not count.
 
-So are the reviewer's routes of an access review, since a review's reviewer
-need not be an auditor. Any signed-in user can list reviews, read a review and
-its items, and decide items (`review_reviewer_routes`). governance-service
+The signed-in routes include the reviewer's routes of an access review, since a
+review's reviewer need not be an auditor. Any signed-in user can list reviews,
+read a review and its items, and decide items. governance-service
 shows a caller who is neither an administrator nor an auditor only the reviews
 they are the reviewer of, and lets only the reviewer or an administrator decide
 one. Creating, editing and moving a review stay with the role table. This

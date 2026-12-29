@@ -30,14 +30,6 @@ Back up the Secret {{ include "openidx.fullname" . }}-generated-keys with the da
 VAULT_KEK the credentials in the vault cannot be read.
 {{- end }}
 
-{{- if and .Values.opa.enabled (not .Values.opa.policyConfigMap) }}
-
-NOTE: OPA is running WITHOUT policies (opa.policyConfigMap is empty), so
-governance policy queries evaluate to undefined. Load the bundle with:
-  kubectl create configmap opa-policies --from-file=deployments/docker/opa/policies/
-and set opa.policyConfigMap=opa-policies.
-{{- end }}
-
 {{- if .Values.ingress.enabled }}
 
 API is available at:

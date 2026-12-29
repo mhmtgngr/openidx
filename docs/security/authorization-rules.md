@@ -86,11 +86,11 @@ self-service route that takes an ID (`ownershipChecks`).
 
 | Item | Behavior | Source |
 |---|---|---|
-| Switch | `ENABLE_OPA_AUTHZ`, default `false`. `OPA_AUTHZ_MODE` is `enforce` (default) or `observe`. | `internal/common/config/config.go` |
+| Switch | `ENABLE_OPA_AUTHZ`, default `false`. `OPA_AUTHZ_MODE` is `enforce` (default) or `observe`. A fresh Compose or Helm install sets `true` and `observe`. | `internal/common/config/config.go` |
 | Scope | admin-api, governance, provisioning | `cmd/*/main.go` |
-| Input | Caller's roles and groups, method, route template | `internal/common/middleware/opa.go` |
+| Input | Caller's roles, groups and permissions delegated in the request's organization, method, route template | `internal/common/middleware/opa.go` |
 | Decision | Allow and no deny. When enforcing in production, an unreachable OPA means refusal. | same |
-| Policy | Role table, open signed-in routes, separation-of-duties denies | `deployments/docker/opa/policies/authz.rego` |
+| Policy | Role table, open signed-in routes, routes a delegated permission opens, separation-of-duties denies | `deployments/docker/opa/policies/authz.rego` |
 
 ## Fresh second factor (`STEPUP_GATE`)
 

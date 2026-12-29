@@ -413,7 +413,7 @@ func main() {
 		if !cfg.OPADecides() {
 			opaGate = middleware.OPAObserve(opaClient, log)
 		}
-		v1.Use(opaGate)
+		v1.Use(middleware.DelegatedPermissions(db.Pool), opaGate)
 	}
 
 	// MFA freshness on admin writes (opt-in via STEPUP_GATE). Mounted here,

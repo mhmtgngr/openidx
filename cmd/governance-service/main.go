@@ -282,7 +282,7 @@ func main() {
 		if !cfg.OPADecides() {
 			opaGate = middleware.OPAObserve(opaClient, log)
 		}
-		opaMiddleware = append(opaMiddleware, opaGate)
+		opaMiddleware = append(opaMiddleware, middleware.DelegatedPermissions(db.Pool), opaGate)
 	}
 	// The cell guard runs after this service's own authentication, so the
 	// cell it reads is one a signature covered.

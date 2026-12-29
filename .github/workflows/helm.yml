@@ -420,16 +420,26 @@ jobs:
           r=$(render)
           expect 'ACCESS_ASSIGNMENT_ENFORCE: "true"' "$r" "a fresh install does not enforce application assignment"
           expect 'ABAC_ENFORCE: "observe"' "$r" "a fresh install does not put ABAC in observe"
+          opa() { expect "ENABLE_OPA_AUTHZ: \"$2\"" "$1" "$4"; expect "OPA_AUTHZ_MODE: \"$3\"" "$1" "$4"; }
+          opa "$r" true observe "a fresh install does not put OPA in observe"
+          opa "$(render --set opa.enabled=false)" false observe "a fresh install without OPA asks it"
           r=$(upgrade)
           expect 'ACCESS_ASSIGNMENT_ENFORCE: "false"' "$r" "an upgrade from a release without the key turned assignment enforcement on"
           expect 'ABAC_ENFORCE: "off"' "$r" "an upgrade from a release without the key changed the ABAC mode"
+          opa "$r" false enforce "an upgrade from a release without the key put OPA in the request path"
           r=$(render --set config.accessAssignmentEnforce=false --set config.abacEnforce=enforce)
           expect 'ACCESS_ASSIGNMENT_ENFORCE: "false"' "$r" "an explicit false lost to the install default"
           expect 'ABAC_ENFORCE: "enforce"' "$r" "an explicit enforce lost to the install default"
           r=$(upgrade --set config.accessAssignmentEnforce=true --set config.abacEnforce=enforce)
           expect 'ACCESS_ASSIGNMENT_ENFORCE: "true"' "$r" "an explicit true lost to the upgrade default"
           expect 'ABAC_ENFORCE: "enforce"' "$r" "an explicit enforce lost to the upgrade default"
-          echo "enforcement defaults: install true/observe, upgrade false/off, explicit always wins"
+          for by in render upgrade; do
+            opa "$($by --set config.opaAuthz=enforce)" true enforce "an explicit enforce lost to a default ($by)"
+            opa "$($by --set config.opaAuthz=observe)" true observe "an explicit observe lost to a default ($by)"
+            opa "$($by --set config.opaAuthz=off)" false enforce "an explicit off lost to a default ($by)"
+            opa "$($by --set config.opaAuthz=false)" false enforce "an unquoted off lost to a default ($by)"
+          done
+          echo "enforcement defaults: install true/observe, upgrade false/off, OPA observe and off; explicit always wins"
 
       # Origin cloaking (global-scale plan task 1.2): the ingress must refuse a
       # caller that does not carry the edge profile's own header. A network
@@ -1679,8 +1689,8 @@ jobs:
         run: |
           set -euo pipefail
           live=$(kubectl -n "$NS" get configmap "$RELEASE-config" \
-            -o jsonpath='{.data.ACCESS_ASSIGNMENT_ENFORCE}/{.data.ABAC_ENFORCE}')
-          test "$live" = "true/observe" || { echo "the fresh install wrote $live, want true/observe"; exit 1; }
+            -o jsonpath='{.data.ACCESS_ASSIGNMENT_ENFORCE}/{.data.ABAC_ENFORCE}/{.data.ENABLE_OPA_AUTHZ}/{.data.OPA_AUTHZ_MODE}')
+          test "$live" = "true/observe/true/observe" || { echo "the fresh install wrote $live, want true/observe/true/observe"; exit 1; }
           if ! rendered=$(helm upgrade "$RELEASE" "$CHART" --namespace "$NS" \
               --values "$CHART/values-ci.yaml" --dry-run=server 2>/tmp/upgrade-dry-run.err); then
             cat /tmp/upgrade-dry-run.err; exit 1
@@ -1689,7 +1699,9 @@ jobs:
             || { echo "an upgrade dropped the assignment enforcement the running release has"; exit 1; }
           grep -q 'ABAC_ENFORCE: "observe"' <<<"$rendered" \
             || { echo "an upgrade changed the ABAC mode the running release has"; exit 1; }
-          echo "fresh install wrote true/observe, and an upgrade keeps them"
+          grep -q 'ENABLE_OPA_AUTHZ: "true"' <<<"$rendered" && grep -q 'OPA_AUTHZ_MODE: "observe"' <<<"$rendered" \
+            || { echo "an upgrade changed the OPA mode the running release has"; exit 1; }
+          echo "fresh install wrote $live, and an upgrade keeps them"
 
       - name: The schema actually landed
         run: |

@@ -111,7 +111,7 @@ complete — if the install errors, inspect it with
 `kubectl -n openidx logs job/openidx-migrate`), and the chart deploys
 OPA with the policy it ships, or with the ConfigMap `opa.policyConfigMap`
 names. The services consult it when `config.opaAuthz` is `observe` or
-`enforce`; the default is `off`. See
+`enforce`; a fresh install observes, and an upgrade keeps its setting. See
 [Configuration](configuration.md#opa).
 
 ## Configuration
