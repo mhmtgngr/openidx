@@ -132,7 +132,16 @@ cleanup() {
 trap cleanup EXIT
 
 echo "A published application, https://$HOST"
-admin POST /api/v1/access/apps "$(jq -nc --arg n "smoke-$suffix" --arg t "$UPSTREAM" '{name:$n,target_url:$t}')"
+# For 30 seconds after the access service starts, a target is refused with 503
+# while the platform's own names are looked up. A refusal that outlasts that is
+# a failure: nothing could be published on this install.
+give_up=$(($(now_ms) + 60000))
+while :; do
+  admin POST /api/v1/access/apps "$(jq -nc --arg n "smoke-$suffix" --arg t "$UPSTREAM" '{name:$n,target_url:$t}')"
+  [[ "$STATUS" == 503 && "$BODY" == *"until the platform's addresses are known"* ]] || break
+  [ "$(now_ms)" -lt "$give_up" ] || break
+  sleep 3
+done
 [ "$STATUS" = "201" ] || die "register the application"
 app_id="$(printf '%s' "$BODY" | jq -r '.id')"
 admin POST "/api/v1/access/apps/$app_id/publish-app" "$(jq -nc --arg h "$HOST" '{public_host:$h}')"
