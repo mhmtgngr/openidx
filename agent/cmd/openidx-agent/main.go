@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -370,11 +371,16 @@ begin enforcing access policies and reporting health checks.`,
 					if err != nil || cfg == nil {
 						return
 					}
-					trust, err := updater.TrustForConfig(cfg.UpdateTrustedCertPEM)
+					trust, obeyed, err := agent.UpdateTrust(cfg, configDir)
 					if err != nil {
+						logger.Warn("update not checked", zap.Error(err))
 						return
 					}
-					res := updater.CheckTarget(context.Background(), a.UpdateTarget(), cfg.UpdateManifestURL, a.Version, trust)
+					res := updater.CheckTarget(context.Background(), allowedTarget(a.UpdateTarget(), obeyed), cfg.UpdateManifestURL, a.Version, trust)
+					if res.State == "available" || res.State == "failed" {
+						logger.Warn("update not installed", zap.String("state", res.State),
+							zap.String("version", res.Version), zap.String("detail", res.Error))
+					}
 					a.SetUpdateResult(res)
 				}()
 			},
@@ -556,43 +562,59 @@ var updateCmd = &cobra.Command{
 	Short: "Check for and (with --apply) install a newer OpenIDX client",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		url, _ := cmd.Flags().GetString("manifest-url")
-		var trustedCert string
-		if cfg, err := agent.LoadConfig(configDir); err == nil {
-			if url == "" {
-				url = cfg.UpdateManifestURL
-			}
-			trustedCert = cfg.UpdateTrustedCertPEM
+		cfg, cfgErr := agent.LoadConfig(configDir)
+		if cfgErr != nil {
+			cfg = nil
+		} else if url == "" {
+			url = cfg.UpdateManifestURL
+		}
+		// The organization's update ring, when the device is enrolled. Its
+		// feed is the one an install reads, so it goes before the config's,
+		// which such a device may not be able to reach.
+		target, targetErr := serverUpdateTarget()
+		if target != nil && target.ManifestURL != "" && !cmd.Flags().Changed("manifest-url") {
+			url = target.ManifestURL
 		}
 		if url == "" {
 			return fmt.Errorf("no update manifest URL: pass --manifest-url or set update_manifest_url in config")
 		}
-		trust, err := updater.TrustForConfig(trustedCert)
+		trust, obeyed, err := agent.UpdateTrust(cfg, configDir)
 		if err != nil {
 			return err
 		}
+		target = allowedTarget(target, obeyed)
 		fmt.Printf("Trusted update publisher: %s\n", trust.Describe())
+		apply, _ := cmd.Flags().GetBool("apply")
 		m, err := updater.Fetch(cmd.Context(), url, trust)
-		if err != nil {
+		switch {
+		case err != nil && !apply:
 			return err
-		}
-		target := serverUpdateTarget()
-		if updater.Newer(Version, m.Version) {
+		case err != nil:
+			// Not the end of it: a pinned version has a manifest of its own.
+			fmt.Printf("Cannot read the feed's latest: %v\n", err)
+		case updater.Newer(Version, m.Version):
 			fmt.Printf("Update available: %s -> %s\n", Version, m.Version)
-		} else {
+		default:
 			fmt.Printf("Feed's latest is %s; this build is %s.\n", m.Version, Version)
 		}
-		if apply, _ := cmd.Flags().GetBool("apply"); !apply {
+		if !apply {
 			fmt.Println("Run with --apply to install under the organization's update ring.")
 			return nil
 		}
 		// Under the organization's update ring when the device is enrolled
 		// and the server names one (Faz B8.5): pause, pin and downgrade.
+		// Without the server's answer there is no ring to obey.
+		if targetErr != nil {
+			return fmt.Errorf("not installing: cannot read the organization's update ring: %w", targetErr)
+		}
 		res := updater.CheckTarget(cmd.Context(), target, url, strings.TrimPrefix(Version, "v"), trust)
 		switch res.State {
 		case "failed":
 			return fmt.Errorf("update failed: %s", res.Error)
 		case "held":
 			fmt.Println("Updates are paused for this device by its organization.")
+		case "available":
+			return errors.New(res.Error)
 		case "applying":
 			fmt.Printf("Installing %s...\n", res.Version)
 		default:
@@ -737,23 +759,36 @@ func init() {
 	rootCmd.AddCommand(pluginCmd)
 }
 
+// allowedTarget is target without its downgrade when agent.json, which names the
+// server that asked for it, could have been written by another account. Going
+// back to an older release is then the administrator's to do by hand.
+func allowedTarget(target *updater.Target, obeyed bool) *updater.Target {
+	if target == nil || obeyed || !target.AllowDowngrade {
+		return target
+	}
+	kept := *target
+	kept.AllowDowngrade = false
+	return &kept
+}
+
 // serverUpdateTarget asks the server for this device's update block; nil when
-// the device is not enrolled or the server sends none.
-func serverUpdateTarget() *updater.Target {
+// the device is not enrolled or the server sends none, an error when it is
+// enrolled and the server's answer could not be had.
+func serverUpdateTarget() (*updater.Target, error) {
 	cfg, err := agent.LoadConfig(configDir)
 	if err != nil || cfg == nil || cfg.AgentID == "" || cfg.AuthToken == "" {
-		return nil
+		return nil, nil
 	}
 	t := transport.NewTransport(cfg.ServerURL, cfg.AuthToken, cfg.AgentID,
 		cfg.ZitiIdentityFile, cfg.ZitiServiceName, zap.NewNop())
 	transport.SetSigner(t, agent.RequestSigner(configDir, cfg.AgentID))
 	data, err := t.GetConfig()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var sc agent.ServerConfig
-	if json.Unmarshal(data, &sc) != nil {
-		return nil
+	if err := json.Unmarshal(data, &sc); err != nil {
+		return nil, err
 	}
-	return sc.Update
+	return sc.Update, nil
 }

@@ -103,7 +103,10 @@ overlap.
 ## Notes
 
 - `update_trusted_cert` in `agent.json` still **replaces** the pinned
-  publishers (both of them) for installs that publish their own builds.
+  publishers (both of them) for installs that publish their own builds. On Linux
+  and macOS put the certificate in `/etc/openidx-agent/update-publisher.pem`,
+  owned by root: an update that runs as root does not take it from an
+  `agent.json` another account can write.
 - The pinned certificate's validity window is enforced: rotate before it
   expires, using the same overlap procedure.
 - `release-publisher-next.cer` that does not parse is ignored with a message,

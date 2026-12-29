@@ -9186,6 +9186,7 @@ const tr: typeof en = {
       updateFailed: '{{version}} güncellemesi başarısız',
       updateApplying: '{{version}} sürümüne güncelleniyor',
       updateHeld: 'Güncellemeler duraklatıldı',
+      updateAvailable: '{{version}} hazır',
       updates: {
         heading: 'Güncellemeler',
         intro: 'Filonun çalıştırdığı ajan sürümü. Sabitleme her cihazı tek sürümde tutar (yenileri ona geri döndürür); dağıtım oranı yeni sürümün önce filonun ne kadarına ulaşacağını belirler; duraklatma her cihazı olduğu yerde tutar.',

@@ -6,6 +6,9 @@
 // binary/AppImage. The manifest URL is configured per-install; empty disables
 // auto-update.
 //
+// On Linux a configured .../latest.json is read as the package's own manifest
+// beside it (platform.go).
+//
 // Manifest format (JSON) — the url's file extension selects the install method:
 //
 //	{ "version": "1.2.0",
@@ -154,6 +157,8 @@ func fetch(ctx context.Context, manifestURL string, trust Trust, pinned string) 
 	if err := requireSecureURL("manifest URL", manifestURL); err != nil {
 		return nil, err
 	}
+	host := thisPlatform()
+	manifestURL = manifestURLFor(manifestURL, host)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, manifestURL, nil)
 	if err != nil {
 		return nil, err
@@ -191,6 +196,9 @@ func fetch(ctx context.Context, manifestURL string, trust Trust, pinned string) 
 		verify = verifyPinned
 	}
 	if err := verify(&m, trust); err != nil {
+		return nil, fmt.Errorf("manifest at %s: %w", manifestURL, err)
+	}
+	if err := checkArtifactPlatform(manifestURL, m.URL, host); err != nil {
 		return nil, fmt.Errorf("manifest at %s: %w", manifestURL, err)
 	}
 	return &m, nil
@@ -464,7 +472,8 @@ func verifyFile(path, wantSHA string) error {
 }
 
 // privateDir is the directory downloads land in: a subdirectory of the temp
-// directory that only this process's account and administrators can write.
+// directory (TMPDIR, which the packaged update unit sets) that only this
+// process's account and administrators can write.
 // It is created if missing and its permissions are set every time; a
 // directory that cannot be made private, or that somebody else owns, is
 // refused, because a download placed where another account can replace it is

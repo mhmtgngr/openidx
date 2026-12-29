@@ -184,3 +184,150 @@ func TestAgentMirrorScriptRefusesChecksumsForAnotherMSI(t *testing.T) {
 		t.Fatal("something was installed")
 	}
 }
+
+// publishLinux adds the Linux packages and their manifests, signed by the
+// release's key, for the targets named.
+func (fr fakeRelease) publishLinux(t *testing.T, tag, version string, targets map[string]string) {
+	t.Helper()
+	for target, name := range targets {
+		body := []byte(name)
+		if err := os.WriteFile(filepath.Join(fr.base, tag, name), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(body)
+		m := mirrorManifest{Version: version, URL: "https://github.com/x/y/releases/download/" + tag + "/" + name,
+			SHA256: hex.EncodeToString(sum[:])}
+		in, _ := updateManifestSigningInput(&m)
+		d := sha256.Sum256(in)
+		sig, _ := rsa.SignPKCS1v15(rand.Reader, fr.key, crypto.SHA256, d[:])
+		m.Signature = base64.StdEncoding.EncodeToString(sig)
+		raw, _ := json.Marshal(m)
+		if err := os.WriteFile(filepath.Join(fr.base, tag, "latest-linux-"+target+".json"), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+var fakeLinuxPackages = map[string]string{
+	"amd64-deb": "openidx-agent_2.0.0_amd64.deb",
+	"arm64-deb": "openidx-agent_2.0.0_arm64.deb",
+	"amd64-rpm": "openidx-agent-2.0.0-1.x86_64.rpm",
+	"arm64-rpm": "openidx-agent-2.0.0-1.aarch64.rpm",
+}
+
+func TestAgentMirrorScriptCarriesTheLinuxPackages(t *testing.T) {
+	fr := newFakeRelease(t, "agent-v2.0.0", "2.0.0", []byte("the msi"), nil, "")
+	fr.publishLinux(t, "agent-v2.0.0", "2.0.0", fakeLinuxPackages)
+	dest := t.TempDir()
+	if out, err := runMirrorScript(t, fr, dest, "agent-v2.0.0"); err != nil {
+		t.Fatalf("mirror failed: %v\n%s", err, out)
+	}
+	pemKey := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(fr.key)})
+	t.Setenv("AGENT_MANIFEST_SIGNING_KEY", string(pemKey))
+	manifestKeyOnce = sync.Once{}
+	t.Cleanup(func() { manifestKeyOnce = sync.Once{}; manifestKey = nil; manifestKeyErr = nil })
+	h := &AgentAPIHandler{logger: zap.NewNop(), zm: &ZitiManager{cfg: &config.Config{AgentDownloadsDir: dest, PublicBaseURL: "https://openidx.acme.example"}}}
+	for target, name := range fakeLinuxPackages {
+		w := serveMirror(h, "stable", "latest-linux-"+target+".json")
+		var m mirrorManifest
+		if err := json.Unmarshal(w.Body.Bytes(), &m); w.Code != http.StatusOK || err != nil {
+			t.Fatalf("%s manifest: %d %s", target, w.Code, w.Body)
+		}
+		if m.URL != "https://openidx.acme.example/downloads/agent/stable/"+name || m.SignatureV2 == "" {
+			t.Errorf("%s: not re-signed for the box: %+v", target, m)
+		}
+		if w := serveMirror(h, "stable", name); w.Code != http.StatusOK || w.Body.String() != name {
+			t.Errorf("%s: package served %d %q", target, w.Code, w.Body)
+		}
+	}
+	for _, f := range []string{"latest-linux-386-deb.json", "openidx-agent_1.0.0_amd64.deb"} {
+		if w := serveMirror(h, "stable", f); w.Code != http.StatusNotFound {
+			t.Errorf("%s served %d", f, w.Code)
+		}
+	}
+
+	// A release without Linux manifests leaves none of the older ones.
+	next := newFakeRelease(t, "agent-v2.0.1", "2.0.1", []byte("next msi"), nil, "")
+	if out, err := runMirrorScript(t, next, dest, "agent-v2.0.1"); err != nil {
+		t.Fatalf("mirror failed: %v\n%s", err, out)
+	}
+	if w := serveMirror(h, "stable", "latest-linux-amd64-deb.json"); w.Code != http.StatusNotFound {
+		t.Errorf("stale Linux manifest served %d", w.Code)
+	}
+}
+
+func TestAgentMirrorScriptRefusesBadLinuxManifests(t *testing.T) {
+	swapped := map[string]string{}
+	for k, v := range fakeLinuxPackages {
+		swapped[k] = v
+	}
+	swapped["amd64-deb"] = fakeLinuxPackages["arm64-deb"]
+	for name, targets := range map[string]map[string]string{
+		"a manifest naming another architecture": swapped,
+		"only some of the manifests":             {"amd64-deb": fakeLinuxPackages["amd64-deb"]},
+	} {
+		fr := newFakeRelease(t, "agent-v2.0.0", "2.0.0", []byte("the msi"), nil, "")
+		fr.publishLinux(t, "agent-v2.0.0", "2.0.0", targets)
+		dest := t.TempDir()
+		if out, err := runMirrorScript(t, fr, dest, "agent-v2.0.0"); err == nil {
+			t.Errorf("%s was mirrored:\n%s", name, out)
+		}
+		if _, err := os.Stat(filepath.Join(dest, "agent")); err == nil {
+			t.Errorf("%s: something was installed", name)
+		}
+	}
+}
+
+// A Linux manifest is held to the MSI's rules: the release's signer, and the
+// digest it signed.
+func TestAgentMirrorScriptRefusesUnverifiedLinuxPackages(t *testing.T) {
+	other, _ := rsa.GenerateKey(rand.Reader, 2048)
+	for name, spoil := range map[string]func(fr fakeRelease){
+		"another signer": func(fr fakeRelease) {
+			fr.key = other
+			fr.publishLinux(t, "agent-v2.0.0", "2.0.0", map[string]string{"amd64-deb": fakeLinuxPackages["amd64-deb"]})
+		},
+		"a tampered package": func(fr fakeRelease) {
+			if err := os.WriteFile(filepath.Join(fr.base, "agent-v2.0.0", fakeLinuxPackages["arm64-rpm"]), []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"another version": func(fr fakeRelease) {
+			fr.publishLinux(t, "agent-v2.0.0", "1.9.0", map[string]string{"amd64-rpm": fakeLinuxPackages["amd64-rpm"]})
+		},
+	} {
+		fr := newFakeRelease(t, "agent-v2.0.0", "2.0.0", []byte("the msi"), nil, "")
+		fr.publishLinux(t, "agent-v2.0.0", "2.0.0", fakeLinuxPackages)
+		spoil(fr)
+		dest := t.TempDir()
+		if out, err := runMirrorScript(t, fr, dest, "agent-v2.0.0"); err == nil {
+			t.Errorf("%s was mirrored:\n%s", name, out)
+		}
+		if _, err := os.Stat(filepath.Join(dest, "agent")); err == nil {
+			t.Errorf("%s: something was installed", name)
+		}
+	}
+}
+
+// A failed download is not a release without Linux manifests: mirroring it as
+// one would remove those already served.
+func TestAgentMirrorScriptStopsWhenALinuxManifestCannotBeFetched(t *testing.T) {
+	fr := newFakeRelease(t, "agent-v2.0.0", "2.0.0", []byte("the msi"), nil, "")
+	real, err := exec.LookPath("curl")
+	if err != nil {
+		t.Skip("curl not installed")
+	}
+	bin := t.TempDir()
+	wrapper := "#!/bin/sh\ncase \"$*\" in *latest-linux-*) printf 503; exit 22 ;; esac\nexec " + real + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(wrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dest := t.TempDir()
+	if out, err := runMirrorScript(t, fr, dest, "agent-v2.0.0"); err == nil {
+		t.Fatalf("mirrored without the Linux manifests:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "agent")); err == nil {
+		t.Error("something was installed")
+	}
+}

@@ -13,7 +13,7 @@ box**: no endpoint needs to reach github.com.
    the channel release (`agent-latest` for stable, `agent-beta` for
    `agent-v*-beta.*`).
 2. On the box, `scripts/agent-mirror.sh agent-vX.Y.Z` downloads that
-   release's `latest.json` and MSI, verifies the signature against the pinned
+   release's `latest.json` and MSI (and the Linux manifests and packages), verifies the signature against the pinned
    `release-publisher.cer` (and `release-publisher-next.cer` when set) and the
    MSI against the signed sha256, and installs them into
    `<AGENT_DOWNLOADS_DIR>/agent/<channel>/`, with the release's `SHA256SUMS`,
@@ -35,6 +35,36 @@ box**: no endpoint needs to reach github.com.
 The box URL is derived from `PUBLIC_BASE_URL`, else the origin of
 `OAUTH_ISSUER`. The mirror is only advertised when the box has both a public
 URL and `AGENT_MANIFEST_SIGNING_KEY`, and the mirrored MSI is present.
+
+## Linux packages
+
+`latest.json` names the Windows installer. Each Linux package has a manifest of
+its own in the same format, signed and expiring like it:
+`latest-linux-<amd64|arm64>-<deb|rpm>.json`. CI writes them with
+`scripts/linux-agent-manifests.sh` and publishes them beside `latest.json` on the
+release and the channel; `agent-channel-refresh.yml` signs them again monthly,
+and `agent-mirror.sh` and the box mirror carry them with their packages.
+
+A Linux agent turns a manifest URL ending in `latest.json` into the name for its
+architecture and package manager (deb where `dpkg` and `apt-get` are, else rpm
+where `rpm` and `dnf`, `yum` or `zypper` are), for the server's URL and for a
+pinned version too, and refuses a package for another platform. A URL ending in
+anything else is used as it is. A release from before these manifests has none,
+so a Linux device cannot be pinned to it.
+
+Who installs: the service runs as `openidx-agent` and cannot run `dpkg` or `rpm`.
+The package's `openidx-agent-update.timer` runs `openidx-agent update --apply` as
+root every 6 hours, under the same pause, pin and rollout. To install at once:
+
+```bash
+sudo openidx-agent update          # what the feed has
+sudo openidx-agent update --apply  # install it
+```
+
+It reads `/var/lib/openidx-agent`; the package's scripts restart the service.
+The `update now` fleet command on Linux reports `available` instead of
+installing, until the device runs that version. The timer's run is in `journalctl -u openidx-agent-update`; its
+result is not reported to the server, the new agent version is.
 
 ## Channels
 
@@ -108,7 +138,7 @@ must be the box URL.
 ## Troubleshooting `update_state`
 
 The Agent Fleet page shows each device's last `update_state`
-(`ok`, `applying`, `held`, `failed`, with an error). The alert
+(`ok`, `applying`, `held`, `failed`, `available`, with an error). The alert
 `OpenIDXAgentUpdateFailing` fires on `openidx_agents_update_failing`.
 
 | Symptom | Cause and fix |
@@ -117,6 +147,7 @@ The Agent Fleet page shows each device's last `update_state`
 | `failed`: "carries no signature" | Something other than the access service answered the manifest URL (edge rewrite, stale static file). |
 | `failed`: sha256 mismatch | The mirrored MSI was replaced by hand. Run `agent-mirror.sh` again. |
 | `failed`: publisher certificate expired | The pinned certificate is past its validity. Rotate it (code signing runbook). |
+| `available` (Linux) | A newer release that the service may not install. The update timer installs it, or run `sudo openidx-agent update --apply`. |
 | `held` | Paused, outside the rollout percentage, or pinned to the running version. Expected. |
 | Stays on the old version, no state | The device does not reach the box, or its config has no update block. Run `openidx-agent update` (check only, no `--apply`) on it and read the log. |
 | `latest.json` is 404 | The channel is not mirrored yet, or the MSI it names is missing. |

@@ -31,6 +31,28 @@ func TestReportStoresAgentVersion(t *testing.T) {
 	if version != "0.6.4" {
 		t.Errorf("a versionless report cleared the version: %q", version)
 	}
+	// "available" lasts until the device runs that version, which on Linux
+	// another process installs.
+	report := func(version string, result map[string]any) *string {
+		body := map[string]any{"agent_id": e.AgentID, "results": []any{}, "agent_version": version}
+		if result != nil {
+			body["update_result"] = result
+		}
+		c.send(http.MethodPost, "/api/v1/access/agent/report", hdr, body)
+		var state *string
+		query([]any{&state}, `SELECT update_state->>'state' FROM enrolled_agents WHERE agent_id = $1`, e.AgentID)
+		return state
+	}
+	if s := report("0.6.4", map[string]any{"state": "available", "version": "0.6.5"}); s == nil || *s != "available" {
+		t.Errorf("available not stored: %v", s)
+	}
+	if s := report("0.6.4", nil); s == nil || *s != "available" {
+		t.Errorf("available dropped before the device moved: %v", s)
+	}
+	if s := report("0.6.5", nil); s != nil {
+		t.Errorf("still %q after the device moved to that version", *s)
+	}
+	report("0.6.4", map[string]any{"state": "failed", "version": "0.6.5", "error": "msiexec 1603"})
 
 	var list []agentRecord
 	w = c.send(http.MethodGet, "/api/v1/access/agents?version=0.6.4", nil, nil)

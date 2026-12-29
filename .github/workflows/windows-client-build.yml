@@ -229,11 +229,14 @@ jobs:
       # With ZITI_TUNNEL_DIR set, build-all also pins each Linux agent build to
       # the SHA-256 of its own architecture's tunneler (PinnedBinarySHA256, as
       # the MSI job does for Windows) and fails if the pin is not in the binary.
+      # A release build records its channel at enrolment, as the MSI job's
+      # AGENT_STAMP_MANIFEST does; any other build records none.
       - name: Build packages
         working-directory: agent
         env:
           AGENT_VERSION: ${{ steps.ver.outputs.version }}
-        run: make package-linux VERSION="$AGENT_VERSION" ZITI_TUNNEL_DIR="${ZITI_TUNNEL_DIR:-}"
+          UPDATE_MANIFEST_URL: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || inputs.release == true) && (vars.AGENT_CHANNEL_MANIFEST || format('https://github.com/{0}/releases/download/agent-latest/latest.json', github.repository)) || '' }}
+        run: make package-linux VERSION="$AGENT_VERSION" ZITI_TUNNEL_DIR="${ZITI_TUNNEL_DIR:-}" UPDATE_MANIFEST_URL="$UPDATE_MANIFEST_URL"
 
       # Four files or the job is lying about what it produced: deb and rpm for
       # amd64 and arm64.
@@ -1347,6 +1350,29 @@ jobs:
           ) | sed 's/ \*/  /' > dist/SHA256SUMS
           cat dist/SHA256SUMS
 
+      # latest.json names the MSI; each Linux package gets a manifest of its
+      # own, after the rename above, so that it names the asset. Signed with the
+      # same key and, like latest.json, left out of SHA256SUMS.
+      - name: Sign the Linux update manifests
+        if: steps.ver.outputs.release == 'true'
+        shell: bash
+        env:
+          AGENT_VERSION: ${{ steps.ver.outputs.version }}
+          AGENT_TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/manifest-key.pem"
+          trap 'rm -f "$key"' EXIT
+          pfx="$RUNNER_TEMP/cert.pfx"
+          openssl pkcs12 -in "$pfx" -nocerts -nodes -passin env:WINDOWS_CERT_PASSWORD -out "$key" 2>/dev/null ||
+            openssl pkcs12 -legacy -in "$pfx" -nocerts -nodes -passin env:WINDOWS_CERT_PASSWORD -out "$key"
+          bash scripts/linux-agent-manifests.sh "$AGENT_VERSION" "$AGENT_TAG" "$GITHUB_REPOSITORY" \
+            dist/pkg dist "$key" agent/packaging/openidx-codesign.cer 90
+          for f in dist/latest-linux-*.json; do
+            bash scripts/check-agent-release.sh --manifest "$f" --version "$AGENT_VERSION"
+          done
+
       - name: Install cosign
         if: steps.ver.outputs.release == 'true'
         uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
@@ -1397,6 +1423,7 @@ jobs:
           files: |
             dist/OpenIDX-${{ steps.ver.outputs.version }}.msi
             dist/latest.json
+            dist/latest-linux-*.json
             dist/Install-OpenIDXAgent.ps1
             dist/Uninstall-OpenIDXAgent.ps1
             dist/install.sh
@@ -1439,6 +1466,7 @@ jobs:
           gh release upload "$AGENT_CHANNEL" --clobber \
             dist/latest.json dist/OpenIDX.msi dist/Install-OpenIDXAgent.ps1 \
             dist/Uninstall-OpenIDXAgent.ps1 dist/install.sh \
+            dist/latest-linux-*.json \
             dist/SHA256SUMS dist/SHA256SUMS.sig dist/SHA256SUMS.pem
           gh release edit "$AGENT_CHANNEL" \
             --notes "The agent release channel, now serving $AGENT_TAG. Its assets are those of the newest agent-v* release, replaced by each one: agents poll latest.json here, and the install script downloads OpenIDX.msi from here. Do not delete it."

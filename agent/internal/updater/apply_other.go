@@ -62,7 +62,10 @@ func apply(artifactPath string) error {
 	case strategyMacPkg:
 		return runInstaller("installer", "-pkg", artifactPath, "-target", "/")
 	case strategyDebPkg:
-		return runInstaller("dpkg", "-i", artifactPath)
+		// Local edits to agent.env are kept. Without the option dpkg asks
+		// when the shipped file changed too, and with nobody to answer it
+		// leaves the package half configured.
+		return runInstaller("dpkg", "--force-confdef", "--force-confold", "-i", artifactPath)
 	case strategyRPMPkg:
 		return runInstaller("rpm", "-U", "--force", artifactPath)
 	default:
@@ -85,6 +88,17 @@ func runInstaller(name string, args ...string) error {
 		return fmt.Errorf("%s failed: %v: %s", name, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// needsRoot reports whether installing artifactURL is beyond this process: a
+// Linux package when it is not root and sudo does not answer without a
+// password. The packaged service is such a process, by its unit.
+func needsRoot(artifactURL string) bool {
+	switch selectStrategy(runtime.GOOS, artifactURL) {
+	case strategyDebPkg, strategyRPMPkg:
+		return os.Geteuid() != 0 && exec.Command("sudo", "-n", "true").Run() != nil
+	}
+	return false
 }
 
 // applySelfReplace swaps the running executable with the freshly downloaded one

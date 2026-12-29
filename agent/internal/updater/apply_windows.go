@@ -17,3 +17,6 @@ func apply(msiPath string) error {
 func applyDowngrade(msiPath string) error {
 	return exec.Command("msiexec", "/i", msiPath, "REINSTALLMODE=vomus", "/qn", "/norestart").Start()
 }
+
+// needsRoot is for Linux packages; the Windows service installs as SYSTEM.
+func needsRoot(string) bool { return false }

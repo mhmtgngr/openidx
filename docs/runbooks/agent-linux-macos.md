@@ -8,13 +8,32 @@ The package installs:
 |---|---|
 | `/usr/local/bin/openidx-agent` | agent |
 | `/usr/lib/systemd/system/openidx-agent.service` | service (user `openidx-agent`) |
-| `/usr/lib/systemd/system/openidx-agent-update.{service,timer}` | update check every 6h (`update --apply`) |
+| `/usr/lib/systemd/system/openidx-agent-update.{service,timer}` | update check every 6h, as root (`update --apply`) |
 | `/etc/openidx-agent/agent.env` | environment, conffile (kept on upgrade). Put `HTTPS_PROXY`/`NO_PROXY` here. |
+| `/etc/openidx-agent/update-publisher.pem` | only if you sign your own builds: the certificate (PEM) updates must be signed with, instead of the built-in one. You create it, as root. |
 | `/var/lib/openidx-agent/` | config dir (`agent.json`, identity), 0700 |
 
-The public release channel (`agent-latest`) names only the Windows installer, so
-against it the update check fails with `cannot install ... .msi on linux` and
-changes nothing. Upgrade by installing the new package.
+### Updates
+
+A release build records the release channel at enrolment, and the agent reads
+`latest-linux-<arch>-<deb|rpm>.json` beside the configured `latest.json`
+([agent-updates.md](agent-updates.md#linux-packages)). The update timer installs
+a newer package as root; the service, which runs as `openidx-agent`, does not
+install, and answers the `update now` command with `available`. To check or install at once:
+
+```sh
+sudo openidx-agent update
+sudo openidx-agent update --apply
+```
+
+The configuration is in `/var/lib/openidx-agent` (`/etc/openidx-agent` holds
+`agent.env`), and installing the package restarts the service.
+
+`/var/lib/openidx-agent` belongs to the service's account, so an update that runs
+as root does not take `update_trusted_cert` from the `agent.json` there: put the
+certificate in `/etc/openidx-agent/update-publisher.pem`. For the same reason it
+does not carry out a downgrade the update ring asks for; install the older
+package by hand.
 
 `postinstall` creates the system user, copies a legacy
 `/etc/openidx-agent/agent.json` into `/var/lib/openidx-agent` once, enables the
@@ -103,4 +122,4 @@ MDM or right-click Open. Tunnel and tray on macOS are a later slice.
   Version, no token in the log; upgrade to version+0.0.1 keeps config; `/x`
   removes service, ProgramData and any Wintun adapter.
 - `scripts/check-agent-release.sh --manifest latest.json --version X.Y.Z`
-  validates each published `latest.json`.
+  validates each published `latest.json` and `latest-linux-*.json`.

@@ -137,7 +137,7 @@ var publicAccessRoutes = map[string]publicRoute{
 	"GET /downloads/:file": {refusesWithoutState,
 		"serves agent installers to a machine that has no identity yet; the name is matched against ^[A-Za-z0-9._-]+$ and a directory is refused, so it cannot escape the downloads dir"},
 	"GET /downloads/agent/:channel/:file": {refusesWithoutState,
-		"the box's agent update mirror: channel must be stable or beta and the name ^[A-Za-z0-9._-]+$ and either latest.json or the one artifact the mirrored manifest names, so it serves nothing else"},
+		"the box's agent update mirror: channel must be stable or beta and the name ^[A-Za-z0-9._-]+$ and a fixed manifest name, an artifact a mirrored manifest names or a SHA256SUMS file, so it serves nothing else"},
 	"GET /api/v1/access/downloads/connector/install.sh": {servesAnonymously,
 		"serves one fixed, embedded installer script to a host that has no credentials yet; the enrollment JWT on the command line is the entitlement, and the handler reads no request input and no database"},
 	"GET /temp-access/:token": {servesAnonymously,
