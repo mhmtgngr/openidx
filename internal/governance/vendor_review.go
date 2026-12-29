@@ -23,7 +23,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -43,23 +42,25 @@ const ReviewTypeVendorAccess ReviewType = "vendor_access"
 // identity's sponsor. It means nothing for another type of review.
 const reviewerStrategySponsor = "sponsor"
 
-// decisionRefusal is a decision a review does not take: the review is not
-// open, the item's revocation is final, or a vendor access review does not know
-// the value.
+// decisionRefusal is what a review does not take: a decision when it is not
+// open, on a revoked item or with a value a review does not know, and
+// completion while items are undecided.
 type decisionRefusal string
 
 func (e decisionRefusal) Error() string { return string(e) }
 
 const (
-	errReviewClosed        = decisionRefusal("this review no longer takes decisions")
-	errItemRevoked         = decisionRefusal("a revoked item is final: grant the access again instead")
-	errVendorDecisionValue = decisionRefusal("the decision must be approved, revoked or flagged")
+	errReviewClosed   = decisionRefusal("this review no longer takes decisions")
+	errItemRevoked    = decisionRefusal("a revoked item is final: grant the access again instead")
+	errDecisionValue  = decisionRefusal("the decision must be approved, revoked or flagged")
+	errUndecidedItems = decisionRefusal("every item must be decided before the review is completed")
 )
 
 // checkReviewDecision refuses a decision on a review that is not in progress,
-// and on a vendor access review a value it does not take; it reports whether
-// the review is one. The review row stays locked, so neither an administrator
-// nor the deadline sweep closes it while the decision is written.
+// and a value that decides nothing, which would keep the item out of the
+// deadline's auto-revoke; it reports whether the review is a vendor access one.
+// The review row stays locked, so neither an administrator nor the deadline
+// sweep closes it while the decision is written.
 func checkReviewDecision(ctx context.Context, tx pgx.Tx, orgID, reviewID string, decision ReviewDecision) (bool, error) {
 	var status, reviewType string
 	err := tx.QueryRow(ctx, `SELECT status, type FROM access_reviews WHERE id = $1 AND org_id = $2 FOR SHARE`,
@@ -74,22 +75,19 @@ func checkReviewDecision(ctx context.Context, tx pgx.Tx, orgID, reviewID string,
 	if ReviewStatus(status) != ReviewStatusInProgress {
 		return vendor, errReviewClosed
 	}
-	if !vendor {
-		return false, nil
-	}
 	switch decision {
 	case ReviewDecisionApproved, ReviewDecisionRevoked, ReviewDecisionFlagged:
-		return true, nil
+		return vendor, nil
 	}
-	return true, errVendorDecisionValue
+	return vendor, errDecisionValue
 }
 
-// revokedByDeadline reports whether the deadline sweep revoked the item: the
-// access is gone, so no later decision may say otherwise.
-func revokedByDeadline(ctx context.Context, tx pgx.Tx, orgID, reviewID, itemID string) (bool, error) {
+// itemRevoked reports whether the item is revoked, by a reviewer or by the
+// deadline: the access is gone, so no later decision may say otherwise.
+func itemRevoked(ctx context.Context, tx pgx.Tx, orgID, reviewID, itemID string) (bool, error) {
 	var gone bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM review_items
-		WHERE id = $1 AND review_id = $2 AND org_id = $3 AND decision = 'revoked' AND decided_by IS NULL)`,
+		WHERE id = $1 AND review_id = $2 AND org_id = $3 AND decision = 'revoked')`,
 		itemID, reviewID, orgID).Scan(&gone)
 	return gone, err
 }
@@ -113,13 +111,17 @@ func (e campaignRefusal) Error() string { return string(e) }
 
 // normalizeVendorCampaign fills a vendor access campaign's defaults (quarterly,
 // reviewed by each sponsor) and refuses a setting the review would not
-// act on. A campaign of another type may not ask for sponsors.
+// act on. A campaign of another type may not ask for sponsors, and one that
+// names its reviewer must name someone who can review.
 func (s *Service) normalizeVendorCampaign(ctx context.Context, orgID string, c *ScheduledCampaign) error {
 	if ReviewType(c.Type) != ReviewTypeVendorAccess {
 		if c.ReviewerStrategy == reviewerStrategySponsor {
 			return campaignRefusal("the sponsor reviewer strategy is for vendor access campaigns")
 		}
-		return nil
+		if c.ReviewerStrategy != reviewerStrategySpecificUser {
+			return nil
+		}
+		return s.checkCampaignReviewer(ctx, orgID, c)
 	}
 	switch c.Schedule {
 	case "":
@@ -132,20 +134,27 @@ func (s *Service) normalizeVendorCampaign(ctx context.Context, orgID string, c *
 	case "", reviewerStrategySponsor:
 		c.ReviewerStrategy, c.ReviewerID, c.ReviewerRole = reviewerStrategySponsor, nil, nil
 	case reviewerStrategySpecificUser:
-		if c.ReviewerID == nil || uuid.Validate(*c.ReviewerID) != nil {
-			return campaignRefusal("reviewer_id is required for a specific reviewer")
-		}
-		var ok bool
-		if err := s.db.Pool.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM users WHERE id = $1::uuid AND org_id = $2 AND COALESCE(user_type, '') <> 'external')`,
-			*c.ReviewerID, orgID).Scan(&ok); err != nil {
-			return fmt.Errorf("check the campaign reviewer: %w", err)
-		}
-		if !ok {
-			return campaignRefusal("the reviewer must be a user of this organization who is not external")
-		}
+		return s.checkCampaignReviewer(ctx, orgID, c)
 	default:
 		return campaignRefusal("a vendor access campaign is reviewed by sponsor or specific_user")
+	}
+	return nil
+}
+
+// checkCampaignReviewer refuses a specific_user campaign whose reviewer is
+// missing or could not review.
+func (s *Service) checkCampaignReviewer(ctx context.Context, orgID string, c *ScheduledCampaign) error {
+	if c.ReviewerID == nil || uuid.Validate(*c.ReviewerID) != nil {
+		return campaignRefusal("reviewer_id is required for a specific reviewer")
+	}
+	var ok bool
+	if err := s.db.Pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM users WHERE id = $1::uuid AND org_id = $2 AND enabled AND COALESCE(user_type, '') <> 'external')`,
+		*c.ReviewerID, orgID).Scan(&ok); err != nil {
+		return fmt.Errorf("check the campaign reviewer: %w", err)
+	}
+	if !ok {
+		return campaignRefusal("the reviewer must be an enabled user of this organization who is not external")
 	}
 	return nil
 }
@@ -607,17 +616,14 @@ func (s *Service) expireVendorRun(ctx context.Context, orgID, runID, reviewID st
 				return err
 			}
 		}
-		now := time.Now()
-		if _, err := s.db.Pool.Exec(ctx,
-			`UPDATE access_reviews SET status = 'expired', completed_at = $3 WHERE id = $1 AND org_id = $2 AND status = 'in_progress'`,
-			reviewID, orgID, now); err != nil {
-			return err
-		}
 		if err := s.db.Pool.QueryRow(ctx,
 			`SELECT count(*) FROM review_items WHERE review_id = $1 AND org_id = $2 AND decision = 'revoked' AND decided_by IS NULL`,
 			reviewID, orgID).Scan(&revoked); err != nil {
 			return err
 		}
+	}
+	if err := s.endReview(ctx, orgID, runID, &reviewID); err != nil {
+		return err
 	}
 	_, err := s.db.Pool.Exec(ctx, `
 		UPDATE campaign_runs

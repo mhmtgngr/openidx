@@ -232,6 +232,8 @@ paths:
       responses:
         '200':
           description: Status updated
+        '409':
+          description: A review with undecided items cannot be completed
 
   /api/v1/governance/reviews/{id}/items:
     get:
@@ -241,6 +243,20 @@ paths:
       operationId: listReviewItems
       parameters:
         - $ref: '#/components/parameters/IdPath'
+        - name: offset
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: decision
+          in: query
+          schema:
+            type: string
+            enum: [pending, approved, revoked, flagged]
       responses:
         '200':
           description: List of items to review
@@ -281,8 +297,8 @@ paths:
           description: Decision recorded
         '409':
           description: >-
-            The review is not in progress, the deadline revoked the item, or the
-            item of a vendor access review is already revoked
+            The review is not in progress, the item is already revoked, or the
+            decision is not one of the three
 
   /api/v1/governance/reviews/{id}/items/batch-decision:
     post:
@@ -297,28 +313,24 @@ paths:
           application/json:
             schema:
               type: object
-              required: [decisions]
+              required: [item_ids, decision]
               properties:
-                decisions:
+                item_ids:
                   type: array
                   items:
-                    type: object
-                    required: [item_id, decision]
-                    properties:
-                      item_id:
-                        type: string
-                      decision:
-                        type: string
-                        enum: [approved, revoked, flagged]
-                      comments:
-                        type: string
+                    type: string
+                decision:
+                  type: string
+                  enum: [approved, revoked, flagged]
+                comments:
+                  type: string
       responses:
         '200':
           description: Decisions recorded
         '409':
           description: >-
-            The review is not in progress, the deadline revoked an item, or an
-            item of a vendor access review is already revoked
+            The review is not in progress, an item is already revoked, or the
+            decision is not one of the three
 
   /api/v1/governance/policies:
     get:
@@ -718,9 +730,12 @@ paths:
         For another type the strategy is manager, app_owner (the owner the
         entitlement catalog records), specific_user or role (role_based is
         stored as role); an administrator reviews what the strategy finds
-        nobody for. A duration_days of zero or less, or none, is 30. With
+        nobody for. With specific_user, reviewer_id must name an enabled user
+        of the organization who is not external, or the request is refused
+        with 400. A duration_days of zero or less, or none, is 30. With
         auto_revoke, undecided grants are removed grace_period_days after the
-        deadline.
+        deadline. When a run ends, its review takes no more decisions; without
+        auto_revoke, undecided items are recorded as not decided.
       x-openidx-handler: internal/governance.(*Service).handleCreateCampaign
       requestBody:
         required: false
@@ -866,6 +881,9 @@ paths:
       summary: Get campaign runs
       operationId: getCampaignRuns
       x-openidx-handler: internal/governance.(*Service).handleGetCampaignRuns
+      description: >-
+        reviewer_replaced is true on a run whose named reviewer could no longer
+        review, so that an administrator got it.
       responses:
         '200':
           description: Success

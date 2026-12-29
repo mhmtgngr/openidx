@@ -73,6 +73,7 @@ interface CampaignRun {
   total_items: number
   reviewed_items: number
   auto_revoked_items: number
+  reviewer_replaced?: boolean
   created_at: string
 }
 
@@ -558,6 +559,9 @@ export function CertificationCampaignsPage() {
                           <Badge variant={run.status === 'in_progress' ? 'default' : run.status === 'completed' ? 'secondary' : 'destructive'}>
                             {run.status}
                           </Badge>
+                          {run.reviewer_replaced && (
+                            <p className="text-xs text-muted-foreground mt-1">{t('pages.certCampaigns.runsDialog.reviewerReplaced')}</p>
+                          )}
                         </TableCell>
                         <TableCell className="p-3">
                           <div className="w-28">

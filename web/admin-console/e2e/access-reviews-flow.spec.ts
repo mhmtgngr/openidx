@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Route } from '@playwright/test';
 import { AccessReviewsPage } from './pages/access-reviews.page';
 import { ReviewDetailPage } from './pages/review-detail.page';
 
@@ -90,6 +90,19 @@ const mockReviewItems = [
     comments: 'Verified access needed',
   },
 ];
+
+// The items endpoint as the service answers it: the items with the decision
+// asked for, and how many there are in X-Total-Count.
+async function fulfillItems(route: Route, items: (Record<string, unknown> & { decision: string })[]) {
+  const decision = new URL(route.request().url()).searchParams.get('decision');
+  const matching = items.filter((item) => !decision || item.decision === decision);
+  await route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    headers: { 'x-total-count': String(matching.length) },
+    body: JSON.stringify(matching),
+  });
+}
 
 test.describe('Access Reviews List', () => {
   let reviewsPage: AccessReviewsPage;
@@ -346,11 +359,7 @@ test.describe('Review Detail and Decision Flow', () => {
 
     // Mock review items API
     await page.route('**/api/v1/governance/reviews/review-1/items*', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify(mockReviewItems),
-      });
+      await fulfillItems(route, mockReviewItems);
     });
 
     // Mock start review API
@@ -438,24 +447,20 @@ test.describe('Review Detail and Decision Flow', () => {
   test('should quick approve an item', async ({ page }) => {
     // Mock with pending items
     await page.route('**/api/v1/governance/reviews/review-1/items*', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify([
-          {
-            id: 'item-1',
-            review_id: 'review-1',
-            user_id: 'user-123',
-            resource_type: 'role',
-            resource_id: 'role-admin',
-            resource_name: 'Administrator',
-            decision: 'pending',
-            decided_by: null,
-            decided_at: null,
-            comments: '',
-          },
-        ]),
-      });
+      await fulfillItems(route, [
+        {
+          id: 'item-1',
+          review_id: 'review-1',
+          user_id: 'user-123',
+          resource_type: 'role',
+          resource_id: 'role-admin',
+          resource_name: 'Administrator',
+          decision: 'pending',
+          decided_by: null,
+          decided_at: null,
+          comments: '',
+        },
+      ]);
     });
 
     await reviewDetailPage.goto();
@@ -469,24 +474,20 @@ test.describe('Review Detail and Decision Flow', () => {
   test('should quick revoke an item', async ({ page }) => {
     // Mock with pending items
     await page.route('**/api/v1/governance/reviews/review-1/items*', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify([
-          {
-            id: 'item-1',
-            review_id: 'review-1',
-            user_id: 'user-123',
-            resource_type: 'role',
-            resource_id: 'role-admin',
-            resource_name: 'Administrator',
-            decision: 'pending',
-            decided_by: null,
-            decided_at: null,
-            comments: '',
-          },
-        ]),
-      });
+      await fulfillItems(route, [
+        {
+          id: 'item-1',
+          review_id: 'review-1',
+          user_id: 'user-123',
+          resource_type: 'role',
+          resource_id: 'role-admin',
+          resource_name: 'Administrator',
+          decision: 'pending',
+          decided_by: null,
+          decided_at: null,
+          comments: '',
+        },
+      ]);
     });
 
     await reviewDetailPage.goto();
@@ -500,36 +501,32 @@ test.describe('Review Detail and Decision Flow', () => {
   test('should select and approve multiple items', async ({ page }) => {
     // Mock with multiple pending items
     await page.route('**/api/v1/governance/reviews/review-1/items*', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify([
-          {
-            id: 'item-1',
-            review_id: 'review-1',
-            user_id: 'user-123',
-            resource_type: 'role',
-            resource_id: 'role-admin',
-            resource_name: 'Administrator',
-            decision: 'pending',
-            decided_by: null,
-            decided_at: null,
-            comments: '',
-          },
-          {
-            id: 'item-2',
-            review_id: 'review-1',
-            user_id: 'user-456',
-            resource_type: 'application',
-            resource_id: 'app-dashboard',
-            resource_name: 'Dashboard App',
-            decision: 'pending',
-            decided_by: null,
-            decided_at: null,
-            comments: '',
-          },
-        ]),
-      });
+      await fulfillItems(route, [
+        {
+          id: 'item-1',
+          review_id: 'review-1',
+          user_id: 'user-123',
+          resource_type: 'role',
+          resource_id: 'role-admin',
+          resource_name: 'Administrator',
+          decision: 'pending',
+          decided_by: null,
+          decided_at: null,
+          comments: '',
+        },
+        {
+          id: 'item-2',
+          review_id: 'review-1',
+          user_id: 'user-456',
+          resource_type: 'application',
+          resource_id: 'app-dashboard',
+          resource_name: 'Dashboard App',
+          decision: 'pending',
+          decided_by: null,
+          decided_at: null,
+          comments: '',
+        },
+      ]);
     });
 
     await reviewDetailPage.goto();
@@ -547,24 +544,20 @@ test.describe('Review Detail and Decision Flow', () => {
   test('should add comments when making decision', async ({ page }) => {
     // Mock with pending items
     await page.route('**/api/v1/governance/reviews/review-1/items*', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify([
-          {
-            id: 'item-1',
-            review_id: 'review-1',
-            user_id: 'user-123',
-            resource_type: 'role',
-            resource_id: 'role-admin',
-            resource_name: 'Administrator',
-            decision: 'pending',
-            decided_by: null,
-            decided_at: null,
-            comments: '',
-          },
-        ]),
-      });
+      await fulfillItems(route, [
+        {
+          id: 'item-1',
+          review_id: 'review-1',
+          user_id: 'user-123',
+          resource_type: 'role',
+          resource_id: 'role-admin',
+          resource_name: 'Administrator',
+          decision: 'pending',
+          decided_by: null,
+          decided_at: null,
+          comments: '',
+        },
+      ]);
     });
 
     await reviewDetailPage.goto();
@@ -603,48 +596,44 @@ test.describe('Review Detail and Decision Flow', () => {
 
     // Mock items all decided
     await page.route('**/api/v1/governance/reviews/review-1/items*', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify([
-          {
-            id: 'item-1',
-            review_id: 'review-1',
-            user_id: 'user-123',
-            resource_type: 'role',
-            resource_id: 'role-admin',
-            resource_name: 'Administrator',
-            decision: 'approved',
-            decided_by: 'admin-1',
-            decided_at: '2026-01-15T10:30:00Z',
-            comments: '',
-          },
-          {
-            id: 'item-2',
-            review_id: 'review-1',
-            user_id: 'user-456',
-            resource_type: 'application',
-            resource_id: 'app-dashboard',
-            resource_name: 'Dashboard App',
-            decision: 'approved',
-            decided_by: 'admin-1',
-            decided_at: '2026-01-15T10:30:00Z',
-            comments: '',
-          },
-          {
-            id: 'item-3',
-            review_id: 'review-1',
-            user_id: 'user-789',
-            resource_type: 'permission',
-            resource_id: 'perm-write',
-            resource_name: 'Write Permission',
-            decision: 'revoked',
-            decided_by: 'admin-1',
-            decided_at: '2026-01-15T10:30:00Z',
-            comments: '',
-          },
-        ]),
-      });
+      await fulfillItems(route, [
+        {
+          id: 'item-1',
+          review_id: 'review-1',
+          user_id: 'user-123',
+          resource_type: 'role',
+          resource_id: 'role-admin',
+          resource_name: 'Administrator',
+          decision: 'approved',
+          decided_by: 'admin-1',
+          decided_at: '2026-01-15T10:30:00Z',
+          comments: '',
+        },
+        {
+          id: 'item-2',
+          review_id: 'review-1',
+          user_id: 'user-456',
+          resource_type: 'application',
+          resource_id: 'app-dashboard',
+          resource_name: 'Dashboard App',
+          decision: 'approved',
+          decided_by: 'admin-1',
+          decided_at: '2026-01-15T10:30:00Z',
+          comments: '',
+        },
+        {
+          id: 'item-3',
+          review_id: 'review-1',
+          user_id: 'user-789',
+          resource_type: 'permission',
+          resource_id: 'perm-write',
+          resource_name: 'Write Permission',
+          decision: 'revoked',
+          decided_by: 'admin-1',
+          decided_at: '2026-01-15T10:30:00Z',
+          comments: '',
+        },
+      ]);
     });
 
     await reviewDetailPage.goto();

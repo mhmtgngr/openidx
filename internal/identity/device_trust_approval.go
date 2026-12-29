@@ -59,6 +59,9 @@ var (
 	ErrDeviceAccessEnded = errors.New("the device's access was ended; an administrator has to reinstate it first")
 )
 
+// ErrTrustRequestDecided: another decision, or the expiry, closed the request.
+var ErrTrustRequestDecided = errors.New("request is not pending")
+
 // deviceAccessEndedSQL is true for a known_devices row (kd) whose agent is not
 // active. The agent is found by its link or by the fingerprint its enrolment
 // gave the row, which outlives the link.
@@ -304,7 +307,7 @@ func (s *Service) ApproveDeviceTrustRequest(ctx context.Context, requestID, admi
 	}
 
 	if status != "pending" {
-		return errors.New("request is not pending")
+		return ErrTrustRequestDecided
 	}
 	if ended {
 		return ErrDeviceAccessEnded
@@ -322,7 +325,7 @@ func (s *Service) ApproveDeviceTrustRequest(ctx context.Context, requestID, admi
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return errors.New("request is not pending")
+		return ErrTrustRequestDecided
 	}
 
 	// Trust the device. The request is already marked approved above; if this
@@ -352,27 +355,34 @@ func (s *Service) RejectDeviceTrustRequest(ctx context.Context, requestID, admin
 		return err
 	}
 
-	var userID, status string
-	err = s.db.Pool.QueryRow(ctx,
-		"SELECT user_id, status FROM device_trust_requests WHERE id = $1 AND org_id = $2",
-		requestID, org.ID,
-	).Scan(&userID, &status)
-	if err != nil {
+	if uuid.Validate(requestID) != nil {
 		return errors.New("request not found")
 	}
 
-	if status != "pending" {
-		return errors.New("request is not pending")
-	}
-
-	_, err = s.db.Pool.Exec(ctx,
+	// One conditional update, so a rejection cannot overwrite an approval that
+	// is being recorded.
+	var userID string
+	err = s.db.Pool.QueryRow(ctx,
 		`UPDATE device_trust_requests
 		SET status = 'rejected', reviewed_by = $1, reviewed_at = NOW(), review_notes = $2
-		WHERE id = $3 AND org_id = $4`,
+		WHERE id = $3 AND org_id = $4 AND status = 'pending'
+		RETURNING user_id`,
 		adminID, notes, requestID, org.ID,
-	)
+	).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var exists bool
+		if err := s.db.Pool.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM device_trust_requests WHERE id = $1 AND org_id = $2)`,
+			requestID, org.ID).Scan(&exists); err != nil {
+			return fmt.Errorf("look up the trust request: %w", err)
+		}
+		if exists {
+			return ErrTrustRequestDecided
+		}
+		return errors.New("request not found")
+	}
 	if err != nil {
-		return err
+		return fmt.Errorf("reject the trust request: %w", err)
 	}
 
 	// Notify user

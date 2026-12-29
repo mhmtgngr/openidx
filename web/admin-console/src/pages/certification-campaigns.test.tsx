@@ -184,6 +184,18 @@ describe('CertificationCampaignsPage', () => {
     )
   })
 
+  it('marks the run whose named reviewer was replaced, and no other', async () => {
+    const run = { id: 'r-1', campaign_id: 'cmp-1', status: 'in_progress', started_at: '2026-02-01T00:00:00Z', deadline: '2026-03-01T00:00:00Z', total_items: 2, reviewed_items: 0, auto_revoked_items: 0, created_at: '2026-02-01T00:00:00Z' }
+    vi.mocked(api.get).mockImplementation(((url: string) => Promise.resolve(
+      url.endsWith('/runs') ? [{ ...run, reviewer_replaced: true }, { ...run, id: 'r-2', reviewer_replaced: false }] : [])) as typeof api.get)
+    const user = userEvent.setup()
+    render(<CertificationCampaignsPage />, { wrapper: createWrapper() })
+    const row = (await screen.findByText('Q1 User Access Review')).closest('tr')!
+    await user.click(row.querySelector('button[aria-haspopup="menu"]') as HTMLButtonElement)
+    await user.click(await screen.findByRole('menuitem', { name: /runs/i }))
+    expect(await screen.findAllByText('The named reviewer could not review; an administrator got it')).toHaveLength(1)
+  })
+
   it('renders an empty state when no campaigns exist', async () => {
     vi.mocked(api.getWithHeaders).mockResolvedValue({ data: [], headers: {} })
     render(<CertificationCampaignsPage />, { wrapper: createWrapper() })

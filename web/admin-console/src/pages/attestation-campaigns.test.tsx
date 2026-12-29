@@ -13,8 +13,14 @@ vi.mock('../lib/api', () => ({
   },
 }))
 
+const toast = vi.hoisted(() => vi.fn())
 vi.mock('../hooks/use-toast', () => ({
-  useToast: () => ({ toast: vi.fn() }),
+  useToast: () => ({ toast }),
+}))
+
+const roles = vi.hoisted(() => ({ held: ['admin'] }))
+vi.mock('../lib/auth', () => ({
+  useAuth: () => ({ hasRole: (role: string) => roles.held.includes(role) }),
 }))
 
 import { AttestationCampaignsPage } from './attestation-campaigns'
@@ -129,6 +135,113 @@ describe('AttestationCampaignsPage', () => {
     expect(await screen.findByText('Campaigns (2)')).toBeInTheDocument()
   })
 
+  it('creates a Specific User campaign only once a user is picked, and sends them', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockImplementation((url: string) =>
+      (url.includes('/identity/users')
+        ? Promise.resolve([{ id: 'u-1', username: 'rana', enabled: true }])
+        : routeGet(url)) as ReturnType<typeof api.get>)
+    render(<AttestationCampaignsPage />, { wrapper: createWrapper() })
+    await screen.findByText('Attestation Campaigns')
+    await user.click(screen.getByRole('button', { name: /new campaign/i }))
+    await user.type(screen.getByLabelText('Campaign Name'), 'Q3')
+    await user.selectOptions(screen.getByLabelText('Reviewer Strategy'), 'specific_user')
+
+    const create = screen.getByRole('button', { name: 'Create Campaign' })
+    expect(create).toBeDisabled()
+    await user.click(await screen.findByRole('combobox', { name: 'Reviewer' }))
+    await user.click(await screen.findByRole('option', { name: 'rana' }))
+    await user.click(create)
+    expect(api.post).toHaveBeenCalledWith('/api/v1/attestation-campaigns',
+      expect.objectContaining({ reviewer_strategy: 'specific_user', reviewer_id: 'u-1' }))
+  })
+
+  it('lets a reviewer who is no administrator decide, and offers them no campaign to create or launch', async () => {
+    roles.held = ['user']
+    try {
+      const user = userEvent.setup()
+      vi.mocked(api.get).mockImplementation(((url: string) => Promise.resolve(
+        url.endsWith('/items')
+          ? { data: [{ id: 'it-1', user_name: 'rana', resource_name: 'billing', resource_type: 'role', decision: 'pending' }] }
+          : url.endsWith('/progress') ? { total: 1, pending: 1 } : { data: [campaignA, campaignB] })) as typeof api.get)
+      render(<AttestationCampaignsPage />, { wrapper: createWrapper() })
+      await user.click(await screen.findByText(campaignA.name))
+      await user.click(await screen.findByRole('button', { name: 'Certify' }))
+      expect(api.post).toHaveBeenCalledWith('/api/v1/attestation-campaigns/cmp-1/items/it-1/decide',
+        expect.objectContaining({ decision: 'certified' }))
+      expect(screen.queryByRole('button', { name: /new campaign/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Launch' })).not.toBeInTheDocument()
+    } finally {
+      roles.held = ['admin']
+    }
+  })
+
+  it('reads the items again after a refused decision, which may have moved one to another reviewer', async () => {
+    const user = userEvent.setup()
+    let items = [{ id: 'it-1', user_name: 'rana', resource_name: 'billing', resource_type: 'role', decision: 'pending' }]
+    vi.mocked(api.get).mockImplementation(((url: string) => Promise.resolve(
+      url.endsWith('/items') ? { data: items }
+        : url.endsWith('/progress') ? { total: 1, pending: 1 } : { data: [campaignA] })) as typeof api.get)
+    vi.mocked(api.post).mockImplementationOnce(() => {
+      items = []
+      return Promise.reject(new Error('refused'))
+    })
+    render(<AttestationCampaignsPage />, { wrapper: createWrapper() })
+    await user.click(await screen.findByText(campaignA.name))
+    await user.click(await screen.findByRole('button', { name: 'Certify' }))
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Certify' })).not.toBeInTheDocument())
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }))
+  })
+
+  it('says who decided an item and when, and nothing for an undecided one', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockImplementation(((url: string) => Promise.resolve(
+      url.endsWith('/items')
+        ? { data: [
+            { id: 'it-1', user_name: 'rana', resource_name: 'billing', resource_type: 'role', decision: 'certified', decided_by_name: 'omar', decided_at: '2026-03-04T10:00:00Z', comments: 'still needed' },
+            { id: 'it-2', user_name: 'sam', resource_name: 'audit', resource_type: 'role', decision: 'pending', decided_at: null },
+          ] }
+        : url.endsWith('/progress') ? { total: 2, certified: 1, pending: 1 } : { data: [campaignA] })) as typeof api.get)
+    render(<AttestationCampaignsPage />, { wrapper: createWrapper() })
+    await user.click(await screen.findByText(campaignA.name))
+    const when = new Date('2026-03-04T10:00:00Z').toLocaleString('en')
+    expect(await screen.findByText(`Decided by omar on ${when}`)).toBeInTheDocument()
+    expect(screen.getByText('still needed')).toBeInTheDocument()
+    expect(screen.getAllByText(/^Decided /)).toHaveLength(1)
+  })
+
+  it('asks for a due date before auto-revoke and sends it with the reminder days', async () => {
+    const user = userEvent.setup()
+    render(<AttestationCampaignsPage />, { wrapper: createWrapper() })
+    await screen.findByText('Attestation Campaigns')
+    await user.click(screen.getByRole('button', { name: /new campaign/i }))
+    await user.type(screen.getByLabelText('Campaign Name'), 'Q3')
+    const create = screen.getByRole('button', { name: 'Create Campaign' })
+    await user.click(screen.getByLabelText(/auto-revoke uncertified access/i))
+    expect(create).toBeDisabled()
+    await user.type(screen.getByLabelText('Due date'), '2027-03-31')
+    const reminders = screen.getByLabelText('Remind reviewers (days before the due date)')
+    await user.clear(reminders)
+    await user.type(reminders, '10, 2')
+    await user.click(create)
+    expect(api.post).toHaveBeenCalledWith('/api/v1/attestation-campaigns', expect.objectContaining({
+      auto_revoke_on_expiry: true, reminder_days: [10, 2], due_date: new Date('2027-03-31T23:59:59').toISOString(),
+    }))
+  })
+
+  it('offers no decision on a campaign its due date closed', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockImplementation(((url: string) => Promise.resolve(
+      url.endsWith('/items')
+        ? { data: [{ id: 'it-1', user_name: 'rana', resource_name: 'billing', resource_type: 'role', decision: 'pending' }] }
+        : url.endsWith('/progress') ? { total: 1, pending: 1 } : { data: [{ ...campaignA, status: 'expired' }] })) as typeof api.get)
+    render(<AttestationCampaignsPage />, { wrapper: createWrapper() })
+    await user.click(await screen.findByText(campaignA.name))
+    expect(await screen.findByText('Not decided')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Certify' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument()
+  })
+
   it('toggles the create form when New Campaign is clicked', async () => {
     const user = userEvent.setup()
     render(<AttestationCampaignsPage />, { wrapper: createWrapper() })
@@ -145,5 +258,32 @@ describe('AttestationCampaignsPage', () => {
     // Click again — form closes
     await user.click(screen.getByRole('button', { name: /^cancel$/i }))
     expect(screen.queryByText('New Attestation Campaign')).not.toBeInTheDocument()
+  })
+})
+
+describe('launching a campaign with items nobody can review', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    document.body.innerHTML = ''
+    vi.mocked(api.get).mockImplementation((url: string) => routeGet(url) as ReturnType<typeof api.get>)
+  })
+
+  const launch = async (unassigned: number) => {
+    vi.mocked(api.post).mockResolvedValueOnce({ items_created: 3, items_unassigned: unassigned })
+    render(<AttestationCampaignsPage />, { wrapper: createWrapper() })
+    await userEvent.click(await screen.findByRole('button', { name: /launch/i }))
+    await vi.waitFor(() => expect(api.post).toHaveBeenCalled())
+  }
+
+  it('says how many items have no reviewer', async () => {
+    await launch(2)
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      description: expect.stringContaining('2 item(s) have no reviewer'),
+    })))
+  })
+
+  it('says nothing when every item has one', async () => {
+    await launch(0)
+    expect(toast).not.toHaveBeenCalled()
   })
 })

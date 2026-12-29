@@ -677,8 +677,8 @@ func (s *Service) SubmitReviewDecision(ctx context.Context, reviewID, itemID str
 		UPDATE review_items
 		SET decision = $2, comments = $3, decided_by = $4, decided_at = $5
 		WHERE id = $1 AND review_id = $7 AND org_id = $6
-		  AND NOT (decision = 'revoked' AND ($8 OR decided_by IS NULL))
-	`, itemID, decision, comments, decidedBy, now, org.ID, reviewID, vendorReview)
+		  AND decision IS DISTINCT FROM 'revoked'
+	`, itemID, decision, comments, decidedBy, now, org.ID, reviewID)
 	if err != nil {
 		return err
 	}
@@ -686,7 +686,7 @@ func (s *Service) SubmitReviewDecision(ctx context.Context, reviewID, itemID str
 		if vendorReview {
 			return errItemRevoked
 		}
-		if gone, err := revokedByDeadline(ctx, tx, org.ID, reviewID, itemID); err != nil {
+		if gone, err := itemRevoked(ctx, tx, org.ID, reviewID, itemID); err != nil {
 			return err
 		} else if gone {
 			return errItemRevoked
@@ -1407,6 +1407,28 @@ func (s *Service) UpdateReviewStatus(ctx context.Context, reviewID string, newSt
 	}
 	defer tx.Rollback(ctx)
 
+	// The row stays locked, so no decision is being written while the items are
+	// counted, and the deadline sweep cannot close the review in between.
+	var current ReviewStatus
+	if err := tx.QueryRow(ctx, `SELECT status FROM access_reviews WHERE id = $1 AND org_id = $2 FOR UPDATE`,
+		reviewID, org.ID).Scan(&current); err != nil {
+		return err
+	}
+	if current != review.Status {
+		return ErrInvalidStatusTransition
+	}
+	if newStatus == ReviewStatusCompleted {
+		var undecided bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM review_items
+			WHERE review_id = $1 AND org_id = $2 AND COALESCE(decision, '') NOT IN ('approved', 'revoked', 'flagged'))`,
+			reviewID, org.ID).Scan(&undecided); err != nil {
+			return fmt.Errorf("look for undecided items: %w", err)
+		}
+		if undecided {
+			return errUndecidedItems
+		}
+	}
+
 	// Update status
 	var completedAt *time.Time
 	if newStatus == ReviewStatusCompleted {
@@ -1484,7 +1506,7 @@ func (s *Service) listReviewItemsFor(ctx context.Context, reviewID string, offse
 		countQuery += " AND " + itemReviewedBy("review_items", "$"+strconv.Itoa(len(countArgs)))
 	}
 
-	baseQuery += " ORDER BY ri.created_at DESC OFFSET $" + strconv.Itoa(len(args)+1) + " LIMIT $" + strconv.Itoa(len(args)+2)
+	baseQuery += " ORDER BY ri.created_at DESC, ri.id OFFSET $" + strconv.Itoa(len(args)+1) + " LIMIT $" + strconv.Itoa(len(args)+2)
 	args = append(args, offset, limit)
 
 	// Get total count
@@ -1556,8 +1578,8 @@ func (s *Service) BatchSubmitDecisions(ctx context.Context, reviewID string, ite
 			UPDATE review_items
 			SET decision = $2, comments = $3, decided_by = $4, decided_at = $5
 			WHERE id = $1 AND review_id = $6 AND org_id = $7
-			  AND NOT (decision = 'revoked' AND ($8 OR decided_by IS NULL))
-		`, itemID, decision, comments, decidedBy, now, reviewID, org.ID, vendorReview)
+			  AND decision IS DISTINCT FROM 'revoked'
+		`, itemID, decision, comments, decidedBy, now, reviewID, org.ID)
 		if err != nil {
 			return err
 		}
@@ -1565,7 +1587,7 @@ func (s *Service) BatchSubmitDecisions(ctx context.Context, reviewID string, ite
 			if vendorReview {
 				return errItemRevoked
 			}
-			if gone, err := revokedByDeadline(ctx, tx, org.ID, reviewID, itemID); err != nil {
+			if gone, err := itemRevoked(ctx, tx, org.ID, reviewID, itemID); err != nil {
 				return err
 			} else if gone {
 				return errItemRevoked
@@ -2127,6 +2149,11 @@ func (s *Service) handleUpdateReviewStatus(c *gin.Context) {
 			c.JSON(400, gin.H{"error": err.Error()})
 			return
 		}
+		var refused decisionRefusal
+		if errors.As(err, &refused) {
+			c.JSON(http.StatusConflict, gin.H{"error": refused.Error()})
+			return
+		}
 		s.logger.Error("failed to update review status", zap.String("id", c.Param("id")), zap.Error(err))
 		c.JSON(500, gin.H{"error": "internal server error"})
 		return
@@ -2448,7 +2475,10 @@ type CampaignRun struct {
 	TotalItems       int        `json:"total_items"`
 	ReviewedItems    int        `json:"reviewed_items"`
 	AutoRevokedItems int        `json:"auto_revoked_items"`
-	CreatedAt        time.Time  `json:"created_at"`
+	// ReviewerReplaced is set when the campaign's named reviewer could not
+	// review this run and an administrator got it instead.
+	ReviewerReplaced bool      `json:"reviewer_replaced"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 // computeNextRunAt calculates the next run time based on the campaign schedule
@@ -2656,13 +2686,14 @@ func (s *Service) RunCampaign(ctx context.Context, campaignID string) (*Campaign
 
 	// A vendor access review names a reviewer only for specific_user; without
 	// one each item goes to its sponsor. Every other review has a reviewer.
-	reviewerID := ""
-	if ReviewType(campaign.Type) != ReviewTypeVendorAccess {
+	// A named reviewer who can no longer review is replaced by an administrator.
+	reviewerID, replaced := "", false
+	named := campaign.ReviewerStrategy == reviewerStrategySpecificUser && campaign.ReviewerID != nil
+	if ReviewType(campaign.Type) != ReviewTypeVendorAccess || named {
 		if reviewerID, err = s.campaignReviewer(ctx, org.ID, campaign); err != nil {
 			return nil, err
 		}
-	} else if campaign.ReviewerStrategy == reviewerStrategySpecificUser && campaign.ReviewerID != nil {
-		reviewerID = *campaign.ReviewerID
+		replaced = named && !strings.EqualFold(reviewerID, *campaign.ReviewerID)
 	}
 
 	// Create an access review for this campaign run
@@ -2719,15 +2750,11 @@ func (s *Service) RunCampaign(ctx context.Context, campaignID string) (*Campaign
 		Deadline:   deadline,
 		TotalItems: totalItems,
 		CreatedAt:  now,
+
+		ReviewerReplaced: replaced,
 	}
 
-	_, err = s.db.Pool.Exec(ctx, `
-		INSERT INTO campaign_runs (id, campaign_id, review_id, status, started_at, deadline,
-			total_items, reviewed_items, auto_revoked_items, created_at, org_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-	`, run.ID, run.CampaignID, run.ReviewID, run.Status, run.StartedAt,
-		run.Deadline, run.TotalItems, run.ReviewedItems, run.AutoRevokedItems, run.CreatedAt, org.ID)
-	if err != nil {
+	if err := s.recordCampaignRun(ctx, org.ID, run); err != nil {
 		return nil, fmt.Errorf("failed to create campaign run: %w", err)
 	}
 
@@ -2744,10 +2771,35 @@ func (s *Service) RunCampaign(ctx context.Context, campaignID string) (*Campaign
 	// Without a named reviewer it is a vendor access review, whose sponsors were
 	// told as it started.
 	if reviewerID != "" {
-		s.notifyCampaignReviewers(ctx, org.ID, review.ID, review.Name, reviewerID)
+		s.notifyCampaignReviewers(ctx, org.ID, review.ID, review.Name, reviewerID, replaced)
 	}
 
 	return run, nil
+}
+
+// recordCampaignRun writes a run. reviewer_replaced is written only when set,
+// with the run or not at all.
+func (s *Service) recordCampaignRun(ctx context.Context, orgID string, run *CampaignRun) error {
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO campaign_runs (id, campaign_id, review_id, status, started_at, deadline,
+			total_items, reviewed_items, auto_revoked_items, created_at, org_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+	`, run.ID, run.CampaignID, run.ReviewID, run.Status, run.StartedAt,
+		run.Deadline, run.TotalItems, run.ReviewedItems, run.AutoRevokedItems, run.CreatedAt, orgID); err != nil {
+		return err
+	}
+	if run.ReviewerReplaced {
+		if _, err := tx.Exec(ctx, `UPDATE campaign_runs SET reviewer_replaced = true WHERE id = $1 AND org_id = $2`,
+			run.ID, orgID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 // GetCampaignRuns retrieves all runs for a specific campaign
@@ -2758,7 +2810,7 @@ func (s *Service) GetCampaignRuns(ctx context.Context, campaignID string) ([]Cam
 	}
 	rows, err := s.db.Pool.Query(ctx, `
 		SELECT id, campaign_id, review_id, status, started_at, deadline,
-		       completed_at, total_items, reviewed_items, auto_revoked_items, created_at
+		       completed_at, total_items, reviewed_items, auto_revoked_items, created_at, reviewer_replaced
 		FROM campaign_runs
 		WHERE campaign_id = $1 AND org_id = $2
 		ORDER BY created_at DESC
@@ -2773,7 +2825,7 @@ func (s *Service) GetCampaignRuns(ctx context.Context, campaignID string) ([]Cam
 		var r CampaignRun
 		if err := rows.Scan(
 			&r.ID, &r.CampaignID, &r.ReviewID, &r.Status, &r.StartedAt, &r.Deadline,
-			&r.CompletedAt, &r.TotalItems, &r.ReviewedItems, &r.AutoRevokedItems, &r.CreatedAt,
+			&r.CompletedAt, &r.TotalItems, &r.ReviewedItems, &r.AutoRevokedItems, &r.CreatedAt, &r.ReviewerReplaced,
 		); err != nil {
 			return nil, err
 		}
@@ -2914,6 +2966,7 @@ func (s *Service) StartCampaignScheduler(ctx context.Context) {
 		s.checkCampaignSchedules(ctx)
 		s.checkCampaignDeadlines(ctx)
 		s.checkVendorReviewDeadlines(ctx)
+		s.checkAttestationCampaigns(ctx)
 	})
 	<-ctx.Done()
 }

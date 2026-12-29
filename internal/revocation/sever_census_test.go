@@ -81,6 +81,11 @@ var severRegister = map[string]struct{ verdict, reason string }{
 			"users it removed (RETURNING user_id) rather than to give the row-removal layer a marker write. " +
 			"Verified by reading that caller."},
 
+	"internal/jitgrant/certified.go::RevokeCertified": {revokedByCaller,
+		"runs inside the caller's transaction. A reviewer's decision (internal/admin/attestation.go) and the due " +
+			"date (internal/governance/attestation_sweep.go) both cut the user's tokens after the commit, when " +
+			"TokenCarries says the token names what was removed."},
+
 	"internal/jitgrant/jitgrant.go::Revoke": {revokedByCaller,
 		"this is the shared primitive, and the revoke deliberately lives in its callers: it takes an Execer " +
 			"so a caller can run it inside its own transaction, Redis cannot join a Postgres transaction, " +

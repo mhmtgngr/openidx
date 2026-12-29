@@ -168,6 +168,7 @@ func (f *vendorFixture) call(caller, method, path, body string, roles ...string)
 	})
 	r.GET("/reviews", f.s.handleListReviews)
 	r.GET("/reviews/:id", f.s.handleGetReview)
+	r.PATCH("/reviews/:id/status", f.s.handleUpdateReviewStatus)
 	r.GET("/reviews/:id/items", f.s.handleListReviewItems)
 	r.POST("/reviews/:id/items/:itemId/decision", f.s.handleSubmitDecision)
 	r.POST("/reviews/:id/items/batch-decision", f.s.handleBatchDecision)
@@ -491,6 +492,17 @@ func TestAVendorAccessCampaignDefaultsAndItsDeadline(t *testing.T) {
 	}
 	if got := f.scalar(`SELECT status FROM campaign_runs WHERE id = $1`, keptRun.ID); got != "expired" {
 		t.Errorf("run status = %s, want expired", got)
+	}
+	if got := f.scalar(`SELECT status FROM access_reviews WHERE id = $1`, *keptRun.ReviewID); got != "expired" {
+		t.Errorf("review status = %s, want expired", got)
+	}
+	if got := f.count(`review_items WHERE review_id = $1 AND (decision <> 'pending' OR comments IS DISTINCT FROM $2)`,
+		*keptRun.ReviewID, notDecidedNote); got != "0" {
+		t.Errorf("%s items are not recorded as not decided", got)
+	}
+	late := f.items(f.admin, *keptRun.ReviewID, "admin")[f.vendor+" group"]
+	if code := f.decide(f.sponsor, *keptRun.ReviewID, late.ID, "approved", "user"); code != http.StatusConflict {
+		t.Errorf("a decision after the deadline: %d, want 409", code)
 	}
 
 	// A canceled review takes nothing, auto_revoke or not.

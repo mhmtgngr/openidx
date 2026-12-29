@@ -2050,5 +2050,19 @@ func allMigrations() []*Migration {
 			UpSQL:       cliClientUp,
 			DownSQL:     cliClientDown,
 		},
+		{
+			Version:     290,
+			Name:        "attestation_reviewer",
+			Description: "Add attestation_campaigns.reviewer_id, the reviewer a specific_user attestation campaign names.",
+			UpSQL:       attestationReviewerUp,
+			DownSQL:     attestationReviewerDown,
+		},
+		{
+			Version:     291,
+			Name:        "campaign_records",
+			Description: "attestation_items gains decided_by, the user who decided the item, and escalated_at. attestation_campaigns gains unenforced_before, set on the campaigns that exist at the upgrade to its time: a campaign already overdue then is closed with nothing revoked. campaign_runs gains reviewer_replaced.",
+			UpSQL:       campaignRecordsUp,
+			DownSQL:     campaignRecordsDown,
+		},
 	}
 }

@@ -153,8 +153,9 @@ mistakes, not a sandbox: see
 23. In the campaign's row menu, click **Run Now** and confirm. `sam` gets the
     notification **Vendor access waits for your review**. It opens the review,
     where `sam` approves or revokes each item. A revoke is final.
-    **Auto-revoke unreviewed items** decides what happens to items nobody
-    decides. Vendor users decide nothing.
+    At the deadline the review closes. **Auto-revoke unreviewed items** removes
+    what nobody decided; without it those items are recorded as not decided and
+    administrators are told. Vendor users decide nothing.
 
 ### Offboarding
 

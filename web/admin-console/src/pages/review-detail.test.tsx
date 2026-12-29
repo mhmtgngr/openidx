@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 vi.mock('../lib/api', () => ({
   api: {
     get: vi.fn(),
+    getWithHeaders: vi.fn(),
+    patch: vi.fn(() => Promise.resolve({})),
     post: vi.fn(() => Promise.resolve({})),
     put: vi.fn(() => Promise.resolve({})),
     delete: vi.fn(() => Promise.resolve({})),
@@ -54,6 +56,20 @@ function routeGet(url: string) {
   return Promise.resolve({})
 }
 
+// The items endpoint as the service answers it: a page of the matching items,
+// and how many match in X-Total-Count.
+function serveItems(all: { decision: string }[]) {
+  vi.mocked(api.getWithHeaders).mockImplementation(((url: string) => {
+    const query = new URL(url, 'http://console.test').searchParams
+    const matching = all.filter((i) => !query.get('decision') || i.decision === query.get('decision'))
+    const offset = Number(query.get('offset') ?? 0)
+    return Promise.resolve({
+      data: matching.slice(offset, offset + Number(query.get('limit') ?? 50)),
+      headers: { 'x-total-count': String(matching.length) },
+    })
+  }) as typeof api.getWithHeaders)
+}
+
 function createWrapper() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return ({ children }: { children: React.ReactNode }) => (
@@ -72,6 +88,7 @@ describe('ReviewDetailPage', () => {
     vi.clearAllMocks()
     document.body.innerHTML = ''
     vi.mocked(api.get).mockImplementation((url: string) => routeGet(url) as ReturnType<typeof api.get>)
+    serveItems(items)
   })
 
   it('renders the review heading + description', async () => {
@@ -107,14 +124,14 @@ describe('ReviewDetailPage', () => {
     expect(screen.getByText('Pending Items')).toBeInTheDocument()
 
     // Progress = 1/2 reviewed.
-    expect(screen.getByText('1/2')).toBeInTheDocument()
+    expect(await screen.findByText('1/2')).toBeInTheDocument()
   })
 
   it('offers a decision on a review in progress, and none on one that is over', async () => {
     const open = [{ id: 'it-1', user_id: 'user-0001', resource_name: 'admin role', resource_type: 'role', decision: 'pending' }]
     const show = (status: string) => {
-      vi.mocked(api.get).mockImplementation(((url: string) =>
-        Promise.resolve(url.includes('/items') ? open : { ...pendingReview, status })) as typeof api.get)
+      vi.mocked(api.get).mockImplementation(((() => Promise.resolve({ ...pendingReview, status })) as unknown) as typeof api.get)
+      serveItems(open)
       return render(<ReviewDetailPage />, { wrapper: createWrapper() })
     }
     const page = show('in_progress')
@@ -126,10 +143,37 @@ describe('ReviewDetailPage', () => {
     for (const status of ['completed', 'expired', 'canceled']) {
       const over = show(status)
       const closed = (await screen.findByText('admin role')).closest('tr')!
+      // Only a deadline leaves an item that can no longer be decided.
+      expect(closed.textContent?.includes('not decided')).toBe(status === 'expired')
       expect(closed.querySelectorAll('button')).toHaveLength(0)
       screen.getAllByRole('checkbox').forEach((box) => expect(box).toBeDisabled())
       over.unmount()
     }
+  })
+
+  it('pages through every item and offers completion only when none is left', async () => {
+    const many = Array.from({ length: 51 }, (_, i) => ({
+      id: `it-${i}`, user_id: 'user-0001', resource_name: `resource ${i}`, resource_type: 'role',
+      decision: i === 50 ? 'pending' : 'approved',
+    }))
+    vi.mocked(api.get).mockImplementation(((() =>
+      Promise.resolve({ ...pendingReview, status: 'in_progress' })) as unknown) as typeof api.get)
+    serveItems(many)
+    const page = render(<ReviewDetailPage />, { wrapper: createWrapper() })
+
+    // The first page holds only decided items; the last one still waits.
+    expect(await screen.findByText('resource 0')).toBeInTheDocument()
+    expect(await screen.findByText('50/51')).toBeInTheDocument()
+    expect(screen.queryByText('resource 50')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Complete Review' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(await screen.findByText('resource 50')).toBeInTheDocument()
+    page.unmount()
+
+    serveItems(many.map((i) => ({ ...i, decision: 'approved' })))
+    render(<ReviewDetailPage />, { wrapper: createWrapper() })
+    expect(await screen.findByRole('button', { name: 'Complete Review' })).toBeInTheDocument()
   })
 
   it('renders the "Review not found" fallback when the review query is empty', async () => {

@@ -1692,6 +1692,9 @@ paths:
       summary: List attestation campaigns
       operationId: listAttestationCampaigns
       x-openidx-handler: internal/admin.(*Service).handleListAttestationCampaigns
+      description: >-
+        An administrator lists every campaign; anyone else those with an item
+        they are the reviewer of, counting their own items only.
       responses:
         '200':
           description: Success
@@ -1711,6 +1714,21 @@ paths:
       summary: Create attestation campaign
       operationId: createAttestationCampaign
       x-openidx-handler: internal/admin.(*Service).handleCreateAttestationCampaign
+      description: >-
+        reviewer_strategy is manager (the default), owner (the owner the
+        entitlement catalog records for the role, group or application) or
+        specific_user, which needs reviewer_id, an enabled user of the
+        organization who is not external. owner is refused for vault_access
+        and rotation_policy. Nobody reviews their own access: an item the
+        strategy finds nobody for, or whose reviewer would be its subject,
+        goes to an administrator other than the subject. due_date is when
+        the campaign closes; auto_revoke_on_expiry, which revokes what is
+        undecided then, needs one. reminder_days (default 7, 3, 1) are the
+        days before it on which reviewers with items left are reminded, at
+        most 10 values of 1 to 365. escalation_after_days (default 14, at most
+        3650) is when administrators are told of an item still undecided.
+        A campaign reviews everything of its type: a scope other than {} is
+        refused with 400.
       requestBody:
         required: false
         content:
@@ -1764,6 +1782,10 @@ paths:
       summary: Update attestation campaign
       operationId: updateAttestationCampaign
       x-openidx-handler: internal/admin.(*Service).handleUpdateAttestationCampaign
+      description: >-
+        A strategy or reviewer the campaign could not act on is refused with
+        400, as on create, and so are the due date, reminder and escalation
+        settings and the scope create would refuse.
       requestBody:
         required: false
         content:
@@ -1798,6 +1820,10 @@ paths:
       summary: List attestation items
       operationId: listAttestationItems
       x-openidx-handler: internal/admin.(*Service).handleListAttestationItems
+      description: >-
+        An administrator lists every item; anyone else those they are the
+        reviewer of. A decided item carries decided_at and, when a person
+        decided it, decided_by and decided_by_name.
       responses:
         '200':
           description: Success
@@ -1828,6 +1854,16 @@ paths:
       summary: Decide attestation item
       operationId: decideAttestationItem
       x-openidx-handler: internal/admin.(*Service).handleDecideAttestationItem
+      description: >-
+        Open to the item's reviewer and to administrators. For anyone else, and
+        for an item already decided, the answer is 404. A campaign its due
+        date closed takes no decision (409). A revocation that would leave the
+        organization with no administrator is refused with 409 and the item
+        stays undecided. A decision on the caller's own access is refused with
+        403, unless they are the organization's only administrator; an item
+        they were the reviewer of moves to another administrator, or to none.
+        comments is the reason; the decision is written to
+        the audit log with it (attestation.certified, attestation.revoked).
       requestBody:
         required: false
         content:
@@ -1851,6 +1887,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/ServerError'
 
@@ -1867,6 +1905,13 @@ paths:
       summary: Delegate attestation item
       operationId: delegateAttestationItem
       x-openidx-handler: internal/admin.(*Service).handleDelegateAttestationItem
+      description: >-
+        delegate_to must name an enabled user of the organization who is not
+        external. They become the item's reviewer, returned as reviewer_id.
+        When they are the item's subject it goes to another administrator
+        instead, or to nobody (reviewer_id null). reason, optional, is
+        written to the audit log with the delegation
+        (attestation.delegated).
       requestBody:
         required: false
         content:
@@ -1901,6 +1946,14 @@ paths:
       summary: Launch attestation campaign
       operationId: launchAttestationCampaign
       x-openidx-handler: internal/admin.(*Service).handleLaunchAttestationCampaign
+      description: >-
+        A strategy or reviewer the campaign could not act on is refused with
+        400, as on create. The campaign becomes active together with all of its
+        items; when one cannot be created the answer is 500 and the campaign
+        stays a draft. A due date that has passed, or auto-revoke without a
+        due date, is refused with 400. items_unassigned counts the items left
+        with no reviewer, for administrators to decide or delegate. A draft
+        stored with a scope is refused with 400 until it is cleared.
       requestBody:
         required: false
         content:
@@ -1935,6 +1988,9 @@ paths:
       summary: Attestation progress
       operationId: attestationProgress
       x-openidx-handler: internal/admin.(*Service).handleAttestationProgress
+      description: >-
+        An administrator gets the whole campaign; anyone else the items they are
+        the reviewer of.
       responses:
         '200':
           description: Success

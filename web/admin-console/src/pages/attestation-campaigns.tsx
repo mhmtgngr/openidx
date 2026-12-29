@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 import { api } from '../lib/api'
+import { useAuth } from '../lib/auth'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
@@ -11,6 +12,9 @@ import { SelectableRow } from '../components/selectable-row'
 import { ClipboardCheck, Plus, Rocket, CheckCircle, X, ArrowRight, BarChart3 } from 'lucide-react'
 import { ConfirmAction } from '../components/confirm-action'
 import { RelatedLinks } from '../components/related-links'
+import { ReviewerPicker } from '../components/reviewer-picker'
+import { useToast } from '../hooks/use-toast'
+import { apiErrorMessage } from '../lib/api-error'
 
 interface AttestationCampaign {
   id: string
@@ -45,6 +49,7 @@ interface AttestationItem {
   delegated_to: string | null
   comments: string
   decided_at: string | null
+  decided_by_name?: string
   created_at: string
 }
 
@@ -71,8 +76,14 @@ const decisionColors: Record<string, string> = {
 }
 
 export function AttestationCampaignsPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
+  const { toast } = useToast()
+  // Anyone else sees the items they are the reviewer of, and decides them.
+  const { hasRole } = useAuth()
+  const isAdmin = hasRole('admin') || hasRole('super_admin')
+  const showRefusal = (err: unknown) =>
+    toast({ title: t('common.error'), description: apiErrorMessage(err), variant: 'destructive' })
   const [showCreate, setShowCreate] = useState(false)
   const [selectedCampaign, setSelectedCampaign] = useState<string | null>(null)
 
@@ -81,8 +92,11 @@ export function AttestationCampaignsPage() {
   const [formDesc, setFormDesc] = useState('')
   const [formType, setFormType] = useState('role_certification')
   const [formStrategy, setFormStrategy] = useState('manager')
+  const [formReviewer, setFormReviewer] = useState('')
   const [formEscalation, setFormEscalation] = useState(14)
   const [formAutoRevoke, setFormAutoRevoke] = useState(false)
+  const [formDue, setFormDue] = useState('')
+  const [formReminders, setFormReminders] = useState('7, 3, 1')
 
   const { data: campaignsData, isLoading, isError, error } = useQuery({
     queryKey: ['attestation-campaigns'],
@@ -147,25 +161,39 @@ export function AttestationCampaignsPage() {
       setShowCreate(false)
       setFormName('')
       setFormDesc('')
+      setFormReviewer('')
+      setFormDue('')
     },
+    onError: showRefusal,
   })
 
   const launchMutation = useMutation({
-    mutationFn: (id: string) => api.post(`/api/v1/attestation-campaigns/${id}/launch`, {}),
-    onSuccess: () => {
+    mutationFn: (id: string) =>
+      api.post<{ items_unassigned?: number }>(`/api/v1/attestation-campaigns/${id}/launch`, {}),
+    onSuccess: (res) => {
+      // Nobody reviews their own access, so an item may be left to the administrators.
+      if (res?.items_unassigned) {
+        toast({
+          title: t('pages.attestation.unassigned.title'),
+          description: t('pages.attestation.unassigned.description', { n: res.items_unassigned }),
+        })
+      }
       queryClient.invalidateQueries({ queryKey: ['attestation-campaigns'] })
       queryClient.invalidateQueries({ queryKey: ['attestation-items'] })
     },
+    onError: showRefusal,
   })
 
   const decideMutation = useMutation({
     mutationFn: ({ campaignId, itemId, decision, comments }: { campaignId: string; itemId: string; decision: string; comments: string }) =>
       api.post(`/api/v1/attestation-campaigns/${campaignId}/items/${itemId}/decide`, { decision, comments }),
-    onSuccess: () => {
+    // Refused too: the server may have moved the item to another reviewer.
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['attestation-items'] })
       queryClient.invalidateQueries({ queryKey: ['attestation-progress'] })
       queryClient.invalidateQueries({ queryKey: ['attestation-campaigns'] })
     },
+    onError: showRefusal,
   })
 
   const handleCreate = () => {
@@ -173,6 +201,11 @@ export function AttestationCampaignsPage() {
       name: formName, description: formDesc, campaign_type: formType,
       reviewer_strategy: formStrategy, escalation_after_days: formEscalation,
       auto_revoke_on_expiry: formAutoRevoke,
+      reminder_days: formReminders.split(',').map(d => d.trim()).filter(Boolean).map(Number),
+      // The campaign closes at the end of the day picked.
+      ...(formDue ? { due_date: new Date(`${formDue}T23:59:59`).toISOString() } : {}),
+      // A reviewer is sent only with the strategy that reads it.
+      ...(formStrategy === 'specific_user' ? { reviewer_id: formReviewer } : {}),
     })
   }
 
@@ -182,6 +215,8 @@ export function AttestationCampaignsPage() {
   const campaigns = campaignsData?.data || []
   const items = itemsData?.data || []
   const progress = progressData
+  // A campaign its due date closed takes no more decisions.
+  const closed = campaigns.find(c => c.id === selectedCampaign)?.status === 'expired'
 
   return (
     <div className="space-y-6">
@@ -190,17 +225,21 @@ export function AttestationCampaignsPage() {
           <h1 className="text-2xl font-bold">{t('pages.attestation.title')}</h1>
           <p className="text-muted-foreground">{t('pages.attestation.subtitle')}</p>
         </div>
-        <Button onClick={() => setShowCreate(!showCreate)}>
-          <Plus className="h-4 w-4 mr-2" />{showCreate ? t('common.cancel') : t('pages.attestation.newCampaign')}
-        </Button>
+        {isAdmin && (
+          <Button onClick={() => setShowCreate(!showCreate)}>
+            <Plus className="h-4 w-4 mr-2" />{showCreate ? t('common.cancel') : t('pages.attestation.newCampaign')}
+          </Button>
+        )}
       </div>
 
-      <RelatedLinks
-        links={[
-          { to: '/access-reviews', label: t('nav.items.accessReviews') },
-          { to: '/certification-campaigns', label: t('nav.items.certCampaigns') },
-        ]}
-      />
+      {isAdmin && (
+        <RelatedLinks
+          links={[
+            { to: '/access-reviews', label: t('nav.items.accessReviews') },
+            { to: '/certification-campaigns', label: t('nav.items.certCampaigns') },
+          ]}
+        />
+      )}
 
       {/* Create Form */}
       {showCreate && (
@@ -230,7 +269,16 @@ export function AttestationCampaignsPage() {
                 <label htmlFor="attestation-campaigns-escalation" className="text-sm font-medium">{t('pages.attestation.createForm.escalation')}</label>
                 <input id="attestation-campaigns-escalation" type="number" className="w-full border rounded px-3 py-2 mt-1 text-sm" value={formEscalation} onChange={e => setFormEscalation(Number(e.target.value))} />
               </div>
+              <div>
+                <label htmlFor="attestation-campaigns-due" className="text-sm font-medium">{t('pages.attestation.createForm.dueDate')}</label>
+                <input id="attestation-campaigns-due" type="date" className="w-full border rounded px-3 py-2 mt-1 text-sm" value={formDue} onChange={e => setFormDue(e.target.value)} />
+              </div>
+              <div>
+                <label htmlFor="attestation-campaigns-reminders" className="text-sm font-medium">{t('pages.attestation.createForm.reminders')}</label>
+                <input id="attestation-campaigns-reminders" className="w-full border rounded px-3 py-2 mt-1 text-sm" value={formReminders} onChange={e => setFormReminders(e.target.value)} />
+              </div>
             </div>
+            {formStrategy === 'specific_user' && <ReviewerPicker value={formReviewer} onChange={setFormReviewer} />}
             <div>
               <label htmlFor="attestation-campaigns-description" className="text-sm font-medium">{t('pages.attestation.createForm.description')}</label>
               <textarea id="attestation-campaigns-description" className="w-full border rounded px-3 py-2 mt-1 text-sm h-16" value={formDesc} onChange={e => setFormDesc(e.target.value)} />
@@ -239,7 +287,7 @@ export function AttestationCampaignsPage() {
               <input type="checkbox" id="autoRevoke" checked={formAutoRevoke} onChange={e => setFormAutoRevoke(e.target.checked)} />
               <label htmlFor="autoRevoke" className="text-sm">{t('pages.attestation.createForm.autoRevoke')}</label>
             </div>
-            <Button onClick={handleCreate} disabled={!formName || createMutation.isPending}>
+            <Button onClick={handleCreate} disabled={!formName || createMutation.isPending || (formAutoRevoke && !formDue) || (formStrategy === 'specific_user' && !formReviewer)}>
               {createMutation.isPending ? t('pages.attestation.createForm.creating') : t('pages.attestation.createForm.create')}
             </Button>
           </CardContent>
@@ -266,6 +314,7 @@ export function AttestationCampaignsPage() {
                         <Badge className={statusColors[c.status] || ''}>{c.status}</Badge>
                       </div>
                       <p className="text-xs text-muted-foreground mt-0.5">{c.description}</p>
+                      {c.due_date && <p className="text-xs text-muted-foreground">{t('pages.attestation.due', { when: new Date(c.due_date).toLocaleString(i18n.language) })}</p>}
                       {c.total_items > 0 && (
                         <div className="flex items-center gap-3 mt-2">
                           <div className="flex-1 h-2 bg-muted rounded-full max-w-xs">
@@ -279,7 +328,7 @@ export function AttestationCampaignsPage() {
                       )}
                     </SelectableRow>
                     <div className="flex gap-2 ml-4">
-                      {c.status === 'draft' && (
+                      {isAdmin && c.status === 'draft' && (
                         <Button size="sm" onClick={() => launchMutation.mutate(c.id)} disabled={launchMutation.isPending}>
                           <Rocket className="h-3 w-3 mr-1" />{t('pages.attestation.launch')}
                         </Button>
@@ -339,9 +388,19 @@ export function AttestationCampaignsPage() {
                       <Badge variant="outline" className="text-xs">{item.resource_type}</Badge>
                     </div>
                     {item.reviewer_name && <p className="text-xs text-muted-foreground">{t('pages.attestation.reviewer', { name: item.reviewer_name })}</p>}
+                    {item.decided_at && (
+                      <p className="text-xs text-muted-foreground">
+                        {item.decided_by_name
+                          ? t('pages.attestation.decidedBy', { name: item.decided_by_name, when: new Date(item.decided_at).toLocaleString(i18n.language) })
+                          : t('pages.attestation.decidedOn', { when: new Date(item.decided_at).toLocaleString(i18n.language) })}
+                      </p>
+                    )}
+                    {item.comments && <p className="text-xs text-muted-foreground">{item.comments}</p>}
                   </div>
                   <div className="flex items-center gap-2">
-                    {item.decision === 'pending' ? (
+                    {item.decision === 'pending' && closed ? (
+                      <Badge variant="outline">{t('pages.attestation.notDecided')}</Badge>
+                    ) : item.decision === 'pending' ? (
                       <>
                         <Button size="sm" variant="outline"
                           onClick={() => decideMutation.mutate({ campaignId: selectedCampaign, itemId: item.id, decision: 'certified', comments: '' })}>
