@@ -3,6 +3,7 @@ package sshgate
 import (
 	"context"
 	"io"
+	"strings"
 	"sync"
 
 	"go.uber.org/zap"
@@ -18,6 +19,19 @@ type ptyRequest struct {
 type windowChange struct{ Cols, Rows, WidthPx, HeightPx uint32 }
 
 type commandRequest struct{ Command string }
+
+// hasAlternateScreen reports whether programs on a terminal of this type take
+// an alternate screen, which is how the guard knows a full-screen one. guacd's
+// default, "linux", does not: what is typed in an editor would be judged, and a
+// refusal would send the keys that clear a shell's line into it.
+func hasAlternateScreen(term string) bool {
+	for _, p := range []string{"xterm", "screen", "tmux", "rxvt"} {
+		if strings.HasPrefix(term, p) {
+			return true
+		}
+	}
+	return false
+}
 
 // relayChannel serves one session channel: it passes on the requests a
 // terminal needs, refuses agent and X11 forwarding, environment variables and
@@ -150,6 +164,10 @@ func relayChannel(ctx context.Context, nc ssh.NewChannel, up *Upstream, log *zap
 				continue
 			}
 			guard.Resize(int(p.Cols), int(p.Rows))
+			if !hasAlternateScreen(p.Term) {
+				p.Term = "xterm"
+				r.Payload = ssh.Marshal(p)
+			}
 			ok := forward(r)
 			hasPTY = hasPTY || ok
 			reply(r, ok)

@@ -414,17 +414,25 @@ func pamEntrySSHHostKey(settings map[string]interface{}) string {
 // who want pinning to be mandatory.
 func buildSSHClientConfig(username, secretType string, cred []byte, hostKey string) (*ssh.ClientConfig, error) {
 	cb := ssh.InsecureIgnoreHostKey() //nolint:gosec // only when the entry pins no key; see the doc comment
+	var algorithms []string
 	if hostKey != "" {
 		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(hostKey))
 		if err != nil {
 			return nil, fmt.Errorf("entry pins an unparsable ssh host key: %w", err)
 		}
 		cb = ssh.FixedHostKey(pub)
+		// A server holds a key of each type and shows the one asked for, so
+		// ask for the pinned one.
+		algorithms = []string{pub.Type()}
+		if pub.Type() == ssh.KeyAlgoRSA {
+			algorithms = []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA}
+		}
 	}
 	cfg := &ssh.ClientConfig{
-		User:            username,
-		HostKeyCallback: cb,
-		Timeout:         15 * time.Second,
+		User:              username,
+		HostKeyCallback:   cb,
+		HostKeyAlgorithms: algorithms,
+		Timeout:           15 * time.Second,
 	}
 	if len(cred) == 0 {
 		return nil, fmt.Errorf("no credential to authenticate")

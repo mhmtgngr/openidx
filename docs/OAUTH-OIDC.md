@@ -37,12 +37,13 @@ Allow partners and vendors to access your systems securely:
 ### 5. Single Sign-On with External Providers
 Enable users to sign in with their existing accounts from other identity providers (IdPs).
 
-> **Experimental.** Google, GitHub and Microsoft sign-in call those providers'
-> fixed endpoints. Any other OIDC provider is called at Keycloak's endpoint
-> paths (`<issuer>/protocol/openid-connect/...`), not through discovery, so a
-> provider that does not serve those paths does not work. A SAML provider can
-> be configured, but OpenIDX is not a SAML service provider, and nothing signs
-> a user in through it. The sign-in round trip has no automated test. See the
+> **Experimental.** An enterprise OIDC provider is reached through its
+> discovery document. For social sign-in, Google, GitHub and Microsoft are
+> called at their fixed endpoints, and any other social provider at Keycloak's
+> endpoint paths (`<issuer>/protocol/openid-connect/...`), so one that does not
+> serve those paths does not work. A SAML provider can be configured, but
+> OpenIDX is not a SAML service provider, and nothing signs a user in through
+> it. The sign-in round trips are tested against a stand-in provider only. See the
 > [maturity matrix](https://github.com/mhmtgngr/openidx#feature-maturity).
 
 **Use Case:**

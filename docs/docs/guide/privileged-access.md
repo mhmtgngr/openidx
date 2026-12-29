@@ -63,10 +63,17 @@ for the lack of one.
    `ssh_host_key` is not set. When either is set, the clientless SSH relay **enforces** it: a
    different host key fails the connection, and a stored key that cannot be
    parsed fails it too — never a quiet fall back to accepting anything.
+   A Guacamole session on an entry without command rules is held to the same
+   pin: the launch gives it to guacd as `host-key`. guacd chooses which of the
+   target's host key types to ask for, and a pin of another type refuses the
+   session. guacd 1.3 against OpenSSH's default keys asks for ECDSA
+   (`ssh-keyscan -t ecdsa`); pin that one, and try a session with the guacd you
+   run. The browser terminal and the command gate ask for the type pinned.
    When it is not set the hop is unpinned, and both the service log and the
    `pam.ws_connect` audit event say so (`host_key_pinned: false`), so
    "which of my entries accept any host key" is a question you can answer.
-   Set `PAM_SSH_REQUIRE_HOST_KEY=true` to refuse unpinned entries outright.
+   Set `PAM_SSH_REQUIRE_HOST_KEY=true` to refuse unpinned entries outright, in
+   the browser terminal and in Guacamole sessions.
 6. **Recordings & retention.** A recording is encrypted once its session has
    ended, when `RECORDINGS_ENCRYPTION_KEY` is set (the install scripts and the
    Helm chart generate one). It is kept until the period you set, with retention policies and **legal holds**. The session broker records;
@@ -321,6 +328,9 @@ picked, those for that connection too.
 - If the line cannot be read back from the screen while rules apply, or cannot
   be shown to an approver as it would run (too long, or with characters that do
   not show), Enter is not passed on.
+- A paste of several lines is judged line by line. After a refused line or a
+  cancelled approval the rest of that paste is dropped, and so is what is typed
+  while a command waits (other than Ctrl-C).
 - A line that runs an earlier one unseen (`!!`, `!name`, `^old^new`, `fc`) is
   refused. Recalling it with the arrow keys or Ctrl-R works.
 
@@ -346,6 +356,13 @@ The compose files set the two addresses; the Helm chart does so with
 `pamBroker.enabled`, and has `pamBroker.perUserIdentities`. The card on the
 PAM dashboard shows where rules can be enforced. **Where they cannot, an
 entry with rules does not open**; entries without rules are not affected.
+
+A full-screen program is recognised by the alternate screen it takes. Where the
+client names a terminal type without one, such as guacd's default `linux`, the
+gate tells the target `xterm`. While rules apply, each line pasted into such a
+program waits a moment for the screen to settle (at most half a second), and
+the first line after it waits for the shell's prompt; if none comes, Enter is
+not passed on.
 
 Through the gate, port, agent and X11 forwarding are refused, `exec` commands
 are matched like typed ones, and SFTP is offered only where the entry allows

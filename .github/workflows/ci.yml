@@ -573,6 +573,19 @@ jobs:
               || { echo "::error::$want did not run and pass — it was renamed, removed, or skipped"; exit 1; }
           done
 
+      # `openidx apps`, `requests` and `ssh` against the portal, governance and
+      # access handlers over the migrated schema, in a scratch database.
+      - name: The command line is allowed and refused by the real handlers
+        env:
+          TEST_POSTGRES_SUPERUSER_DSN: postgres://postgres:test_secret@127.0.0.1:5433/postgres?sslmode=disable
+        run: |
+          set -euo pipefail
+          out=$(go test ./cmd/openidx/commands/ -run '^TestCLI' -count=1 -v 2>&1) || { echo "$out"; exit 1; }
+          for want in TestCLIAppsAndRequestsAgainstTheServer TestCLISSHAgainstTheServer; do
+            grep -q -- "--- PASS: $want " <<<"$out" \
+              || { echo "$out"; echo "::error::$want did not run and pass — it was renamed, removed, or skipped"; exit 1; }
+          done
+
       # The platform outbox (task 3.1, migration v192). Every claim it makes is
       # about transactions and row-level security -- atomicity, visibility
       # before commit, a policy that hides another tenant's rows -- and a fake
@@ -1387,7 +1400,7 @@ jobs:
           set -euo pipefail
           out=$(go test ./internal/access/ -run '^TestAgentContract' -count=1 -v 2>&1) || { echo "$out"; exit 1; }
           for want in TestAgentContractServerTypes TestAgentContractMessages TestAgentContractLifecycle \
-              TestAgentContractOverlayTicket TestAgentContractCatchesARename; do
+              TestAgentContractOverlayTicket TestAgentContractCatchesARename TestAgentContractEnrollAnswer; do
             grep -q -- "--- PASS: $want " <<<"$out" \
               || { echo "::error::$want did not run and pass — it was renamed, removed, or skipped"; exit 1; }
           done
@@ -1419,6 +1432,125 @@ jobs:
           sudo apt-get install -y -qq apt-utils createrepo-c rpm dnf
       - name: A signed repository is accepted, a tampered one refused
         run: sudo bash scripts/build-agent-package-repo.test.sh
+
+  # The SSH command rules against a real guacd and a real sshd. The unit matrix
+  # has no guacd, so there these tests are skipped; here a skip fails.
+  real-guacd:
+    name: SSH command rules on a real guacd
+    needs: detect-changes
+    if: needs.detect-changes.outputs.go_changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: openidx_test
+          POSTGRES_USER: openidx
+          POSTGRES_PASSWORD: test_secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U openidx"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Create the unprivileged test role
+        env:
+          PGPASSWORD: test_secret
+        run: |
+          psql -h localhost -U openidx -d openidx_test -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE openidx_app LOGIN PASSWORD 'apppw' NOSUPERUSER NOBYPASSRLS NOCREATEDB;
+          CREATE DATABASE openidx_unit OWNER openidx_app;
+          SQL
+      - name: Install guacd and OpenSSH
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y guacd libguac-client-ssh0t64 openssh-server openssh-sftp-server vim less fonts-dejavu-core
+      - name: Run the real guacd tests
+        env:
+          TEST_POSTGRES_DSN: postgres://openidx_app:apppw@localhost:5432/openidx_unit?sslmode=disable
+          OPENIDX_TEST_REQUIRE_GUACD: "1"
+        run: |
+          out=$(go test ./internal/access/ -run '^TestRealGuacd' -count=1 -v -timeout 10m 2>&1) || { echo "$out"; exit 1; }
+          echo "$out" | grep -E '^\s*(--- |PASS|ok)'
+          for want in TestRealGuacdCommandRules TestRealGuacdHostKeysAndLogins TestRealGuacdFileTransfer; do
+            echo "$out" | grep -q -- "--- PASS: $want " \
+              || { echo "::error::$want did not run and pass — it was renamed, removed, or skipped"; exit 1; }
+          done
+
+  # status-check: informational — the same tests against the guacd image the compose files ship, which these tests have not yet been run against; a red run is a difference from the packaged guacd to look into
+  real-guacd-image:
+    name: SSH command rules on the shipped guacd image
+    needs: detect-changes
+    if: needs.detect-changes.outputs.go_changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: openidx_test
+          POSTGRES_USER: openidx
+          POSTGRES_PASSWORD: test_secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U openidx"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Create the unprivileged test role
+        env:
+          PGPASSWORD: test_secret
+        run: |
+          psql -h localhost -U openidx -d openidx_test -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE openidx_app LOGIN PASSWORD 'apppw' NOSUPERUSER NOBYPASSRLS NOCREATEDB;
+          CREATE DATABASE openidx_unit OWNER openidx_app;
+          SQL
+      - name: Install OpenSSH
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openssh-server openssh-sftp-server vim less
+      # On the host network, so that it reaches the gate and sshd on loopback,
+      # and as the runner's user, so that the test can read its typescripts.
+      - name: Start the guacd the compose files ship
+        run: |
+          image=$(grep -m1 -o 'guacamole/guacd:[0-9][0-9.]*' deployments/docker/docker-compose.yml)
+          bash scripts/ci-retry.sh 4 5 -- docker pull -q "$image"
+          mkdir -p "$RUNNER_TEMP/guacts"
+          docker run -d --name guacd --network host --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/guacts:$RUNNER_TEMP/guacts" "$image"
+          for _ in $(seq 30); do (exec 3<>/dev/tcp/127.0.0.1/4822) 2>/dev/null && exit 0; sleep 1; done
+          docker logs guacd; exit 1
+      - name: Run the real guacd tests
+        env:
+          TEST_POSTGRES_DSN: postgres://openidx_app:apppw@localhost:5432/openidx_unit?sslmode=disable
+          OPENIDX_TEST_REQUIRE_GUACD: "1"
+          OPENIDX_TEST_GUACD_ADDR: 127.0.0.1:4822
+          OPENIDX_TEST_GUACD_DIR: ${{ runner.temp }}/guacts
+        run: |
+          out=$(go test ./internal/access/ -run '^TestRealGuacd' -count=1 -v -timeout 10m 2>&1) || { echo "$out"; exit 1; }
+          echo "$out" | grep -E '^\s*(--- |PASS|ok)'
+          for want in TestRealGuacdCommandRules TestRealGuacdHostKeysAndLogins TestRealGuacdFileTransfer; do
+            echo "$out" | grep -q -- "--- PASS: $want " \
+              || { echo "::error::$want did not run and pass — it was renamed, removed, or skipped"; exit 1; }
+          done
+      - name: guacd's log
+        if: failure()
+        run: docker logs guacd
 
   # Build matrix for different Go versions
   build-matrix:
@@ -3580,6 +3712,7 @@ jobs:
       - orgscope
       - posturevocab
       - prod-install
+      - real-guacd
       - rls-isolation
       - routereach
       - shell-prose

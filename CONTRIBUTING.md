@@ -137,6 +137,7 @@ this table and `ci.yml` disagree, `ci.yml` is right.
 | Build (Go 1.27) | `build-matrix` | Go changes | The services build, and the integration tests compile |
 | Lint | `lint` | Go changes | `gofmt` and `golangci-lint` |
 | The agent and the server agree | `agent-contract` | code changes | Both sides' message types match `api/agent-v1.yaml`, and a device enrols, reports and is revoked against the real handlers |
+| SSH command rules on a real guacd | `real-guacd` | Go changes | The command rules, host key pins and SFTP against a real guacd and OpenSSH server |
 | Unit Tests (…) | `test-unit` | Go changes | `go test -race` for each package group, against PostgreSQL and Redis, with coverage |
 | Integration Tests | `test-integration` | Go changes | `go test -tags=integration` on `./test/integration/...` and `./cmd/rekey/...`, against PostgreSQL, Redis and the running services |
 | Vulnerability Check | `vulnerability-check` | Go changes | `govulncheck` on the root module and the agent module |

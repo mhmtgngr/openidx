@@ -22,9 +22,11 @@ func TestKillSwitchQuarantineHoldsUntilReinstated(t *testing.T) {
 	if err := exec(`UPDATE enrolled_agents SET enrolled_by_user_id = $2::uuid, ziti_identity_id = 'zid-q' WHERE agent_id = $1`, mine.AgentID, c.admin); err != nil {
 		t.Fatal(err)
 	}
-	// A controller that records the role attributes each patch leaves.
+	// A controller that records the role attributes each patch leaves and the
+	// sessions it is told to delete; the device holds one session of each kind.
 	var mu sync.Mutex
 	attrs := map[string][]string{}
+	var deleted []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPatch {
 			var b struct {
@@ -37,6 +39,16 @@ func TestKillSwitchQuarantineHoldsUntilReinstated(t *testing.T) {
 				mu.Unlock()
 			}
 		}
+		path := strings.TrimPrefix(r.URL.Path, "/edge/management/v1/")
+		if r.Method == http.MethodDelete {
+			mu.Lock()
+			deleted = append(deleted, path)
+			mu.Unlock()
+		}
+		if r.Method == http.MethodGet && (path == "sessions" || path == "api-sessions") {
+			_, _ = w.Write([]byte(`{"data":[{"id":"` + path + `-q","identity":{"id":"zid-q"}},{"id":"` + path + `-x","identity":{"id":"zid-x"}}]}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"data":[]}`))
 	}))
 	defer srv.Close()
@@ -46,7 +58,21 @@ func TestKillSwitchQuarantineHoldsUntilReinstated(t *testing.T) {
 	s := &Service{db: c.h.db, logger: c.h.logger}
 	c.h.zm = zm
 
-	// What the device carries before: its own markers and its user's.
+	// What the device carries before: its own markers, its user's groups and
+	// assigned application, and the trust its own compliance gives it.
+	zm.cfg.PostureDeviceTrustGate = "enforce"
+	if err := exec(`UPDATE enrolled_agents SET compliance_status = 'compliant', last_report_at = NOW() WHERE agent_id = $1`, mine.AgentID); err != nil {
+		t.Fatal(err)
+	}
+	var appID string
+	query([]any{&appID}, `WITH r AS (INSERT INTO proxy_routes (org_id, name, from_url, to_url)
+			VALUES ($1::uuid, 'q-vault', 'https://q-vault.example.test', 'http://upstream.example.test') RETURNING id),
+		a AS (INSERT INTO applications (org_id, client_id, name, type, route_id)
+			SELECT $1::uuid, 'q-vault', 'Vault', 'web', r.id FROM r RETURNING id),
+		g AS (INSERT INTO user_application_assignments (user_id, application_id, org_id)
+			SELECT $2::uuid, a.id, $1::uuid FROM a)
+		SELECT id::text FROM a`, c.orgID, c.admin)
+	dialable := []string{"q-ops", "enrolled-users", "app-" + appID, "device-trusted"}
 	if err := exec(`WITH g AS (INSERT INTO groups (org_id, name) VALUES ($1::uuid, 'q-ops') RETURNING id)
 		INSERT INTO group_memberships (user_id, group_id, org_id) SELECT $2::uuid, g.id, $1::uuid FROM g`, c.orgID, c.admin); err != nil {
 		t.Fatal(err)
@@ -58,7 +84,7 @@ func TestKillSwitchQuarantineHoldsUntilReinstated(t *testing.T) {
 	before := attrs["zid-q"]
 	delete(attrs, "zid-q")
 	mu.Unlock()
-	for _, want := range []string{"q-ops", "enrolled-users", "user-" + c.admin} {
+	for _, want := range append([]string{"user-" + c.admin}, dialable...) {
 		if !slices.Contains(before, want) {
 			t.Fatalf("before the quarantine the device carries %v, want %q", before, want)
 		}
@@ -95,7 +121,7 @@ func TestKillSwitchQuarantineHoldsUntilReinstated(t *testing.T) {
 	if !patched {
 		t.Fatal("the poller did not sync the quarantined device")
 	}
-	for _, a := range []string{"q-ops", "enrolled-users", "device-trusted"} {
+	for _, a := range dialable {
 		if slices.Contains(got, a) {
 			t.Errorf("a quarantined device keeps %q", a)
 		}
@@ -132,6 +158,42 @@ func TestKillSwitchQuarantineHoldsUntilReinstated(t *testing.T) {
 	}
 	if code := c.config(mine); code != http.StatusOK {
 		t.Errorf("the device's own credential answers %d after the quarantine, want 200", code)
+	}
+
+	// The switch pressed with the controller connected takes the attributes
+	// and cuts the device's sessions at once, and no other identity's.
+	s.SetZitiManager(zm)
+	mu.Lock()
+	deleted = nil
+	delete(attrs, "zid-q")
+	mu.Unlock()
+	var connected KillSwitchResult
+	if n := s.quarantineUserDevices(ctx, c.orgID, c.admin, &connected); n != 1 || len(connected.Warnings) != 0 {
+		t.Fatalf("quarantined %d devices with warnings %v, want 1 and none", n, connected.Warnings)
+	}
+	mu.Lock()
+	got, patched = attrs["zid-q"]
+	cut := slices.Clone(deleted)
+	mu.Unlock()
+	if !patched {
+		t.Fatal("the quarantine did not patch the device identity")
+	}
+	for _, a := range dialable {
+		if slices.Contains(got, a) {
+			t.Errorf("a quarantined device keeps %q", a)
+		}
+	}
+	if want := []string{"sessions/sessions-q", "api-sessions/api-sessions-q"}; !slices.Equal(cut, want) {
+		t.Errorf("the controller was told to delete %v, want %v", cut, want)
+	}
+	if code := reinstate(mine.AgentID); code != http.StatusOK {
+		t.Fatalf("reinstate: %d", code)
+	}
+	mu.Lock()
+	restored = attrs["zid-q"]
+	mu.Unlock()
+	if !slices.Equal(restored, before) {
+		t.Errorf("reinstating patched %v back, want %v", restored, before)
 	}
 
 	// A plain suspension still lifts by enrolling again.

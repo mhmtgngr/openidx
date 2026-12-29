@@ -61,6 +61,23 @@ func TestTermAlternateScreen(t *testing.T) {
 	}
 }
 
+// An editor leaves the cursor wherever it was working; the terminal puts it
+// back where the shell had it (1049), and so must the line the guard reads.
+func TestTermPutsTheCursorBackAfterTheAlternateScreen(t *testing.T) {
+	term := NewTerm(20, 5)
+	_, _ = term.Write([]byte("$ vi"))
+	mark := term.Cursor()
+	_, _ = term.Write([]byte("\x1b[?1049h\x1b[5;9Htext\x1b[?1049l"))
+	if got := term.Cursor(); got != mark {
+		t.Errorf("after the editor the cursor is at %+v, want %+v", got, mark)
+	}
+	// 47 switches screens and saves no cursor.
+	_, _ = term.Write([]byte("\x1b[?47h\x1b[5;9H\x1b[?47l"))
+	if got := term.Cursor(); got == mark {
+		t.Error("a cursor nobody saved was restored")
+	}
+}
+
 // Whatever a target prints, following it does not stop the service.
 func TestTermReadsAnything(t *testing.T) {
 	r := rand.New(rand.NewSource(1)) //nolint:gosec // test

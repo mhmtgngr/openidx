@@ -131,7 +131,7 @@ func (tg *Target) serve(conn net.Conn, cfg *ssh.ServerConfig) {
 
 func (tg *Target) env() []string {
 	return []string{
-		"PATH=" + os.Getenv("PATH"), "HOME=" + tg.Dir, "TERM=xterm", "LANG=C.UTF-8",
+		"PATH=" + os.Getenv("PATH"), "HOME=" + tg.Dir, "LANG=C.UTF-8",
 		"PS1=" + Prompt, "HISTFILE=" + tg.Dir + "/.history", "INPUTRC=/dev/null",
 	}
 }
@@ -139,6 +139,7 @@ func (tg *Target) env() []string {
 func (tg *Target) session(ch ssh.Channel, requests <-chan *ssh.Request) {
 	var master, slave *os.File
 	var cmd *exec.Cmd
+	term := "xterm"
 	defer func() {
 		if cmd != nil && cmd.Process != nil {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -158,7 +159,7 @@ func (tg *Target) session(ch ssh.Channel, requests <-chan *ssh.Request) {
 	}
 	start := func(args ...string) bool {
 		cmd = exec.Command(args[0], args[1:]...)
-		cmd.Dir, cmd.Env = tg.Dir, tg.env()
+		cmd.Dir, cmd.Env = tg.Dir, append(tg.env(), "TERM="+term)
 		if slave == nil {
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			cmd.Stdout, cmd.Stderr = ch, ch.Stderr()
@@ -185,7 +186,7 @@ func (tg *Target) session(ch ssh.Channel, requests <-chan *ssh.Request) {
 				var err error
 				if master, slave, err = openPTY(); err == nil {
 					setSize(master, p.Cols, p.Rows)
-					ok = true
+					term, ok = p.Term, true
 				}
 			}
 		case "window-change":
