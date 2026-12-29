@@ -74,7 +74,10 @@ changing one:
 
 **No feature is GA yet.** GA needs the M1 verification: an OpenID Connect
 conformance run ([#958]), SAML interop and SCIM compliance tests ([#955]), and
-an independent penetration test ([#959]). None of these has run. "GA
+an independent penetration test ([#959]). Four OpenID conformance plans pass
+in the project's own nightly run, with dated waivers
+([results](docs/OAUTH-OIDC.md#conformance-testing-openid-foundation-suite)).
+The penetration test has not run. "GA
 candidate" marks a Beta feature that M1 is meant to verify. Each level was
 checked against the code, the tests and the docs on `main` on 2026-09-24.
 
@@ -82,7 +85,7 @@ checked against the code, the tests and the docs on `main` on 2026-09-24.
 
 | Feature | Level | Why | Evidence |
 |---|---|---|---|
-| OAuth 2.0 and OpenID Connect provider: authorization code with PKCE, refresh rotation, client credentials, token exchange, device flow, dynamic registration, per-application consent | Beta (GA candidate) | Works and is tested, also against the running services. The OpenID Foundation conformance suite runs nightly in CI; no certification is claimed ([#958]). | [OAUTH-OIDC.md](docs/OAUTH-OIDC.md), [`oauth_flow_test.go`](test/integration/oauth_flow_test.go), [conformance workflow](.github/workflows/oidc-conformance.yml) |
+| OAuth 2.0 and OpenID Connect provider: authorization code with PKCE, refresh rotation, client credentials, token exchange, device flow, dynamic registration, per-application consent | Beta (GA candidate) | Works and is tested, also against the running services. Four OpenID Foundation conformance plans pass in the nightly run, with dated waivers; this is the project's own run, and no certification is claimed ([#958]). | [OAUTH-OIDC.md](docs/OAUTH-OIDC.md), [`oauth_flow_test.go`](test/integration/oauth_flow_test.go), [conformance workflow](.github/workflows/oidc-conformance.yml) |
 | SAML 2.0 identity provider | Beta (GA candidate) | Signs assertions with XML-DSig and serves metadata and single logout. CI tests it against SimpleSAMLphp and Keycloak as service providers ([#955]). | [`saml_test.go`](internal/oauth/saml_test.go), [SAML interop workflow](.github/workflows/saml-interop.yml) |
 | MFA: TOTP, WebAuthn and passkeys, push, SMS and email codes | Beta (GA candidate) | Each factor is tested. SMS, email and push need a provider you configure, and no delivery has been recorded on a live install. | [MFA guide](docs/MFA_IMPLEMENTATION_GUIDE.md), [operational controls][ops] |
 | MFA policies | Beta | Required methods and a per-user grace period are enforced at password sign-in, tested both ways. Conditions are refused. | [display = enforcement][dee] |

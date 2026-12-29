@@ -28,8 +28,9 @@ them straight.
 Each feature's maturity (GA, Beta or Experimental), the reason and the
 evidence are in the
 [maturity matrix](https://github.com/mhmtgngr/openidx#feature-maturity). No
-feature is GA yet, because no penetration test or conformance run has been
-done.
+feature is GA yet: there has been no independent penetration test. OpenID
+conformance test plans run nightly in the project's CI, and no certification is
+claimed ([results](guides/OAUTH-OIDC.md#conformance-testing-openid-foundation-suite)).
 
 - **OAuth 2.0 / OpenID Connect provider** — authorization code + PKCE, client credentials, refresh rotation, token exchange, JWKS rotation
 - **SAML 2.0 IdP** — XML-DSig signing, SP metadata, Single Logout

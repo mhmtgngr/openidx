@@ -43,6 +43,14 @@ A release is cut by pushing a `vX.Y.Z` git tag — everything else is automated.
    default in `deployments/docker/docker-compose.lite.yml` (every
    `${OPENIDX_VERSION:-vX.Y.Z}`) and in `docs/GETTING-STARTED.md#lite-install`
    to the tag you are about to push. No guard holds it yet.
+7. Re-run the golden-path guides on a fresh lite install of the release
+   candidate (`./scripts/lite-up.sh`, with `OPENIDX_VERSION` set to the full
+   commit SHA you are about to tag):
+   [first single sign-on and second factor](docs/guide/first-sso.md) and
+   [first server without a VPN](docs/guide/first-server.md). Follow every step
+   and both checks under **Check that it works**, the refused one too. Fix the
+   guide, or the product, before tagging. CI starts the lite install and runs
+   `scripts/lite-smoke.sh`; it does not run the guides' steps.
 
 ## Cut the release
 

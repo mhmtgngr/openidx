@@ -478,13 +478,15 @@ More in [Troubleshooting](../troubleshooting.md).
 
 Say these to a customer before they find them:
 
-- **Nothing has been verified externally.** No penetration test, no OpenID
-  Connect conformance run and no SAML or SCIM interop run has happened yet;
-  M1 adds them ([#959](https://github.com/mhmtgngr/openidx/issues/959),
-  [#958](https://github.com/mhmtgngr/openidx/issues/958),
-  [#955](https://github.com/mhmtgngr/openidx/issues/955)). No feature is GA
-  in the [maturity matrix](https://github.com/mhmtgngr/openidx#feature-maturity)
-  until they have.
+- **Nothing has been verified externally.** No penetration test has happened
+  yet ([#959](https://github.com/mhmtgngr/openidx/issues/959)). OpenID Connect
+  conformance is the project's own nightly run, with dated waivers, not a
+  certification
+  ([results](../guides/OAUTH-OIDC.md#conformance-testing-openid-foundation-suite)).
+  SAML and SCIM interop tests are tracked in
+  [#955](https://github.com/mhmtgngr/openidx/issues/955). No feature is GA in
+  the [maturity matrix](https://github.com/mhmtgngr/openidx#feature-maturity)
+  until M1 is done.
 - **No cell has run with traffic.** Every switch in §7 works together on
   kind; load, failover timing and the canary bake between waves are
   unmeasured. The k6 game day, the chaos drill's live half and the
