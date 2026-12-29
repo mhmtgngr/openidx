@@ -275,6 +275,38 @@ describe('AgentFleetPage', () => {
     })
   })
 
+  it('shows each TPM attestation result and its reason, and says nothing is refused', async () => {
+    vi.mocked(api.get).mockImplementation(routeFleet([
+      { ...activeAgent, tpm_attestation: { status: 'verified', manufacturer: 'CN=Example TPM CA' } },
+      { ...pendingAgent, tpm_attestation: { status: 'unverified', reason: 'no_trusted_roots' } },
+      { ...nonCompliantAgent, tpm_attestation: { status: 'not_available', reason: 'no_tpm' } },
+    ]))
+    render(<AgentFleetPage />, { wrapper: createWrapper() })
+    expect(await screen.findByText('Verified')).toBeInTheDocument()
+    expect(screen.getByText('CN=Example TPM CA')).toBeInTheDocument()
+    expect(screen.getByText('Unverified')).toBeInTheDocument()
+    expect(screen.getByText(/manufacturer not verified: no certificates configured/)).toBeInTheDocument()
+    expect(screen.getByText('Not available')).toBeInTheDocument()
+    expect(screen.getByText('No usable TPM')).toBeInTheDocument()
+    expect(screen.getByText(/No device is refused because of it/)).toBeInTheDocument()
+  })
+
+  it('sends the trusted TPM certificates to be checked by the server', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockImplementation(((url: string) => {
+      if (url.includes('/agent/settings')) {
+        return Promise.resolve({ claim_mode: 'login', update_channel: 'stable', update_pin_version: '', update_rollout_percent: 100, update_paused: false, tpm_ek_roots: '' })
+      }
+      return routeFleet([activeAgent])(url)
+    }) as typeof api.get)
+    vi.mocked(api.put).mockRejectedValueOnce(new Error('400'))
+    render(<AgentFleetPage />, { wrapper: createWrapper() })
+    await user.type(await screen.findByLabelText('Trusted TPM manufacturer certificates (PEM)'), 'not a certificate')
+    expect(screen.queryByText('Verified')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save certificates' }))
+    expect(api.put).toHaveBeenCalledWith('/api/v1/access/agent/settings', { tpm_ek_roots: 'not a certificate' })
+  })
+
   it('queues an uninstall only with a reason, from the row Actions dialog', async () => {
     const user = userEvent.setup()
     render(<AgentFleetPage />, { wrapper: createWrapper() })

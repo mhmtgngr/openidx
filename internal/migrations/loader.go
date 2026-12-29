@@ -2029,5 +2029,12 @@ func allMigrations() []*Migration {
 			UpSQL:       sshCommandPolicyUp,
 			DownSQL:     sshCommandPolicyDown,
 		},
+		{
+			Version:     287,
+			Name:        "agent_tpm_attestation",
+			Description: "enrolled_agents gains tpm_challenge (the pending TPM attestation challenge) and tpm_attestation (the last evidence recorded); org_agent_settings gains tpm_ek_roots, the TPM manufacturer certificates the organization trusts. Columns under the tables' existing org policies; down drops them.",
+			UpSQL:       agentTPMAttestationUp,
+			DownSQL:     agentTPMAttestationDown,
+		},
 	}
 }

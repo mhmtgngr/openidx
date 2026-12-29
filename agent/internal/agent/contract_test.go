@@ -161,6 +161,11 @@ func TestContractTypes(t *testing.T) {
 		"ClaimResponse":  transport.ClaimResult{},
 		"ConfigResponse": ServerConfig{},
 		"ReportRequest":  reportPayload{},
+
+		"TPMChallengeRequest":  transport.TPMChallengeRequest{},
+		"TPMChallengeResponse": transport.TPMChallengeResponse{},
+		"TPMProofRequest":      transport.TPMProofRequest{},
+		"TPMProofResponse":     transport.TPMProofResponse{},
 	} {
 		c.checkType(t, name, reflect.TypeOf(v))
 	}
@@ -246,6 +251,29 @@ func TestContractReport(t *testing.T) {
 	}
 	if want := readMessage(t, "report-request"); !bytes.Equal(append(got, '\n'), want) {
 		t.Errorf("the agent reports\n%s\n%sreport-request.json has\n%s", got, contractDir, want)
+	}
+}
+
+// The TPM attestation messages, both ways.
+func TestContractTPM(t *testing.T) {
+	for name, v := range map[string]any{
+		"tpm-challenge-request":   &transport.TPMChallengeRequest{},
+		"tpm-unavailable-request": &transport.TPMChallengeRequest{},
+		"tpm-challenge-response":  &transport.TPMChallengeResponse{},
+		"tpm-proof-request":       &transport.TPMProofRequest{},
+		"tpm-proof-response":      &transport.TPMProofResponse{},
+	} {
+		want := readMessage(t, name)
+		if err := json.Unmarshal(want, v); err != nil {
+			t.Fatal(err)
+		}
+		got, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(append(got, '\n'), want) {
+			t.Errorf("the agent reads %s as\n%s", name, got)
+		}
 	}
 }
 

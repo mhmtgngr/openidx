@@ -33,6 +33,7 @@ import { AgentUpdatesSection, updateStateLabel } from '../components/agent-updat
 import { RolloutAssistantSection } from '../components/rollout-assistant-section'
 import { OperatorAssistantCard } from '../components/operator-assistant-card'
 import { AgenticSettingsSection } from '../components/agentic-settings-section'
+import { AgentTPMSection, TPMAttestationCell, type TPMAttestation } from '../components/agent-tpm-section'
 import { AgentCommandsDialog } from '../components/agent-commands-dialog'
 import { TunnelPolicyBadge, TunnelStatusBadge, type TunnelStatus } from '../components/tunnel-status-badge'
 import { api } from '../lib/api'
@@ -79,6 +80,8 @@ interface AgentRecord {
   update_state?: { state?: string; version?: string; error?: string; at?: string } | null
   // Labels that target posture checks and filter the list (v250, v255).
   tags?: string[]
+  // TPM attestation of the device key; observed only.
+  tpm_attestation?: TPMAttestation
 }
 
 interface QrPayloadResponse {
@@ -384,6 +387,7 @@ export function AgentFleetPage() {
                   <TableHead>{t('pages.agentFleet.colStatus')}</TableHead>
                   <TableHead>{t('pages.agentFleet.colCompliance')}</TableHead>
                   <TableHead>{t('pages.agentFleet.colTunnel')}</TableHead>
+                  <TableHead>{t('pages.agentFleet.tpm.column')}</TableHead>
                   <TableHead>{t('pages.agentFleet.colLastSeen')}</TableHead>
                   <TableHead className="w-12" />
                 </TableRow>
@@ -451,6 +455,9 @@ export function AgentFleetPage() {
                         />
                       </div>
                     </TableCell>
+                    <TableCell>
+                      <TPMAttestationCell attestation={agent.tpm_attestation} />
+                    </TableCell>
                     <TableCell className="text-muted-foreground">
                       {agent.last_seen_at ? new Date(agent.last_seen_at).toLocaleString() : '—'}
                     </TableCell>
@@ -508,7 +515,7 @@ export function AgentFleetPage() {
                 ))}
                 {filtered.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
+                    <TableCell colSpan={10} className="text-center py-8 text-muted-foreground">
                       {t('pages.agentFleet.empty')}
                     </TableCell>
                   </TableRow>
@@ -550,6 +557,9 @@ export function AgentFleetPage() {
 
       {/* The update ring: channel, pin, rollout, pause. */}
       <AgentUpdatesSection />
+
+      {/* The TPM manufacturers trusted for device attestation. */}
+      <AgentTPMSection />
 
       <OperatorAssistantCard />
 

@@ -17,6 +17,7 @@ export interface AgentSettings {
   update_pin_version: string
   update_rollout_percent: number
   update_paused: boolean
+  tpm_ek_roots?: string
 }
 
 // AgentUpdatesSection is the "Updates" card: which release channel the fleet

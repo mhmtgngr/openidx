@@ -83,7 +83,7 @@ func New(logger *zap.Logger, contractDir, enrollToken string) (*Server, error) {
 	}
 	s := &Server{logger: logger, enrollToken: enrollToken, authToken: hex.EncodeToString(secret),
 		messages: map[string]map[string]any{}, spent: map[string]bool{}}
-	for _, name := range []string{"enroll-request", "enroll-response", "config-response", "report-request", "report-response"} {
+	for _, name := range []string{"enroll-request", "enroll-response", "config-response", "report-request", "report-response", "tpm-unavailable-request", "tpm-challenge-request"} {
 		raw, err := os.ReadFile(filepath.Join(contractDir, name+".json"))
 		if err != nil {
 			return nil, err
@@ -158,6 +158,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		res := s.message("report-response")
 		delete(res, "org_network_policy")
 		answer(w, http.StatusOK, res)
+	case "POST tpm/challenge":
+		// An agent whose key is not in a TPM says so. One whose key is gets the
+		// answer of a server without attestation: the fake opens no credential.
+		if !s.device(w, r, body) {
+			return
+		}
+		if s.shaped("tpm-challenge-request", body, "ak_public") == nil {
+			answer(w, http.StatusNotFound, map[string]string{"error": "no such route"})
+			return
+		}
+		if err := s.shaped("tpm-unavailable-request", body, "unavailable"); err != nil {
+			s.refuseLocked(w, r, http.StatusBadRequest, err.Error(), "")
+			return
+		}
+		answer(w, http.StatusOK, map[string]any{})
 	default:
 		s.refuseLocked(w, r, http.StatusNotFound, "no such route", "")
 	}

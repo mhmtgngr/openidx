@@ -4602,6 +4602,7 @@ paths:
                   update_pin_version: {type: string}
                   update_rollout_percent: {type: integer, minimum: 0, maximum: 100}
                   update_paused: {type: boolean}
+                  tpm_ek_roots: {type: string, description: 'PEM certificates of the TPM manufacturers a device attestation is checked against; empty for none'}
         '401':
           $ref: '#/components/responses/Unauthorized'
     put:
@@ -4622,6 +4623,7 @@ paths:
                 update_pin_version: {type: string}
                 update_rollout_percent: {type: integer, minimum: 0, maximum: 100}
                 update_paused: {type: boolean}
+                tpm_ek_roots: {type: string, description: 'PEM certificates of the TPM manufacturers a device attestation is checked against; empty for none'}
       responses:
         '200':
           description: Saved
@@ -4635,6 +4637,7 @@ paths:
                   update_pin_version: {type: string}
                   update_rollout_percent: {type: integer, minimum: 0, maximum: 100}
                   update_paused: {type: boolean}
+                  tpm_ek_roots: {type: string, description: 'PEM certificates of the TPM manufacturers a device attestation is checked against; empty for none'}
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -4921,6 +4924,100 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
 
+  /api/v1/access/agent/tpm/challenge:
+    post:
+      tags: [Agent Enrollment]
+      summary: Start a TPM attestation of the device key
+      description: >-
+        Observe mode: the result is recorded and shown in Agent Fleet, and
+        nothing is refused because of it. The agent, authenticated and signing
+        with its device key, names its TPM endorsement key and an attestation
+        key and receives a credential and a nonce, or says in "unavailable" why
+        it cannot attest. See api/agent-v1.yaml.
+      operationId: handleTPMChallenge
+      x-openidx-handler: internal/access.(*AgentAPIHandler).HandleTPMChallenge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                unavailable:
+                  type: string
+                ek_certificate:
+                  type: string
+                ek_public:
+                  type: string
+                ak_public:
+                  type: string
+      responses:
+        '200':
+          description: Recorded, or the challenge
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: The device has no device key on record
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/access/agent/tpm/proof:
+    post:
+      tags: [Agent Enrollment]
+      summary: Answer a TPM attestation challenge
+      description: >-
+        The secret the TPM released and the attestation key's certification of
+        the device key, carrying the nonce. A challenge is used once. The answer
+        says what was recorded: verified, unverified with a reason, or not
+        available. See api/agent-v1.yaml.
+      operationId: handleTPMProof
+      x-openidx-handler: internal/access.(*AgentAPIHandler).HandleTPMProof
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_id, activated_secret, key_public, certify_info, signature]
+              properties:
+                challenge_id:
+                  type: string
+                activated_secret:
+                  type: string
+                key_public:
+                  type: string
+                certify_info:
+                  type: string
+                signature:
+                  type: string
+      responses:
+        '200':
+          description: What was recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: The challenge is unknown, used or expired, or the device has no device key
+        '500':
+          $ref: '#/components/responses/ServerError'
+
   /api/v1/access/agent/tokens:
     get:
       tags: [Agent Enrollment]
@@ -5062,6 +5159,9 @@ paths:
         credential_refused is true while the server refuses the device's
         agent credential (two or more 401s in a row, none accepted since, not
         revoked), with credential_refused_at the latest refusal.
+        tpm_attestation is what its TPM showed about the device key: status
+        verified, unverified or not_available, with reason, manufacturer and
+        checked_at. It is observed only; nothing is refused because of it.
       operationId: handleListAgents
       x-openidx-handler: internal/access.(*AgentAPIHandler).HandleListAgents
       parameters:

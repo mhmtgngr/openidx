@@ -33,8 +33,8 @@ info:
 
 
     While the server holds a key for the device, /agent/report,
-    /agent/commands/{command_id}/result and /agent/diagnostics need its
-    signature. The other routes that carry the device's credential need one
+    /agent/commands/{command_id}/result, /agent/diagnostics and /agent/tpm/*
+    need its signature. The other routes that carry the device's credential need one
     from the first signature the server accepts on any of them: that is how it
     tells an agent that signs every request from an older one. A signed report
     without signs_requests, or an enrolment, puts the device back. Without the
@@ -124,6 +124,53 @@ paths:
       responses:
         '201': { $ref: '#/components/responses/KeyBound' }
         '200': { $ref: '#/components/responses/KeyBound' }
+        '403': { $ref: '#/components/responses/Revoked' }
+        '409': { $ref: '#/components/responses/Refused' }
+  /agent/tpm/challenge:
+    post:
+      summary: Start a TPM attestation of the device key, or say why there is none
+      description: >-
+        Recorded and shown to administrators; nothing is refused because of the
+        result. Signed with the device key. TPM structures are base64 of their
+        TPM wire encoding. The server answers with a credential that only the
+        TPM holding the endorsement key can open (TPM2_ActivateCredential) and a
+        nonce; with "unavailable" it answers an empty object.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TPMChallengeRequest' }
+      responses:
+        '200':
+          description: The challenge
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TPMChallengeResponse' }
+        '400': { $ref: '#/components/responses/Refused' }
+        '401': { $ref: '#/components/responses/Refused' }
+        '403': { $ref: '#/components/responses/Revoked' }
+        '409': { $ref: '#/components/responses/Refused' }
+  /agent/tpm/proof:
+    post:
+      summary: Answer a TPM challenge
+      description: >-
+        The attestation key certifies the device key (TPM2_Certify). The
+        qualifying data is the SHA-256 of "openidx-tpm-certify/v1", the agent id
+        and the nonce, each line ended with a line feed. A challenge is used
+        once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TPMProofRequest' }
+      responses:
+        '200':
+          description: What was recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TPMProofResponse' }
+        '400': { $ref: '#/components/responses/Refused' }
+        '401': { $ref: '#/components/responses/Refused' }
         '403': { $ref: '#/components/responses/Revoked' }
         '409': { $ref: '#/components/responses/Refused' }
   /agent/commands/{command_id}/result:
@@ -297,6 +344,35 @@ components:
       properties:
         device_key_bound: { type: boolean }
         kind: { type: string }
+    TPMChallengeRequest:
+      type: object
+      properties:
+        unavailable: { type: string, description: 'no_tpm, key_not_in_tpm or tpm_error; the other fields are then absent' }
+        ek_certificate: { type: string, description: 'Base64 of the DER endorsement key certificate from the TPM, when it has one' }
+        ek_public: { type: string, description: 'Without a certificate: base64 of the PKIX DER of the endorsement key (RSA 2048 or P-256, TCG default template)' }
+        ak_public: { type: string, description: 'Base64 of the TPMT_PUBLIC of a restricted ECDSA P-256 attestation key' }
+    TPMChallengeResponse:
+      type: object
+      properties:
+        challenge_id: { type: string }
+        credential_blob: { type: string }
+        encrypted_secret: { type: string }
+        nonce: { type: string }
+    TPMProofRequest:
+      type: object
+      required: [challenge_id, activated_secret, key_public, certify_info, signature]
+      properties:
+        challenge_id: { type: string }
+        activated_secret: { type: string }
+        key_public: { type: string, description: 'Base64 of the TPMT_PUBLIC of the device key' }
+        certify_info: { type: string, description: 'Base64 of the TPMS_ATTEST' }
+        signature: { type: string, description: 'Base64 of the ASN.1 DER ECDSA signature over its SHA-256' }
+    TPMProofResponse:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, description: 'verified, unverified or not_available' }
+        reason: { type: string }
     EnrollResponse:
       type: object
       required: [agent_id, device_id, auth_token, status]
