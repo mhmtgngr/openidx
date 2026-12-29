@@ -4,6 +4,7 @@ package portal
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/zap"
+
+	"github.com/openidx/openidx/internal/identity"
 )
 
 func init() {
@@ -308,14 +311,6 @@ func TestReviewGroupRequest_InvalidDecision(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid decision")
 }
 
-// TestRequestDeviceTrust tests device trust request logging
-func TestRequestDeviceTrust(t *testing.T) {
-	svc := &Service{logger: zap.NewNop()}
-	err := svc.RequestDeviceTrust(context.Background(), "user-1", "device-1", "I need this trusted")
-
-	assert.NoError(t, err)
-}
-
 // HTTP Handler Tests
 
 // TestHandleRequestGroupJoin_InvalidJSON tests invalid JSON handling
@@ -421,7 +416,7 @@ func TestHandleRequestDeviceTrust_Success(t *testing.T) {
 	c.Params = gin.Params{{Key: "id", Value: "device-1"}}
 	c.Set("user_id", "user-1")
 
-	svc := &Service{logger: zap.NewNop()}
+	svc := &Service{logger: zap.NewNop(), requestTrust: filedTrustRequest}
 	svc.handleRequestDeviceTrust(c)
 
 	assert.Equal(t, http.StatusOK, w.Code)
@@ -1097,10 +1092,10 @@ func TestHandleRequestDeviceTrust_WithDeviceID(t *testing.T) {
 	c.Params = gin.Params{{Key: "id", Value: "test-device-id"}}
 	c.Set("user_id", "user-1")
 
-	svc := &Service{logger: zap.NewNop()}
+	svc := &Service{logger: zap.NewNop(), requestTrust: filedTrustRequest}
 	svc.handleRequestDeviceTrust(c)
 
-	// Should succeed as RequestDeviceTrust doesn't require DB
+	// The request reaches the queue
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "trust request submitted")
 }
@@ -1150,7 +1145,7 @@ func TestHandleRequestDeviceTrust_EmptyDeviceID(t *testing.T) {
 	c.Params = gin.Params{{Key: "id", Value: ""}}
 	c.Set("user_id", "user-1")
 
-	svc := &Service{logger: zap.NewNop()}
+	svc := &Service{logger: zap.NewNop(), requestTrust: filedTrustRequest}
 	svc.handleRequestDeviceTrust(c)
 
 	// Should still return OK since the service method doesn't use the ID for validation
@@ -1504,4 +1499,37 @@ func TestUserApplication_WithoutSSO(t *testing.T) {
 	err = json.Unmarshal(data, &decoded)
 	assert.NoError(t, err)
 	assert.False(t, decoded.SSOEnabled)
+}
+
+// filedTrustRequest stands in for the queue that accepts a request.
+func filedTrustRequest(context.Context, string, string, string) (*identity.DeviceTrustRequest, error) {
+	return &identity.DeviceTrustRequest{Status: "pending"}, nil
+}
+
+// A request is accepted only when it was filed: each refusal of the queue, and
+// no queue at all, is told to the caller.
+func TestHandleRequestDeviceTrust_Refusals(t *testing.T) {
+	refusing := func(err error) DeviceTrustRequester {
+		return func(context.Context, string, string, string) (*identity.DeviceTrustRequest, error) { return nil, err }
+	}
+	for name, tc := range map[string]struct {
+		requester DeviceTrustRequester
+		want      int
+	}{
+		"no queue":            {nil, http.StatusServiceUnavailable},
+		"not the caller's":    {refusing(identity.ErrTrustDeviceNotFound), http.StatusNotFound},
+		"already pending":     {refusing(identity.ErrTrustRequestPending), http.StatusConflict},
+		"already trusted":     {refusing(identity.ErrDeviceAlreadyTrusted), http.StatusConflict},
+		"access ended":        {refusing(identity.ErrDeviceAccessEnded), http.StatusConflict},
+		"the queue is broken": {refusing(errors.New("database down")), http.StatusInternalServerError},
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request, _ = http.NewRequest("POST", "/portal/devices/d/trust", strings.NewReader(`{}`))
+		c.Params = gin.Params{{Key: "id", Value: "d"}}
+		c.Set("user_id", "user-1")
+		(&Service{logger: zap.NewNop(), requestTrust: tc.requester}).handleRequestDeviceTrust(c)
+		assert.Equal(t, tc.want, w.Code, name)
+		assert.NotContains(t, w.Body.String(), "submitted", name)
+	}
 }

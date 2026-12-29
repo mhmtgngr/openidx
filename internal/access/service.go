@@ -730,6 +730,8 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		api.POST("/users/:id/devices/:agentId/revoke", adminOnly, svc.handleRevokeUserDevice)
 		// Self-service: the caller's own correlated devices (compliance visibility).
 		api.GET("/my-devices", svc.handleMyDevices)
+		// The caller ends their own device's access; only their own.
+		api.POST("/my-devices/:agentId/revoke", svc.handleRevokeMyDevice)
 		// "Why can't I connect?" for one of the caller's own devices, and the
 		// operator's reading of a support code a user gave over the phone
 		// (my_diagnose.go).
@@ -1234,6 +1236,7 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 		agentHandler.SetDeviceRevoker(func(ctx context.Context, orgID, agentID, zitiIdentityID, knownDeviceID string) *DeviceRevokeResult {
 			return svc.executeDeviceRevoke(ctx, orgID, agentID, zitiIdentityID, knownDeviceID)
 		})
+		agentHandler.SetReinstateControls(svc.reinstateGate(), svc.ziti)
 		agentHandler.RegisterAgentAdminRoutes(api, svc.requireFreshMFA("agent.token_mint"), adminOnly, operatorTier)
 		// Every minute: the same loop takes trust from devices whose agent
 		// stopped reporting (AGENT_LIVENESS_TIMEOUT), and a minute is the

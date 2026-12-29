@@ -42,7 +42,7 @@ interface MintedToken {
   expires_at: string
 }
 
-const TTL_DAYS = [7, 30, 90, 180, 365]
+const TTL_DAYS = [1, 7, 30, 90, 180, 365]
 
 function serverURL(): string {
   return (baseURL || window.location.origin).replace(/\/+$/, '')
@@ -50,7 +50,9 @@ function serverURL(): string {
 
 // FleetTokensSection lists, mints and revokes the reusable enrollment tokens
 // a rollout (Intune, GPO, a script) installs the agent with. The plaintext is
-// shown once, in the Deploy panel, right after the mint.
+// shown once, in the Deploy panel, right after the mint. Single-use tokens
+// (the Android QR, Add a device) are listed while they could still be used,
+// so they can be revoked too.
 export function FleetTokensSection() {
   const { t } = useTranslation()
   const { toast } = useToast()
@@ -60,6 +62,7 @@ export function FleetTokensSection() {
   const [ttlDays, setTtlDays] = useState(90)
   const [maxUses, setMaxUses] = useState('')
   const [tags, setTags] = useState('')
+  const [description, setDescription] = useState('')
   const [minted, setMinted] = useState<MintedToken | null>(null)
   const [confirmRevoke, setConfirmRevoke] = useState<EnrollmentTokenRecord | null>(null)
 
@@ -67,13 +70,15 @@ export function FleetTokensSection() {
     queryKey: ['agent-tokens'],
     queryFn: () => api.get<EnrollmentTokenRecord[]>('/api/v1/access/agent/tokens'),
   })
-  const fleet = tokens.filter((tk) => tk.reusable)
+  const listed = tokens.filter((tk) =>
+    tk.reusable || (!tk.revoked && !tk.used_at && new Date(tk.expires_at).getTime() > Date.now()))
 
   const mint = useMutation({
     mutationFn: () =>
       api.post<MintedToken>('/api/v1/access/agent/tokens', {
         reusable: true,
         name: name.trim(),
+        description: description.trim(),
         ttl_hours: Math.min(ttlDays * 24, 8760),
         max_uses: maxUses.trim() ? Number(maxUses) : 0,
         default_tags: tags.split(',').map((s) => s.trim()).filter(Boolean),
@@ -100,6 +105,7 @@ export function FleetTokensSection() {
     setTtlDays(90)
     setMaxUses('')
     setTags('')
+    setDescription('')
     setMinted(null)
     setMintOpen(true)
   }
@@ -139,12 +145,15 @@ export function FleetTokensSection() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {fleet.map((tk) => {
+              {listed.map((tk) => {
                 const st = status(tk)
                 return (
                   <TableRow key={tk.id}>
-                    <TableCell className="font-medium">{tk.name || tk.description || tk.id.slice(0, 8)}</TableCell>
-                    <TableCell>{tk.max_uses === null ? `${tk.uses}` : `${tk.uses} / ${tk.max_uses}`}</TableCell>
+                    <TableCell className="font-medium">
+                      {tk.name || tk.description || tk.id.slice(0, 8)}
+                      {tk.name && tk.description && <div className="text-xs font-normal text-muted-foreground">{tk.description}</div>}
+                    </TableCell>
+                    <TableCell>{!tk.reusable ? t('pages.agentFleet.tokens.singleUse') : tk.max_uses === null ? `${tk.uses}` : `${tk.uses} / ${tk.max_uses}`}</TableCell>
                     <TableCell className="space-x-1">
                       {(tk.default_tags ?? []).map((tag) => <Badge key={tag} variant="secondary">{tag}</Badge>)}
                     </TableCell>
@@ -161,7 +170,7 @@ export function FleetTokensSection() {
                   </TableRow>
                 )
               })}
-              {fleet.length === 0 && (
+              {listed.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={7} className="text-center text-muted-foreground">{t('pages.agentFleet.tokens.empty')}</TableCell>
                 </TableRow>
@@ -183,6 +192,10 @@ export function FleetTokensSection() {
               <div className="space-y-1">
                 <label htmlFor="fleet-token-name" className="text-sm font-medium">{t('pages.agentFleet.tokens.name')}</label>
                 <Input id="fleet-token-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('pages.agentFleet.tokens.namePlaceholder')} />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="fleet-token-description" className="text-sm font-medium">{t('pages.agentFleet.tokens.description')}</label>
+                <Input id="fleet-token-description" value={description} onChange={(e) => setDescription(e.target.value)} />
               </div>
               <div className="space-y-1">
                 <label htmlFor="fleet-token-ttl" className="text-sm font-medium">{t('pages.agentFleet.tokens.ttl')}</label>
@@ -248,6 +261,7 @@ export function DeployPanel({ token, expiresAt }: { token: string; expiresAt: st
         <Button variant="ghost" size="sm" aria-label={t('pages.agentFleet.deploy.copy')} onClick={() => copy(token)}><Copy className="h-4 w-4" /></Button>
       </div>
       <p className="text-xs text-muted-foreground">{t('pages.agentFleet.deploy.expires', { when: new Date(expiresAt).toLocaleString() })}</p>
+      <p className="text-xs text-muted-foreground">{t('pages.agentFleet.deploy.otherSystems')}</p>
       <Tabs value={tab} onValueChange={(v) => setTab(v as InstallTarget)}>
         <TabsList>
           {INSTALL_TARGETS.map((tg) => <TabsTrigger key={tg} value={tg}>{t(`pages.agentFleet.deploy.tabs.${tg}`)}</TabsTrigger>)}

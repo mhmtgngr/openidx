@@ -177,14 +177,32 @@ export function MyDevicesPage() {
     }
   })
 
+  // Revoke one of my own agents: what an administrator's revoke does.
+  const [revokeAgentId, setRevokeAgentId] = useState<string | null>(null)
+  const revokeMutation = useMutation({
+    mutationFn: (agentId: string) => api.post<{ warnings?: string[] }>(`/api/v1/access/my-devices/${agentId}/revoke`),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['my-correlated-devices'] })
+      queryClient.invalidateQueries({ queryKey: ['my-devices'] })
+      toast(data?.warnings?.length
+        ? { title: t('pages.myDevices.toasts.revoked'), description: t('pages.myDevices.toasts.revokedPartly'), variant: 'destructive' }
+        : { title: t('pages.myDevices.toasts.revoked'), description: t('pages.myDevices.toasts.revokedDesc') })
+    },
+    onError: () => {
+      toast({ title: t('common.error'), description: t('pages.myDevices.toasts.revokeFailed'), variant: 'destructive' })
+    }
+  })
+
   // Request trust mutation
   const trustMutation = useMutation({
     mutationFn: async ({ id, justification }: { id: string; justification: string }) => {
-      return api.post(`/api/v1/identity/portal/devices/${id}/trust`, { justification })
+      return api.post<{ status?: string }>(`/api/v1/identity/portal/devices/${id}/trust`, { justification })
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['my-devices'] })
-      toast({ title: t('pages.myDevices.toasts.trustRequested'), description: t('pages.myDevices.toasts.trustRequestedDesc') })
+      toast(data?.status === 'approved'
+        ? { title: t('pages.myDevices.toasts.trustApproved') }
+        : { title: t('pages.myDevices.toasts.trustRequested'), description: t('pages.myDevices.toasts.trustRequestedDesc') })
       setTrustDialog(false)
       setTrustJustification('')
     },
@@ -385,7 +403,16 @@ export function MyDevicesPage() {
                       </div>
                     )}
                   </div>
-                  <span className="text-sm font-semibold shrink-0" title={complianceTooltip(z.compliance_status)}>{formatCompliancePercent(z.compliance_status, z.compliance_score)}</span>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className="text-sm font-semibold" title={complianceTooltip(z.compliance_status)}>{formatCompliancePercent(z.compliance_status, z.compliance_score)}</span>
+                    {z.status === 'revoked' ? (
+                      <Badge variant="destructive" className="text-xs">{t('pages.myDevices.agents.revokedBadge')}</Badge>
+                    ) : z.status !== 'retired' && (
+                      <Button size="sm" variant="outline" onClick={() => setRevokeAgentId(z.agent_id)}>
+                        {t('pages.myDevices.agents.revoke')}
+                      </Button>
+                    )}
+                  </div>
                 </div>
               )
             })}
@@ -471,6 +498,9 @@ export function MyDevicesPage() {
                             {t('pages.myDevices.badges.untrusted')}
                           </Badge>
                         )}
+                        {!device.trusted && device.trust_requested && (
+                          <Badge variant="outline">{t('pages.myDevices.badges.trustPending')}</Badge>
+                        )}
                         {device.trusted && zitiIdentity?.linked && zitiIdentity?.enrolled ? (
                           <Badge className="bg-emerald-100 text-emerald-800">
                             <Wifi className="h-3 w-3 mr-1" />
@@ -507,7 +537,7 @@ export function MyDevicesPage() {
                         <Edit className="h-4 w-4 mr-2" />
                         {t('pages.myDevices.menu.rename')}
                       </DropdownMenuItem>
-                      {!device.trusted && (
+                      {!device.trusted && !device.trust_requested && (
                         <DropdownMenuItem onClick={() => handleTrust(device)}>
                           <ShieldCheck className="h-4 w-4 mr-2" />
                           {t('pages.myDevices.menu.requestTrust')}
@@ -529,6 +559,24 @@ export function MyDevicesPage() {
           )}
         </CardContent>
       </Card>
+
+      <AlertDialog open={!!revokeAgentId} onOpenChange={(open) => !open && setRevokeAgentId(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('pages.myDevices.revokeDialog.title')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('pages.myDevices.revokeDialog.description')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => revokeAgentId && revokeMutation.mutate(revokeAgentId)}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {t('pages.myDevices.revokeDialog.confirm')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Register Device Dialog */}
       <Dialog open={registerDialog} onOpenChange={setRegisterDialog}>

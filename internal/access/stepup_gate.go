@@ -77,6 +77,16 @@ func (s *Service) requireFreshMFA(action string) gin.HandlerFunc {
 	}
 }
 
+// reinstateGate is the gate on lifting an administrator's revoke: a fresh
+// second factor whatever STEPUP_GATE says.
+func (s *Service) reinstateGate() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if s.freshFactor(c, stepup.ModeEnforce, "agent.reinstate") {
+			c.Next()
+		}
+	}
+}
+
 // adminWriteNeedsFreshMFA is the admin-authority half, called from
 // requireAdminRole once the caller has been established as an admin.
 //

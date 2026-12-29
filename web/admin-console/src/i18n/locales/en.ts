@@ -1901,6 +1901,8 @@ const en = {
         setupHint: 'A short guided setup — install the OpenIDX app and scan a code. You only do this once.',
       },
       agents: {
+        revoke: 'Revoke',
+        revokedBadge: 'revoked',
         title: 'Devices with direct access',
         hint: 'Devices set up for direct network access, and whether they meet your security policy.',
         linkedBadge: 'linked to trusted device',
@@ -1925,6 +1927,7 @@ const en = {
         never: 'Never',
       },
       badges: {
+        trustPending: 'Trust requested',
         trusted: 'Trusted',
         untrusted: 'Untrusted',
         networkActive: 'Network Active',
@@ -1946,6 +1949,11 @@ const en = {
         title: 'Rename Device',
         save: 'Save Changes',
       },
+      revokeDialog: {
+        title: 'Revoke this device?',
+        description: 'Use this for a lost or replaced device. Its network access ends, you are signed out on it and it is no longer trusted. Only an administrator can bring it back.',
+        confirm: 'Revoke device',
+      },
       trustDialog: {
         title: 'Request Device Trust',
         description: 'Trusted devices get fewer MFA prompts and zero-trust network access. Once approved, this device will enable secure network connectivity.',
@@ -1959,6 +1967,11 @@ const en = {
         confirm: 'Remove Device',
       },
       toasts: {
+        revoked: 'Device revoked',
+        revokedDesc: 'Its access has ended.',
+        revokedPartly: 'Not everything could be cut now. Tell your administrator.',
+        revokeFailed: 'Failed to revoke the device.',
+        trustApproved: 'Device trusted',
         registered: 'Device registered',
         registeredDesc: 'Your device has been registered successfully.',
         registerFailed: 'Failed to register device.',
@@ -9164,6 +9177,8 @@ const en = {
         },
       },
       tokens: {
+        singleUse: 'Single use',
+        description: 'Description (optional)',
         heading: 'Fleet enrollment tokens',
         intro: 'Reusable tokens an MDM, GPO or script installs the agent with. Each counts its uses, stops at its limit and tags the devices it enrols.',
         mint: 'New fleet token',
@@ -9197,6 +9212,7 @@ const en = {
         revokeFailed: 'Failed to revoke the token',
       },
       deploy: {
+        otherSystems: 'Commands are for Windows and Linux. macOS has no published package yet; enrol phones with the Android QR or Add a device.',
         title: 'Deploy the agent',
         onceWarning: 'This token is shown only once. Copy it or one of the commands below now.',
         expires: 'Expires {{when}}',
@@ -9356,6 +9372,25 @@ const en = {
       copyAgentId: 'Copy agent ID',
       quarantined: 'quarantined',
       liftQuarantine: 'Lift quarantine',
+      awaitingReenrolment: 'awaiting re-enrolment',
+      reinstate: {
+        menu: 'Reinstate…',
+        title: 'Reinstate this revoked device?',
+        desc: '{{agentId}} goes back to a new, untrusted device: it has to enrol again, and nothing about its old trust or compliance comes back. A device that had a device key must sign that enrolment with it. If it no longer has the key (reinstalled or replaced), retire it instead and enrol it as a new device.',
+        confirm: 'Reinstate',
+        retire: 'Retire and enrol as new',
+        retireMenu: 'Retire…',
+        retireTitle: 'Retire this device?',
+        retireDesc: '{{agentId}} leaves the fleet for good. Use this when it no longer has its device key: the machine can then enrol again as a new device.',
+        done: 'Device reinstated',
+        doneKey: 'It is not trusted. Enrol it again from the same installation; it must use the key it had. If it cannot, retire it and enrol it as a new device.',
+        doneNoKey: 'It is not trusted. Enrol it again with a fleet token or Add a device.',
+        failed: 'The device could not be reinstated',
+        identityKept: 'Its old network identity is still on the controller. Try again when the controller is connected.',
+        retired: 'Device retired',
+        retiredDesc: 'Enrol the machine again with a fleet token or Add a device. It will appear as a new device.',
+        retireFailed: 'The device could not be retired',
+      },
       revoke: 'Revoke',
       // Agent lifecycle and compliance vocabularies, resolved by key with the
       // prettified raw value as the fallback.

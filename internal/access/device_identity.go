@@ -232,6 +232,7 @@ const deviceSyncStaleAfter = 5 * time.Minute
 // attributes were taken once, for a controller that was away at the time. At
 // most a page per cycle.
 func (zm *ZitiManager) syncStaleDeviceIdentities(ctx context.Context) {
+	zm.removeRetiredIdentities(ctx)
 	//orgscope:ignore background sweep across orgs for stale device identities; bounded to a page, and each agent's own org_id scopes its sync
 	rows, err := zm.db.Pool.Query(orgctx.WithBypassRLS(ctx), `
 		SELECT ea.agent_id FROM enrolled_agents ea

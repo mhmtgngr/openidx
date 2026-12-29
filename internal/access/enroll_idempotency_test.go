@@ -36,6 +36,7 @@ var enrolledAgentsSchema = []string{
 		device_fingerprint TEXT,
 		device_public_key TEXT,
 		quarantined_at TIMESTAMPTZ,
+		device_key_bound_at TIMESTAMPTZ,
 		hostname TEXT,
 		org_id UUID NOT NULL
 	)`,

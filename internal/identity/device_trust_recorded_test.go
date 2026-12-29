@@ -38,10 +38,12 @@ func TestTrustingADeviceThatIsNotThereIsReported(t *testing.T) {
 
 	if _, err := db.Pool.Exec(ctx, `
 		CREATE TABLE known_devices (
+			id UUID DEFAULT gen_random_uuid(),
 			user_id UUID NOT NULL,
 			fingerprint TEXT NOT NULL,
 			trusted BOOLEAN NOT NULL DEFAULT false,
 			org_id UUID NOT NULL);
+		CREATE TABLE enrolled_agents (agent_id TEXT, device_id TEXT, status TEXT, known_device_id UUID, org_id UUID);
 		CREATE TABLE ziti_identities (
 			user_id UUID NOT NULL,
 			group_attrs_synced_at TIMESTAMPTZ,
@@ -92,10 +94,12 @@ func TestTrustingADeviceTheDatabaseRefusesIsReported(t *testing.T) {
 
 	if _, err := db.Pool.Exec(ctx, `
 		CREATE TABLE known_devices (
+			id UUID DEFAULT gen_random_uuid(),
 			user_id UUID NOT NULL,
 			fingerprint TEXT NOT NULL,
 			trusted BOOLEAN NOT NULL DEFAULT false,
 			org_id UUID NOT NULL);
+		CREATE TABLE enrolled_agents (agent_id TEXT, device_id TEXT, status TEXT, known_device_id UUID, org_id UUID);
 		CREATE TABLE ziti_identities (
 			user_id UUID NOT NULL,
 			group_attrs_synced_at TIMESTAMPTZ,

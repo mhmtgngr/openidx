@@ -188,4 +188,31 @@ describe('MyDevicesPage', () => {
     await user.click(screen.getByRole('button', { name: /^enroll again$/i }))
     expect(mockNavigate).toHaveBeenCalledWith('/add-device')
   })
+
+  it('lets the person revoke their own agent after confirming, and offers nothing for a revoked one', async () => {
+    const user = userEvent.setup()
+    correlatedAgents = [liveAgent, { ...silentAgent, ziti: { ...silentAgent.ziti, status: 'revoked' } }]
+    render(<MyDevicesPage />, { wrapper: createWrapper() })
+
+    const buttons = await screen.findAllByRole('button', { name: /^revoke$/i })
+    expect(buttons).toHaveLength(1)
+    await user.click(buttons[0])
+    expect(api.post).not.toHaveBeenCalled()
+    await user.click(await screen.findByRole('button', { name: /^revoke device$/i }))
+    expect(api.post).toHaveBeenCalledWith('/api/v1/access/my-devices/agent-2/revoke')
+  })
+
+  it('shows a waiting trust request and does not offer to file it again', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockImplementation(((url: string) =>
+      url.includes('/portal/devices')
+        ? Promise.resolve({ devices: [{ ...personalPhone, trust_requested: true }] })
+        : routeGet(url)) as never)
+    render(<MyDevicesPage />, { wrapper: createWrapper() })
+
+    expect(await screen.findByText('Trust requested')).toBeInTheDocument()
+    await user.click(screen.getAllByRole('button', { name: '' }).slice(-1)[0])
+    expect(await screen.findByText('Rename')).toBeInTheDocument()
+    expect(screen.queryByText('Request Trust')).not.toBeInTheDocument()
+  })
 })

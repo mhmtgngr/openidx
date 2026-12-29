@@ -49,10 +49,76 @@ type DeviceTrustSettings struct {
 	UpdatedAt                time.Time `json:"updated_at"`
 }
 
+// What RequestOwnDeviceTrust refuses.
+var (
+	ErrTrustRequestPending  = errors.New("a trust request for this device is already pending")
+	ErrTrustDeviceNotFound  = errors.New("device not found")
+	ErrDeviceAlreadyTrusted = errors.New("the device is already trusted")
+	// ErrDeviceAccessEnded: the device's agent is revoked, quarantined, retired
+	// or waiting to enrol again.
+	ErrDeviceAccessEnded = errors.New("the device's access was ended; an administrator has to reinstate it first")
+)
+
+// deviceAccessEndedSQL is true for a known_devices row (kd) whose agent is not
+// active. The agent is found by its link or by the fingerprint its enrolment
+// gave the row, which outlives the link.
+const deviceAccessEndedSQL = `EXISTS (SELECT 1 FROM enrolled_agents ea
+	WHERE ea.org_id = kd.org_id AND ea.status <> 'active'
+	  AND (ea.known_device_id = kd.id OR kd.fingerprint = 'agent:' || ea.device_id))`
+
+// RequestOwnDeviceTrust files the request a signed-in user makes for one of
+// their own devices, to be decided by an administrator (or by the
+// organization's auto-approval settings, which read the address the device was
+// seen at, not the one the request comes from).
+func (s *Service) RequestOwnDeviceTrust(ctx context.Context, userID, deviceID, justification string) (*DeviceTrustRequest, error) {
+	org, err := orgctx.From(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := uuid.Parse(deviceID); err != nil {
+		return nil, ErrTrustDeviceNotFound
+	}
+	var fingerprint, name, deviceType, ip, userAgent string
+	var trusted, ended bool
+	err = s.db.Pool.QueryRow(ctx, `
+		SELECT kd.fingerprint, COALESCE(kd.name,''), COALESCE(kd.device_type,''),
+		       COALESCE(kd.ip_address,''), COALESCE(kd.user_agent,''), COALESCE(kd.trusted, false),
+		       `+deviceAccessEndedSQL+`
+		  FROM known_devices kd
+		 WHERE kd.id = $1 AND kd.user_id = $2 AND kd.org_id = $3`,
+		deviceID, userID, org.ID).Scan(&fingerprint, &name, &deviceType, &ip, &userAgent, &trusted, &ended)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, ErrTrustDeviceNotFound
+	case err != nil:
+		return nil, fmt.Errorf("read the device: %w", err)
+	case trusted:
+		return nil, ErrDeviceAlreadyTrusted
+	case ended:
+		return nil, ErrDeviceAccessEnded
+	}
+	return s.CreateDeviceTrustRequest(ctx, userID, deviceID, fingerprint, name, deviceType, ip, userAgent, justification)
+}
+
+// expireOverdueTrustRequests ends the organization's requests past their
+// expiry, before anything lists, decides or replaces them.
+func (s *Service) expireOverdueTrustRequests(ctx context.Context, orgID string) error {
+	if _, err := s.db.Pool.Exec(ctx, `
+		UPDATE device_trust_requests SET status = 'expired'
+		 WHERE org_id = $1 AND status = 'pending' AND auto_expire_at < NOW()`, orgID); err != nil {
+		return fmt.Errorf("expire overdue device trust requests: %w", err)
+	}
+	return nil
+}
+
 // CreateDeviceTrustRequest creates a new trust request
 func (s *Service) CreateDeviceTrustRequest(ctx context.Context, userID, deviceID, deviceFingerprint, deviceName, deviceType, ipAddress, userAgent, justification string) (*DeviceTrustRequest, error) {
 	org, err := orgctx.From(ctx)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := s.expireOverdueTrustRequests(ctx, org.ID); err != nil {
 		return nil, err
 	}
 
@@ -64,7 +130,7 @@ func (s *Service) CreateDeviceTrustRequest(ctx context.Context, userID, deviceID
 		userID, deviceFingerprint, org.ID,
 	).Scan(&existing)
 	if err == nil {
-		return nil, errors.New("a trust request for this device is already pending")
+		return nil, ErrTrustRequestPending
 	}
 
 	// Get settings
@@ -158,6 +224,10 @@ func (s *Service) ListDeviceTrustRequests(ctx context.Context, status string, us
 		limit = 50
 	}
 
+	if err := s.expireOverdueTrustRequests(ctx, org.ID); err != nil {
+		return nil, 0, err
+	}
+
 	// Count total
 	countQuery := `
 		SELECT COUNT(*) FROM device_trust_requests
@@ -170,10 +240,10 @@ func (s *Service) ListDeviceTrustRequests(ctx context.Context, status string, us
 	// Get requests with user info
 	query := `
 		SELECT
-			dtr.id, dtr.user_id, u.email, u.first_name || ' ' || u.last_name,
-			dtr.device_id, dtr.device_fingerprint, dtr.device_name, dtr.device_type,
-			dtr.ip_address, dtr.user_agent, dtr.justification, dtr.status,
-			dtr.reviewed_by, dtr.reviewed_at, dtr.review_notes, dtr.auto_expire_at, dtr.created_at
+			dtr.id, dtr.user_id, COALESCE(u.email, ''), TRIM(CONCAT(u.first_name, ' ', u.last_name)),
+			dtr.device_id, dtr.device_fingerprint, COALESCE(dtr.device_name, ''), COALESCE(dtr.device_type, ''),
+			COALESCE(dtr.ip_address, ''), COALESCE(dtr.user_agent, ''), COALESCE(dtr.justification, ''), dtr.status,
+			dtr.reviewed_by, dtr.reviewed_at, COALESCE(dtr.review_notes, ''), dtr.auto_expire_at, dtr.created_at
 		FROM device_trust_requests dtr
 		JOIN users u ON dtr.user_id = u.id
 		WHERE dtr.org_id = $5 AND ($1 = '' OR dtr.status = $1)
@@ -213,13 +283,22 @@ func (s *Service) ApproveDeviceTrustRequest(ctx context.Context, requestID, admi
 		return err
 	}
 
+	if err := s.expireOverdueTrustRequests(ctx, org.ID); err != nil {
+		return err
+	}
+
 	// Get request details (scoped to the caller's org so an admin can't act on
 	// another tenant's request by id).
 	var userID, fingerprint, status string
-	err = s.db.Pool.QueryRow(ctx,
-		"SELECT user_id, device_fingerprint, status FROM device_trust_requests WHERE id = $1 AND org_id = $2",
+	var ended bool
+	err = s.db.Pool.QueryRow(ctx, `
+		SELECT r.user_id, r.device_fingerprint, r.status,
+		       EXISTS (SELECT 1 FROM known_devices kd
+		                WHERE kd.user_id = r.user_id AND kd.fingerprint = r.device_fingerprint
+		                  AND kd.org_id = r.org_id AND `+deviceAccessEndedSQL+`)
+		  FROM device_trust_requests r WHERE r.id = $1 AND r.org_id = $2`,
 		requestID, org.ID,
-	).Scan(&userID, &fingerprint, &status)
+	).Scan(&userID, &fingerprint, &status, &ended)
 	if err != nil {
 		return errors.New("request not found")
 	}
@@ -227,16 +306,23 @@ func (s *Service) ApproveDeviceTrustRequest(ctx context.Context, requestID, admi
 	if status != "pending" {
 		return errors.New("request is not pending")
 	}
+	if ended {
+		return ErrDeviceAccessEnded
+	}
 
-	// Update request
-	_, err = s.db.Pool.Exec(ctx,
+	// Update request. The status is tested again: a revoke of the device or
+	// another administrator may have closed the request since the read.
+	tag, err := s.db.Pool.Exec(ctx,
 		`UPDATE device_trust_requests
 		SET status = 'approved', reviewed_by = $1, reviewed_at = NOW(), review_notes = $2
-		WHERE id = $3 AND org_id = $4`,
+		WHERE id = $3 AND org_id = $4 AND status = 'pending'`,
 		adminID, notes, requestID, org.ID,
 	)
 	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("request is not pending")
 	}
 
 	// Trust the device. The request is already marked approved above; if this
@@ -406,6 +492,9 @@ func (s *Service) GetPendingRequestCount(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if err := s.expireOverdueTrustRequests(ctx, org.ID); err != nil {
+		return 0, err
+	}
 	var count int
 	err = s.db.Pool.QueryRow(ctx,
 		"SELECT COUNT(*) FROM device_trust_requests WHERE status = 'pending' AND org_id = $1", org.ID,
@@ -440,21 +529,23 @@ func (s *Service) ExpireOldRequests(ctx context.Context) (int, error) {
 //
 // Nought rows is a failure too. It means no known_devices row matched this user
 // and fingerprint in this org, so nothing was trusted and the caller must not
-// say otherwise.
+// say otherwise. That includes a device whose agent is not active: a revoke
+// landing during an approval is not undone by it.
 func (s *Service) trustDevice(ctx context.Context, userID, fingerprint string) error {
 	org, err := orgctx.From(ctx)
 	if err != nil {
 		return fmt.Errorf("organization context required to trust a device: %w", err)
 	}
 	tag, err := s.db.Pool.Exec(ctx,
-		"UPDATE known_devices SET trusted = true WHERE user_id = $1 AND fingerprint = $2 AND org_id = $3",
+		`UPDATE known_devices kd SET trusted = true
+		  WHERE kd.user_id = $1 AND kd.fingerprint = $2 AND kd.org_id = $3 AND NOT `+deviceAccessEndedSQL,
 		userID, fingerprint, org.ID,
 	)
 	if err != nil {
 		return fmt.Errorf("mark the device trusted: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("no known device matches this user and fingerprint; nothing was trusted")
+		return fmt.Errorf("no known device with access matches this user and fingerprint; nothing was trusted")
 	}
 	// Nudge the Ziti mirror: identity-service has no controller access, but
 	// marking the user's Ziti identity attributes stale makes the
@@ -496,8 +587,8 @@ func (s *Service) isKnownIP(ctx context.Context, userID, ipAddress string) bool 
 }
 
 func (s *Service) isCorporateDevice(ctx context.Context, fingerprint string) bool {
-	// Check if device matches corporate device criteria
-	// This could check domain membership, MDM enrollment, etc.
+	// device_type is what MDM or admin tooling writes. The name does not count:
+	// people name their own devices, and would approve their own request by it.
 	org, err := orgctx.From(ctx)
 	if err != nil {
 		return false
@@ -505,7 +596,7 @@ func (s *Service) isCorporateDevice(ctx context.Context, fingerprint string) boo
 	var count int
 	if err := s.db.Pool.QueryRow(ctx,
 		`SELECT COUNT(*) FROM known_devices
-		WHERE fingerprint = $1 AND (device_type = 'corporate' OR name LIKE '%Corporate%') AND org_id = $2`,
+		WHERE fingerprint = $1 AND device_type = 'corporate' AND org_id = $2`,
 		fingerprint, org.ID,
 	).Scan(&count); err != nil {
 		// Degrade to "not corporate", but say so: a silently swallowed scan
@@ -529,10 +620,11 @@ func (s *Service) notifyAdminsOfTrustRequest(ctx context.Context, userID, device
 	// statement: this fan-out never went through CreateNotification, so the
 	// switch on the preferences page was read by nothing on this path.
 	if _, err := s.db.Pool.Exec(ctx, `
-		INSERT INTO notifications (user_id, channel, type, title, body, metadata, org_id)
+		INSERT INTO notifications (user_id, channel, type, title, body, link, metadata, org_id)
 		SELECT DISTINCT ur.user_id, 'in_app', $4::varchar,
 			'New device trust request',
 			'A device ("' || $1 || '") is awaiting trust approval.',
+			'/device-trust-approval',
 			jsonb_build_object('requesting_user', $2::text), r.org_id
 		FROM user_roles ur JOIN roles r ON r.id = ur.role_id
 		WHERE r.name = 'admin' AND r.org_id = $3
@@ -557,7 +649,7 @@ func (s *Service) notifyUserOfTrustDecision(ctx context.Context, userID, decisio
 	}
 	notif := notifications.NewService(s.db, s.logger)
 	if err := notif.CreateMultiChannelNotification(ctx, userID, org.ID, notifications.TypeDeviceTrust,
-		"Device trust "+decision, body, "/devices", nil); err != nil {
+		"Device trust "+decision, body, "/my-devices", nil); err != nil {
 		s.logger.Warn("failed to notify user of device-trust decision", zap.String("user_id", userID), zap.Error(err))
 	}
 }

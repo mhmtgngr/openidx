@@ -142,8 +142,10 @@ Invariants a change must preserve:
   spent. Suspended and pending agents still re-enrol to `active`; for a
   suspended one that is the only way back.
 
-  The admin API has no action that reinstates a revoked agent or deletes its
-  row, so a revoked agent cannot return. Keep in mind what this protects: the
+  An administrator lifts the revoke with **Reinstate**
+  (`POST /agents/:id/reinstate`, fresh second factor). The device is then a new,
+  untrusted one that has to enrol again, signing with its device key when it had
+  one. Keep in mind what this protects: the
   revoked agent, meaning its id, its link to the user's known device and its
   token binding. The fingerprint is the client's own claim. A machine that
   presents a different fingerprint, for example after a hostname change, is a

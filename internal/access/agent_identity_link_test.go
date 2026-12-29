@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS enrolled_agents (
     org_id UUID NOT NULL,
     status VARCHAR(32) DEFAULT 'pending',
     ziti_identity_id VARCHAR(255),
+    reinstated_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ DEFAULT NOW());`
 
 const linkedAgent = "agent-77"
