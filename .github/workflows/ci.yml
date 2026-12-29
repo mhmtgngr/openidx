@@ -1391,6 +1391,25 @@ jobs:
               || { echo "::error::$want did not run and pass — it was renamed, removed, or skipped"; exit 1; }
           done
 
+  # The agent's apt and yum repository, checked with real apt and dnf in private
+  # directories: a good tree is accepted, a changed, foreign or expired one is
+  # refused. Its keys are made by the test and thrown away.
+  agent-package-repo:
+    name: Agent package repository
+    needs: detect-changes
+    if: needs.detect-changes.outputs.code_changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install the repository tools and clients
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apt-utils createrepo-c rpm dnf
+      - name: A signed repository is accepted, a tampered one refused
+        run: sudo bash scripts/build-agent-package-repo.test.sh
+
   # Build matrix for different Go versions
   build-matrix:
     name: Build (Go ${{ matrix.go-version }})
@@ -3531,6 +3550,7 @@ jobs:
     name: Required Checks
     needs:
       - agent-contract
+      - agent-package-repo
       - build-matrix
       - ci-resilience-guards
       - dco

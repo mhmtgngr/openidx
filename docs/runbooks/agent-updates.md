@@ -66,6 +66,10 @@ The `update now` fleet command on Linux reports `available` instead of
 installing, until the device runs that version. The timer's run is in `journalctl -u openidx-agent-update`; its
 result is not reported to the server, the new agent version is.
 
+Machines can also get the package from an apt or yum repository you publish.
+It knows nothing of pause, pin or rollout, so pick one of the two for each
+machine: [agent-package-repo.md](agent-package-repo.md#who-updates-a-machine).
+
 ## Channels
 
 | Channel | Fed by | Box path |

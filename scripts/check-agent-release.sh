@@ -33,6 +33,8 @@
 #      installers still check a download against them.
 #
 #   h. only a release reads the signing key, in the release-signing environment.
+#      The package repository's key is read by package-repo only, a release job
+#      in the same environment; build-msi asks only whether there is one.
 #   g. install/upgrade/uninstall smoke jobs (msi-smoke, nfpm-smoke on
 #      debian:bookworm and rockylinux:9) still gate the packages.
 #
@@ -187,6 +189,15 @@ while IFS= read -r l; do
   grep -qF "$gate && secrets." <<<"$l" ||
     finding "a build that is not a release reads the signing key: ${l#"${l%%[![:space:]]*}"}"
 done < <(grep -E 'secrets\.WINDOWS_CERT_' <<<"$body" || true)
+
+repojob="$(awk '/^  package-repo:$/{f=1;next} f&&/^  [a-z#]/{exit} f' "$wf")"
+grep -qxF "    if: $gate && needs.build-msi.outputs.repo_key == 'true'" <<<"$repojob" ||
+  finding "package-repo is not limited to releases with a repository key"
+grep -qxF "    environment: release-signing" <<<"$repojob" ||
+  finding "package-repo does not run in the release-signing environment, so nobody approves the use of the key"
+reads="$(grep -F 'secrets.AGENT_REPO_GPG_' "$wf" | grep -vxF "      repo_key: \${{ secrets.AGENT_REPO_GPG_KEY != '' }}" || true)"
+[ "$reads" = "$(grep -F 'secrets.AGENT_REPO_GPG_' <<<"$repojob" || true)" ] ||
+  finding "a job other than package-repo reads the package repository's signing key"
 
 # e. No URL at releases/latest/download for the agent.
 if hits=$(grep -rnE 'https://github\.com/[^[:space:]"]*/releases/latest/download/' \
