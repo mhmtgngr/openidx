@@ -1,13 +1,19 @@
 package access
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/alicebob/miniredis/v2"
+	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
 	"gopkg.in/yaml.v3"
 )
 
@@ -183,6 +189,9 @@ func TestAgentContractServerTypes(t *testing.T) {
 		"TPMChallengeResponse": tpmChallengeResponse{},
 		"TPMProofRequest":      tpmProofRequest{},
 		"TPMProofResponse":     tpmProofResponse{},
+		// tunnel_status.services also takes bare names, so the schema does
+		// not refer to this from there.
+		"TunnelService": agentTunnelService{},
 	} {
 		c.checkType(t, name, reflect.TypeOf(v))
 	}
@@ -208,6 +217,44 @@ func TestAgentContractMessages(t *testing.T) {
 	}
 	if len(files) != len(agentContractMessages) {
 		t.Errorf("%d messages, want %d", len(files), len(agentContractMessages))
+	}
+}
+
+// The answers the server builds without a type. Here the enrolment answer
+// with every field it can carry; the database tests check the others
+// (DeviceKeyResponse, ReportResponse, ClaimResponse, OverlayTicket, Error).
+func TestAgentContractEnrollAnswer(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c := loadAgentContract(t)
+	mini := miniredis.RunT(t)
+	h := NewAgentAPIHandler(zap.NewNop(), nil, nil, nil)
+	h.SetRedis(redis.NewClient(&redis.Options{Addr: mini.Addr()}))
+	creds := issuedAgentCredentials{AgentID: "agent-1", DeviceID: "device-1", AuthToken: "credential",
+		Status: "active", ZitiJWT: "overlay-ticket", ZitiService: "openidx-access"}
+	extra := h.mintPushEnrollExtra(context.Background(), &enrollmentSession{ID: "session-1"}, creds, false)
+	if extra == nil {
+		t.Fatal("no push ticket was minted")
+	}
+	extra["device_key_bound"] = true
+	w := httptest.NewRecorder()
+	gctx, _ := gin.CreateTestContext(w)
+	writeEnrollResponse(gctx, creds, "session", extra)
+	c.checkMessage(t, "EnrollResponse", w.Body.Bytes())
+	checkEveryProperty(t, c, "EnrollResponse", w.Body.Bytes())
+}
+
+// checkEveryProperty is the other direction of checkMessage, for an answer the
+// server builds without a type: every field the schema names is in it.
+func checkEveryProperty(t *testing.T, c agentContract, name string, raw []byte) {
+	t.Helper()
+	var msg map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		t.Fatalf("%s: %v in %s", name, err, raw)
+	}
+	for prop := range c[name].Properties {
+		if _, ok := msg[prop]; !ok {
+			t.Errorf("%s has %q, which the server did not send: %s", name, prop, raw)
+		}
 	}
 }
 

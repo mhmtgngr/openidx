@@ -24,6 +24,7 @@ type Term struct {
 	noWrap   bool
 	alt      bool
 	sx, sy   int // saved cursor
+	ax, ay   int // the cursor kept across the alternate screen
 	rTop     int
 	rBottom  int
 	// feeds counts line feeds, clears counts screen erasures.
@@ -462,7 +463,13 @@ func (t *Term) csi(final byte) {
 			for _, m := range nums {
 				switch m {
 				case 47, 1047, 1049:
-					t.alt = final == 'h'
+					set := final == 'h'
+					if m == 1049 && set && !t.alt {
+						t.ax, t.ay = t.cx, t.cy
+					} else if m == 1049 && !set && t.alt {
+						t.moveTo(t.ax, t.ay)
+					}
+					t.alt = set
 					t.wrapNext = false
 				case 7:
 					t.noWrap = final == 'l'

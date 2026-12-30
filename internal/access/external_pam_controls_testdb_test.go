@@ -320,7 +320,7 @@ func newExternalPamFixture(t *testing.T) *externalPamFixture {
 	}
 	logger := zap.NewNop()
 	f.svc = &Service{db: db, logger: logger, auditService: NewUnifiedAuditService(db, logger), auditURL: auditURL,
-		config:          &config.Config{GuacamoleRecordingPath: "/recordings", PAMSSHRequireHostKey: true},
+		config:          &config.Config{GuacamoleRecordingPath: "/recordings"},
 		guacamoleClient: client("guacamole"), guacamoleZitiClient: client("guacamole-ziti"),
 		zitiProvider: newZitiProviderWith(&ZitiManager{
 			// The overlay is up; nothing answers behind it unless a test says so.
@@ -674,6 +674,8 @@ func TestAnExternalUsersSessionRunsUnderTheEnforcedControls(t *testing.T) {
 // entry's or the service's own state.
 func TestAnExternalUserIsRefusedEveryCredentialPath(t *testing.T) {
 	f := newExternalPamFixture(t)
+	// Past the external check, the terminal stops at an entry that pins no key.
+	f.svc.config.PAMSSHRequireHostKey = true
 	maint := f.entry("maint", "ssh", "ziti", 22, `{}`)
 	legacy := f.entry("legacy", "ssh", "direct", 22, `{}`)
 	missing := "00000000-0000-0000-0000-00000000dead"

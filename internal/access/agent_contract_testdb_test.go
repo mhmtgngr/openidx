@@ -187,6 +187,7 @@ func TestAgentContractLifecycle(t *testing.T) {
 			t.Fatalf("%s: %d %s", name, w.Code, w.Body)
 		}
 		contract.checkMessage(t, "ReportResponse", w.Body.Bytes())
+		checkEveryProperty(t, contract, "ReportResponse", w.Body.Bytes())
 
 		w = call(http.MethodGet, "/agents", nil)
 		var fleet []agentRecord
@@ -245,6 +246,19 @@ func TestAgentContractLifecycle(t *testing.T) {
 		t.Errorf("consent to another device's session answered %d", code)
 	}
 
+	// Claim. The fleet token left the device without an owner; the person the
+	// admin routes are signed in as takes it.
+	if _, err := db.Pool.Exec(octx, `INSERT INTO users (id, org_id, username, email, enabled)
+		VALUES ('00000000-0000-0000-0000-0000000000aa', $1, 'contract-owner', 'contract-owner@example.test', true)`, orgID); err != nil {
+		t.Fatalf("seed owner: %v", err)
+	}
+	w = call(http.MethodPost, "/agent/claim", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("claim: %d %s", w.Code, w.Body)
+	}
+	contract.checkMessage(t, "ClaimResponse", w.Body.Bytes())
+	checkEveryProperty(t, contract, "ClaimResponse", w.Body.Bytes())
+
 	// Revoke. Every route a device calls with its credential answers the same.
 	if w = call(http.MethodDelete, "/agents/"+agentID, nil); w.Code != http.StatusOK {
 		t.Fatalf("revoke: %d %s", w.Code, w.Body)
@@ -270,6 +284,7 @@ func TestAgentContractLifecycle(t *testing.T) {
 			body = `{}`
 		case "/agent/remote-support/sessions/:id/consent":
 			body = `{"decision":"grant"}`
+		case "/agent/claim":
 		default:
 			continue
 		}
@@ -288,24 +303,10 @@ func TestAgentContractLifecycle(t *testing.T) {
 		if w.Code != http.StatusForbidden || refusal.Code != "agent_revoked" {
 			t.Errorf("%s %s for a revoked device: %d %s", r.Method, path, w.Code, w.Body)
 		}
+		contract.checkMessage(t, "Error", w.Body.Bytes())
 	}
-	if covered != 10 {
-		t.Errorf("checked %d device routes, want 10", covered)
-	}
-}
-
-// checkEveryProperty is the other direction of checkMessage, for an answer the
-// server builds without a type: every field the schema names is in it.
-func checkEveryProperty(t *testing.T, c agentContract, name string, raw []byte) {
-	t.Helper()
-	var msg map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &msg); err != nil {
-		t.Fatalf("%s: %v in %s", name, err, raw)
-	}
-	for prop := range c[name].Properties {
-		if _, ok := msg[prop]; !ok {
-			t.Errorf("%s has %q, which the server did not send: %s", name, prop, raw)
-		}
+	if covered != 11 {
+		t.Errorf("checked %d device routes, want 11", covered)
 	}
 }
 

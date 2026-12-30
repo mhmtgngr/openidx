@@ -136,6 +136,11 @@ type shell struct {
 
 func (f *gateFixture) shell() *shell {
 	f.t.Helper()
+	return f.shellOn("xterm")
+}
+
+func (f *gateFixture) shellOn(term string) *shell {
+	f.t.Helper()
 	client, err := f.dial(f.login())
 	if err != nil {
 		f.t.Fatalf("dial the gate: %v", err)
@@ -145,7 +150,7 @@ func (f *gateFixture) shell() *shell {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if err := session.RequestPty("xterm", 24, 80, ssh.TerminalModes{ssh.ECHO: 1}); err != nil {
+	if err := session.RequestPty(term, 24, 80, ssh.TerminalModes{ssh.ECHO: 1}); err != nil {
 		f.t.Fatal(err)
 	}
 	screen := &sshgatetest.Screen{}
@@ -229,6 +234,107 @@ func TestABlockedCommandDoesNotRunOnTheTarget(t *testing.T) {
 	got := f.backend.control.reported()
 	if len(got) != 11 || got[0].Outcome != OutcomeBlocked || got[0].Command != "touch forbidden-1" {
 		t.Errorf("reported %d matches, first %+v", len(got), got[0])
+	}
+}
+
+// The rules know a full-screen program by the alternate screen, which a program
+// only asks for on a terminal that has one. guacd calls its own "linux", which
+// has none, so the gate names another to the target.
+func TestTheTargetIsToldOfATerminalWithAnAlternateScreen(t *testing.T) {
+	f := newGate(t, noMarker)
+	for asked, told := range map[string]string{
+		"linux": "xterm", "vt100": "xterm", "xterm": "xterm",
+		"xterm-256color": "xterm-256color", "screen": "screen", "tmux-256color": "tmux-256color",
+	} {
+		s := f.shellOn(asked)
+		s.send("echo \"[$TERM]\"\r")
+		s.screen.Expect(t, "["+told+"]")
+	}
+}
+
+// Keys sent in one piece can close a full-screen program and go on: what
+// follows is read by the shell, and judged there.
+func TestWhatFollowsTheKeyThatClosesAFullScreenProgramIsJudged(t *testing.T) {
+	f := newGate(t, noMarker)
+	s := f.shell()
+	// A program that takes the alternate screen and leaves it at the next key.
+	const pager = `printf '\033[?1049h'; read -rsn1; printf '\033[?1049l'`
+	for i, keys := range []string{"qtouch forbidden-ahead\r", "\rtouch forbidden-after-enter\r", "qtouch fine-ahead\r"} {
+		s.send(pager + "\r")
+		s.screen.Expect(t, "\x1b[?1049h")
+		s.send(keys)
+		if i < 2 {
+			s.screen.Expect(t, "[openidx] command blocked")
+		}
+		s.screen.Expect(t, sshgatetest.Prompt)
+		s.settled()
+	}
+	if m, _ := filepath.Glob(filepath.Join(s.dir, "forbidden*")); len(m) != 0 {
+		t.Errorf("ran on the target: %v", m)
+	}
+	if !s.exists("fine-ahead") {
+		t.Error("a permitted command typed ahead did not run")
+	}
+}
+
+// The same where the shell takes its time to draw the prompt: a line that
+// cannot be seen yet is waited for, and refused when it does not come.
+func TestWhatFollowsAFullScreenProgramWaitsForThePrompt(t *testing.T) {
+	const pager = `printf '\033[?1049h'; read -rsn1; printf '\033[?1049l'`
+	for _, c := range []struct{ name, delay, refusal string }{
+		{"slow", "1", "[openidx] command blocked"},
+		{"slower than the wait", "8", "[openidx] the command line could not be read"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newGate(t, noMarker)
+			s := f.shell()
+			for i, pieces := range [][]string{{"qtouch forbidden-late\r"}, {"qtouch forbidden-late-", "two", "\r"}} {
+				s.send("PROMPT_COMMAND='PROMPT_COMMAND=; sleep " + c.delay + "'; " + pager + "\r")
+				s.screen.Expect(t, "\x1b[?1049h")
+				for _, p := range pieces {
+					s.send(p)
+					time.Sleep(time.Duration(i) * 200 * time.Millisecond)
+				}
+				s.screen.Expect(t, c.refusal)
+				s.screen.Expect(t, sshgatetest.Prompt)
+				s.settled()
+			}
+			if m, _ := filepath.Glob(filepath.Join(s.dir, "forbidden*")); len(m) != 0 {
+				t.Errorf("ran on the target: %v", m)
+			}
+			s.send("touch fine-late\r")
+			s.settled()
+			if !s.exists("fine-late") {
+				t.Error("a permitted command afterwards did not run")
+			}
+		})
+	}
+}
+
+// Enter held down, and anything where no rule applies, reaches a full-screen
+// program without a wait for each line.
+func TestAFullScreenProgramIsNotSlowedWithoutNeed(t *testing.T) {
+	const reader = `printf '\033[?1049h'; for i in {1..40}; do read -r; done; printf '\033[?1049ldone-%s' reading`
+	for name, c := range map[string]struct {
+		rules []Rule
+		keys  string
+	}{
+		"Enter held down": {[]Rule{noMarker}, "\r"},
+		"no rules":        {nil, "text\r"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newGate(t, c.rules...).shell()
+			s.send(reader + "\r")
+			s.screen.Expect(t, "\x1b[?1049h")
+			start := time.Now()
+			for range 40 {
+				s.send(c.keys)
+			}
+			s.screen.Expect(t, "done-reading")
+			if d := time.Since(start); d > 3*time.Second {
+				t.Errorf("40 lines took %s", d)
+			}
+		})
 	}
 }
 

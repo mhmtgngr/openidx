@@ -76,6 +76,9 @@ evidence.
 - Vendor (third-party) access V1 ([#975](https://github.com/mhmtgngr/openidx/issues/975))
 - SSH command policy for privileged sessions ([#976](https://github.com/mhmtgngr/openidx/issues/976))
 
+Both are in the tree at Beta. The [maturity table](README.md#feature-maturity)
+says what each is tested against and what has not been run.
+
 ## Later, when there is demand
 
 These have no issues yet. Each one starts with an issue and, if it changes

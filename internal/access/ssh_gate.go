@@ -176,8 +176,7 @@ func (p *sshGatePlan) apply(ctx context.Context, params map[string]string, entry
 	delete(params, "passphrase")
 	params["username"] = user
 	params["password"] = password
-	params["host-key"] = knownhosts.Line(
-		[]string{knownhosts.Normalize(net.JoinHostPort(p.host, strconv.Itoa(p.port)))}, p.gate.hostKey.PublicKey())
+	params["host-key"] = knownHostsLine(p.host, p.port, p.gate.hostKey.PublicKey())
 	return p.host, p.port, nil
 }
 
@@ -229,6 +228,29 @@ func pamSSHPin(settings map[string]interface{}) (string, error) {
 		return "", fmt.Errorf("entry's host-key line is marked @%s, which pins no host key", marker)
 	}
 	return string(ssh.MarshalAuthorizedKey(key)), nil
+}
+
+// pinPamGuacHostKey gives a session guacd opens itself the entry's
+// ssh_host_key pin: host-key, under the address guacd dials, is all guacd
+// checks. An entry with only a known_hosts line keeps it as written.
+func pinPamGuacHostKey(params map[string]string, settings map[string]interface{}, host string, port int) error {
+	if settings["ssh_host_key"] == nil {
+		return nil
+	}
+	pin, err := pamSSHPin(settings)
+	if err != nil || pamEntrySSHHostKey(settings) == "" {
+		return err
+	}
+	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(pin))
+	if err != nil {
+		return fmt.Errorf("entry pins an unparsable ssh host key: %w", err)
+	}
+	params["host-key"] = knownHostsLine(host, port, key)
+	return nil
+}
+
+func knownHostsLine(host string, port int, key ssh.PublicKey) string {
+	return knownhosts.Line([]string{knownhosts.Normalize(net.JoinHostPort(host, strconv.Itoa(port)))}, key)
 }
 
 // sshGateBackend is the service behind the gate's listener.

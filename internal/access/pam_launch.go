@@ -790,6 +790,20 @@ func (s *Service) launchPamSession(
 	for i := range cred {
 		cred[i] = 0
 	}
+	if protocol == "ssh" && gate == nil {
+		if err := pinPamGuacHostKey(params, settings, dialHost, dialPort); err != nil {
+			s.logger.Warn("launchPamSession: the entry's ssh host key pin cannot be used",
+				logsafe.String("entry_id", entry.ID), logsafe.String("error", err.Error()))
+			return nil, &pamLaunchFailure{http.StatusConflict, "host_key_unusable", err.Error()}
+		}
+		if s.config != nil && s.config.PAMSSHRequireHostKey {
+			if pin, err := pamSSHPin(settings); err != nil || pin == "" {
+				s.logger.Warn("launchPamSession: refused, entry pins no ssh host key and PAM_SSH_REQUIRE_HOST_KEY is on",
+					logsafe.String("entry_id", entry.ID))
+				return nil, &pamLaunchFailure{http.StatusConflict, "host_key_required", "this entry has no pinned SSH host key"}
+			}
+		}
+	}
 
 	if gate != nil {
 		var err error

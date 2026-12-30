@@ -519,12 +519,18 @@ components:
         version: { type: string }
         last_seen: { type: [string, 'null'] }
         services:
-          description: Names, or objects with name, status and dial_failures
+          description: Names, or objects of the TunnelService shape
           type: array
         mode: { type: string, description: split or full }
         policy_version: { type: string }
         policy_gaps: { type: array, items: { type: string, enum: [full_tunnel, block_direct, name_resolution] } }
         last_error: { type: string }
+        dial_failures: { type: integer, x-go-agent-ignores: true, description: 'Failed dials since the previous report' }
+    TunnelService:
+      type: object
+      properties:
+        name: { type: string, x-go-agent-ignores: true }
+        status: { type: string, x-go-agent-ignores: true }
         dial_failures: { type: integer, x-go-agent-ignores: true, description: 'Failed dials since the previous report' }
     UpdateResult:
       type: object

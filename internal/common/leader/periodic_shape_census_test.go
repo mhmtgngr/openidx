@@ -64,6 +64,9 @@ var periodicRegister = map[string]string{
 	"internal/access/sshgate/guard.go::waitEcho": "a wait of at most maxWait for one SSH session's screen to settle " +
 		"after a key, in the replica that holds the session. It repeats no work and ends with the session.",
 
+	"internal/access/sshgate/guard.go::waitPrompt": "a wait of at most maxWait for the shell's prompt after a " +
+		"full-screen program closes, in the replica that holds the session. It repeats no work and ends with the session.",
+
 	"internal/access/sshgate/sshgatetest/terminal.go::Expect": "a test helper's wait, with a deadline, for text on a " +
 		"terminal. No program imports the package (importguard keeps it so).",
 
@@ -73,7 +76,7 @@ var periodicRegister = map[string]string{
 
 // measuredPeriodicLoops pins the total the derivation finds. A new one is a
 // decision somebody has to make; the constant is what makes them make it.
-const measuredPeriodicLoops = 6
+const measuredPeriodicLoops = 7
 
 // timerWaits are the ways a loop can pause. NewTicker is included although the
 // sweeps census also sees it: this census must not go quiet because somebody

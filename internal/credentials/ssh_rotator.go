@@ -189,14 +189,19 @@ func (r *sshRotator) Verify(ctx context.Context, cfg map[string]any, newValue []
 }
 
 // fixedHostKey parses an authorized_keys-format public key and returns a
-// ssh.FixedHostKey callback. Returns an error if the key cannot be parsed —
+// ssh.FixedHostKey callback with the algorithms that ask the server for that
+// key: it may hold others. Returns an error if the key cannot be parsed —
 // InsecureIgnoreHostKey is never used.
-func fixedHostKey(rawKey string) (ssh.HostKeyCallback, error) {
+func fixedHostKey(rawKey string) (ssh.HostKeyCallback, []string, error) {
 	pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(rawKey))
 	if err != nil {
-		return nil, fmt.Errorf("ssh: parse host_key: %w", err)
+		return nil, nil, fmt.Errorf("ssh: parse host_key: %w", err)
 	}
-	return ssh.FixedHostKey(pub), nil
+	algorithms := []string{pub.Type()}
+	if pub.Type() == ssh.KeyAlgoRSA {
+		algorithms = []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA}
+	}
+	return ssh.FixedHostKey(pub), algorithms, nil
 }
 
 const sshDialTimeout = 15 * time.Second
@@ -221,16 +226,17 @@ func sshDialAdmin(ctx context.Context, conf sshConf, admin []byte) (*ssh.Client,
 // the provided auth method. It enforces conf.hostKey via ssh.FixedHostKey and
 // applies a bounded dial timeout.
 func sshDialAs(ctx context.Context, conf sshConf, user string, authMethod ssh.AuthMethod) (*ssh.Client, error) {
-	hkCallback, err := fixedHostKey(conf.hostKey)
+	hkCallback, hkAlgorithms, err := fixedHostKey(conf.hostKey)
 	if err != nil {
 		return nil, err
 	}
 
 	clientCfg := &ssh.ClientConfig{
-		User:            user,
-		Auth:            []ssh.AuthMethod{authMethod},
-		HostKeyCallback: hkCallback,
-		Timeout:         sshDialTimeout,
+		User:              user,
+		Auth:              []ssh.AuthMethod{authMethod},
+		HostKeyCallback:   hkCallback,
+		HostKeyAlgorithms: hkAlgorithms,
+		Timeout:           sshDialTimeout,
 	}
 
 	addr := net.JoinHostPort(conf.host, strconv.Itoa(conf.port))

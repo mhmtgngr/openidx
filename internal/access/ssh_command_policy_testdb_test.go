@@ -39,6 +39,7 @@ type commandFixture struct {
 func newCommandFixture(t *testing.T) *commandFixture {
 	t.Helper()
 	f := &commandFixture{externalPamFixture: newExternalPamFixture(t), target: sshgatetest.StartTarget(t)}
+	f.svc.config.PAMSSHRequireHostKey = true
 	ring, err := vault.KeyringFromConfig(vault.KeyConfig{
 		KEK: base64.StdEncoding.EncodeToString([]byte("ssh-command-test-kek-0123456789a")),
 	})

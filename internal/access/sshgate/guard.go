@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -104,6 +105,9 @@ type Guard struct {
 	// before it without a trace on the screen.
 	tail     int
 	lastByte byte
+	// altKeys is set while keys sent to a full-screen program may have closed
+	// it, and closed once it has: the shell may then hold keys it has not shown.
+	altKeys, closed bool
 }
 
 // NewGuard returns a guard writing permitted input to target and its own
@@ -200,11 +204,15 @@ func (g *Guard) send(p []byte) error {
 
 func (g *Guard) reset() {
 	g.typed, g.simple, g.sent, g.marked, g.prefilled, g.ran, g.tail = g.typed[:0], true, false, false, false, false, 0
+	g.closed = false
 }
 
 // takeMark notes where the line begins, before its first key is sent.
 func (g *Guard) takeMark(ctx context.Context) {
 	g.waitEcho(ctx, 500*time.Millisecond)
+	if g.closed && g.waitPrompt(ctx) {
+		g.waitEcho(ctx, 500*time.Millisecond)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.mark, g.marked = g.term.Cursor(), true
@@ -218,6 +226,28 @@ func (g *Guard) takeMark(ctx context.Context) {
 		return
 	}
 	g.prompt = before
+}
+
+// waitPrompt waits, for at most maxWait, until the cursor's line shows
+// more than what was typed on it, and reports whether it does. A shell can take
+// its time to draw the prompt after a full-screen program has closed, and the
+// terminal echoes what is typed meanwhile.
+func (g *Guard) waitPrompt(ctx context.Context) bool {
+	for start := time.Now(); ; {
+		g.mu.Lock()
+		shown := strings.TrimSpace(g.term.CursorLine())
+		g.mu.Unlock()
+		bare := shown == "" || shown == strings.TrimSpace(string(g.typed))
+		if !bare || time.Since(start) >= g.maxWait {
+			return !bare
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-g.activity:
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
 }
 
 // ranLine finds out whether the last key of runKey ran the line.
@@ -295,7 +325,13 @@ func (g *Guard) handle(ctx context.Context, chunk []byte, input <-chan []byte) e
 	if g.altScreen() {
 		g.reset()
 		g.pending = ""
-		return g.send(chunk)
+		rest, err := g.fullScreen(ctx, chunk)
+		if err != nil || rest == nil {
+			return err
+		}
+		chunk = rest
+	} else if g.altKeys {
+		g.altKeys, g.closed = false, true
 	}
 	chunk = bytes.ReplaceAll(bytes.ReplaceAll(chunk, pasteStart, nil), pasteEnd, nil)
 	start := 0
@@ -328,10 +364,55 @@ func (g *Guard) handle(ctx context.Context, chunk []byte, input <-chan []byte) e
 		}
 		start = i + 1
 		if g.altScreen() {
-			return g.send(chunk[start:])
+			rest, err := g.fullScreen(ctx, chunk[start:])
+			if err != nil || rest == nil {
+				return err
+			}
+			return g.handle(ctx, rest, input)
 		}
 	}
 	return g.forward(ctx, chunk[start:])
+}
+
+// fullScreen passes keys to a full-screen program. An Enter that follows other
+// keys is sent once the output has settled: those keys may have closed the
+// program, and then the shell reads what follows and it has to be judged. It
+// returns what is left to judge, which is nil when the program took it all.
+func (g *Guard) fullScreen(ctx context.Context, keys []byte) ([]byte, error) {
+	for len(keys) > 0 {
+		i := slices.IndexFunc(keys, enterKey)
+		if i != 0 {
+			g.altKeys = true
+		}
+		if i < 0 {
+			return nil, g.send(keys)
+		}
+		if i > 0 {
+			if err := g.send(keys[:i]); err != nil {
+				return nil, err
+			}
+			keys = keys[i:]
+		}
+		if g.altKeys {
+			if policy, err := g.control.Policy(ctx); err == nil && policy.Empty() {
+				return nil, g.send(keys)
+			}
+			g.waitEcho(ctx, 500*time.Millisecond)
+			g.altKeys = false
+			if !g.altScreen() {
+				// The shell has what was typed; the line is what it shows.
+				g.prefilled, g.closed = true, true
+				return keys, nil
+			}
+		}
+		// Ctrl-O can leave a line of the history at a shell's prompt.
+		g.altKeys = keys[0] == 0x0f
+		if err := g.send(keys[:1]); err != nil {
+			return nil, err
+		}
+		keys = keys[1:]
+	}
+	return nil, nil
 }
 
 // forward sends keys that are not Enter, keeping count of what was typed.
@@ -482,6 +563,7 @@ func (g *Guard) enter(ctx context.Context, key byte, input <-chan []byte) (bool,
 	if !g.marked {
 		g.takeMark(ctx)
 	}
+	unseen := g.closed && !g.waitPrompt(ctx)
 	l := g.readLine()
 	pass := func(next string) (bool, error) {
 		if runKey {
@@ -514,9 +596,10 @@ func (g *Guard) enter(ctx context.Context, key byte, input <-chan []byte) (bool,
 	if policy.Empty() {
 		return pass("")
 	}
-	// Editing keys were sent and nothing came back: the screen does not show
-	// what the shell would run.
-	if !g.simple && g.sent && !echoed {
+	// Editing keys were sent and nothing came back, or no prompt has come up
+	// since a full-screen program closed: the screen does not show what the
+	// shell would run.
+	if unseen || (!g.simple && g.sent && !echoed) {
 		return false, g.refuse("the command line could not be read")
 	}
 

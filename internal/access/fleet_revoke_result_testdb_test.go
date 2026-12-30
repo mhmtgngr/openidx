@@ -73,7 +73,7 @@ func TestTheFleetRevokeCutsTheDeviceAndReportsWhatItCouldNot(t *testing.T) {
 // as a known device. Another device keeps all of them.
 func TestTheFleetRevokeCutsWhatAccess360Cuts(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	s, db, _, ctx := newDeviceRevokeService(t)
+	s, db, mini, ctx := newDeviceRevokeService(t)
 	if _, err := db.Pool.Exec(ctx, `ALTER TABLE enrolled_agents ADD COLUMN IF NOT EXISTS known_device_id UUID`); err != nil {
 		t.Fatal(err)
 	}
@@ -111,13 +111,27 @@ func TestTheFleetRevokeCutsWhatAccess360Cuts(t *testing.T) {
 		"360":   "44444444-0000-0000-0000-0000000000f2",
 		"other": "44444444-0000-0000-0000-0000000000f3",
 	}
+	// The login session each device signed in on.
+	logins := map[string]string{
+		"fleet": "33333333-0000-0000-0000-0000000000f1",
+		"360":   "33333333-0000-0000-0000-0000000000f2",
+		"other": "33333333-0000-0000-0000-0000000000f3",
+	}
 	for d, id := range known {
+		token := func(name, client, agent, used string) string {
+			return `INSERT INTO oauth_refresh_tokens (token, client_id, user_id, org_id, session_id, family_id, agent_id, used_at, expires_at) VALUES
+				('` + name + `','` + client + `','` + devUser + `','` + devOrg + `','` + logins[d] + `','` + id + `',` + agent + `,` + used + `,'` + hour + `')`
+		}
 		seeds = append(seeds,
 			`INSERT INTO known_devices (id, user_id, org_id, fingerprint, trusted) VALUES ('`+id+`','`+devUser+`','`+devOrg+`','fp-`+d+`', true)`,
 			`INSERT INTO enrolled_agents (org_id, agent_id, ziti_identity_id, status, enrolled_by_user_id, known_device_id) VALUES
 				('`+devOrg+`','agent-`+d+`','zid-`+d+`','active','`+devUser+`','`+id+`')`,
-			`INSERT INTO oauth_refresh_tokens (token, client_id, user_id, org_id, agent_id, expires_at) VALUES
-				('rt-`+d+`','openidx-mobile','`+devUser+`','`+devOrg+`','agent-`+d+`','`+hour+`')`)
+			`INSERT INTO sessions (id, user_id, client_id, org_id, expires_at) VALUES ('`+logins[d]+`','`+devUser+`','openidx-mobile','`+devOrg+`','`+hour+`')`,
+			// The device's token family, rotated once, and a token another
+			// application got on the same sign-in, which names no device.
+			token("rt-"+d+"-used", "openidx-mobile", "'agent-"+d+"'", "NOW()"),
+			token("rt-"+d, "openidx-mobile", "'agent-"+d+"'", "NULL"),
+			token("rt-"+d+"-app", "intranet", "NULL", "NULL"))
 	}
 	for _, seed := range seeds {
 		if _, err := db.Pool.Exec(ctx, seed); err != nil {
@@ -131,17 +145,25 @@ func TestTheFleetRevokeCutsWhatAccess360Cuts(t *testing.T) {
 	router.DELETE("/agents/:agent_id", h.HandleRevokeAgent)
 	router.POST("/users/:id/devices/:agentId/revoke", s.handleRevokeUserDevice)
 
-	// state is what is left of one device.
-	state := func(d string) (st, zid string, trusted, tokenLive bool) {
+	// state is what is left of one device: tokensLive counts the refresh
+	// tokens of its sign-in that are still good, and signedOut says the login
+	// session is revoked and marked for the refresh grant.
+	state := func(d string) (st, zid string, trusted bool, tokensLive int, signedOut bool) {
 		t.Helper()
+		var revoked bool
 		if err := db.Pool.QueryRow(ctx, `
 			SELECT ea.status, COALESCE(ea.ziti_identity_id,''), kd.trusted,
-			       EXISTS (SELECT 1 FROM oauth_refresh_tokens rt WHERE rt.agent_id = ea.agent_id AND rt.revoked_at IS NULL)
+			       (SELECT count(*) FROM oauth_refresh_tokens rt WHERE rt.session_id = $2::uuid AND rt.revoked_at IS NULL),
+			       (SELECT COALESCE(revoked, false) FROM sessions WHERE id = $2::uuid)
 			  FROM enrolled_agents ea JOIN known_devices kd ON kd.id = ea.known_device_id
-			 WHERE ea.agent_id = $1`, "agent-"+d).Scan(&st, &zid, &trusted, &tokenLive); err != nil {
+			 WHERE ea.agent_id = $1`, "agent-"+d, logins[d]).Scan(&st, &zid, &trusted, &tokensLive, &revoked); err != nil {
 			t.Fatalf("read %s: %v", d, err)
 		}
-		return
+		marked := mini.Exists("revoked_session:" + logins[d])
+		if marked != revoked {
+			t.Errorf("%s: session revoked %v, marker %v", d, revoked, marked)
+		}
+		return st, zid, trusted, tokensLive, revoked && marked
 	}
 
 	for d, req := range map[string]*http.Request{
@@ -163,11 +185,11 @@ func TestTheFleetRevokeCutsWhatAccess360Cuts(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: the controller was told to delete %v, want %v", d, got, want)
 		}
-		if st, zid, trusted, live := state(d); st != "revoked" || zid != "" || trusted || live {
-			t.Errorf("%s: left %q, identity %q, trusted %v, token live %v", d, st, zid, trusted, live)
+		if st, zid, trusted, live, out := state(d); st != "revoked" || zid != "" || trusted || live != 0 || !out {
+			t.Errorf("%s: left %q, identity %q, trusted %v, %d tokens live, signed out %v", d, st, zid, trusted, live, out)
 		}
 	}
-	if st, zid, trusted, live := state("other"); st != "active" || zid != "zid-other" || !trusted || !live {
-		t.Errorf("another device: %q, identity %q, trusted %v, token live %v", st, zid, trusted, live)
+	if st, zid, trusted, live, out := state("other"); st != "active" || zid != "zid-other" || !trusted || live != 3 || out {
+		t.Errorf("another device: %q, identity %q, trusted %v, %d tokens live, signed out %v", st, zid, trusted, live, out)
 	}
 }
