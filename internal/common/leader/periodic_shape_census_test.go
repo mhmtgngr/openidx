@@ -67,7 +67,7 @@ var periodicRegister = map[string]string{
 	"internal/access/sshgate/guard.go::waitPrompt": "a wait of at most maxWait for the shell's prompt after a " +
 		"full-screen program closes, in the replica that holds the session. It repeats no work and ends with the session.",
 
-	"internal/access/sshgate/sshgatetest/terminal.go::Expect": "a test helper's wait, with a deadline, for text on a " +
+	"internal/access/sshgate/sshgatetest/terminal.go::Within": "a test helper's wait, with a deadline, for text on a " +
 		"terminal. No program imports the package (importguard keeps it so).",
 
 	"cmd/openidx/commands/status.go::NewStatusCommand": "the CLI's status poll, which runs in an operator's " +

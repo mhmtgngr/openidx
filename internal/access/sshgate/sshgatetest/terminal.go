@@ -35,7 +35,8 @@ func (s *Screen) Expect(t testing.TB, text string) {
 // Within waits, for at most d, for text to appear after what earlier calls
 // consumed, and reports whether it did.
 func (s *Screen) Within(d time.Duration, text string) bool {
-	for deadline := time.Now().Add(d); ; time.Sleep(10 * time.Millisecond) {
+	deadline := time.Now().Add(d)
+	for {
 		s.mu.Lock()
 		i := strings.Index(s.buf.String()[s.read:], text)
 		if i >= 0 {
@@ -48,6 +49,7 @@ func (s *Screen) Within(d time.Duration, text string) bool {
 		if time.Now().After(deadline) {
 			return false
 		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
