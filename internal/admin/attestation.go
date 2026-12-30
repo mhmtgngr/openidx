@@ -1013,7 +1013,7 @@ func (s *Service) handleDecideAttestationItem(c *gin.Context) {
 	}
 	if err := auditAttestation(ctx, tx, c, org.ID, "attestation."+req.Decision, userID, resourceID, resourceType, details); err != nil {
 		s.logger.Error("could not audit an attestation decision; the decision is not recorded",
-			logsafe.String("item_id", itemID), zap.Error(err))
+			logsafe.String("item_id", itemID), logsafe.String("error", err.Error()))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update decision"})
 		return
 	}
