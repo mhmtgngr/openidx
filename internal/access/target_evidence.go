@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/openidx/openidx/internal/common/netutil"
 	"github.com/openidx/openidx/internal/diagnose"
 	"github.com/openidx/openidx/internal/externalid"
 	"github.com/openidx/openidx/internal/stepup"
@@ -51,7 +52,8 @@ type probeResult struct {
 func dialProbe(ctx context.Context, host string, port int) (bool, bool) {
 	dctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(dctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	// The guard's dialer: the platform's own addresses are not looked at.
+	conn, err := publishOutbound().DialContext(dctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err == nil {
 		_ = conn.Close()
 		return true, true
@@ -60,9 +62,8 @@ func dialProbe(ctx context.Context, host string, port int) (bool, bool) {
 	if ctx.Err() != nil {
 		return false, false
 	}
-	// A name that does not resolve was never dialed at all.
-	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
+	// A name that does not resolve, or a refused address, was never dialed.
+	if errors.Is(err, netutil.ErrDestinationNotAllowed) {
 		return false, false
 	}
 	// Refused, timed out or unreachable: the target does not take the connection.

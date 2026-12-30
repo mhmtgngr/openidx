@@ -26,7 +26,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -196,6 +195,9 @@ func (s *Service) handlePamWSConnect(c *gin.Context) {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error(), "code": "overlay_unavailable"})
 			return
 		}
+	}
+	if s.refuseEntryTarget(c, &entry, userID) {
+		return
 	}
 	// Approval gate — single-use, atomically consumed (admins bypass their own).
 	if entry.RequireApproval && !isAdmin {
@@ -452,7 +454,10 @@ func buildSSHClientConfig(username, secretType string, cred []byte, hostKey stri
 
 // sshDialWithTimeout is a small wrapper so tests can stub the dial.
 var sshDialWithTimeout = func(network, addr string, cfg *ssh.ClientConfig, timeout time.Duration) (*ssh.Client, error) {
-	conn, err := net.DialTimeout(network, addr, timeout)
+	// The guard's dialer judges the address the name has at this moment.
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	conn, err := publishOutbound().DialContext(ctx, network, addr)
 	if err != nil {
 		return nil, err
 	}

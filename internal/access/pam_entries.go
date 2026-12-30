@@ -724,6 +724,7 @@ func scanPamEntry(row pamEntryScanner) (*PamEntry, error) {
 	if e.Settings == nil {
 		e.Settings = map[string]interface{}{}
 	}
+	maskPamSettings(e.Settings)
 	if e.Tags == nil {
 		e.Tags = []string{}
 	}
@@ -840,6 +841,7 @@ func (s *Service) handlePamListEntries(c *gin.Context) {
 		if e.Settings == nil {
 			e.Settings = map[string]interface{}{}
 		}
+		maskPamSettings(e.Settings)
 		if e.Tags == nil {
 			e.Tags = []string{}
 		}
@@ -1054,6 +1056,22 @@ func (s *Service) handlePamCreateEntry(c *gin.Context) {
 	}
 	userID := c.GetString("user_id")
 
+	if typeInfo.Protocol != "" && refusedJudgement(c, "hostname", pamTargetRefusal(ctx, req.Hostname, false)) {
+		return
+	}
+	// A new entry has nothing stored for a placeholder to stand for.
+	if f := restorePamSettings(req.Settings, nil); f != nil {
+		f.writeJSON(c)
+		return
+	}
+	if f := pamSettingsRefusal(req.Settings, nil, false); f != nil {
+		f.writeJSON(c)
+		return
+	}
+	if refusedJudgement(c, "gateway-hostname", pamTargetRefusal(ctx, pamGatewayHost(req.Settings), false)) {
+		return
+	}
+
 	entryID := uuid.New().String()
 
 	policy, err := resolvePamSessionPolicy(&req, typeInfo.Protocol, pamDefaultSessionPolicy())
@@ -1161,18 +1179,28 @@ func (s *Service) handlePamUpdateEntry(c *gin.Context) {
 
 	// The stored entry_type is immutable (it decides the vault secret type and
 	// launch behaviour); reject mismatches instead of silently converting.
-	var currentType, currentSecretID, curHost, reachMode, zitiService string
+	var currentType, currentSecretID, curCredentialID, curHost, reachMode, zitiService string
 	var curPort int
+	var curSettings []byte
 	var curPolicy pamSessionPolicy
+	var cur pamEntryProtection
+	var curRenderer, curURL, curUsername, curDomain string
 	err = s.db.Pool.QueryRow(ctx,
 		`SELECT entry_type, COALESCE(vault_secret_id::text,''),
 		        rdp_cert_mode, rdp_cert_fingerprints, allow_copy, allow_paste, allow_file_transfer,
-		        COALESCE(hostname,''), COALESCE(port,0), reach_mode, COALESCE(ziti_service_name,'')
+		        COALESCE(hostname,''), COALESCE(port,0), reach_mode, COALESCE(ziti_service_name,''), settings,
+		        COALESCE(credential_entry_id::text,''),
+		        COALESCE(folder_id::text,''), COALESCE(tags,'{}'), allow_reveal, require_approval, record_session,
+		        require_moderator, dual_control_required, exclusive_checkout, break_glass_enabled,
+		        COALESCE(renderer,''), COALESCE(url,''), COALESCE(username,''), COALESCE(domain,'')
 		   FROM pam_entries WHERE id = $1 AND org_id = $2`,
 		entryID, org.ID).Scan(&currentType, &currentSecretID,
 		&curPolicy.RDPCertMode, &curPolicy.RDPCertFingerprints,
 		&curPolicy.AllowCopy, &curPolicy.AllowPaste, &curPolicy.AllowFileTransfer,
-		&curHost, &curPort, &reachMode, &zitiService)
+		&curHost, &curPort, &reachMode, &zitiService, &curSettings, &curCredentialID,
+		&cur.folderID, &cur.tags, &cur.allowReveal, &cur.requireApproval, &cur.recordSession,
+		&cur.requireModerator, &cur.dualControl, &cur.exclusive, &cur.breakGlass,
+		&curRenderer, &curURL, &curUsername, &curDomain)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "entry not found"})
@@ -1194,16 +1222,72 @@ func (s *Service) handlePamUpdateEntry(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	// An editor may tighten an entry's session policy; weakening the
-	// certificate check, trusting another certificate or opening a channel is
-	// an administrator's call.
-	if pamSessionPolicyLoosened(curPolicy, policy) && !s.pamCallerIsAdmin(c) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "only an administrator can loosen an entry's session policy",
-			"code": "session_policy_admin_only"})
-		return
+	port := pamDefaultPort(req.EntryType, req.Port)
+	if !s.pamCallerIsAdmin(c) {
+		was := pamStoredCredential{curHost, pamDefaultPort(req.EntryType, curPort), pamURLOrigin(curURL),
+			curUsername, curDomain, currentSecretID, curCredentialID}
+		next := pamStoredCredential{req.Hostname, port, pamURLOrigin(req.URL),
+			req.Username, req.Domain, currentSecretID, req.CredentialEntryID}
+		rotated := false
+		if currentSecretID != "" {
+			if err := s.db.Pool.QueryRow(ctx,
+				`SELECT EXISTS (SELECT 1 FROM credential_rotation_policies WHERE secret_id = $1 AND org_id = $2)`,
+				currentSecretID, org.ID).Scan(&rotated); err != nil {
+				s.logger.Error("handlePamUpdateEntry: rotation lookup failed", zap.Error(err))
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load entry"})
+				return
+			}
+		}
+		if f := pamEditorRetargetRefusal(was, next, req.Secret != "", rotated); f != nil {
+			f.writeJSON(c)
+			return
+		}
 	}
 	if err := s.validateCredentialLink(ctx, org.ID, entryID, req.CredentialEntryID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if typeInfo.Protocol != "" && refusedJudgement(c, "hostname", pamTargetRefusal(ctx, req.Hostname, reachMode == "ziti")) {
+		return
+	}
+
+	overlay := reachMode == "ziti"
+	stored := decodePamSettings(curSettings)
+	if f := restorePamSettings(req.Settings, stored); f != nil {
+		f.writeJSON(c)
+		return
+	}
+	if !s.pamCallerIsAdmin(c) {
+		cur.renderer = pamNormalizeRenderer(curRenderer, req.EntryType)
+		cur.policy, cur.settings = curPolicy, stored
+		next := pamEntryProtection{
+			folderID: req.FolderID, tags: req.Tags,
+			allowReveal: req.AllowReveal, requireApproval: req.RequireApproval, recordSession: req.RecordSession,
+			// As the row will read below.
+			requireModerator: cur.requireModerator,
+			dualControl:      req.DualControlRequired, exclusive: req.ExclusiveCheckout, breakGlass: req.BreakGlassEnabled,
+			renderer: pamNormalizeRenderer(req.Renderer, req.EntryType),
+			policy:   policy, settings: req.Settings,
+		}
+		if req.RequireModerator != nil {
+			next.requireModerator = *req.RequireModerator
+		}
+		next.requireModerator = next.requireModerator && typeInfo.Protocol != ""
+		if overlay {
+			cur.overlayHost, cur.overlayPort = curHost, pamDefaultPort(req.EntryType, curPort)
+			next.overlayHost, next.overlayPort = req.Hostname, port
+		}
+		if field := pamEditorPolicyChange(cur, next); field != "" {
+			writePamPolicyRefusal(c, field)
+			return
+		}
+	}
+	if f := pamSettingsRefusal(req.Settings, stored, overlay); f != nil {
+		f.writeJSON(c)
+		return
+	}
+	if !overlay && refusedJudgement(c, "gateway-hostname", pamTargetRefusal(ctx, pamGatewayHost(req.Settings), false)) {
 		return
 	}
 
@@ -1212,7 +1296,6 @@ func (s *Service) handlePamUpdateEntry(c *gin.Context) {
 	// before anything is written here, and again with the row below. If the save
 	// fails, the service is put back to what the row says.
 	saved := false
-	port := pamDefaultPort(req.EntryType, req.Port)
 	moved := reachMode == "ziti" && (req.Hostname != curHost || port != curPort)
 	if moved {
 		if req.Hostname == "" || port == 0 {
@@ -1242,28 +1325,31 @@ func (s *Service) handlePamUpdateEntry(c *gin.Context) {
 		}
 	}
 
-	// Secret rotation-by-hand: new version on an existing secret, or first
-	// version when the entry had none.
+	// Secret rotation-by-hand: a new version on an existing secret, or the
+	// first secret when the entry had none. A save that is refused leaves the
+	// vault as it was: a first secret is deleted again, and a new version is
+	// written in the row's own transaction.
 	vaultSecretID := currentSecretID
-	if req.Secret != "" {
-		if currentSecretID != "" {
-			if s.vaultSvc == nil {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "credential vault is not configured"})
-				return
-			}
-			if _, err := s.vaultSvc.NewVersion(ctx, currentSecretID, []byte(req.Secret), userID); err != nil {
-				s.logger.Error("handlePamUpdateEntry: secret version failed", zap.Error(err))
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update secret"})
-				return
-			}
-		} else {
-			vaultSecretID, err = s.storePamSecret(ctx, entryID, req.EntryType, req.Name, req.Secret, userID)
-			if err != nil {
-				s.logger.Error("handlePamUpdateEntry: secret store failed", zap.Error(err))
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "failed to store secret"})
-				return
-			}
+	if req.Secret != "" && currentSecretID != "" && s.vaultSvc == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "credential vault is not configured"})
+		return
+	}
+	if req.Secret != "" && currentSecretID == "" {
+		vaultSecretID, err = s.storePamSecret(ctx, entryID, req.EntryType, req.Name, req.Secret, userID)
+		if err != nil {
+			s.logger.Error("handlePamUpdateEntry: secret store failed", zap.Error(err))
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "failed to store secret"})
+			return
 		}
+		defer func() {
+			if saved {
+				return
+			}
+			if err := s.vaultSvc.Delete(context.WithoutCancel(ctx), vaultSecretID); err != nil {
+				s.logger.Warn("handlePamUpdateEntry: orphan secret cleanup failed",
+					zap.String("secret_id", vaultSecretID), zap.Error(err))
+			}
+		}()
 	}
 
 	settingsJSON, _ := json.Marshal(req.Settings)
@@ -1283,8 +1369,9 @@ func (s *Service) handlePamUpdateEntry(c *gin.Context) {
 	// Runs before the overlay target is put back, which locks the row again.
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
-	// The address decided on above must still be the row's: an entry moved, or
-	// put on or taken off the overlay, by someone else meanwhile is not saved.
+	// What was decided on above must still be the row's: an entry moved, put on
+	// or taken off the overlay, or given another secret, link, settings, URL,
+	// folder or protection by someone else meanwhile is not saved.
 	tag, err := tx.Exec(ctx, `
 		UPDATE pam_entries
 		   SET folder_id = NULLIF($1,'')::uuid, name = $2, description = NULLIF($3,''), tags = $4,
@@ -1299,7 +1386,17 @@ func (s *Service) handlePamUpdateEntry(c *gin.Context) {
 		       allow_copy = $26, allow_paste = $27, allow_file_transfer = $28,
 		       updated_at = NOW()
 		 WHERE id = $16 AND org_id = $17 AND reach_mode = $29
-		   AND (reach_mode <> 'ziti' OR (COALESCE(hostname,'') = $30 AND COALESCE(port,0) = $31))`,
+		   AND COALESCE(hostname,'') = $30 AND COALESCE(port,0) = $31
+		   AND settings IS NOT DISTINCT FROM $32::jsonb
+		   AND COALESCE(vault_secret_id::text,'') = $33 AND COALESCE(credential_entry_id::text,'') = $34
+		   AND (COALESCE(folder_id::text,''), COALESCE(tags,'{}'), allow_reveal, require_approval, record_session,
+		        require_moderator, dual_control_required, exclusive_checkout, break_glass_enabled,
+		        COALESCE(renderer,''), COALESCE(url,''), COALESCE(username,''), COALESCE(domain,''),
+		        rdp_cert_mode, COALESCE(rdp_cert_fingerprints,'{}'), allow_copy, allow_paste, allow_file_transfer)
+		     = ($35::text, $36::text[], $37::boolean, $38::boolean, $39::boolean,
+		        $40::boolean, $41::boolean, $42::boolean, $43::boolean,
+		        $44::text, $45::text, $51::text, $52::text,
+		        $46::text, $47::text[], $48::boolean, $49::boolean, $50::boolean)`,
 		req.FolderID, req.Name, req.Description, req.Tags,
 		req.Hostname, port, req.Username,
 		req.Domain, req.URL, settingsJSON,
@@ -1311,7 +1408,12 @@ func (s *Service) handlePamUpdateEntry(c *gin.Context) {
 		// cannot keep one.
 		req.RequireModerator, typeInfo.Protocol != "",
 		policy.RDPCertMode, policy.RDPCertFingerprints, policy.AllowCopy, policy.AllowPaste, policy.AllowFileTransfer,
-		reachMode, curHost, curPort)
+		reachMode, curHost, curPort, curSettings, currentSecretID, curCredentialID,
+		cur.folderID, cur.tags, cur.allowReveal, cur.requireApproval, cur.recordSession,
+		cur.requireModerator, cur.dualControl, cur.exclusive, cur.breakGlass,
+		curRenderer, curURL,
+		curPolicy.RDPCertMode, curPolicy.RDPCertFingerprints,
+		curPolicy.AllowCopy, curPolicy.AllowPaste, curPolicy.AllowFileTransfer, curUsername, curDomain)
 	if err != nil {
 		s.logger.Error("handlePamUpdateEntry: update failed", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update entry"})
@@ -1324,6 +1426,15 @@ func (s *Service) handlePamUpdateEntry(c *gin.Context) {
 	if moved {
 		err = s.pointOverlayAtEntry(ctx, tx, org.ID, entryID)
 	}
+	newVersion := 0
+	if err == nil && req.Secret != "" && currentSecretID != "" {
+		var verr error
+		if newVersion, verr = s.vaultSvc.NewVersionTx(ctx, tx, currentSecretID, []byte(req.Secret), userID); verr != nil {
+			s.logger.Error("handlePamUpdateEntry: secret version failed", zap.Error(verr))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update secret"})
+			return
+		}
+	}
 	if err == nil {
 		err = tx.Commit(ctx)
 	}
@@ -1333,6 +1444,9 @@ func (s *Service) handlePamUpdateEntry(c *gin.Context) {
 		return
 	}
 	saved = true
+	if newVersion > 0 {
+		s.vaultSvc.RecordNewVersion(ctx, currentSecretID, newVersion, userID)
+	}
 
 	s.logAuditEvent(c, "pam.entry_updated", entryID, "pam_entry", map[string]interface{}{
 		"name": req.Name, "secret_rotated": req.Secret != "",

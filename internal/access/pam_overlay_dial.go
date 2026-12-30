@@ -40,6 +40,9 @@ func (s *Service) pamOverlay() (*ZitiManager, error) {
 // for an overlay entry, directly for any other.
 func (s *Service) dialPamTargetSSH(ctx context.Context, entry *pamLaunchEntry, cfg *ssh.ClientConfig) (*ssh.Client, error) {
 	addr := net.JoinHostPort(entry.Hostname, strconv.Itoa(entry.Port))
+	if err := pamTargetRefusal(ctx, entry.Hostname, entry.ReachMode == "ziti"); err != nil {
+		return nil, fmt.Errorf("the entry's target is not allowed: %w", err)
+	}
 	if entry.ReachMode != "ziti" {
 		return sshDialWithTimeout("tcp", addr, cfg, pamSSHDialTimeout)
 	}

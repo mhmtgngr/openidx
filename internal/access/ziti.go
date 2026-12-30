@@ -2313,7 +2313,7 @@ func (zm *ZitiManager) listEdgeEntities(ctx context.Context, collection string) 
 }
 
 // TeardownZitiServiceByName deletes a Ziti service and its associated objects
-// (bind/dial service policies, service-edge-router policy, host.v1 config) by
+// (its service policies, service-edge-router policy, host.v1 config) by
 // name. The reconciler creates controller services declaratively WITHOUT a
 // ziti_services DB row, so TeardownZitiForRoute (which is DB-driven) cannot see
 // them — this name-keyed teardown cleans those (e.g. legacy per-path services).
@@ -2324,13 +2324,16 @@ func (zm *ZitiManager) TeardownZitiServiceByName(ctx context.Context, serviceNam
 	// itself must NOT be looked up via ListServices/GetServiceByName — that is
 	// paginated (Ziti defaults to 10), so with many services the lookup misses
 	// most of them and they orphan.
-	for _, p := range []struct{ col, name string }{
-		{"service-policies", "openidx-bind-" + serviceName},
-		{"service-policies", "openidx-dial-" + serviceName},
+	type object struct{ col, name string }
+	var objects []object
+	for _, name := range zm.servicePolicyNames(serviceName) {
+		objects = append(objects, object{"service-policies", name})
+	}
+	for _, p := range append(objects, []object{
 		{"service-edge-router-policies", "openidx-serp-" + serviceName},
 		{"configs", serviceName + "-intercept"},
 		{"services", serviceName},
-	} {
+	}...) {
 		if err := zm.deleteEdgeEntityByName(ctx, p.col, p.name); err != nil {
 			zm.logger.Warn("teardown-by-name: delete failed",
 				zap.String("collection", p.col), zap.String("name", p.name), zap.Error(err))

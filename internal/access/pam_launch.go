@@ -67,6 +67,7 @@ func validateRemoteAppArgs(args string) error {
 // / server config. `disable-gfx` is reserved because RemoteApp launches must
 // force it on (see forcePamRemoteAppParams) — a stored setting must never be
 // able to re-enable GFX and reintroduce the GUACAMOLE-2123 blank-window bug.
+// Saving an entry with one of these is refused (pam_guac_settings.go).
 var pamReservedGuacParams = map[string]bool{
 	"password": true, "private-key": true, "passphrase": true,
 	"username": true, "domain": true,
@@ -92,7 +93,33 @@ var pamReservedGuacParams = map[string]bool{
 	// server's (recording-path above, typescript-* from pamTypescriptParams).
 	"create-recording-path": true, "recording-write-existing": true,
 	"typescript-path": true, "typescript-name": true, "create-typescript-path": true,
-	"typescript-write-existing": true,
+	"typescript-write-existing":   true,
+	"recording-include-clipboard": true,
+	// These send guacd somewhere other than the entry's hostname and port: a
+	// broker's or preconnection's choice of machine, a VNC repeater, a
+	// connection guacd waits for, a Kerberos server, a Kubernetes pod.
+	"load-balance-info": true, "preconnection-id": true, "preconnection-blob": true,
+	"dest-host": true, "dest-port": true, "reverse-connect": true, "listen-timeout": true,
+	"kdc-url": true, "kerberos-cache": true,
+	"use-ssl": true, "ca-cert": true, "client-cert": true, "client-key": true,
+	"namespace": true, "pod": true, "container": true, "exec-command": true,
+	// Wake-on-LAN sends packets from the broker's own network.
+	"wol-send-packet": true, "wol-mac-addr": true, "wol-broadcast-addr": true,
+	"wol-udp-port": true, "wol-wait-time": true,
+	// VNC audio comes from a PulseAudio server guacd connects to; with no
+	// server named, the broker's own.
+	"enable-audio": true, "audio-servername": true,
+	// Ways around the entry's session policy: a printed PDF is a download,
+	// a static channel carries whatever the target sends, and disable-auth
+	// drops the RDP authentication.
+	"enable-printing": true, "printer-name": true, "static-channels": true, "disable-auth": true,
+	"sftp-timeout": true,
+}
+
+// pamRecordingExcludeParams leave things out of a recording. A recorded
+// session is never sent them; without a recording they do nothing.
+var pamRecordingExcludeParams = map[string]bool{
+	"recording-exclude-output": true, "recording-exclude-mouse": true, "recording-exclude-touch": true,
 }
 
 // pamTypescriptSuffix names an SSH session's text transcript beside its
@@ -276,6 +303,10 @@ func buildPamGuacParams(secretType, username, domain string, cred []byte, settin
 		params["recording-path"] = recordingPath
 		params["recording-name"] = recordingName
 		params["recording-include-keys"] = "true"
+		// What a recording holds is not the entry's to thin out.
+		for k := range pamRecordingExcludeParams {
+			delete(params, k)
+		}
 	}
 	// RemoteApp launches must run with GFX disabled (GUACAMOLE-2123); applied
 	// after the settings/credential layering so nothing can override it.
@@ -528,6 +559,11 @@ func (s *Service) connectPamEntry(c *gin.Context, entryID string, hooks pamConne
 	if s.refuseExternalLaunch(c, &entry) {
 		return
 	}
+	// Asked before an approval is spent; launchPamSession asks it again, for
+	// every path that brokers a session.
+	if typeInfo.Protocol != "" && s.refuseEntryTarget(c, &entry, userID) {
+		return
+	}
 	// The moderation gate, asked before the approval gate so a launch that
 	// has to wait for its moderator does not spend an approval.
 	if s.refuseUnmoderatedLaunch(c, org.ID, &entry, userID) {
@@ -702,6 +738,9 @@ func (s *Service) launchPamSession(
 		return nil, &pamLaunchFailure{http.StatusServiceUnavailable, "ziti_intercept_unassigned",
 			"this entry has no OpenZiti intercept port; disable and enable its Ziti reach again"}
 	}
+	if f := pamEntryTargetFailure(ctx, entry); f != nil {
+		return nil, f
+	}
 	// An external user's session (I5, I7). The launch paths asked this before
 	// spending an approval; asked again here because this core is what every
 	// path shares. The session gets a broker connection of its own, never the
@@ -780,6 +819,10 @@ func (s *Service) launchPamSession(
 	params := buildPamGuacParams(secretType, target.Username, target.Domain, cred,
 		settings, entry.RecordSession, recPath, recName)
 	applyPamSessionPolicy(params, protocol, entry.Policy)
+	if entry.ReachMode == "ziti" {
+		// A gateway would take the session off the overlay.
+		dropPamGatewayParams(params)
+	}
 	pamTypescriptParams(params, protocol, entry.RecordSession, recPath, recName)
 	if entry.External {
 		hardenExternalGuacParams(params)

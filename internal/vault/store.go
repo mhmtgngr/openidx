@@ -138,17 +138,32 @@ func (s *Service) Store(ctx context.Context, in StoreInput) (*SecretMeta, error)
 
 // NewVersion appends an encrypted version and bumps current_version.
 func (s *Service) NewVersion(ctx context.Context, secretID string, value []byte, by string) (int, error) {
-	defer zero(value) // wipe plaintext on every return path, including Seal errors
-	orgID, err := s.orgID(ctx)
-	if err != nil {
-		return 0, err
-	}
+	defer zero(value) // wipe plaintext on every return path
 	tx, err := s.db.Pool.Begin(ctx)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	next, err := s.NewVersionTx(ctx, tx, secretID, value, by)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	s.RecordNewVersion(ctx, secretID, next, by)
+	return next, nil
+}
 
+// NewVersionTx is NewVersion inside the caller's transaction, for a version
+// that is stored only if the rest of a change is. After its commit the caller
+// records it with RecordNewVersion.
+func (s *Service) NewVersionTx(ctx context.Context, tx pgx.Tx, secretID string, value []byte, by string) (int, error) {
+	defer zero(value) // wipe plaintext on every return path, including Seal errors
+	orgID, err := s.orgID(ctx)
+	if err != nil {
+		return 0, err
+	}
 	var next int
 	if err := tx.QueryRow(ctx,
 		`UPDATE vault_secrets SET current_version = current_version + 1, updated_at = NOW()
@@ -165,11 +180,12 @@ func (s *Service) NewVersion(ctx context.Context, secretID string, value []byte,
 		 VALUES ($1,$2,$3,$4,$5,NULLIF($6,'')::uuid)`, orgID, secretID, next, int(keyID), blob, by); err != nil {
 		return 0, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, err
-	}
-	s.recordAudit(ctx, "vault.secret_version", by, map[string]interface{}{"secret_id": secretID, "version": next})
 	return next, nil
+}
+
+// RecordNewVersion audits a version NewVersionTx stored.
+func (s *Service) RecordNewVersion(ctx context.Context, secretID string, version int, by string) {
+	s.recordAudit(ctx, "vault.secret_version", by, map[string]interface{}{"secret_id": secretID, "version": version})
 }
 
 func (s *Service) List(ctx context.Context) ([]SecretMeta, error) {
