@@ -70,31 +70,40 @@ func TestResolveItemReviewer(t *testing.T) {
 		return *p
 	}
 
+	resolve := func(ctx context.Context, orgID, strategy, subject string) *string {
+		t.Helper()
+		reviewer, err := s.resolveItemReviewer(ctx, db.Pool, orgID, strategy, subject)
+		if err != nil {
+			t.Fatalf("resolve the reviewer: %v", err)
+		}
+		return reviewer
+	}
+
 	// manager strategy resolves the subject's manager.
-	if got := s.resolveItemReviewer(ctxA, orgA, "manager", reportA); deref(got) != managerA {
+	if got := resolve(ctxA, orgA, "manager", reportA); deref(got) != managerA {
 		t.Fatalf("manager strategy: want %s, got %s", managerA, deref(got))
 	}
 	// A user without a manager falls back to the org admin.
-	if got := s.resolveItemReviewer(ctxA, orgA, "manager", orphanA); deref(got) != adminA {
+	if got := resolve(ctxA, orgA, "manager", orphanA); deref(got) != adminA {
 		t.Fatalf("orphan fallback: want admin %s, got %s", adminA, deref(got))
 	}
 	// Items without a subject user go to the org admin.
-	if got := s.resolveItemReviewer(ctxA, orgA, "manager", ""); deref(got) != adminA {
+	if got := resolve(ctxA, orgA, "manager", ""); deref(got) != adminA {
 		t.Fatalf("no subject: want admin %s, got %s", adminA, deref(got))
 	}
 	// Non-manager strategies keep the org-admin default even when a manager exists.
-	if got := s.resolveItemReviewer(ctxA, orgA, "admin_only", reportA); deref(got) != adminA {
+	if got := resolve(ctxA, orgA, "admin_only", reportA); deref(got) != adminA {
 		t.Fatalf("admin_only strategy: want admin %s, got %s", adminA, deref(got))
 	}
 	// Cross-org: resolving an org-B user under org A must not return org B's
 	// manager — the lookup is org-scoped (and org B's rows are invisible under
 	// org A's RLS context), so it falls back to org A's admin.
-	if got := s.resolveItemReviewer(ctxA, orgA, "manager", reportB); deref(got) != adminA {
+	if got := resolve(ctxA, orgA, "manager", reportB); deref(got) != adminA {
 		t.Fatalf("cross-org: want org A admin %s, got %s", adminA, deref(got))
 	}
 	// An org with neither manager nor admin yields a NULL reviewer, not a drop.
 	ctxEmpty := orgctx.With(context.Background(), orgctx.Org{ID: orgEmpty})
-	if got := s.resolveItemReviewer(ctxEmpty, orgEmpty, "manager", ""); got != nil {
+	if got := resolve(ctxEmpty, orgEmpty, "manager", ""); got != nil {
 		t.Fatalf("empty org: want nil reviewer, got %s", *got)
 	}
 }

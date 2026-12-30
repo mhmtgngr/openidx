@@ -3875,7 +3875,13 @@ const tr: typeof en = {
         revoked: 'Kaldırıldı',
         flagged: 'İşaretlendi',
       },
+      pager: {
+        range: '{{total}} öğeden {{from}}–{{to}} arası',
+        previous: 'Önceki',
+        next: 'Sonraki',
+      },
       startPrompt: 'Öğeleri doldurmak için incelemeyi başlatın',
+      notDecided: 'karar verilmedi',
       loadingItems: 'Öğeler yükleniyor...',
       noItems: 'İncelenecek öğe yok',
       table: {
@@ -4008,6 +4014,7 @@ const tr: typeof en = {
         status: 'Durum',
         progress: 'İlerleme',
         autoRevoked: 'Otomatik Kaldırılan',
+        reviewerReplaced: 'Belirtilen inceleyici inceleyemedi; bir yöneticiye atandı',
       },
       toasts: {
         created: 'Kampanya oluşturuldu',
@@ -4036,6 +4043,8 @@ const tr: typeof en = {
         strategySpecificUser: 'Belirli Kullanıcı',
         escalation: 'Yükseltme Süresi (gün)',
         description: 'Açıklama',
+        dueDate: 'Son tarih',
+        reminders: 'İnceleyicilere hatırlat (son tarihten kaç gün önce)',
         autoRevoke: 'Kampanya süresi dolduğunda onaylanmamış erişimi otomatik kaldır',
         creating: 'Oluşturuluyor...',
         create: 'Kampanya Oluştur',
@@ -4047,6 +4056,10 @@ const tr: typeof en = {
       revokedCount: '{{n}} kaldırıldı',
       pendingCount: '{{n}} bekliyor',
       launch: 'Başlat',
+      unassigned: {
+        title: 'Gözden geçireni olmayan öğeler',
+        description: '{{n}} öğenin gözden geçireni yok: kimse kendi erişimini gözden geçiremez ve başka yönetici yok.',
+      },
       progress: {
         title: 'Kampanya İlerlemesi',
         total: 'Toplam',
@@ -4056,6 +4069,10 @@ const tr: typeof en = {
         delegated: 'Devredildi',
       },
       reviewer: 'İnceleyici: {{name}}',
+      decidedBy: '{{when}} tarihinde {{name}} karar verdi',
+      decidedOn: '{{when}} tarihinde karar verildi',
+      due: 'Son tarih: {{when}}',
+      notDecided: 'Karar verilmedi',
       certify: 'Onayla',
       revoke: 'Kaldır',
       confirmRevoke: {

@@ -138,15 +138,64 @@ Five review types, each populated from real state rather than a spreadsheet
 | `vendor_access` | one grant an external (vendor) identity holds; by default each goes to that identity's sponsor |
 
 Reviewers decide per item at `GET /reviews/{id}/items`, or in bulk with
-`POST /reviews/{id}/items/batch-decision`. A **revoke** decision does not file
+`POST /reviews/{id}/items/batch-decision`. A review is completed only when
+every item is decided (409 otherwise). A **revoke** decision does not file
 a ticket — it removes the entitlement, and because entitlements drive the
 overlay and the PAM broker, the user's reach shrinks with it.
+A revoked item is final: the access is already gone, so grant it again rather
+than changing the decision.
 
 To make it recur, create a scheduled campaign (`POST /campaigns`) with a
 `schedule`, a `reviewer_strategy`, and `auto_revoke` if undecided items should
 expire closed rather than open. That happens `grace_period_days` after the
-deadline, and reviewers may still decide until then. `POST /campaigns/{id}/run` starts a round now;
+deadline, and reviewers may still decide until then.
+
+When the deadline passes, the run and its review close together and no further
+decision is taken. Without `auto_revoke` the access stays, every item nobody
+decided is recorded as not decided, and the administrators are told how many
+there are. Run the campaign again to review them. `POST /campaigns/{id}/run` starts a round now;
 `GET /campaigns/{id}/runs` is the history you show an auditor.
+
+A campaign with the `specific_user` strategy whose named reviewer has since been
+disabled, or can otherwise no longer review, gives the run to an administrator.
+The administrator's notification says so, and so does the run
+(`reviewer_replaced`).
+
+## Attestation campaigns
+
+An attestation campaign is a one-off certification with its own page,
+**Attestation Campaigns** (`/api/v1/attestation-campaigns`). Launching it makes
+one item per grant of its type, all of them or none, and each reviewer decides
+their own items. An item records who decided it and when. A decision and a
+delegation are written to the audit log with who did it, to whose access and the
+reason.
+
+Nobody reviews their own access. When the reviewer of an item would be the
+person whose access it is, at launch or on delegation, it goes to another
+administrator; when there is none it has no reviewer and the launch says how
+many such items there are. A decision on your own access is refused, for
+administrators too, unless you are the organization's only administrator; the
+audit event then marks it as a self-review.
+
+A revocation that
+would leave the organization with no administrator is refused and the item stays
+undecided.
+
+The governance service acts on the campaign's time once an hour:
+
+- **Due date.** The campaign closes and takes no more decisions. Undecided
+  items are recorded as not decided and the access stays; the administrators
+  are told. With **auto-revoke** they are revoked instead: the access is
+  removed and the user's tokens are cut, as for a reviewer's revocation. The
+  organization's last administrator keeps the role, here too. Auto-revoke needs a due
+  date, and a campaign cannot be launched after its due date.
+- **Reminders** (`reminder_days`, by default 7, 3 and 1): each reviewer who
+  still has items is told as each of those days before the due date is reached.
+- **Escalation** (`escalation_after_days`, by default 14): the administrators
+  are told once of each item still undecided that many days after launch.
+
+A campaign that was already past its due date when due dates began to be acted
+on is closed with nothing revoked.
 
 ## Entitlements: who has what, computed
 

@@ -14,6 +14,7 @@ import (
 
 	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/jitgrant"
 	"github.com/openidx/openidx/internal/notifications"
 )
 
@@ -53,14 +54,8 @@ const campaignRunEndsSQL = `(cr.deadline + CASE WHEN c.auto_revoke
 	THEN make_interval(days => GREATEST(COALESCE(c.grace_period_days, 0), 0)) ELSE interval '0' END)`
 
 // administratorsSQL lists the organization's ($1) administrators who can sign
-// in: enabled, not external, holding admin or super_admin now.
-const administratorsSQL = `
-	SELECT u.id::text FROM users u
-	  JOIN user_roles ur ON ur.user_id = u.id AND ur.org_id = u.org_id
-	       AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
-	  JOIN roles r ON r.id = ur.role_id AND r.org_id = u.org_id AND r.name IN ('admin', 'super_admin')
-	 WHERE u.org_id = $1 AND u.enabled AND COALESCE(u.user_type, '') <> 'external'
-	 ORDER BY r.name, u.created_at, u.id`
+// in.
+const administratorsSQL = jitgrant.AdministratorsSQL
 
 // campaignReviewer is who the whole review of a run is assigned to: the named
 // user or a holder of the named role, and an administrator when there is none
@@ -136,8 +131,10 @@ func (s *Service) assignItemReviewers(ctx context.Context, orgID, reviewID, stra
 // notifyCampaignReviewers tells each person a run's review gives something to
 // decide how many items wait for them: an item's own reviewer, and the review's
 // reviewerID for the items without one. A vendor access review that names
-// no reviewer tells its sponsors itself. Best-effort: the review stands whether or not they are told.
-func (s *Service) notifyCampaignReviewers(ctx context.Context, orgID, reviewID, reviewName, reviewerID string) {
+// no reviewer tells its sponsors itself. With replaced, reviewerID stands in for
+// the campaign's named reviewer and is told so.
+// Best-effort: the review stands whether or not they are told.
+func (s *Service) notifyCampaignReviewers(ctx context.Context, orgID, reviewID, reviewName, reviewerID string, replaced bool) {
 	rows, err := s.db.Pool.Query(ctx, `
 		SELECT COALESCE(reviewer_id::text, $3), count(*) FROM review_items
 		 WHERE review_id = $1 AND org_id = $2
@@ -158,9 +155,13 @@ func (s *Service) notifyCampaignReviewers(ctx context.Context, orgID, reviewID, 
 	}
 	notif := notifications.NewService(s.db, s.logger)
 	for id, n := range waiting {
+		body := fmt.Sprintf("Decide %d item(s) of the review %s.", n, reviewName)
+		if replaced && id == reviewerID {
+			body += " The campaign's named reviewer can no longer review, so it goes to you as an administrator."
+		}
 		if err := notif.CreateMultiChannelNotification(ctx, id, orgID, notifications.TypeApprovalPending,
 			"An access review waits for you",
-			fmt.Sprintf("Decide %d item(s) of the review %s.", n, reviewName),
+			body,
 			"/reviews/"+reviewID, map[string]interface{}{"review_id": reviewID}); err != nil {
 			s.logger.Warn("campaign run: telling a reviewer failed", zap.String("user_id", logsafe.Clean(id)), zap.Error(err))
 		}
@@ -175,6 +176,7 @@ func (s *Service) notifyCampaignReviewers(ctx context.Context, orgID, reviewID, 
 // A run whose deadline passed before the upgrade that started processing
 // deadlines (migration 288) is closed with nothing revoked.
 func (s *Service) checkCampaignDeadlines(ctx context.Context) {
+	s.closeReviewsOfEndedRuns(ctx)
 	rows, err := s.db.Pool.Query(ctx,
 		//orgscope:ignore cross-org background deadline sweep; each run is handled under the organization of its own row
 		`SELECT cr.id::text, cr.org_id::text, cr.review_id::text, c.auto_revoke,
@@ -219,6 +221,110 @@ func (s *Service) checkCampaignDeadlines(ctx context.Context) {
 	}
 }
 
+// notDecidedNote is written on each item nobody decided before its review
+// closed at the deadline.
+const notDecidedNote = "Not decided: the campaign deadline passed"
+
+// closeReviewAtDeadline closes, in tx, a review still open when its run ends.
+// The review takes no further decision, and what nobody decided stays pending
+// with a note saying so. It answers how many items that is.
+func closeReviewAtDeadline(ctx context.Context, tx pgx.Tx, orgID string, reviewID *string) (int64, error) {
+	tag, err := tx.Exec(ctx,
+		`UPDATE access_reviews SET status = 'expired', completed_at = NOW() WHERE id = $1 AND org_id = $2 AND status IN ('pending', 'in_progress')`,
+		reviewID, orgID)
+	if err != nil || tag.RowsAffected() == 0 {
+		return 0, err
+	}
+	tag, err = tx.Exec(ctx,
+		`UPDATE review_items SET comments = $3 WHERE review_id = $1 AND org_id = $2 AND decision = 'pending'`,
+		reviewID, orgID, notDecidedNote)
+	return tag.RowsAffected(), err
+}
+
+// tellAdministrators sends each of the organization's administrators one
+// notice. Best-effort: what it reports has already happened.
+func (s *Service) tellAdministrators(ctx context.Context, orgID, title, body, link string, data map[string]interface{}) {
+	rows, err := s.db.Pool.Query(ctx, administratorsSQL, orgID)
+	if err != nil {
+		s.logger.Warn("campaign deadline: listing the administrators to tell failed", zap.Error(err))
+		return
+	}
+	admins, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		s.logger.Warn("campaign deadline: listing the administrators to tell failed", zap.Error(err))
+		return
+	}
+	notif := notifications.NewService(s.db, s.logger)
+	told := map[string]bool{}
+	for _, id := range admins {
+		if told[id] {
+			continue
+		}
+		told[id] = true
+		if err := notif.CreateMultiChannelNotification(ctx, id, orgID, notifications.TypeSecurity, title, body, link, data); err != nil {
+			s.logger.Warn("campaign deadline: telling an administrator failed", zap.String("user_id", logsafe.Clean(id)), zap.Error(err))
+		}
+	}
+}
+
+// tellUndecided tells the administrators that a review closed at its deadline
+// with items nobody decided. It says nothing when every item was decided.
+func (s *Service) tellUndecided(ctx context.Context, orgID, runID string, reviewID *string, undecided int64) {
+	if undecided == 0 || reviewID == nil {
+		return
+	}
+	s.tellAdministrators(ctx, orgID, "A certification closed at its deadline",
+		fmt.Sprintf("%d item(s) were not decided in time. The review takes no more decisions and that access stays as it is. Run the campaign again to review it.", undecided),
+		"/reviews/"+*reviewID, map[string]interface{}{"run_id": runID})
+}
+
+// endReview closes a run's review in its own transaction and tells the
+// administrators what was left undecided.
+func (s *Service) endReview(ctx context.Context, orgID, runID string, reviewID *string) error {
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	undecided, err := closeReviewAtDeadline(ctx, tx, orgID, reviewID)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.tellUndecided(ctx, orgID, runID, reviewID, undecided)
+	return nil
+}
+
+// closeReviewsOfEndedRuns closes the reviews still open although their run
+// expired: before runs and reviews closed together, a deadline ended the run
+// alone.
+func (s *Service) closeReviewsOfEndedRuns(ctx context.Context) {
+	rows, err := s.db.Pool.Query(ctx,
+		//orgscope:ignore cross-org background deadline sweep; each review is closed under the organization of its own row
+		`SELECT cr.org_id::text, cr.id::text, ar.id::text
+		   FROM campaign_runs cr
+		   JOIN access_reviews ar ON ar.id = cr.review_id AND ar.org_id = cr.org_id
+		  WHERE cr.status = 'expired' AND ar.status IN ('pending', 'in_progress')`)
+	if err != nil {
+		s.logger.Error("Failed to query the open reviews of ended campaign runs", zap.Error(err))
+		return
+	}
+	type review struct{ OrgID, RunID, ID string }
+	open, err := pgx.CollectRows(rows, pgx.RowToStructByPos[review])
+	if err != nil {
+		s.logger.Error("Failed to read the open reviews of ended campaign runs", zap.Error(err))
+		return
+	}
+	for _, r := range open {
+		if err := s.endReview(orgctx.With(ctx, orgctx.Org{ID: r.OrgID}), r.OrgID, r.RunID, &r.ID); err != nil {
+			s.logger.Error("Failed to close the review of an ended campaign run; the next sweep tries again",
+				zap.String("run_id", r.RunID), zap.Error(err))
+		}
+	}
+}
+
 func (s *Service) expireCampaignRun(ctx context.Context, orgID, runID string, reviewID *string, autoRevoke bool) error {
 	// A review an administrator completed or canceled asks nothing of anyone.
 	var open bool
@@ -247,11 +353,9 @@ func (s *Service) expireCampaignRun(ctx context.Context, orgID, runID string, re
 		if len(failed) > 0 {
 			return errors.Join(failed...)
 		}
-		if _, err := s.db.Pool.Exec(ctx,
-			`UPDATE access_reviews SET status = 'expired', completed_at = NOW() WHERE id = $1 AND org_id = $2 AND status = 'in_progress'`,
-			reviewID, orgID); err != nil {
-			return err
-		}
+	}
+	if err := s.endReview(ctx, orgID, runID, reviewID); err != nil {
+		return err
 	}
 	_, err := s.db.Pool.Exec(ctx, `
 		UPDATE campaign_runs
@@ -328,17 +432,7 @@ func (s *Service) closeLapsedRun(ctx context.Context, orgID, runID string, revie
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE access_reviews SET status = 'expired', completed_at = NOW() WHERE id = $1 AND org_id = $2 AND status IN ('pending', 'in_progress')`,
-		reviewID, orgID); err != nil {
-		return err
-	}
-	rows, err := tx.Query(ctx, administratorsSQL, orgID)
-	if err != nil {
-		return err
-	}
-	admins, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
+	if _, err := closeReviewAtDeadline(ctx, tx, orgID, reviewID); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -348,19 +442,8 @@ func (s *Service) closeLapsedRun(ctx context.Context, orgID, runID string, revie
 	if reviewID != nil {
 		link = "/reviews/" + *reviewID
 	}
-	notif := notifications.NewService(s.db, s.logger)
-	told := map[string]bool{}
-	for _, id := range admins {
-		if told[id] {
-			continue
-		}
-		told[id] = true
-		if err := notif.CreateMultiChannelNotification(ctx, id, orgID, notifications.TypeSecurity,
-			"An overdue certification was closed",
-			"Its deadline passed before this upgrade. Nothing was revoked and the undecided items are still undecided. Run the campaign again to review them.",
-			link, map[string]interface{}{"run_id": runID}); err != nil {
-			s.logger.Warn("campaign deadline: telling an administrator failed", zap.String("user_id", logsafe.Clean(id)), zap.Error(err))
-		}
-	}
+	s.tellAdministrators(ctx, orgID, "An overdue certification was closed",
+		"Its deadline passed before this upgrade. Nothing was revoked and the undecided items are recorded as not decided. Run the campaign again to review them.",
+		link, map[string]interface{}{"run_id": runID})
 	return nil
 }

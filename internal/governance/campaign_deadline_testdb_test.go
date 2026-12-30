@@ -2,7 +2,9 @@ package governance
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -341,4 +343,65 @@ func TestACampaignWithoutADurationIsNotDueAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("stored without a duration", run)
+}
+
+// A campaign that names its reviewer is refused when that person cannot review,
+// rather than saved and handed to an administrator.
+func TestACampaignNamingAReviewerWhoCannotReviewIsRefused(t *testing.T) {
+	f, cleanup := newCampaignFixture(t, -1)
+	if f == nil {
+		return
+	}
+	defer cleanup()
+
+	other := f.scalar(`INSERT INTO organizations (name, slug) VALUES ($1, $1) RETURNING id::text`, "cd-rv-"+f.suffix)
+	mine := f.ctx
+	f.ctx = orgctx.With(context.Background(), orgctx.Org{ID: other})
+	foreign := f.scalar(`INSERT INTO users (org_id, username, email) VALUES ($1, $2::text, $2::text || '@example.test') RETURNING id::text`,
+		other, "cd-foreign-"+f.suffix)
+	f.ctx = mine
+	disabled := f.user("cd-disabled")
+	f.exec(`UPDATE users SET enabled = false WHERE id = $1`, disabled)
+
+	body := func(reviewer string) string {
+		return `{"name":"rv","type":"user_access","schedule":"once","reviewer_strategy":"specific_user"` + reviewer + `}`
+	}
+	for name, reviewer := range map[string]string{
+		"none":      ``,
+		"empty":     `,"reviewer_id":""`,
+		"not an id": `,"reviewer_id":"someone"`,
+		"unknown":   `,"reviewer_id":"00000000-0000-0000-0000-0000000000ee"`,
+		"disabled":  `,"reviewer_id":"` + disabled + `"`,
+		"foreign":   `,"reviewer_id":"` + foreign + `"`,
+	} {
+		if code, out := f.call(f.admin, "POST", "/campaigns", body(reviewer), "admin"); code != 400 {
+			t.Errorf("create, reviewer %s: %d %s, want 400", name, code, out)
+		}
+		vendor := strings.Replace(body(reviewer), "user_access", "vendor_access", 1)
+		if code, out := f.call(f.admin, "POST", "/campaigns", strings.Replace(vendor, "once", "annual", 1), "admin"); code != 400 {
+			t.Errorf("create a vendor access campaign, reviewer %s: %d %s, want 400", name, code, out)
+		}
+	}
+	if got := f.count(`certification_campaigns WHERE org_id = $1 AND name = 'rv'`, f.org); got != "0" {
+		t.Errorf("%s refused campaigns were stored", got)
+	}
+	if code, out := f.call(f.admin, "POST", "/campaigns", body(`,"reviewer_id":"`+f.manager+`"`), "admin"); code != 201 {
+		t.Fatalf("an enabled member: %d %s", code, out)
+	}
+
+	// An update is held to the same.
+	id := f.scalar(`SELECT id::text FROM certification_campaigns WHERE org_id = $1 AND name = 'rv' LIMIT 1`, f.org)
+	c, err := f.s.GetCampaign(f.ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ReviewerID = &disabled
+	var refused campaignRefusal
+	if err := f.s.UpdateCampaign(f.ctx, c); !errors.As(err, &refused) {
+		t.Errorf("update to a disabled reviewer: %v, want a refusal", err)
+	}
+	c.ReviewerID = &f.owner
+	if err := f.s.UpdateCampaign(f.ctx, c); err != nil {
+		t.Errorf("update to an enabled member: %v", err)
+	}
 }

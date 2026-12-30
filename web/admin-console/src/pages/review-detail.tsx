@@ -79,6 +79,18 @@ const statusColors: Record<string, string> = {
   canceled: 'bg-muted text-foreground',
 }
 
+const PAGE_SIZE = 50
+
+// One page of a review's items, and how many items match in all. total is
+// undefined when the service did not say, so nothing is taken as complete.
+async function getItems(id: string | undefined, decision: string, offset: number, limit: number) {
+  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) })
+  if (decision) params.set('decision', decision)
+  const { data, headers } = await api.getWithHeaders<ReviewItem[]>(`/api/v1/governance/reviews/${id}/items?${params}`)
+  const total = headers['x-total-count']
+  return { items: data ?? [], total: total === undefined ? undefined : Number(total) }
+}
+
 export function ReviewDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -90,17 +102,38 @@ export function ReviewDetailPage() {
   const [batchDecision, setBatchDecision] = useState<'approved' | 'revoked' | 'flagged'>('approved')
   const [comments, setComments] = useState('')
   const [filter, setFilter] = useState<string>('')
+  const [page, setPage] = useState(0)
 
   const { data: review, isLoading: reviewLoading, isError: reviewError, error: reviewErrorObj } = useQuery({
     queryKey: ['review', id],
     queryFn: () => api.get<AccessReview>(`/api/v1/governance/reviews/${id}`),
   })
 
-  const { data: items, isLoading: itemsLoading } = useQuery({
-    queryKey: ['review-items', id, filter],
-    queryFn: () => api.get<ReviewItem[]>(`/api/v1/governance/reviews/${id}/items${filter ? `?decision=${filter}` : ''}`),
+  const { data: itemsPage, isLoading: itemsLoading } = useQuery({
+    queryKey: ['review-items', id, filter, page],
+    queryFn: () => getItems(id, filter, page * PAGE_SIZE, PAGE_SIZE),
     enabled: !!id,
   })
+  const items = itemsPage?.items
+
+  // The whole review's counts, whatever page and filter are shown.
+  const { data: counts } = useQuery({
+    queryKey: ['review-items', id, 'counts'],
+    queryFn: async () => {
+      const [all, pending] = await Promise.all([getItems(id, '', 0, 1), getItems(id, 'pending', 0, 1)])
+      return { total: all.total, pending: pending.total }
+    },
+    enabled: !!id,
+  })
+
+  const matching = itemsPage?.total ?? 0
+  const lastPage = Math.max(0, Math.ceil(matching / PAGE_SIZE) - 1)
+  const goToPage = (next: number) => {
+    setPage(next)
+    setSelectedItems([])
+  }
+  // Deciding items under a filter can empty the page being shown.
+  if (itemsPage && page > lastPage) setPage(lastPage)
 
   const startReviewMutation = useMutation({
     mutationFn: () => api.patch(`/api/v1/governance/reviews/${id}/status`, { status: 'in_progress' }),
@@ -229,8 +262,11 @@ export function ReviewDetailPage() {
   const pendingItems = items?.filter(item => item.decision === 'pending') || []
   // The service takes a decision only on a review in progress.
   const decidable = review?.status === 'in_progress'
-  const reviewedCount = items?.filter(item => item.decision !== 'pending').length || 0
-  const totalItems = items?.length || 0
+  const totalItems = counts?.total ?? 0
+  const pendingTotal = counts?.pending ?? 0
+  const reviewedCount = totalItems - pendingTotal
+  // The service refuses to complete a review with an undecided item.
+  const completable = counts?.total !== undefined && counts.pending === 0 && counts.total > 0
   const progress = totalItems > 0 ? Math.round((reviewedCount / totalItems) * 100) : 0
 
   if (reviewLoading) {
@@ -263,7 +299,7 @@ export function ReviewDetailPage() {
               {startReviewMutation.isPending ? t('pages.reviewDetail.starting') : t('pages.reviewDetail.start')}
             </Button>
           )}
-          {review.status === 'in_progress' && pendingItems.length === 0 && totalItems > 0 && (
+          {review.status === 'in_progress' && completable && (
             <Button onClick={() => completeReviewMutation.mutate()} disabled={completeReviewMutation.isPending}>
               <CheckCheck className="mr-2 h-4 w-4" />
               {completeReviewMutation.isPending ? t('pages.reviewDetail.completing') : t('pages.reviewDetail.complete')}
@@ -313,7 +349,7 @@ export function ReviewDetailPage() {
           <CardContent className="pt-6">
             <div>
               <p className="text-sm text-muted-foreground">{t('pages.reviewDetail.cards.pendingItems')}</p>
-              <p className="text-2xl font-bold mt-1 text-yellow-600">{pendingItems.length}</p>
+              <p className="text-2xl font-bold mt-1 text-yellow-600">{pendingTotal}</p>
             </div>
           </CardContent>
         </Card>
@@ -369,7 +405,10 @@ export function ReviewDetailPage() {
             <div className="flex items-center gap-2">
               <select aria-label={t('pages.reviewDetail.filter.label')}
                 value={filter}
-                onChange={(e) => setFilter(e.target.value)}
+                onChange={(e) => {
+                  setFilter(e.target.value)
+                  goToPage(0)
+                }}
                 className="border rounded-md px-3 py-2 text-sm"
               >
                 <option value="">{t('pages.reviewDetail.filter.all')}</option>
@@ -447,7 +486,9 @@ export function ReviewDetailPage() {
                       <TableCell className="p-3">
                         <span className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${decisionColors[item.decision]}`}>
                           {decisionIcons[item.decision]}
-                          {item.decision}
+                          {review.status === 'expired' && item.decision === 'pending'
+                            ? t('pages.reviewDetail.notDecided')
+                            : item.decision}
                         </span>
                       </TableCell>
                       <TableCell className="p-3 text-right">
@@ -491,6 +532,23 @@ export function ReviewDetailPage() {
                   ))}
                 </TableBody>
               </Table>
+            </div>
+          )}
+          {matching > PAGE_SIZE && (
+            <div className="flex items-center justify-end gap-2 pt-4">
+              <span className="text-sm text-muted-foreground">
+                {t('pages.reviewDetail.pager.range', {
+                  from: page * PAGE_SIZE + 1,
+                  to: Math.min((page + 1) * PAGE_SIZE, matching),
+                  total: matching,
+                })}
+              </span>
+              <Button variant="outline" size="sm" onClick={() => goToPage(page - 1)} disabled={page === 0}>
+                {t('pages.reviewDetail.pager.previous')}
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => goToPage(page + 1)} disabled={page >= lastPage}>
+                {t('pages.reviewDetail.pager.next')}
+              </Button>
             </div>
           )}
         </CardContent>

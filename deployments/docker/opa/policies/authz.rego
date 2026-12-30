@@ -176,6 +176,9 @@ allow if {
 signed_in_routes := {
     "GET": {
         "/api/v1/applications",
+        "/api/v1/attestation-campaigns",
+        "/api/v1/attestation-campaigns/:id/items",
+        "/api/v1/attestation-campaigns/:id/progress",
         "/api/v1/governance/my-approvals",
         "/api/v1/governance/requests",
         "/api/v1/governance/requests/:id",
@@ -202,6 +205,7 @@ signed_in_routes := {
         "/scim/v2/ServiceProviderConfig"
     },
     "POST": {
+        "/api/v1/attestation-campaigns/:id/items/:itemId/decide",
         "/api/v1/governance/abac-policies/evaluate",
         "/api/v1/governance/policies/:id/evaluate",
         "/api/v1/governance/requests",

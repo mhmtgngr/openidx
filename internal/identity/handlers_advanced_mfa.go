@@ -331,6 +331,14 @@ func (s *Service) handleListDeviceTrustRequests(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"requests": requests, "total": total})
 }
 
+// deviceTrustStatus is 409 for a request somebody else already closed.
+func deviceTrustStatus(err error) int {
+	if errors.Is(err, ErrTrustRequestDecided) {
+		return http.StatusConflict
+	}
+	return http.StatusBadRequest
+}
+
 func (s *Service) handleApproveDeviceTrust(c *gin.Context) {
 	requestID := c.Param("request_id")
 	adminID := c.GetString("user_id")
@@ -341,7 +349,7 @@ func (s *Service) handleApproveDeviceTrust(c *gin.Context) {
 	c.ShouldBindJSON(&req)
 
 	if err := s.ApproveDeviceTrustRequest(c.Request.Context(), requestID, adminID, req.Notes); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(deviceTrustStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -358,7 +366,7 @@ func (s *Service) handleRejectDeviceTrust(c *gin.Context) {
 	c.ShouldBindJSON(&req)
 
 	if err := s.RejectDeviceTrustRequest(c.Request.Context(), requestID, adminID, req.Notes); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(deviceTrustStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 

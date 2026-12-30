@@ -3884,7 +3884,13 @@ const en = {
         revoked: 'Revoked',
         flagged: 'Flagged',
       },
+      pager: {
+        range: '{{from}}–{{to}} of {{total}}',
+        previous: 'Previous',
+        next: 'Next',
+      },
       startPrompt: 'Start the review to populate items',
+      notDecided: 'not decided',
       loadingItems: 'Loading items...',
       noItems: 'No items to review',
       table: {
@@ -4017,6 +4023,7 @@ const en = {
         status: 'Status',
         progress: 'Progress',
         autoRevoked: 'Auto-Revoked',
+        reviewerReplaced: 'The named reviewer could not review; an administrator got it',
       },
       toasts: {
         created: 'Campaign created',
@@ -4045,6 +4052,8 @@ const en = {
         strategySpecificUser: 'Specific User',
         escalation: 'Escalation After (days)',
         description: 'Description',
+        dueDate: 'Due date',
+        reminders: 'Remind reviewers (days before the due date)',
         autoRevoke: 'Auto-revoke uncertified access when campaign expires',
         creating: 'Creating...',
         create: 'Create Campaign',
@@ -4056,6 +4065,10 @@ const en = {
       revokedCount: '{{n}} revoked',
       pendingCount: '{{n}} pending',
       launch: 'Launch',
+      unassigned: {
+        title: 'Items without a reviewer',
+        description: '{{n}} item(s) have no reviewer: nobody reviews their own access, and there is no other administrator.',
+      },
       progress: {
         title: 'Campaign Progress',
         total: 'Total',
@@ -4065,6 +4078,10 @@ const en = {
         delegated: 'Delegated',
       },
       reviewer: 'Reviewer: {{name}}',
+      decidedBy: 'Decided by {{name}} on {{when}}',
+      decidedOn: 'Decided on {{when}}',
+      due: 'Due {{when}}',
+      notDecided: 'Not decided',
       certify: 'Certify',
       revoke: 'Revoke',
       confirmRevoke: {

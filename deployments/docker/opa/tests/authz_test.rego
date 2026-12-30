@@ -154,6 +154,20 @@ test_a_reviewer_who_is_not_an_auditor_reaches_their_review if {
 	authz.allow with input as on_route(["user"], "POST", "/api/v1/governance/reviews/v-1/items/batch-decision", "/api/v1/governance/reviews/:id/items/batch-decision")
 }
 
+# Attestation campaigns: admin-api keeps a reviewer to their own items.
+test_an_attestation_reviewer_reaches_their_items if {
+	authz.allow with input as on_route(["user"], "GET", "/api/v1/attestation-campaigns", "/api/v1/attestation-campaigns")
+	authz.allow with input as on_route(["user"], "GET", "/api/v1/attestation-campaigns/c-1/items", "/api/v1/attestation-campaigns/:id/items")
+	authz.allow with input as on_route(["user"], "GET", "/api/v1/attestation-campaigns/c-1/progress", "/api/v1/attestation-campaigns/:id/progress")
+	authz.allow with input as on_route(["user"], "POST", "/api/v1/attestation-campaigns/c-1/items/i-1/decide", "/api/v1/attestation-campaigns/:id/items/:itemId/decide")
+}
+
+test_running_an_attestation_campaign_stays_with_administrators if {
+	not authz.allow with input as on_route(["user"], "POST", "/api/v1/attestation-campaigns", "/api/v1/attestation-campaigns")
+	not authz.allow with input as on_route(["user"], "POST", "/api/v1/attestation-campaigns/c-1/launch", "/api/v1/attestation-campaigns/:id/launch")
+	not authz.allow with input as on_route(["user"], "POST", "/api/v1/attestation-campaigns/c-1/items/i-1/delegate", "/api/v1/attestation-campaigns/:id/items/:itemId/delegate")
+}
+
 test_creating_editing_and_moving_a_review_stay_with_the_role_table if {
 	not authz.allow with input as on_route(["user"], "POST", "/api/v1/governance/reviews", "/api/v1/governance/reviews")
 	not authz.allow with input as on_route(["user"], "PUT", "/api/v1/governance/reviews/v-1", "/api/v1/governance/reviews/:id")

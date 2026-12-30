@@ -1435,16 +1435,17 @@ func RegisterRoutes(router *gin.RouterGroup, svc *Service) {
 	admin.POST("/lifecycle-policies/:id/execute", svc.handleExecuteLifecyclePolicy)
 	admin.GET("/lifecycle-policies/:id/executions", svc.handleListLifecycleExecutions)
 
-	// Attestation Campaigns
-	admin.GET("/attestation-campaigns", svc.handleListAttestationCampaigns)
+	// Attestation Campaigns. The reviewer an item names reads and decides it,
+	// administrator or not: attestationScope keeps them to their own items.
+	router.GET("/attestation-campaigns", svc.handleListAttestationCampaigns)
 	admin.POST("/attestation-campaigns", svc.handleCreateAttestationCampaign)
 	admin.GET("/attestation-campaigns/:id", svc.handleGetAttestationCampaign)
 	admin.PUT("/attestation-campaigns/:id", svc.handleUpdateAttestationCampaign)
 	admin.POST("/attestation-campaigns/:id/launch", svc.handleLaunchAttestationCampaign)
-	admin.GET("/attestation-campaigns/:id/items", svc.handleListAttestationItems)
-	admin.POST("/attestation-campaigns/:id/items/:itemId/decide", svc.handleDecideAttestationItem)
+	router.GET("/attestation-campaigns/:id/items", svc.handleListAttestationItems)
+	router.POST("/attestation-campaigns/:id/items/:itemId/decide", svc.handleDecideAttestationItem)
 	admin.POST("/attestation-campaigns/:id/items/:itemId/delegate", svc.handleDelegateAttestationItem)
-	admin.GET("/attestation-campaigns/:id/progress", svc.handleAttestationProgress)
+	router.GET("/attestation-campaigns/:id/progress", svc.handleAttestationProgress)
 
 	// Audit Archival & Retention
 	admin.GET("/audit-retention", svc.handleListRetentionPolicies)
