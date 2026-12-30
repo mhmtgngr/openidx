@@ -25,23 +25,30 @@ func (s *Screen) Write(p []byte) (int, error) {
 // Expect waits for text to appear after what earlier calls consumed.
 func (s *Screen) Expect(t testing.TB, text string) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	var seen string
-	for time.Now().Before(deadline) {
+	if !s.Within(15*time.Second, text) {
 		s.mu.Lock()
-		all := s.buf.String()
-		i := strings.Index(all[s.read:], text)
+		defer s.mu.Unlock()
+		t.Fatalf("waited for %q; the screen since the last step is %q", text, s.buf.String()[s.read:])
+	}
+}
+
+// Within waits, for at most d, for text to appear after what earlier calls
+// consumed, and reports whether it did.
+func (s *Screen) Within(d time.Duration, text string) bool {
+	for deadline := time.Now().Add(d); ; time.Sleep(10 * time.Millisecond) {
+		s.mu.Lock()
+		i := strings.Index(s.buf.String()[s.read:], text)
 		if i >= 0 {
 			s.read += i + len(text)
 		}
-		seen = all[s.read:]
 		s.mu.Unlock()
 		if i >= 0 {
-			return
+			return true
 		}
-		time.Sleep(10 * time.Millisecond)
+		if time.Now().After(deadline) {
+			return false
+		}
 	}
-	t.Fatalf("waited for %q; the screen since the last step is %q", text, seen)
 }
 
 // All is everything shown so far.

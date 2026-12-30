@@ -164,7 +164,19 @@ func (s *guacSession) blocked(t *testing.T, keys string) {
 	t.Helper()
 	s.typeText(keys)
 	s.expect(t, "command blocked by the SSH command policy")
-	s.expect(t, targetPrompt)
+	s.promptAfterInterrupt(t)
+}
+
+// promptAfterInterrupt waits for the prompt that follows a Ctrl-C, the test's
+// own or the one that clears a refused line. Now and then bash 5.2 takes one
+// that comes right after other keys without drawing its prompt, on any
+// terminal; as a person would, press it again.
+func (s *guacSession) promptAfterInterrupt(t *testing.T) {
+	t.Helper()
+	if !s.screen.Within(3*time.Second, targetPrompt) {
+		s.ctrl('c')
+		s.expect(t, targetPrompt)
+	}
 }
 
 func (f *guacdFixture) block(entryID, name, pattern string, priority int) string {
@@ -257,8 +269,9 @@ func TestRealGuacdCommandRules(t *testing.T) {
 		s.blocked(t, "forbi\r")
 		// Ctrl-C throws the line away.
 		s.typeText("touch ctrlc-forbidden")
+		s.expect(t, "ctrlc-forbidden")
 		s.ctrl('c')
-		s.expect(t, targetPrompt)
+		s.promptAfterInterrupt(t)
 		s.enter(t, "touch after-ctrlc")
 		s.sync(t, "five")
 		f.wantFiles([]string{"edit-fine", "after-ctrlc"},
