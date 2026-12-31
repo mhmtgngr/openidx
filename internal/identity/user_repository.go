@@ -37,6 +37,7 @@ import (
 	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/orgctx"
 	"github.com/openidx/openidx/internal/common/ssfsignal"
+	"github.com/openidx/openidx/internal/jitgrant"
 )
 
 // ErrUserNotFound is returned by the repository when no user matches within the
@@ -78,6 +79,11 @@ type UserRepository interface {
 	// WRITE: primary pool. Returns ErrUserNotFound when no row matches (so a
 	// cross-tenant id can't be probed or written).
 	Update(ctx context.Context, user *User) error
+
+	// PrepareDelete disables the account a Delete is about to remove, or refuses
+	// with jitgrant.ErrLastAdministrator and changes nothing. The service calls
+	// it before it records or cuts anything. WRITE: primary pool.
+	PrepareDelete(ctx context.Context, id string) error
 
 	// Delete removes a user row in the caller's tenant. WRITE: primary pool.
 	// Returns ErrUserNotFound when no row matches. NOTE: this only removes the
@@ -266,13 +272,23 @@ func (r *PostgresUserRepository) Update(ctx context.Context, user *User) error {
 	dbUser := FromUser(*user)
 	dbUser.UpdatedAt = time.Now()
 
+	// An edit that leaves the account disabled may take the organization's last
+	// administrator, so it runs through that check.
+	run := func(change func(pgx.Tx) error) error {
+		if !dbUser.Enabled {
+			return jitgrant.InTxKeepingAdministrator(ctx, r.db.Pool, org.ID, change)
+		}
+		return pgx.BeginFunc(ctx, r.db.Pool, change)
+	}
+
 	// The row's enabled before this write, read under the row's lock in the
 	// same statement: an edit that disables the account is told apart from an
 	// edit of an account already disabled, which must not tell anyone again.
 	// The locking read is joined in FROM so it runs before the write; read in
 	// RETURNING alone, it would run after and skip the row the write changed.
 	var wasEnabled bool
-	err = r.db.Pool.QueryRow(ctx, `
+	err = run(func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
 		WITH before AS (SELECT id, COALESCE(enabled, false) AS enabled FROM users WHERE id = $1 AND org_id = $9 FOR UPDATE)
 		UPDATE users
 		SET username = $2, email = $3, first_name = $4, last_name = $5,
@@ -281,7 +297,8 @@ func (r *PostgresUserRepository) Update(ctx context.Context, user *User) error {
 		WHERE users.id = before.id AND users.org_id = $9
 		RETURNING before.enabled
 	`, dbUser.ID, dbUser.Username, dbUser.Email, dbUser.FirstName, dbUser.LastName,
-		dbUser.Enabled, dbUser.EmailVerified, dbUser.UpdatedAt, org.ID).Scan(&wasEnabled)
+			dbUser.Enabled, dbUser.EmailVerified, dbUser.UpdatedAt, org.ID).Scan(&wasEnabled)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrUserNotFound
 	}
@@ -307,6 +324,17 @@ func (r *PostgresUserRepository) Update(ctx context.Context, user *User) error {
 	return nil
 }
 
+// PrepareDelete implements UserRepository.
+func (r *PostgresUserRepository) PrepareDelete(ctx context.Context, id string) error {
+	org, err := orgctx.From(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = jitgrant.ExecKeepingAdministrator(ctx, r.db.Pool, org.ID,
+		`UPDATE users SET enabled = false, updated_at = NOW() WHERE id = $1 AND org_id = $2`, id, org.ID)
+	return err
+}
+
 // Delete implements UserRepository. WRITE — primary pool. Only removes the row;
 // the service orders audit + deprovisioning around this call.
 func (r *PostgresUserRepository) Delete(ctx context.Context, id string) error {
@@ -314,7 +342,7 @@ func (r *PostgresUserRepository) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	result, err := r.db.Pool.Exec(ctx,
+	result, err := jitgrant.ExecKeepingAdministrator(ctx, r.db.Pool, org.ID,
 		`DELETE FROM users WHERE id = $1 AND org_id = $2`, id, org.ID)
 	if err != nil {
 		return fmt.Errorf("delete user: %w", err)

@@ -1023,6 +1023,12 @@ func (s *Service) DeleteUser(ctx context.Context, userID string) error {
 		return err
 	}
 
+	// Disabled first: the organization's last administrator is refused here,
+	// before anything is recorded or cut, also when two are deleted at once.
+	if err := s.users.PrepareDelete(ctx, userID); err != nil {
+		return fmt.Errorf("disable the account before deleting it: %w", err)
+	}
+
 	// Log audit event before deletion so the record exists even if delete succeeds
 	actorID := actorIDFromContext(ctx)
 	s.logAuditEvent(ctx, "identity", "user_management", "user.deleted", "success",
@@ -3614,7 +3620,8 @@ func (s *Service) UpdateRole(ctx context.Context, role *Role) error {
 		return ErrReservedRoleName
 	}
 
-	result, err := s.db.Pool.Exec(ctx, `
+	// Renaming the administrator role takes it from everybody who holds it.
+	result, err := jitgrant.ExecKeepingAdministrator(ctx, s.db.Pool, org.ID, `
 		UPDATE roles
 		SET name = $2, description = $3, is_composite = $4, updated_at = $5
 		WHERE id = $1 AND org_id = $6
@@ -3653,43 +3660,33 @@ func (s *Service) DeleteRole(ctx context.Context, roleID string) error {
 	// identities there is nobody to revoke. Deleting a role takes it away from
 	// everybody who held it, and every one of those people is still carrying a
 	// token that names it.
-	lostHolders, err := s.db.Pool.Query(ctx,
-		"DELETE FROM user_roles WHERE role_id = $1 AND org_id = $2 RETURNING user_id::text", roleID, org.ID)
-	if err != nil {
-		return fmt.Errorf("failed to remove role assignments: %w", err)
-	}
+	//
+	// One transaction, so a refused delete, the organization's last
+	// administrator role among them, leaves every holder as they were.
 	var holders []string
-	for lostHolders.Next() {
-		var userID string
-		if scanErr := lostHolders.Scan(&userID); scanErr != nil {
-			// Already deleted; an id we cannot read is an id we cannot revoke,
-			// which is the thing to say rather than a reason to abandon the rest.
-			s.logger.Error("a role assignment was removed but its user could not be read; that token will not be cut",
-				zap.Error(scanErr))
-			continue
+	err = jitgrant.InTxKeepingAdministrator(ctx, s.db.Pool, org.ID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			"DELETE FROM user_roles WHERE role_id = $1 AND org_id = $2 RETURNING user_id::text", roleID, org.ID)
+		if err != nil {
+			return fmt.Errorf("failed to remove role assignments: %w", err)
 		}
-		holders = append(holders, userID)
-	}
-	lostHolders.Close()
-	if lerr := lostHolders.Err(); lerr != nil {
-		s.logger.Error("the list of users who lost this role is incomplete; some tokens will not be cut",
-			zap.Error(lerr), zap.Int("revocable", len(holders)))
-	}
-
-	// Remove composite role relationships
-	_, err = s.db.Pool.Exec(ctx, "DELETE FROM composite_roles WHERE (parent_role_id = $1 OR child_role_id = $1) AND org_id = $2", roleID, org.ID)
-	if err != nil {
-		return fmt.Errorf("failed to remove composite role relationships: %w", err)
-	}
-
-	// Delete the role
-	result, err := s.db.Pool.Exec(ctx, "DELETE FROM roles WHERE id = $1 AND org_id = $2", roleID, org.ID)
+		if holders, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			return fmt.Errorf("failed to remove role assignments: %w", err)
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM composite_roles WHERE (parent_role_id = $1 OR child_role_id = $1) AND org_id = $2", roleID, org.ID); err != nil {
+			return fmt.Errorf("failed to remove composite role relationships: %w", err)
+		}
+		result, err := tx.Exec(ctx, "DELETE FROM roles WHERE id = $1 AND org_id = $2", roleID, org.ID)
+		if err != nil {
+			return err
+		}
+		if result.RowsAffected() == 0 {
+			return fmt.Errorf("role not found")
+		}
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-
-	if result.RowsAffected() == 0 {
-		return fmt.Errorf("role not found")
 	}
 
 	// Deleting a role silently revokes it from every user who held it, so the
@@ -4166,7 +4163,7 @@ func (s *Service) RemoveUserRole(ctx context.Context, userID, roleID string) err
 		return err
 	}
 
-	result, err := s.db.Pool.Exec(ctx, `
+	result, err := jitgrant.ExecKeepingAdministrator(ctx, s.db.Pool, org.ID, `
 		DELETE FROM user_roles WHERE user_id = $1 AND role_id = $2 AND org_id = $3
 	`, userID, roleID, org.ID)
 
@@ -4239,21 +4236,24 @@ func (s *Service) UpdateUserRoles(ctx context.Context, userID string, roleIDs []
 		return err
 	}
 
-	// Remove all existing roles
-	_, err = tx.Exec(ctx, "DELETE FROM user_roles WHERE user_id = $1 AND org_id = $2", userID, org.ID)
-	if err != nil {
-		return err
-	}
-
-	// Insert new roles, each kept one with its window
-	for _, roleID := range roleIDs {
-		_, err = tx.Exec(ctx, `
-			INSERT INTO user_roles (user_id, role_id, assigned_at, org_id, expires_at)
-			VALUES ($1, $2, NOW(), $3, $4)
-		`, userID, roleID, org.ID, windows[strings.ToLower(roleID)])
-		if err != nil {
+	err = jitgrant.KeepAdministrator(ctx, tx, org.ID, func() error {
+		// Remove all existing roles
+		if _, err := tx.Exec(ctx, "DELETE FROM user_roles WHERE user_id = $1 AND org_id = $2", userID, org.ID); err != nil {
 			return err
 		}
+		// Insert new roles, each kept one with its window
+		for _, roleID := range roleIDs {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO user_roles (user_id, role_id, assigned_at, org_id, expires_at)
+				VALUES ($1, $2, NOW(), $3, $4)
+			`, userID, roleID, org.ID, windows[strings.ToLower(roleID)]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -4755,6 +4755,9 @@ func (s *Service) handleUpdateUser(c *gin.Context) {
 
 	user.ID = userID
 	if err := s.UpdateUser(auditCtx(c), &user); err != nil {
+		if writeLastAdministrator(c, err) {
+			return
+		}
 		if writeExternalRefusal(c, err) {
 			return
 		}
@@ -4772,6 +4775,9 @@ func (s *Service) handleDeleteUser(c *gin.Context) {
 
 	ctx := ContextWithActorID(c.Request.Context(), c.GetString("user_id"))
 	if err := s.DeleteUser(ctx, userID); err != nil {
+		if writeLastAdministrator(c, err) {
+			return
+		}
 		if writeExternalRefusal(c, err) {
 			return
 		}
@@ -5033,6 +5039,9 @@ func (s *Service) handleUpdateRole(c *gin.Context) {
 	role.ID = roleID
 	ctx := ContextWithActorID(c.Request.Context(), c.GetString("user_id"))
 	if err := s.UpdateRole(ctx, &role); err != nil {
+		if writeLastAdministrator(c, err) {
+			return
+		}
 		if errors.Is(err, ErrReservedRoleName) {
 			c.JSON(400, gin.H{"error": "reserved_role_name", "error_description": err.Error()})
 			return
@@ -5054,6 +5063,9 @@ func (s *Service) handleDeleteRole(c *gin.Context) {
 	roleID := c.Param("id")
 
 	if err := s.DeleteRole(auditCtx(c), roleID); err != nil {
+		if writeLastAdministrator(c, err) {
+			return
+		}
 		if err.Error() == "role not found" {
 			c.JSON(404, gin.H{"error": "role not found"})
 			return
@@ -5135,6 +5147,9 @@ func (s *Service) handleRemoveUserRole(c *gin.Context) {
 
 	err := s.RemoveUserRole(auditCtx(c), userID, roleID)
 	if err != nil {
+		if writeLastAdministrator(c, err) {
+			return
+		}
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
@@ -5173,6 +5188,9 @@ func (s *Service) handleUpdateUserRoles(c *gin.Context) {
 
 	err := s.UpdateUserRoles(auditCtx(c), userID, req.RoleIDs, assignedBy)
 	if err != nil {
+		if writeLastAdministrator(c, err) {
+			return
+		}
 		if writeExternalRefusal(c, err) {
 			return
 		}
@@ -5756,6 +5774,9 @@ func (s *Service) handleUpdateCurrentUser(c *gin.Context) {
 	}
 
 	if err := s.UpdateUser(auditCtx(c), user); err != nil {
+		if writeLastAdministrator(c, err) {
+			return
+		}
 		s.logger.Error("failed to update current user", zap.String("user_id", userID), zap.Error(err))
 		c.JSON(500, gin.H{"error": "internal server error"})
 		return
@@ -7250,23 +7271,35 @@ func (s *Service) handleOffboardUser(c *gin.Context) {
 		return
 	}
 
-	for _, step := range []struct {
-		what string
-		sql  string
-	}{
-		{"disable the account", "UPDATE users SET enabled = false, updated_at = NOW() WHERE id = $1 AND org_id = $2"},
-		{"revoke the API keys", "UPDATE api_keys SET status = 'revoked' WHERE user_id = $1 AND org_id = $2"},
-		{"remove the group memberships", "DELETE FROM group_memberships WHERE user_id = $1 AND org_id = $2"},
-		{"remove the role assignments", "DELETE FROM user_roles WHERE user_id = $1 AND org_id = $2"},
-		{"terminate the sessions", "DELETE FROM sessions WHERE user_id = $1 AND org_id = $2"},
-	} {
-		if _, err := tx.Exec(ctx, step.sql, userID, org.ID); err != nil {
-			s.logger.Error("offboarding step failed; nothing was changed",
-				zap.String("step", step.what),
-				logsafe.String("user_id", userID), zap.Error(err))
-			c.JSON(500, gin.H{"error": "failed to offboard user: could not " + step.what})
-			return
+	failedStep := ""
+	err = jitgrant.KeepAdministrator(ctx, tx, org.ID, func() error {
+		for _, step := range []struct {
+			what string
+			sql  string
+		}{
+			{"disable the account", "UPDATE users SET enabled = false, updated_at = NOW() WHERE id = $1 AND org_id = $2"},
+			{"revoke the API keys", "UPDATE api_keys SET status = 'revoked' WHERE user_id = $1 AND org_id = $2"},
+			{"remove the group memberships", "DELETE FROM group_memberships WHERE user_id = $1 AND org_id = $2"},
+			{"remove the role assignments", "DELETE FROM user_roles WHERE user_id = $1 AND org_id = $2"},
+			{"terminate the sessions", "DELETE FROM sessions WHERE user_id = $1 AND org_id = $2"},
+		} {
+			if _, err := tx.Exec(ctx, step.sql, userID, org.ID); err != nil {
+				failedStep = step.what
+				return err
+			}
 		}
+		failedStep = "check the remaining administrators"
+		return nil
+	})
+	if writeLastAdministrator(c, err) {
+		return
+	}
+	if err != nil {
+		s.logger.Error("offboarding step failed; nothing was changed",
+			zap.String("step", failedStep),
+			logsafe.String("user_id", userID), zap.Error(err))
+		c.JSON(500, gin.H{"error": "failed to offboard user: could not " + failedStep})
+		return
 	}
 
 	// The signal to the SSF receivers rides the same transaction as the
@@ -7715,7 +7748,7 @@ func (s *Service) executeLifecycleAction(ctx context.Context, userID string, act
 		if !ok {
 			return fmt.Errorf("remove_role action missing 'role_id'")
 		}
-		tag, err := s.db.Pool.Exec(ctx,
+		tag, err := jitgrant.ExecKeepingAdministrator(ctx, s.db.Pool, org.ID,
 			"DELETE FROM user_roles WHERE user_id = $1 AND role_id = $2 AND org_id = $3",
 			userID, roleID, org.ID)
 		if err != nil {
@@ -7772,7 +7805,7 @@ func (s *Service) executeLifecycleAction(ctx context.Context, userID string, act
 		return err
 
 	case "disable_user":
-		_, err := s.db.Pool.Exec(ctx,
+		_, err := jitgrant.ExecKeepingAdministrator(ctx, s.db.Pool, org.ID,
 			"UPDATE users SET enabled = false, updated_at = NOW() WHERE id = $1 AND org_id = $2",
 			userID, org.ID)
 		if err != nil {

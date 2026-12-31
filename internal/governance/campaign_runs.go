@@ -375,14 +375,6 @@ func (s *Service) autoRevokeItem(ctx context.Context, orgID, reviewID, itemID st
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	hasAdministrator := func() (ok bool, err error) {
-		err = tx.QueryRow(ctx, `SELECT EXISTS (`+administratorsSQL+`)`, orgID).Scan(&ok)
-		return ok, err
-	}
-	before, err := hasAdministrator()
-	if err != nil {
-		return err
-	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE review_items
 		   SET decision = 'revoked', comments = 'Auto-revoked: campaign deadline expired', decided_at = NOW()
@@ -394,17 +386,13 @@ func (s *Service) autoRevokeItem(ctx context.Context, orgID, reviewID, itemID st
 		return nil // decided since it was listed
 	}
 	users, err := s.revokeItem(ctx, tx, reviewID, itemID, orgID, "system")
-	if err != nil {
-		return err
-	}
-	after, err := hasAdministrator()
-	if err != nil {
-		return err
-	}
-	if before && !after {
+	if errors.Is(err, errLastAdministrator) {
 		s.logger.Warn("campaign deadline: the last administrator keeps the role; its item stays undecided",
 			zap.String("item_id", logsafe.Clean(itemID)))
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err

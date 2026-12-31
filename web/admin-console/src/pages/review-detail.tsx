@@ -26,6 +26,7 @@ import {
 import { Textarea } from '../components/ui/textarea'
 import { Label } from '../components/ui/label'
 import { api } from '../lib/api'
+import { apiErrorMessage } from '../lib/api-error'
 import { QueryError } from '../components/query-error'
 import { useToast } from '../hooks/use-toast'
 
@@ -189,7 +190,7 @@ export function ReviewDetailPage() {
     onError: (error: Error) => {
       toast({
         title: t('common.error'),
-        description: t('pages.reviewDetail.toasts.decisionFailed', { message: error.message }),
+        description: t('pages.reviewDetail.toasts.decisionFailed', { message: apiErrorMessage(error) }),
         variant: 'destructive',
       })
     },
@@ -217,7 +218,7 @@ export function ReviewDetailPage() {
     onError: (error: Error) => {
       toast({
         title: t('common.error'),
-        description: t('pages.reviewDetail.toasts.batchFailed', { message: error.message }),
+        description: t('pages.reviewDetail.toasts.batchFailed', { message: apiErrorMessage(error) }),
         variant: 'destructive',
       })
     },

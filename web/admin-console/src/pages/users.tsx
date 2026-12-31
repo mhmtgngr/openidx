@@ -246,7 +246,7 @@ export function UsersPage() {
     onError: (error: Error) => {
       toast({
         title: t('common.error'),
-        description: t('pages.users.toasts.updateFailed', { message: error.message }),
+        description: t('pages.users.toasts.updateFailed', { message: apiErrorMessage(error) }),
         variant: 'destructive',
       })
     },
@@ -267,7 +267,7 @@ export function UsersPage() {
     onError: (error: Error) => {
       toast({
         title: t('common.error'),
-        description: t('pages.users.toasts.deleteFailed', { message: error.message }),
+        description: t('pages.users.toasts.deleteFailed', { message: apiErrorMessage(error) }),
         variant: 'destructive',
       })
     },
@@ -409,7 +409,7 @@ export function UsersPage() {
       } else {
         toast({
           title: t('common.error'),
-          description: t('pages.users.toasts.rolesUpdateFailed', { message: error.message }),
+          description: t('pages.users.toasts.rolesUpdateFailed', { message: apiErrorMessage(error) }),
           variant: 'destructive',
         })
       }

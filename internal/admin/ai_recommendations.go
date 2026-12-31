@@ -3,14 +3,17 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
+	"github.com/openidx/openidx/internal/jitgrant"
 	"github.com/openidx/openidx/internal/notifications"
 )
 
@@ -213,6 +216,7 @@ type applyOutcome struct {
 	Message string `json:"message"`
 	Count   int    `json:"count,omitempty"`
 	Applied bool   `json:"applied"`
+	Refused bool   `json:"-"`
 }
 
 func (s *Service) handleApplyRecommendation(c *gin.Context) {
@@ -246,7 +250,11 @@ func (s *Service) handleApplyRecommendation(c *gin.Context) {
 		// "Stale accounts have been disabled pending review" and set
 		// status='applied' while disabling nobody, which left the console
 		// showing a resolved recommendation over an unchanged install.
-		c.JSON(http.StatusNotImplemented, gin.H{
+		status := http.StatusNotImplemented
+		if out.Refused {
+			status = http.StatusConflict
+		}
+		c.JSON(status, gin.H{
 			"error":   out.Message,
 			"action":  out.Action,
 			"applied": false,
@@ -313,28 +321,25 @@ func (s *Service) applyRecommendation(ctx context.Context, orgID string, r Recom
 		// and the tokens are revoked per user. Without the ids there is
 		// nothing to revoke: the statement would disable an arbitrary number
 		// of accounts and leave every one of their access tokens answering.
-		rows, err := s.db.Pool.Query(ctx, `
-			UPDATE users SET enabled = false, updated_at = NOW()
-			WHERE org_id = $1 AND enabled = true
-			AND (last_login_at IS NULL OR last_login_at < NOW() - INTERVAL '90 days')
-			RETURNING id`, orgID)
+		var disabled []string
+		err := jitgrant.InTxKeepingAdministrator(ctx, s.db.Pool, orgID, func(tx pgx.Tx) error {
+			rows, err := tx.Query(ctx, `
+				UPDATE users SET enabled = false, updated_at = NOW()
+				WHERE org_id = $1 AND enabled = true
+				AND (last_login_at IS NULL OR last_login_at < NOW() - INTERVAL '90 days')
+				RETURNING id::text`, orgID)
+			if err != nil {
+				return err
+			}
+			disabled, err = pgx.CollectRows(rows, pgx.RowTo[string])
+			return err
+		})
+		if errors.Is(err, jitgrant.ErrLastAdministrator) {
+			return applyOutcome{Action: "refused", Message: "no account was disabled: " + err.Error(), Refused: true}
+		}
 		if err != nil {
 			s.logger.Error("apply recommendation: stale account cleanup failed", zap.Error(err))
 			return applyOutcome{Action: "failed", Message: "could not disable the stale accounts"}
-		}
-		var disabled []string
-		for rows.Next() {
-			var id string
-			if scanErr := rows.Scan(&id); scanErr == nil {
-				disabled = append(disabled, id)
-			}
-		}
-		rows.Close()
-		if rerr := rows.Err(); rerr != nil {
-			// The UPDATE has committed by now; a read error here means the id
-			// list is short, so say so rather than under-revoking in silence.
-			s.logger.Error("apply recommendation: stale accounts were disabled but the id list is incomplete; "+
-				"some of their access tokens were not revoked", zap.Error(rerr))
 		}
 		for _, id := range disabled {
 			s.revokeAfterSever(ctx, id, "stale account cleanup")

@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../lib/api'
+import { apiErrorMessage } from '../lib/api-error'
 import { useToast } from '../hooks/use-toast'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Badge } from '../components/ui/badge'
@@ -158,7 +159,7 @@ export function AIRecommendationsPage() {
     onError: (err: Error) => {
       toast({
         title: t('pages.aiRecommendations.toast.notApplied'),
-        description: err.message,
+        description: apiErrorMessage(err),
         variant: 'destructive',
       })
     },

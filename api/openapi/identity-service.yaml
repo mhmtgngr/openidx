@@ -379,6 +379,8 @@ paths:
           description: User updated
         '400':
           description: The body is malformed, or has no `userName` (`name_required`).
+        '409':
+          description: Refused; it would leave the organization without an administrator
     delete:
       tags: [Users]
       summary: Delete user
@@ -390,6 +392,8 @@ paths:
           description: User deleted
         '404':
           description: User not found
+        '409':
+          description: Refused; it would leave the organization without an administrator
 
   # --- User Roles ---
   /api/v1/identity/users/{id}/roles:
@@ -447,6 +451,8 @@ paths:
       responses:
         '200':
           description: Roles updated
+        '409':
+          description: Refused; it would leave the organization without an administrator
 
   /api/v1/identity/users/{id}/roles/{roleId}:
     delete:
@@ -463,6 +469,8 @@ paths:
       responses:
         '204':
           description: Role removed
+        '409':
+          description: Refused; it would leave the organization without an administrator
 
   # --- Sessions ---
   /api/v1/identity/users/{id}/sessions:
@@ -561,6 +569,8 @@ paths:
           description: >-
             `reserved_role_name`: a role outside the install's default
             organization may not be renamed to `super_admin`.
+        '409':
+          description: Refused; it would leave the organization without an administrator
     delete:
       tags: [Roles]
       summary: Delete role
@@ -570,6 +580,8 @@ paths:
       responses:
         '204':
           description: Role deleted
+        '409':
+          description: Refused; it would leave the organization without an administrator
 
   # --- Permissions ---
   /api/v1/identity/permissions:

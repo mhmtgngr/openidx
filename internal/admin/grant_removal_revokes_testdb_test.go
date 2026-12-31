@@ -140,13 +140,22 @@ func TestABulkRoleRemovalCutsTheTokensOfEveryUserItTouched(t *testing.T) {
 	ctx := context.Background()
 
 	if _, err := pool.Exec(ctx, `
+		DROP TABLE IF EXISTS user_roles;
 		CREATE TABLE user_roles (user_id uuid, role_id uuid, org_id uuid, assigned_at timestamptz, expires_at timestamptz,
 			PRIMARY KEY (user_id, role_id));
 		CREATE TABLE group_memberships (user_id uuid, group_id uuid, org_id uuid, joined_at timestamptz, expires_at timestamptz);
 		CREATE TABLE bulk_operations (id uuid PRIMARY KEY, org_id uuid, status text,
 			processed_items int, success_count int, error_count int, errors jsonb, completed_at timestamptz);
 		CREATE TABLE bulk_operation_items (operation_id uuid, entity_id uuid, org_id uuid,
-			status text, error_message text, processed_at timestamptz);`); err != nil {
+			status text, error_message text, processed_at timestamptz);
+		-- what the last-administrator check (internal/jitgrant) reads
+		CREATE TABLE IF NOT EXISTS users (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid);
+		ALTER TABLE users ADD COLUMN IF NOT EXISTS enabled boolean DEFAULT true,
+			ADD COLUMN IF NOT EXISTS user_type varchar(16) DEFAULT 'internal',
+			ADD COLUMN IF NOT EXISTS created_at timestamptz DEFAULT now();
+		CREATE TABLE IF NOT EXISTS roles (id uuid PRIMARY KEY, org_id uuid, name varchar(255));
+		CREATE TABLE IF NOT EXISTS user_roles (user_id uuid, role_id uuid, org_id uuid, expires_at timestamptz);
+	`); err != nil {
 		t.Fatalf("schema: %v", err)
 	}
 
@@ -189,12 +198,21 @@ func TestABulkGroupRemovalCutsTheTokensOfEveryUserItTouched(t *testing.T) {
 	ctx := context.Background()
 
 	if _, err := pool.Exec(ctx, `
+		DROP TABLE IF EXISTS user_roles;
 		CREATE TABLE user_roles (user_id uuid, role_id uuid, org_id uuid, assigned_at timestamptz, expires_at timestamptz);
 		CREATE TABLE group_memberships (user_id uuid, group_id uuid, org_id uuid, joined_at timestamptz, expires_at timestamptz);
 		CREATE TABLE bulk_operations (id uuid PRIMARY KEY, org_id uuid, status text,
 			processed_items int, success_count int, error_count int, errors jsonb, completed_at timestamptz);
 		CREATE TABLE bulk_operation_items (operation_id uuid, entity_id uuid, org_id uuid,
-			status text, error_message text, processed_at timestamptz);`); err != nil {
+			status text, error_message text, processed_at timestamptz);
+		-- what the last-administrator check (internal/jitgrant) reads
+		CREATE TABLE IF NOT EXISTS users (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid);
+		ALTER TABLE users ADD COLUMN IF NOT EXISTS enabled boolean DEFAULT true,
+			ADD COLUMN IF NOT EXISTS user_type varchar(16) DEFAULT 'internal',
+			ADD COLUMN IF NOT EXISTS created_at timestamptz DEFAULT now();
+		CREATE TABLE IF NOT EXISTS roles (id uuid PRIMARY KEY, org_id uuid, name varchar(255));
+		CREATE TABLE IF NOT EXISTS user_roles (user_id uuid, role_id uuid, org_id uuid, expires_at timestamptz);
+	`); err != nil {
 		t.Fatalf("schema: %v", err)
 	}
 
@@ -235,13 +253,22 @@ func TestABulkRoleAssignmentCutsNobody(t *testing.T) {
 	_ = general
 
 	if _, err := pool.Exec(ctx, `
+		DROP TABLE IF EXISTS user_roles;
 		CREATE TABLE user_roles (user_id uuid, role_id uuid, org_id uuid, assigned_at timestamptz, expires_at timestamptz,
 			PRIMARY KEY (user_id, role_id));
 		CREATE TABLE group_memberships (user_id uuid, group_id uuid, org_id uuid, joined_at timestamptz, expires_at timestamptz);
 		CREATE TABLE bulk_operations (id uuid PRIMARY KEY, org_id uuid, status text,
 			processed_items int, success_count int, error_count int, errors jsonb, completed_at timestamptz);
 		CREATE TABLE bulk_operation_items (operation_id uuid, entity_id uuid, org_id uuid,
-			status text, error_message text, processed_at timestamptz);`); err != nil {
+			status text, error_message text, processed_at timestamptz);
+		-- what the last-administrator check (internal/jitgrant) reads
+		CREATE TABLE IF NOT EXISTS users (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid);
+		ALTER TABLE users ADD COLUMN IF NOT EXISTS enabled boolean DEFAULT true,
+			ADD COLUMN IF NOT EXISTS user_type varchar(16) DEFAULT 'internal',
+			ADD COLUMN IF NOT EXISTS created_at timestamptz DEFAULT now();
+		CREATE TABLE IF NOT EXISTS roles (id uuid PRIMARY KEY, org_id uuid, name varchar(255));
+		CREATE TABLE IF NOT EXISTS user_roles (user_id uuid, role_id uuid, org_id uuid, expires_at timestamptz);
+	`); err != nil {
 		t.Fatalf("schema: %v", err)
 	}
 

@@ -54,6 +54,8 @@ const (
 	errItemRevoked    = decisionRefusal("a revoked item is final: grant the access again instead")
 	errDecisionValue  = decisionRefusal("the decision must be approved, revoked or flagged")
 	errUndecidedItems = decisionRefusal("every item must be decided before the review is completed")
+
+	errLastAdministrator = decisionRefusal("this would leave the organization without an administrator: make someone else an administrator first")
 )
 
 // checkReviewDecision refuses a decision on a review that is not in progress,

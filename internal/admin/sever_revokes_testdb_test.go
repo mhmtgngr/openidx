@@ -95,7 +95,15 @@ func newAdminSeverService(t *testing.T, pool *pgxpool.Pool, general, revocationD
 			username varchar(255), email varchar(255),
 			enabled boolean DEFAULT true,
 			last_login_at timestamptz,
-			updated_at timestamptz DEFAULT NOW());`)
+			updated_at timestamptz DEFAULT NOW());
+		-- what the last-administrator check (internal/jitgrant) reads
+		CREATE TABLE IF NOT EXISTS users (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid);
+		ALTER TABLE users ADD COLUMN IF NOT EXISTS enabled boolean DEFAULT true,
+			ADD COLUMN IF NOT EXISTS user_type varchar(16) DEFAULT 'internal',
+			ADD COLUMN IF NOT EXISTS created_at timestamptz DEFAULT now();
+		CREATE TABLE IF NOT EXISTS roles (id uuid PRIMARY KEY, org_id uuid, name varchar(255));
+		CREATE TABLE IF NOT EXISTS user_roles (user_id uuid, role_id uuid, org_id uuid, expires_at timestamptz);
+	`)
 	require.NoError(t, err)
 	return &Service{
 		db:     &database.PostgresDB{Pool: database.NewScopedPool(pool)},

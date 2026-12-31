@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -13,8 +14,9 @@ vi.mock('../lib/api', () => ({
   },
 }))
 
+const toast = vi.hoisted(() => vi.fn())
 vi.mock('../hooks/use-toast', () => ({
-  useToast: () => ({ toast: vi.fn() }),
+  useToast: () => ({ toast }),
 }))
 
 import { LifecycleWorkflowsPage } from './lifecycle-workflows'
@@ -104,5 +106,25 @@ describe('LifecycleWorkflowsPage', () => {
 
     expect(await screen.findByText('Engineer onboarding')).toBeInTheDocument()
     expect(screen.getByText('Standard offboarding')).toBeInTheDocument()
+  })
+  it('shows why a run failed instead of reporting it as done', async () => {
+    const reason = 'this would leave the organization without an administrator'
+    vi.mocked(api.post).mockResolvedValue({
+      status: 'failed',
+      actions_completed: [],
+      actions_failed: [{ type: 'disable_user', error: reason }],
+    })
+    const user = userEvent.setup()
+    render(<LifecycleWorkflowsPage />, { wrapper: createWrapper() })
+    const row = (await screen.findByText('Engineer onboarding')).closest('tr')!
+    const buttons = row.querySelectorAll('button')
+    await user.click(buttons[buttons.length - 1])
+    await user.click(await screen.findByRole('menuitem', { name: /execute/i }))
+    await user.type(await screen.findByPlaceholderText(/user/i), 'user-1')
+    await user.click(screen.getByRole('button', { name: /^execute/i }))
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: reason, variant: 'destructive' })),
+    )
+    expect(toast).toHaveBeenCalledTimes(1)
   })
 })

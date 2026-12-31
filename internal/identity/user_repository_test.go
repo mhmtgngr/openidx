@@ -97,6 +97,8 @@ func (f *fakeUserRepository) Update(_ context.Context, u *User) error {
 	return nil
 }
 
+func (*fakeUserRepository) PrepareDelete(context.Context, string) error { return nil }
+
 func (f *fakeUserRepository) Delete(_ context.Context, id string) error {
 	u, ok := f.byID[id]
 	if !ok {

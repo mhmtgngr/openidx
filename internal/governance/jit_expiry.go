@@ -124,7 +124,7 @@ func (s *Service) revokeExpiredJITAccess(ctx context.Context) {
 
 		// Sever the user's live overlay circuits too (Wave B2): a JIT grant that
 		// expired shouldn't leave an open circuit until the app closes it.
-		s.enqueueNetworkRevocation(ctx, requesterID, orgID, "jit_expiry")
+		_ = s.enqueueNetworkRevocation(ctx, s.db.Pool, requesterID, orgID, "jit_expiry")
 
 		// AND cut the tokens the elevation was issued into. The two severs
 		// above end different things and neither ends this one: the DELETE

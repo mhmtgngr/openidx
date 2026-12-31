@@ -30,6 +30,7 @@ import (
 	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/middleware"
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/jitgrant"
 	"github.com/openidx/openidx/internal/revocation"
 	"github.com/openidx/openidx/internal/vault"
 )
@@ -732,14 +733,26 @@ func (s *Service) revokeReviewItemAccess(ctx context.Context, tx pgx.Tx, itemID,
 	if userID == nil || resourceID == nil {
 		return "", nil
 	}
-	if err := revokeResourceAssignment(ctx, tx, resourceType, *userID, *resourceID, orgID); err != nil {
+	err := jitgrant.KeepAdministrator(ctx, tx, orgID, func() error {
+		return revokeResourceAssignment(ctx, tx, resourceType, *userID, *resourceID, orgID)
+	})
+	if errors.Is(err, jitgrant.ErrLastAdministrator) {
+		return "", errLastAdministrator
+	}
+	if err != nil {
 		return "", fmt.Errorf("revoke access for review item %s: %w", itemID, err)
 	}
 
 	// Hand a circuit-severance intent to the access-service so this revoke also
 	// severs the user's live overlay circuits (Wave B2). Best-effort; the DB
 	// removal above + attribute reconcile already deny new dials.
-	s.enqueueNetworkRevocation(ctx, *userID, orgID, "access_review")
+	// Written with the revocation, so a decision that is rolled back severs
+	// nobody; in a savepoint, so a failed write does not fail the revocation.
+	if err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+		return s.enqueueNetworkRevocation(ctx, sp, *userID, orgID, "access_review")
+	}); err != nil && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 
 	// Audit the revocation in the same transaction: if the revoke rolls back, so
 	// does its audit row. actor = the reviewer, target = the affected user.

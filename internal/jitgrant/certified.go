@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // AdministratorsSQL lists the organization's ($1) administrators who can sign
@@ -17,16 +18,21 @@ const AdministratorsSQL = `
 	 WHERE u.org_id = $1 AND u.enabled AND COALESCE(u.user_type, '') <> 'external'
 	 ORDER BY r.name, u.created_at, u.id`
 
-// ErrLastAdministrator is what RevokeKeepingAdministrator answers instead of
-// leaving the organization with no administrator.
-var ErrLastAdministrator = errors.New("this is the organization's last administrator role")
+// ErrLastAdministrator is what a change answers instead of leaving the
+// organization with no administrator who can sign in.
+var ErrLastAdministrator = errors.New("this would leave the organization without an administrator: make someone else an administrator first")
 
-// RevokeKeepingAdministrator is RevokeCertified, refused with
-// ErrLastAdministrator when it would leave the organization with no
-// administrator who can sign in. The caller then rolls tx back. The
-// administrator roles stay locked until tx ends, so of two revocations the
-// second sees what the first removed.
-func RevokeKeepingAdministrator(ctx context.Context, tx pgx.Tx, resourceType string, userID, resourceID *string, orgID string) error {
+// KeepAdministrator runs change, a write to who holds a role or which account
+// is enabled, and answers ErrLastAdministrator when it took the organization's
+// last administrator who can sign in. The caller then rolls tx back. The
+// administrator roles stay locked until tx ends, so of two changes the second
+// sees what the first removed. An organization that had no administrator before
+// the change is not held to it.
+//
+// It is for administration: a role, an account or a review decision. What cuts
+// a compromised account (the kill switch, quarantine, risk and SSF responses),
+// what a time window ends, and a data-subject request do not go through it.
+func KeepAdministrator(ctx context.Context, tx pgx.Tx, orgID string, change func() error) error {
 	if _, err := tx.Exec(ctx,
 		`SELECT id FROM roles WHERE org_id = $1 AND name IN ('admin', 'super_admin') ORDER BY id FOR NO KEY UPDATE`, orgID); err != nil {
 		return err
@@ -39,7 +45,7 @@ func RevokeKeepingAdministrator(ctx context.Context, tx pgx.Tx, resourceType str
 	if err != nil {
 		return err
 	}
-	if err := RevokeCertified(ctx, tx, resourceType, userID, resourceID, orgID); err != nil {
+	if err := change(); err != nil {
 		return err
 	}
 	after, err := hasAdministrator()
@@ -50,6 +56,42 @@ func RevokeKeepingAdministrator(ctx context.Context, tx pgx.Tx, resourceType str
 		return ErrLastAdministrator
 	}
 	return nil
+}
+
+// Beginner starts a transaction: the pool.
+type Beginner interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+// InTxKeepingAdministrator is KeepAdministrator in a transaction of its own,
+// committed when change is kept and rolled back otherwise.
+func InTxKeepingAdministrator(ctx context.Context, db Beginner, orgID string, change func(pgx.Tx) error) error {
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := KeepAdministrator(ctx, tx, orgID, func() error { return change(tx) }); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// ExecKeepingAdministrator runs one statement through InTxKeepingAdministrator.
+func ExecKeepingAdministrator(ctx context.Context, db Beginner, orgID, sql string, args ...any) (pgconn.CommandTag, error) {
+	var tag pgconn.CommandTag
+	err := InTxKeepingAdministrator(ctx, db, orgID, func(tx pgx.Tx) (err error) {
+		tag, err = tx.Exec(ctx, sql, args...)
+		return err
+	})
+	return tag, err
+}
+
+// RevokeKeepingAdministrator is RevokeCertified through KeepAdministrator.
+func RevokeKeepingAdministrator(ctx context.Context, tx pgx.Tx, resourceType string, userID, resourceID *string, orgID string) error {
+	return KeepAdministrator(ctx, tx, orgID, func() error {
+		return RevokeCertified(ctx, tx, resourceType, userID, resourceID, orgID)
+	})
 }
 
 // RevokeCertified removes the access an attestation item names, for a
