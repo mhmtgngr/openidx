@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/openidx/openidx/internal/jitgrant"
 	"github.com/openidx/openidx/internal/notifications"
 )
 
@@ -537,8 +539,11 @@ func (s *Service) remediateFinding(ctx context.Context, orgID, checkType, entity
 		if entityType != "user" || entityID == "" {
 			return remediationOutcome{Action: "manual_review_required", Message: "the finding names no user to disable", Resolved: false}
 		}
-		tag, err := s.db.Pool.Exec(ctx,
+		tag, err := jitgrant.ExecKeepingAdministrator(ctx, s.db.Pool, orgID,
 			"UPDATE users SET enabled = false, updated_at = NOW() WHERE id = $1 AND org_id = $2 AND enabled = true", entityID, orgID)
+		if errors.Is(err, jitgrant.ErrLastAdministrator) {
+			return remediationOutcome{Action: "manual_review_required", Message: err.Error(), Resolved: false}
+		}
 		if err != nil {
 			s.logger.Error("ISPM remediation: disable account failed", zap.Error(err))
 			return remediationOutcome{Action: "failed", Message: "could not disable the account", Resolved: false}

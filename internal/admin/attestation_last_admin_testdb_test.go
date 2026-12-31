@@ -2,11 +2,14 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/openidx/openidx/internal/jitgrant"
 )
 
 // adminGrant seeds a user of org A holding the admin role, and returns the
@@ -120,5 +123,49 @@ func TestAttestationRevocationWaitsForAnotherRemovingAnAdministrator(t *testing.
 	}
 	if f.count(`SELECT count(*) FROM user_roles WHERE user_id = $1 AND role_id = $2`, second, role) != 1 {
 		t.Error("the organization has no administrator left")
+	}
+}
+
+// Bulk operations, lifecycle policies, posture remediation and the stale
+// account recommendation keep the organization's last administrator, and say so.
+func TestAccountActionsKeepTheLastAdministrator(t *testing.T) {
+	f, cleanup := newAttFixture(t)
+	if f == nil {
+		return
+	}
+	defer cleanup()
+	first, role, _ := f.adminGrant("act-first-admin")
+	last, _, _ := f.adminGrant("act-last-admin")
+	administrators := func() int {
+		return f.count(`SELECT count(*) FROM (`+jitgrant.AdministratorsSQL+`) a`, f.orgA)
+	}
+	bulk := func(kind, params string, users ...string) (succeeded, failed int) {
+		var op string
+		if err := f.db.Pool.QueryRow(f.ctx, `INSERT INTO bulk_operations (org_id, type, status, total_items)
+			VALUES ($1, $2, 'running', $3) RETURNING id::text`, f.orgA, kind, len(users)).Scan(&op); err != nil {
+			t.Fatal(err)
+		}
+		f.svc.executeBulkOperation(f.orgA, op, kind, users, json.RawMessage(params))
+		return f.count(`SELECT success_count FROM bulk_operations WHERE id = $1`, op),
+			f.count(`SELECT error_count FROM bulk_operations WHERE id = $1`, op)
+	}
+	if ok, bad := bulk("disable_users", `{}`, first, last); ok != 1 || bad != 1 || administrators() != 1 {
+		t.Fatalf("bulk disable of both administrators: %d done, %d refused, %d left; want 1 of each", ok, bad, administrators())
+	}
+	if ok, _ := bulk("delete_users", `{}`, last); ok != 0 {
+		t.Error("bulk delete removed the last administrator")
+	}
+	if ok, _ := bulk("remove_role", `{"role_id":"`+role+`"}`, last); ok != 0 {
+		t.Error("bulk remove_role removed the last administrator")
+	}
+	for _, action := range []string{"disable", "delete"} {
+		f.svc.executeLifecyclePolicy(f.orgA, "00000000-0000-0000-0000-0000000000ff",
+			LifecyclePolicy{Actions: json.RawMessage(`{"action":"` + action + `"}`)}, []AffectedUser{{ID: last}})
+	}
+	if out := f.svc.remediateFinding(f.ctx, f.orgA, "stale_accounts", "user", last); out.Resolved {
+		t.Errorf("posture remediation: %+v, want the finding left open", out)
+	}
+	if administrators() != 1 {
+		t.Fatal("the last administrator is gone")
 	}
 }

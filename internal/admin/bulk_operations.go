@@ -12,6 +12,7 @@ import (
 
 	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/jitgrant"
 )
 
 // BulkOperation represents a bulk operation on multiple entities
@@ -185,7 +186,7 @@ func (s *Service) executeBulkOperation(orgID, opID, opType string, userIDs []str
 			tag, err := s.db.Pool.Exec(ctx, "UPDATE users SET enabled = true, updated_at = NOW() WHERE id = $1 AND org_id = $2", uid, orgID)
 			errMsg = bulkActionResult(tag, err)
 		case "disable_users":
-			tag, err := s.db.Pool.Exec(ctx, "UPDATE users SET enabled = false, updated_at = NOW() WHERE id = $1 AND org_id = $2", uid, orgID)
+			tag, err := jitgrant.ExecKeepingAdministrator(ctx, s.db.Pool, orgID, "UPDATE users SET enabled = false, updated_at = NOW() WHERE id = $1 AND org_id = $2", uid, orgID)
 			errMsg = bulkActionResult(tag, err)
 			if errMsg == "" {
 				s.revokeAfterSever(ctx, uid, "bulk disable_users")
@@ -193,7 +194,7 @@ func (s *Service) executeBulkOperation(orgID, opID, opType string, userIDs []str
 				s.signalAfterSever(ctx, orgID, uid, "bulk disable_users")
 			}
 		case "delete_users":
-			tag, err := s.db.Pool.Exec(ctx, "DELETE FROM users WHERE id = $1 AND org_id = $2", uid, orgID)
+			tag, err := jitgrant.ExecKeepingAdministrator(ctx, s.db.Pool, orgID, "DELETE FROM users WHERE id = $1 AND org_id = $2", uid, orgID)
 			errMsg = bulkActionResult(tag, err)
 			if errMsg == "" {
 				s.revokeAfterSever(ctx, uid, "bulk delete_users")
@@ -231,7 +232,7 @@ func (s *Service) executeBulkOperation(orgID, opID, opType string, userIDs []str
 				// never held the role, and cutting there is a logout that took
 				// nothing away. Outside a transaction (each Exec runs on the
 				// pool), so the delete has committed by the time this runs.
-				tag, err := s.db.Pool.Exec(ctx, "DELETE FROM user_roles WHERE user_id = $1 AND role_id = $2 AND org_id = $3", uid, roleID, orgID)
+				tag, err := jitgrant.ExecKeepingAdministrator(ctx, s.db.Pool, orgID, "DELETE FROM user_roles WHERE user_id = $1 AND role_id = $2 AND org_id = $3", uid, roleID, orgID)
 				if err != nil {
 					errMsg = err.Error()
 				} else if tag.RowsAffected() > 0 {

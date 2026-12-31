@@ -35,6 +35,7 @@ import {
 import { TableSkeleton } from '../components/ui/skeleton'
 import { QueryError } from '../components/query-error'
 import { api } from '../lib/api'
+import { apiErrorMessage } from '../lib/api-error'
 import { useToast } from '../hooks/use-toast'
 
 interface Role {
@@ -185,7 +186,7 @@ export function RolesPage() {
         title: t('common.error'),
         description: reservedRoleName(error)
           ? t('pages.roles.toasts.reservedName')
-          : t('pages.roles.toasts.updateFailed', { message: error.message }),
+          : t('pages.roles.toasts.updateFailed', { message: apiErrorMessage(error) }),
         variant: 'destructive',
       })
     },
@@ -207,7 +208,7 @@ export function RolesPage() {
     onError: (error: Error) => {
       toast({
         title: t('common.error'),
-        description: t('pages.roles.toasts.deleteFailed', { message: error.message }),
+        description: t('pages.roles.toasts.deleteFailed', { message: apiErrorMessage(error) }),
         variant: 'destructive',
       })
     },

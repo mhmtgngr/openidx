@@ -41,7 +41,15 @@ func roleLossPool(t *testing.T) *pgxpool.Pool {
 			org_id uuid, timestamp timestamptz DEFAULT NOW(),
 			event_type text, category text, action text, outcome text,
 			actor_id text, actor_type text, actor_ip text,
-			target_id text, target_type text, resource_id text, details jsonb)`)
+			target_id text, target_type text, resource_id text, details jsonb);
+		-- what the last-administrator check (internal/jitgrant) reads
+		CREATE TABLE IF NOT EXISTS users (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid);
+		ALTER TABLE users ADD COLUMN IF NOT EXISTS enabled boolean DEFAULT true,
+			ADD COLUMN IF NOT EXISTS user_type varchar(16) DEFAULT 'internal',
+			ADD COLUMN IF NOT EXISTS created_at timestamptz DEFAULT now();
+		CREATE TABLE IF NOT EXISTS roles (id uuid PRIMARY KEY, org_id uuid, name varchar(255));
+		CREATE TABLE IF NOT EXISTS user_roles (user_id uuid, role_id uuid, org_id uuid, expires_at timestamptz);
+	`)
 	require.NoError(t, err)
 	return pool
 }

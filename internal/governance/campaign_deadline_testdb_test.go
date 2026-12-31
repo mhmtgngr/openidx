@@ -405,3 +405,46 @@ func TestACampaignNamingAReviewerWhoCannotReviewIsRefused(t *testing.T) {
 		t.Errorf("update to an enabled member: %v", err)
 	}
 }
+
+// A reviewer's revocation, single or in a batch, never takes away the
+// organization's last administrator: the answer is a refusal, the item stays
+// undecided and the role stays. One of two administrators can be revoked.
+func TestAnAccessReviewRevocationKeepsTheLastAdministrator(t *testing.T) {
+	f, cleanup := newCampaignFixture(t, -1)
+	if f == nil {
+		return
+	}
+	defer cleanup()
+	f.exec(`DELETE FROM user_roles ur USING roles r WHERE r.id = ur.role_id AND ur.org_id = $1
+		AND r.name IN ('admin', 'super_admin') AND ur.user_id <> $2`, f.org, f.admin)
+	f.exec(`INSERT INTO user_roles (user_id, role_id, org_id)
+		SELECT $1, id, org_id FROM roles WHERE org_id = $2 AND name = 'admin'`, f.owner, f.org)
+	run := f.run(ScheduledCampaign{ReviewerStrategy: "specific_user", ReviewerID: &f.manager})
+	item := func(user string) string {
+		return f.scalar(`SELECT i.id::text FROM review_items i JOIN roles r ON r.id::text = i.resource_id::text
+			WHERE i.review_id = $1 AND i.user_id = $2 AND r.name = 'admin'`, *run.ReviewID, user)
+	}
+	first, last := item(f.owner), item(f.admin)
+	other := f.scalar(`SELECT id::text FROM review_items WHERE review_id = $1 AND user_id = $2`, *run.ReviewID, f.person)
+	if err := f.s.SubmitReviewDecision(f.ctx, *run.ReviewID, first, ReviewDecisionRevoked, "left", f.manager); err != nil {
+		t.Fatalf("revoking one of two administrators: %v", err)
+	}
+	for name, err := range map[string]error{
+		"single": f.s.SubmitReviewDecision(f.ctx, *run.ReviewID, last, ReviewDecisionRevoked, "left", f.manager),
+		"batch":  f.s.BatchSubmitDecisions(f.ctx, *run.ReviewID, []string{other, last}, ReviewDecisionRevoked, "left", f.manager),
+	} {
+		var refused decisionRefusal
+		if !errors.As(err, &refused) {
+			t.Errorf("%s: %v, want a refusal", name, err)
+		}
+	}
+	if got := f.count(`review_items WHERE id = $1 AND decision = 'pending'`, last); got != "1" {
+		t.Error("the refused item is decided")
+	}
+	if got := f.count(`user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.org_id = $1 AND r.name = 'admin'`, f.org); got != "1" {
+		t.Errorf("%s administrators left, want 1", got)
+	}
+	if got := f.count(`network_revocation_queue WHERE user_id = $1`, f.person) + f.count(`network_revocation_queue WHERE user_id = $1`, f.owner); got != "01" {
+		t.Errorf("network revocations queued for the rolled-back and the committed decision: %s, want 01", got)
+	}
+}

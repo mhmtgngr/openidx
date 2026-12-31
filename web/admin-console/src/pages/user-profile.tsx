@@ -14,6 +14,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useToast } from '../hooks/use-toast'
 import { useFactorProof } from '../hooks/use-factor-proof'
 import { api, UserProfile, MFASetupResponse, MFAEnableResponse } from '../lib/api'
+import { apiErrorBody, apiErrorMessage } from '../lib/api-error'
 import { ProofCancelled, proofRefusalMessageKey } from '../lib/factor-proof'
 import { resolveOAuthURL } from '../lib/oauth-url'
 import { LoadingSpinner } from '../components/ui/loading-spinner'
@@ -172,7 +173,9 @@ export function UserProfilePage() {
     },
     onError: (e: unknown) => {
       if (proofFailure(e)) return
-      toast({ title: t('common.error'), description: t('pages.profile.toasts.profileUpdateFailed'), variant: 'destructive' })
+      const body = apiErrorBody(e)
+      const reason = body?.code === 'last_administrator' ? apiErrorMessage(e) : t('pages.profile.toasts.profileUpdateFailed')
+      toast({ title: t('common.error'), description: reason, variant: 'destructive' })
     },
   })
 

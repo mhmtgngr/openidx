@@ -983,7 +983,7 @@ func (s *Service) handleDecideAttestationItem(c *gin.Context) {
 	if req.Decision == "revoked" {
 		err := jitgrant.RevokeKeepingAdministrator(ctx, tx, resourceType, userID, resourceID, org.ID)
 		if errors.Is(err, jitgrant.ErrLastAdministrator) {
-			c.JSON(http.StatusConflict, gin.H{"error": "this would remove the organization's last administrator: make someone else an administrator first"})
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 			return
 		}
 		if err != nil {

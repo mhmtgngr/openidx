@@ -190,9 +190,15 @@ export function LifecycleWorkflowsPage() {
 
   const executeMutation = useMutation({
     mutationFn: ({ id, user_id }: { id: string; user_id: string }) =>
-      api.post(`/api/v1/identity/lifecycle/workflows/${id}/execute`, { user_id }),
-    onSuccess: () => {
+      api.post<LifecycleExecution>(`/api/v1/identity/lifecycle/workflows/${id}/execute`, { user_id }),
+    onSuccess: (execution) => {
       queryClient.invalidateQueries({ queryKey: ['lifecycle-executions'] })
+      // A run answers 200 also when an action failed or was refused.
+      if (execution?.status === 'failed') {
+        const reasons = (execution.actions_failed ?? []).map(a => a.error).filter(Boolean).join('; ')
+        toast({ title: t('common.error'), description: reasons || execution.error, variant: 'destructive' })
+        return
+      }
       toast({ title: t('common.success'), description: t('pages.lifecycleWorkflows.executed'), variant: 'success' })
       setExecuteModal(false)
       setExecuteUserId('')

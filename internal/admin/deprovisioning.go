@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/jitgrant"
 )
 
 // LifecyclePolicy represents an automated de-provisioning policy
@@ -521,14 +523,14 @@ func (s *Service) executeLifecyclePolicy(orgID, execID string, p LifecyclePolicy
 		var err error
 		switch action {
 		case "disable":
-			_, err = s.db.Pool.Exec(ctx, "UPDATE users SET enabled = false, updated_at = NOW() WHERE id = $1 AND org_id = $2", u.ID, orgID)
+			_, err = jitgrant.ExecKeepingAdministrator(ctx, s.db.Pool, orgID, "UPDATE users SET enabled = false, updated_at = NOW() WHERE id = $1 AND org_id = $2", u.ID, orgID)
 			if err == nil {
 				s.revokeAfterSever(ctx, u.ID, "lifecycle policy disable")
 				s.endSessionsAfterDisable(ctx, orgID, u.ID, "lifecycle policy disable")
 				s.signalAfterSever(ctx, orgID, u.ID, "lifecycle policy disable")
 			}
 		case "delete":
-			_, err = s.db.Pool.Exec(ctx, "DELETE FROM users WHERE id = $1 AND org_id = $2", u.ID, orgID)
+			_, err = jitgrant.ExecKeepingAdministrator(ctx, s.db.Pool, orgID, "DELETE FROM users WHERE id = $1 AND org_id = $2", u.ID, orgID)
 			if err == nil {
 				s.revokeAfterSever(ctx, u.ID, "lifecycle policy delete")
 				s.signalAfterSever(ctx, orgID, u.ID, "lifecycle policy delete")
@@ -543,6 +545,11 @@ func (s *Service) executeLifecyclePolicy(orgID, execID string, p LifecyclePolicy
 		status := "success"
 		if err != nil {
 			status = "error"
+			s.logger.Error("a lifecycle policy could not act on an account",
+				logsafe.String("execution_id", execID), logsafe.String("user_id", u.ID), zap.Error(err))
+			if errors.Is(err, jitgrant.ErrLastAdministrator) {
+				u.Reason += "; kept: " + err.Error()
+			}
 		}
 		actionsTaken = append(actionsTaken, map[string]string{
 			"user_id": u.ID, "username": u.Username, "action": action, "status": status, "reason": u.Reason,

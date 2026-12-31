@@ -67,6 +67,10 @@ var severRegister = map[string]struct{ verdict, reason string }{
 			"so a concurrent refresh grant cannot slip through against a still-present user. Verified by " +
 			"reading that caller; this function is the row removal and nothing else, as its own comment says."},
 
+	"internal/identity/user_repository.go::PrepareDelete": {revokedByCaller,
+		"Service.DeleteUser calls this and then deprovisionUser -- which writes the marker -- before the row is " +
+			"deleted. This is the refusal of the organization's last administrator, made before anything is cut."},
+
 	"internal/identity/user_repository.go::Update": {revokedByCaller,
 		"Service.UpdateUser calls this and then deprovisionUser -- which writes the marker -- whenever the edit " +
 			"leaves the account disabled. Verified by reading that caller. This function writes the row, and enqueues " +
@@ -420,6 +424,9 @@ var signalRegister = map[string]string{
 	// the partner that originated it, and two OpenIDX deployments subscribed
 	// to each other would loop. A receiver applies; it does not originate.
 	"internal/oauth/ssf_receiver.go::applyCAEPEvent": "receiver of a partner-originated event; re-emitting would echo it (and loop between two mutually subscribed deployments)",
+
+	// The first step of a deletion. The signal is sent by the row's Delete.
+	"internal/identity/user_repository.go::PrepareDelete": "Service.DeleteUser goes on to PostgresUserRepository.Delete, which enqueues the signal once the row is gone",
 }
 
 func TestEveryAccountSeverSignalsTheReceiversOrIsOnTheRegister(t *testing.T) {

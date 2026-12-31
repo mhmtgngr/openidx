@@ -271,6 +271,7 @@ var tokenEnders = map[string]bool{
 
 var endedElsewhere = map[string]string{
 	"internal/identity/user_repository.go#Update":           "writes the row; its caller, Service.UpdateUser, calls deprovisionUser when the account ends up disabled",
+	"internal/identity/user_repository.go#PrepareDelete":    "writes the row; its caller, Service.DeleteUser, calls deprovisionUser straight after it",
 	"internal/identity/external_sweep.go#externalSweepMove": "builds the statement; severDepartedExternals severs every account it moves, in the same sweep",
 }
 

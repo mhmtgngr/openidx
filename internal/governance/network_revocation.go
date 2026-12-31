@@ -7,6 +7,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
+	"github.com/openidx/openidx/internal/jitgrant"
 )
 
 // The three enqueue functions below refuse a tenantless row rather than writing
@@ -21,18 +22,19 @@ import (
 // user. The governance service has no Ziti access, so it hands off to the
 // access-service (which owns the ZitiManager) via network_revocation_queue; a
 // worker there terminates the user's live overlay circuits. Best-effort: a
-// failure is logged and never fails the revoke (the DB assignment removal +
+// failure is logged, and returned only so a caller inside a transaction can roll
+// its savepoint back; it never fails the revoke (the DB assignment removal +
 // attribute reconcile already deny new dials; this only severs live ones).
-func (s *Service) enqueueNetworkRevocation(ctx context.Context, userID, orgID, reason string) {
+func (s *Service) enqueueNetworkRevocation(ctx context.Context, q jitgrant.Execer, userID, orgID, reason string) error {
 	if userID == "" {
-		return
+		return nil
 	}
 	if orgID == "" {
 		s.logger.Warn("refusing to enqueue a tenantless network revocation",
 			zap.String("user_id", logsafe.Clean(userID)), zap.String("reason", reason))
-		return
+		return nil
 	}
-	_, err := s.db.Pool.Exec(ctx, `
+	_, err := q.Exec(ctx, `
         INSERT INTO network_revocation_queue (org_id, user_id, reason)
         VALUES ($1::uuid, $2::uuid, $3)`,
 		orgID, userID, reason)
@@ -40,6 +42,7 @@ func (s *Service) enqueueNetworkRevocation(ctx context.Context, userID, orgID, r
 		s.logger.Warn("failed to enqueue network revocation",
 			zap.String("user_id", logsafe.Clean(userID)), zap.String("reason", reason), zap.Error(err))
 	}
+	return err
 }
 
 // enqueueNetworkGrant records a JIT network-grant intent (Wave B1): the
