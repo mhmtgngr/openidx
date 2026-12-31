@@ -4,6 +4,10 @@
 - **A decision in an access review that is rolled back no longer cuts anyone's live network connections.**
 - **Deleting a role is one step.** A delete that fails leaves every holder's assignment in place.
 
+### Security
+
+- **The console uses js-yaml 4.3.3,** which fixes CVE-2026-162278.
+
 ### Upgrade notes
 
 - **To replace an organization's only administrator, make the new person an administrator first.**
