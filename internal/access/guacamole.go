@@ -384,6 +384,9 @@ func (gc *GuacamoleClient) GetConnectionURLForClient(connID, clientIP string) st
 	return gc.GetConnectionURL(connID)
 }
 
+// errGuacCredentialRefused is the broker refusing a name and password.
+var errGuacCredentialRefused = errors.New("guacamole token mint: credential refused")
+
 // mintSessionTokenAs authenticates to Guacamole as an arbitrary account (the
 // per-user broker identity), tagging the request with the end-user's client IP
 // via X-Forwarded-For so the broker's RemoteIpValve attributes the resulting
@@ -406,6 +409,9 @@ func (gc *GuacamoleClient) mintSessionTokenAs(username, password, clientIP strin
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
+		return "", fmt.Errorf("%w: HTTP %d", errGuacCredentialRefused, resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("guacamole token mint: HTTP %d", resp.StatusCode)
 	}
@@ -425,8 +431,7 @@ func (gc *GuacamoleClient) mintSessionToken(clientIP string) (string, error) {
 
 // GetConnectionURLForUser mints a browser token as the per-user account and
 // returns the connect URL. The token can reach only connections that account
-// holds READ on — never the admin API. Returns "" on failure so callers can
-// degrade to the shared-admin URL.
+// holds READ on — never the admin API. Returns "" on failure.
 func (gc *GuacamoleClient) GetConnectionURLForUser(connID, guacUser, guacPassword, clientIP string) string {
 	tok, err := gc.mintSessionTokenAs(guacUser, guacPassword, clientIP)
 	if err != nil || tok == "" {

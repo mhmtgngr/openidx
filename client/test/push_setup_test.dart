@@ -19,6 +19,10 @@ void main() {
     expect(pushSetupOutcomeOf(const ApiException(403, 'reauthentication_locked')),
         PushSetupOutcome.locked);
   });
+  test('an account with no password is told apart', () {
+    expect(pushSetupOutcomeOf(const ApiException(403, 'reauthentication_unavailable')),
+        PushSetupOutcome.unavailable);
+  });
   test('anything else is a plain failure', () {
     expect(pushSetupOutcomeOf(const ApiException(403, 'forbidden')), PushSetupOutcome.failed);
     expect(pushSetupOutcomeOf(const ApiException(0, 'request failed')), PushSetupOutcome.failed);

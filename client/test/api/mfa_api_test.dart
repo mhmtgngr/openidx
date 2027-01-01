@@ -105,6 +105,50 @@ void main() {
       });
     });
 
+    test('approve sends the device secret this phone was issued', () async {
+      final server = await _serve(_approved);
+
+      await api(server).pushVerify(
+        challengeId: 'chal-1',
+        decision: PushDecision.approve,
+        challengeCode: '42',
+        deviceSecret: 's3cret',
+      );
+
+      expect(server.requests.single.$3, {
+        'challenge_id': 'chal-1',
+        'approved': true,
+        'challenge_code': '42',
+        'device_secret': 's3cret',
+      });
+    });
+
+    test('a deny never sends the device secret', () async {
+      final server = await _serve(_denied);
+
+      await api(server).pushVerify(
+        challengeId: 'chal-1',
+        decision: PushDecision.deny,
+        deviceSecret: 's3cret',
+      );
+
+      expect(server.requests.single.$3, {
+        'challenge_id': 'chal-1',
+        'approved': false,
+      });
+    });
+
+    test('registering returns the device secret the server issued', () async {
+      final server =
+          await _serve((201, {'id': 'd-1', 'user_id': 'u1', 'device_secret': 's3cret'}));
+
+      final secret = await api(server)
+          .registerPush(deviceToken: 'ntfy:abc', platform: 'android');
+
+      expect(secret, (secret: 's3cret', userId: 'u1'));
+      expect((server.requests.single.$3 as Map)['device_secret_supported'], true);
+    });
+
     test('deny sends approved:false, no code and no report flag', () async {
       final server = await _serve(_denied);
 

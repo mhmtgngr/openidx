@@ -67,8 +67,8 @@ func TestRouteConnectIsTheEntryLaunch(t *testing.T) {
 	// A brokered ssh route, as provisioning records it.
 	var routeID, connectionPK string
 	if err := db.Pool.QueryRow(ctx, `
-		INSERT INTO proxy_routes (org_id, name, from_url, to_url, enabled)
-		VALUES ($1::uuid, $2, $3, 'ssh://198.51.100.9:22', true) RETURNING id::text`,
+		INSERT INTO proxy_routes (org_id, name, from_url, to_url, enabled, route_type)
+		VALUES ($1::uuid, $2, $3, 'ssh://198.51.100.9:22', true, 'ssh') RETURNING id::text`,
 		org, "bastion-"+suffix, "https://bastion-"+suffix+".example.test").Scan(&routeID); err != nil {
 		t.Fatalf("seed route: %v", err)
 	}
@@ -81,10 +81,15 @@ func TestRouteConnectIsTheEntryLaunch(t *testing.T) {
 		t.Fatalf("seed connection: %v", err)
 	}
 
-	// A broker stub: every call answers 200 with a token, which is what the
-	// launch core needs from the connection update and the session token mint.
+	// A broker stub: the connection list holds the route's connection under the
+	// name provisioning gave it, and every other call answers 200 with a token,
+	// which is what the launch core needs from the update and the token mint.
 	broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/connections") {
+			_ = json.NewEncoder(w).Encode(map[string]any{guacID: map[string]string{"identifier": guacID, "name": "openidx-ssh-bastion-" + suffix}})
+			return
+		}
 		_, _ = w.Write([]byte(`{"authToken":"stub-token","dataSource":"postgresql"}`))
 	}))
 	t.Cleanup(broker.Close)

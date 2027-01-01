@@ -196,9 +196,20 @@ export function WindowsAppsPage() {
       })
     },
     onError: (e: unknown, v) => {
+      // The session chosen for replacement could not be ended: say why.
+      const code = isAxiosError(e) ? e.response?.data?.code : undefined
+      if (code === 'session_shared' || code === 'session_not_ended') {
+        setConflict(null)
+        toast({
+          title: t('pages.windowsApps.toasts.launchFailed'),
+          description: t(code === 'session_shared' ? 'pages.windowsApps.toasts.sessionShared' : 'pages.windowsApps.toasts.sessionNotEnded'),
+          variant: 'destructive',
+        })
+        return
+      }
       // A placement conflict is a 409 carrying a WindowsAppLaunchConflict body,
       // not an error to toast — open the resolution dialog instead.
-      if (isAxiosError(e) && e.response?.status === 409 && e.response.data) {
+      if (isAxiosError(e) && e.response?.status === 409 && e.response.data?.reason) {
         setConflict({ app: v.app, body: e.response.data as WindowsAppLaunchConflict })
         return
       }

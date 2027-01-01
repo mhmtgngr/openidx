@@ -493,7 +493,7 @@ func (s *Service) executeDeviceRevoke(ctx context.Context, orgID, agentID, zitiI
 	// An identity that could not be deleted stays named on the row, so revoking
 	// again tries it again.
 	if _, err := s.db.Pool.Exec(ctx,
-		`UPDATE enrolled_agents SET status = 'revoked',
+		`UPDATE enrolled_agents SET status = 'revoked', compliance_status = 'unknown',
 		        ziti_identity_id = CASE WHEN $3 THEN NULL ELSE ziti_identity_id END
 		  WHERE agent_id = $1 AND org_id = $2`,
 		agentID, orgID, res.ZitiIdentityDeleted); err != nil {

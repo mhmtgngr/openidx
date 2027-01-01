@@ -19,11 +19,13 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 
@@ -495,6 +497,36 @@ type pamConnectHooks struct {
 	Response gin.H
 }
 
+// refuseForeignBrokerIdentity refuses a brokered launch by someone of another
+// organization (a platform administrator working in this one) where the broker
+// runs per-user accounts: an account is made for a user of the entry's
+// organization only, and none is mapped across organizations.
+func (s *Service) refuseForeignBrokerIdentity(c *gin.Context, orgID, userID string, entry *pamLaunchEntry) bool {
+	broker := s.brokerFor(entry.ReachMode)
+	if broker == nil || !broker.perUserIdentities || userID == "" {
+		return false
+	}
+	var member bool
+	if err := s.db.Pool.QueryRow(c.Request.Context(),
+		`SELECT EXISTS (SELECT 1 FROM users WHERE id::text = $1 AND org_id = $2)`, userID, orgID).Scan(&member); err != nil {
+		s.logger.Error("launch: organization membership check failed", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check permissions"})
+		return true
+	}
+	if member {
+		return false
+	}
+	s.logAuditEvent(c, "pam.launch_denied", entry.ID, "pam_entry", map[string]interface{}{
+		"entry_id": entry.ID, "user_id": userID, "code": codeBrokerIdentityOtherOrg,
+	})
+	c.JSON(http.StatusForbidden, gin.H{"error": "your account belongs to another organization, and this session broker runs each session " +
+		"under an account of the organization's own users; sign in with an account of this organization to connect",
+		"code": codeBrokerIdentityOtherOrg})
+	return true
+}
+
+const codeBrokerIdentityOtherOrg = "broker_identity_other_organization"
+
 // connectPamEntry is the entry launch: ACL, approval, overlay check, then the
 // shared launch core. handlePamConnect is this with no hooks; the route-based
 // connect adds its moderation gate and its own session ledger through them.
@@ -536,6 +568,9 @@ func (s *Service) connectPamEntry(c *gin.Context, entryID string, hooks pamConne
 	if s.refuseIneffectiveExternal(c, org.ID, userID) {
 		return
 	}
+	if typeInfo.Protocol != "" && s.refuseForeignBrokerIdentity(c, org.ID, userID, &entry) {
+		return
+	}
 	if s.refuseClosedTarget(c, org.ID, caller, entryID) {
 		return
 	}
@@ -572,6 +607,8 @@ func (s *Service) connectPamEntry(c *gin.Context, entryID string, hooks pamConne
 
 	// Approval gate — single-use, atomically consumed. Admins (the approvers)
 	// bypass their own gate; an external user always needs one (I5).
+	spent := "" // the approval to give back if no session comes of it
+	defer func() { s.releasePamApproval(ctx, org.ID, spent) }()
 	if entry.RequireApproval && !isAdmin {
 		consumed, gateErr := s.checkAndConsumePamApproval(ctx, entryID, userID)
 		if gateErr != nil {
@@ -579,7 +616,7 @@ func (s *Service) connectPamEntry(c *gin.Context, entryID string, hooks pamConne
 			c.JSON(http.StatusForbidden, gin.H{"error": "session requires approval"})
 			return
 		}
-		if !consumed {
+		if spent = consumed; spent == "" {
 			c.JSON(http.StatusForbidden, gin.H{"error": "session requires approval", "approval_required": true})
 			return
 		}
@@ -593,6 +630,7 @@ func (s *Service) connectPamEntry(c *gin.Context, entryID string, hooks pamConne
 	// any) stays in the vault, retrievable only via the audited reveal path.
 	if typeInfo.Protocol == "" {
 		sessionID := s.recordPamLaunch(c, org.ID, &entry, "", "", false, "", "")
+		spent = ""
 		if hooks.AfterURL != nil {
 			hooks.AfterURL(c, sessionID)
 		}
@@ -615,12 +653,23 @@ func (s *Service) connectPamEntry(c *gin.Context, entryID string, hooks pamConne
 				connID, entry.ID, org.ID); err != nil {
 				s.logger.Warn("connectPamEntry: persist connection id failed", zap.Error(err))
 			}
+			// A route's connection record follows its entry on the direct broker.
+			if entry.ReachMode != "ziti" {
+				if _, err := s.db.Pool.Exec(ctx, `
+					UPDATE guacamole_connections gc SET guacamole_connection_id = $1, updated_at = NOW()
+					  FROM pam_entries e
+					 WHERE e.id = $2 AND e.org_id = $3 AND gc.route_id = e.proxy_route_id AND gc.org_id = e.org_id`,
+					connID, entry.ID, org.ID); err != nil {
+					s.logger.Warn("connectPamEntry: persist the route's connection id failed", zap.Error(err))
+				}
+			}
 		})
 	if fail != nil {
 		s.releasePamModeration(org.ID, &entry)
 		fail.writeJSON(c)
 		return
 	}
+	spent = ""
 	if hooks.AfterLaunch != nil {
 		hooks.AfterLaunch(c, &entry, res)
 	}
@@ -862,7 +911,11 @@ func (s *Service) launchPamSession(
 	if entry.External || gate != nil {
 		connID, err = s.ensureExternalGuacConnection(ctx, connName, protocol, dialHost, dialPort, params, broker)
 	} else {
-		connID, err = s.ensureGuacConnection(ctx, connName, existingConnID, protocol, dialHost, dialPort, params, broker, persistConnID)
+		var routeNames []string
+		if existingConnID != "" && broker == s.guacamoleClient {
+			routeNames = s.routeConnectionNames(ctx, orgID, entry.ID)
+		}
+		connID, err = s.ensureGuacConnection(ctx, connName, existingConnID, protocol, dialHost, dialPort, params, broker, persistConnID, routeNames...)
 	}
 	if err != nil {
 		s.logger.Error("launchPamSession: guacamole connection failed",
@@ -883,7 +936,27 @@ func (s *Service) launchPamSession(
 
 	// Build the browser URL before recording the launch so the per-user Guacamole
 	// identity (if enabled) can be persisted on the session row for later revoke.
-	connectURL, guacUser := s.connectURLForBroker(ctx, broker, orgID, userID, connID, realClientIP(c))
+	connectURL, guacUser, urlErr := s.connectURLForBroker(ctx, broker, orgID, userID, connID, realClientIP(c))
+	if urlErr != nil {
+		s.logger.Warn("launchPamSession: the per-user broker identity could not be set up",
+			zap.String("entry_id", logsafe.Clean(entry.ID)), logsafe.String("user_id", userID), zap.Error(urlErr))
+		code := "broker_identity_unavailable"
+		if entry.External {
+			code = externalid.Code(externalid.ErrBrokerIdentityRequired)
+		}
+		s.logAuditEvent(c, "pam.launch_denied", entry.ID, "pam_entry", map[string]interface{}{
+			"entry_id": entry.ID, "user_id": userID, "code": code, "external": entry.External,
+		})
+		switch {
+		case entry.External:
+			return nil, &pamLaunchFailure{http.StatusServiceUnavailable, "external_broker_identity_required",
+				externalid.ErrBrokerIdentityRequired.Error()}
+		case gate != nil:
+			return nil, gateRefused("the per-user broker identity could not be set up")
+		}
+		return nil, &pamLaunchFailure{http.StatusServiceUnavailable, code,
+			"your account on the session broker could not be set up, so the session was not opened"}
+	}
 	if gate != nil {
 		// The shared token opens every connection on the broker, including one
 		// that reaches this entry's target without the gate.
@@ -897,9 +970,9 @@ func (s *Service) launchPamSession(
 		}
 	}
 	if entry.External && guacUser == "" {
-		// The per-user identity could not be set up and the URL carries the
-		// shared token, which opens every connection on the broker. It is
-		// dropped, not handed to an external user.
+		// Per-user identities are off on this broker and the URL carries the
+		// shared token, which opens every connection on it. It is dropped, not
+		// handed to an external user.
 		refusal := externalid.ErrBrokerIdentityRequired
 		s.logAuditEvent(c, "pam.launch_denied", entry.ID, "pam_entry", map[string]interface{}{
 			"entry_id": entry.ID, "user_id": userID, "code": externalid.Code(refusal), "external": true,
@@ -934,41 +1007,63 @@ func decodePamSettings(raw []byte) map[string]interface{} {
 // from any particular catalog table. The name is stable per logical target
 // (pam-<entryID> for a session entry, pam-<hostID>-app-<appID> for a published
 // app) so two apps on one host each get their own connection instead of
-// fighting over one. existingConnID is the id persisted by a prior launch (may
-// be stale); persist stores the resulting id. A vanished/duplicate connection
-// is transparently recovered by name.
+// fighting over one.
+//
+// existingConnID is the id persisted by a prior launch. It may be stale, or
+// name a connection of the other broker (an entry moved, an app on another
+// host), where it is somebody else's: it is used only if this broker's
+// connection of that id carries one of the alsoNamed names. persist stores a
+// changed id.
 func (s *Service) ensureGuacConnection(
 	ctx context.Context, name, existingConnID, protocol, dialHost string, dialPort int,
 	params map[string]string, broker *GuacamoleClient, persist func(ctx context.Context, connID string),
+	alsoNamed ...string,
 ) (string, error) {
-	if existingConnID != "" {
-		if err := broker.UpdateConnection(existingConnID, name, protocol, dialHost, dialPort, params); err == nil {
-			return existingConnID, nil
-		}
-		s.logger.Warn("ensureGuacConnection: update failed; recreating",
-			zap.String("name", name), zap.String("guac_conn_id", existingConnID))
-	}
-	newID, err := broker.CreateConnection(name, protocol, dialHost, dialPort, params)
+	conns, err := broker.ListConnections(ctx)
 	if err != nil {
-		// The connection name is deterministic. If a prior launch created it but
-		// we never persisted the id (failed/cross-context persist, or a stale id
-		// that no longer resolves), Guacamole rejects the duplicate name. Recover
-		// by finding the existing connection by name and updating it in place —
-		// makes ensure idempotent regardless of persisted state.
-		existingID := s.findGuacConnectionIDByName(ctx, broker, name)
-		if existingID == "" {
-			return "", err
-		}
-		if uerr := broker.UpdateConnection(existingID, name, protocol, dialHost, dialPort, params); uerr != nil {
-			s.logger.Warn("ensureGuacConnection: update of existing connection failed",
-				zap.String("name", name), zap.Error(uerr))
-		}
-		newID = existingID
+		return "", err
 	}
-	if persist != nil {
-		persist(ctx, newID)
+	id := ""
+	for _, c := range conns {
+		if c.Name == name {
+			id = c.ID
+			break
+		}
+		if c.ID == existingConnID && slices.Contains(alsoNamed, c.Name) {
+			id = c.ID
+		}
 	}
-	return newID, nil
+	if id == "" {
+		newID, cerr := broker.CreateConnection(name, protocol, dialHost, dialPort, params)
+		if cerr == nil {
+			id = newID
+		} else if id = s.findGuacConnectionIDByName(ctx, broker, name); id == "" {
+			// Not a concurrent launch having made it first.
+			return "", cerr
+		}
+	}
+	if err := broker.UpdateConnection(id, name, protocol, dialHost, dialPort, params); err != nil {
+		s.logger.Warn("ensureGuacConnection: update of existing connection failed",
+			zap.String("name", name), zap.Error(err))
+	}
+	if persist != nil && id != existingConnID {
+		persist(ctx, id)
+	}
+	return id, nil
+}
+
+// routeConnectionNames are the names provisioning gives the connection of the
+// proxy route an entry stands for, on the direct broker, until the entry's
+// first launch renames it. None for any other entry.
+func (s *Service) routeConnectionNames(ctx context.Context, orgID, entryID string) []string {
+	var route, routeType string
+	if err := s.db.Pool.QueryRow(ctx, `
+		SELECT pr.name, COALESCE(pr.route_type, '') FROM pam_entries e
+		  JOIN proxy_routes pr ON pr.id = e.proxy_route_id AND pr.org_id = e.org_id
+		 WHERE e.id = $1 AND e.org_id = $2`, entryID, orgID).Scan(&route, &routeType); err != nil {
+		return nil
+	}
+	return []string{"openidx-" + routeType + "-" + route, route}
 }
 
 // ensureExternalGuacConnection gives an external user's session its own
@@ -1025,12 +1120,12 @@ func (s *Service) recordPamLaunch(c *gin.Context, orgID string, entry *pamLaunch
 
 	var sessionID string
 	if err := s.db.Pool.QueryRow(ctx, `
-		INSERT INTO pam_entry_sessions (org_id, entry_id, user_id, protocol, guac_connection_id, credential_injected, guac_username, admin_bypass, recording_path, moderation_id, id)
+		INSERT INTO pam_entry_sessions (org_id, entry_id, user_id, protocol, guac_connection_id, credential_injected, guac_username, admin_bypass, recording_path, moderation_id, id, broker)
 		VALUES ($1, $2, NULLIF($3,'')::uuid, NULLIF($4,''), NULLIF($5,''), $6, NULLIF($7,''), $8, NULLIF($9,''), NULLIF($10,'')::uuid,
-		        COALESCE(NULLIF($11,'')::uuid, gen_random_uuid()))
+		        COALESCE(NULLIF($11,'')::uuid, gen_random_uuid()), NULLIF($12,''))
 		RETURNING id`,
 		orgID, entry.ID, userID, protocol, guacConnID, injected, guacUsername, adminBypassed(entry.AdminBypass), recordingPath,
-		entry.ModerationID, entry.SessionID).Scan(&sessionID); err != nil {
+		entry.ModerationID, entry.SessionID, pamSessionBroker(entry.ReachMode, guacConnID)).Scan(&sessionID); err != nil {
 		s.logger.Warn("recordPamLaunch: session ledger insert failed",
 			zap.String("entry_id", entry.ID), zap.Error(err))
 	}
@@ -1062,6 +1157,18 @@ func (s *Service) recordPamLaunch(c *gin.Context, orgID string, entry *pamLaunch
 	return sessionID
 }
 
+// pamSessionBroker is the broker a session's connection id belongs to, empty
+// for a session with no brokered connection.
+func pamSessionBroker(reachMode, connID string) string {
+	switch {
+	case connID == "":
+		return ""
+	case reachMode == "ziti":
+		return "ziti"
+	}
+	return "direct"
+}
+
 // adminBypassed renders the bypassed gates for the audit event: always a
 // list, so a filter on the field never has to tell null from empty.
 func adminBypassed(gates []string) []string {
@@ -1074,10 +1181,11 @@ func adminBypassed(gates []string) []string {
 // ---- Approval lifecycle (pre-connect gate) ----
 
 // checkAndConsumePamApproval atomically consumes the most recent approved,
-// unexpired pam_entry_access_requests row for (entry, user). Same single-use
+// unexpired pam_entry_access_requests row for (entry, user), and returns its
+// id, "" when there is none. Same single-use
 // pattern as the M3 guacamole gate. RLS scopes the statement via the request
 // context's app.org_id.
-func (s *Service) checkAndConsumePamApproval(ctx context.Context, entryID, userID string) (bool, error) {
+func (s *Service) checkAndConsumePamApproval(ctx context.Context, entryID, userID string) (string, error) {
 	var id string
 	err := s.db.Pool.QueryRow(ctx,
 		//orgscope:ignore RLS on pam_entry_access_requests is enforced via the request context's app.org_id setting
@@ -1091,15 +1199,31 @@ func (s *Service) checkAndConsumePamApproval(ctx context.Context, entryID, userI
 		         ORDER BY created_at DESC
 		         LIMIT 1
 		  )
+		    AND status = 'approved'
 		  RETURNING id`,
 		entryID, userID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return "", nil
 	}
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	return true, nil
+	return id, nil
+}
+
+// releasePamApproval gives back an approval spent on a launch that failed
+// before a session existed. "" gives back nothing.
+func (s *Service) releasePamApproval(ctx context.Context, orgID, requestID string) {
+	if requestID == "" {
+		return
+	}
+	ctx = orgctx.With(context.WithoutCancel(ctx), orgctx.Org{ID: orgID})
+	if _, err := s.db.Pool.Exec(ctx,
+		`UPDATE pam_entry_access_requests SET status = 'approved'
+		  WHERE id = $1 AND org_id = $2 AND status = 'consumed'`, requestID, orgID); err != nil {
+		s.logger.Warn("a launch approval could not be given back",
+			zap.String("request_id", requestID), zap.Error(err))
+	}
 }
 
 // handlePamRequestAccess — POST /pam/entries/:id/request {reason}.
@@ -1487,12 +1611,71 @@ func (s *Service) handlePamListSessions(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"sessions": sessions})
 }
 
+// errPamSessionShared is a session on a broker connection that someone else has
+// an active session on too, under the shared broker account: cutting one cuts
+// both, and ending the row alone would leave its URL open under the other's.
+var errPamSessionShared = errors.New("the session shares its broker connection with another user's; an administrator can end it")
+
+// errPamSessionNotCut is a session the broker did not confirm as ended.
+var errPamSessionNotCut = errors.New("the session broker still serves the session; try again")
+
+// endPamSessionOnRequest ends one active session someone asked to end: cut on
+// its broker first, and marked ended only then (endPamEntrySessionRows).
+// Without admin it ends the user's own session only, and none that could not be
+// cut alone. An administrator also ends one whose broker is not configured.
+// pgx.ErrNoRows means there is no such session for the caller.
+func (s *Service) endPamSessionOnRequest(ctx context.Context, orgID, userID, sessionID string, admin bool) error {
+	if _, err := uuid.Parse(sessionID); err != nil {
+		return pgx.ErrNoRows
+	}
+	var row pamSessionRow
+	if err := s.db.Pool.QueryRow(ctx, `
+		SELECT s.id, COALESCE(s.guac_connection_id, ''), COALESCE(s.guac_username, ''), COALESCE(s.broker, e.reach_mode, '')
+		  FROM pam_entry_sessions s
+		  JOIN pam_entries e ON e.id = s.entry_id AND e.org_id = s.org_id
+		 WHERE s.id = $1 AND s.org_id = $2 AND s.status = 'active' AND ($3 OR s.user_id::text = $4)`,
+		sessionID, orgID, admin, userID).Scan(&row.rowID, &row.connID, &row.guacUser, &row.reach); err != nil {
+		return err
+	}
+	if !admin && row.connID != "" && row.guacUser == "" {
+		var shared bool
+		if err := s.db.Pool.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM pam_entry_sessions o
+				  JOIN pam_entries e ON e.id = o.entry_id AND e.org_id = o.org_id
+				 WHERE o.org_id = $1 AND o.status = 'active' AND o.guac_connection_id = $2
+				   AND COALESCE(o.guac_username, '') = ''
+				   AND o.user_id::text IS DISTINCT FROM $3
+				   AND (COALESCE(o.broker, e.reach_mode, '') = 'ziti') = $4)`,
+			orgID, row.connID, userID, row.reach == "ziti").Scan(&shared); err != nil {
+			return err
+		}
+		if shared {
+			return errPamSessionShared
+		}
+	}
+	if admin && row.connID != "" && s.brokerFor(row.reach) == nil {
+		if !s.endPamRowWithoutCut(ctx, orgID, row.rowID, sessionEndNoBroker, userID) {
+			return errPamSessionNotCut
+		}
+		return nil
+	}
+	warn := func(step string, err error) {
+		s.logger.Warn("ending a PAM session", zap.String("step", step),
+			zap.String("session_id", logsafe.Clean(sessionID)), zap.Error(err))
+	}
+	if len(s.endPamEntrySessionRows(ctx, orgID, []pamSessionRow{row}, warn)) == 0 {
+		return errPamSessionNotCut
+	}
+	s.pamSessionEnded(orgID, row.rowID, sessionEndRequested, userID)
+	return nil
+}
+
 // handlePamEndSession — POST /pam/sessions/:id/end. The launcher (or an
-// admin) marks a ledger row ended; purely bookkeeping — Guacamole session
-// termination is the existing admin force-terminate surface.
+// admin) ends a live session: the broker connection is cut, then the ledger
+// row is marked ended.
 func (s *Service) handlePamEndSession(c *gin.Context) {
 	sessionID := c.Param("id")
-	userID := c.GetString("user_id")
 	ctx := c.Request.Context()
 	org, err := orgctx.From(ctx)
 	if err != nil {
@@ -1500,43 +1683,18 @@ func (s *Service) handlePamEndSession(c *gin.Context) {
 		return
 	}
 
-	query := `UPDATE pam_entry_sessions SET status = 'ended', ended_at = NOW()
-	           WHERE id = $1 AND org_id = $2 AND status = 'active'`
-	args := []interface{}{sessionID, org.ID}
-	if !s.pamCallerIsAdmin(c) {
-		query += ` AND user_id::text = $3`
-		args = append(args, userID)
-	}
-
-	tag, err := s.db.Pool.Exec(ctx, query, args...)
-	if err != nil {
-		s.logger.Error("handlePamEndSession: update failed", zap.Error(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to end session"})
-		return
-	}
-	if tag.RowsAffected() == 0 {
+	err = s.endPamSessionOnRequest(ctx, org.ID, c.GetString("user_id"), sessionID, s.pamCallerIsAdmin(c))
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
 		c.JSON(http.StatusNotFound, gin.H{"error": "active session not found"})
-		return
+	case errors.Is(err, errPamSessionShared):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "session_shared"})
+	case errors.Is(err, errPamSessionNotCut):
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "code": "session_not_ended"})
+	case err != nil:
+		s.logger.Error("handlePamEndSession: failed", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to end session"})
+	default:
+		c.JSON(http.StatusOK, gin.H{"id": sessionID, "status": "ended"})
 	}
-	s.pamSessionEnded(org.ID, sessionID, sessionEndRequested, userID)
-
-	// Best-effort JIT revoke of the per-user connection READ grant on the broker
-	// that served this session (per-user identities path only).
-	var connID, guacUser, reach string
-	if qerr := s.db.Pool.QueryRow(ctx, `
-		SELECT COALESCE(pes.guac_connection_id,''), COALESCE(pes.guac_username,''),
-		       COALESCE(e.reach_mode,'')
-		  FROM pam_entry_sessions pes JOIN pam_entries e ON e.id = pes.entry_id
-		 WHERE pes.id = $1 AND pes.org_id = $2`, sessionID, org.ID).Scan(&connID, &guacUser, &reach); qerr == nil {
-		if connID != "" && guacUser != "" {
-			if broker := s.brokerFor(reach); broker != nil && broker.perUserIdentities {
-				if rerr := broker.revokeConnectionRead(ctx, guacUser, connID); rerr != nil {
-					s.logger.Warn("handlePamEndSession: revoke connection READ failed",
-						zap.String("guac_user", guacUser), zap.String("conn_id", connID), zap.Error(rerr))
-				}
-			}
-		}
-	}
-
-	c.JSON(http.StatusOK, gin.H{"id": sessionID, "status": "ended"})
 }

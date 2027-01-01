@@ -2064,5 +2064,26 @@ func allMigrations() []*Migration {
 			UpSQL:       campaignRecordsUp,
 			DownSQL:     campaignRecordsDown,
 		},
+		{
+			Version:     292,
+			Name:        "revoked_devices_restored",
+			Description: "Set back devices the grace-period sweep moved out of revoked or retired. A row with retired_at set is retired again. A row with a recorded revoke (agent.revoked or device.revoked) and no later reinstate, which the sweep then suspended, is revoked again. Their known devices lose trust. A row with no stored proof is left as it is.",
+			UpSQL:       revokedDevicesRestoredUp,
+			DownSQL:     revokedDevicesRestoredDown,
+		},
+		{
+			Version:     293,
+			Name:        "push_device_secret",
+			Description: "mfa_push_devices gains secret_hash, the SHA-256 of the secret a registration returns once and an approval presents (NULL for a device registered earlier). mfa_push_challenges gains device_proven. No row is rewritten.",
+			UpSQL:       pushDeviceSecretUp,
+			DownSQL:     pushDeviceSecretDown,
+		},
+		{
+			Version:     294,
+			Name:        "pam_session_broker",
+			Description: "pam_entry_sessions gains broker ('direct' or 'ziti'), the session broker a session's connection id belongs to, written at launch. Active rows with a connection are backfilled from the entry's current reach mode.",
+			UpSQL:       pamSessionBrokerUp,
+			DownSQL:     pamSessionBrokerDown,
+		},
 	}
 }

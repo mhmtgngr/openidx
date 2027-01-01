@@ -1109,7 +1109,9 @@ paths:
     post:
       tags: [MFA - Push]
       summary: Register push MFA device
-      description: Needs the account's password (`current_password`) when the account already has a second factor; a first factor needs none.
+      description: >-
+        Needs the account's password (`current_password`) when the account already has a second factor; a first factor needs none.
+        With device_secret_supported the answer carries device_secret, shown only here: the device keeps it and presents it to approve. Registering again with the flag replaces it; without it the stored one stays.
       operationId: registerPushDevice
       requestBody:
         required: true
@@ -1129,6 +1131,7 @@ paths:
     get:
       tags: [MFA - Push]
       summary: List push MFA devices
+      description: Each device says has_device_secret; no read returns the secret.
       operationId: getPushDevices
       responses:
         '200':
@@ -1136,7 +1139,9 @@ paths:
     post:
       tags: [MFA]
       summary: Register push device
-      description: Needs the account's password (`current_password`) when the account already has a second factor; a first factor needs none.
+      description: >-
+        Needs the account's password (`current_password`) when the account already has a second factor; a first factor needs none.
+        With device_secret_supported the answer carries device_secret, shown only here: the device keeps it and presents it to approve. Registering again with the flag replaces it; without it the stored one stays.
       operationId: registerPushDevice2
       x-openidx-handler: internal/identity.(*Service).handleRegisterPushDevice
       requestBody:
@@ -1217,10 +1222,43 @@ paths:
     post:
       tags: [MFA - Push]
       summary: Verify push challenge
+      description: >-
+        An approval proves the device with device_secret. A device that was issued one must send it
+        (403 without it or with a wrong one; a wrong one counts against the challenge like a wrong
+        number). A device registered before secrets existed may approve a sign-in without one, but
+        that approval does not count for a step-up, an acr_values challenge or a sign-in without a
+        password. A deny needs no secret.
       operationId: verifyPushChallenge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_id]
+              properties:
+                challenge_id:
+                  type: string
+                challenge_code:
+                  type: string
+                  description: The number to match; required to approve.
+                approved:
+                  type: boolean
+                reported:
+                  type: boolean
+                device_secret:
+                  type: string
       responses:
         '200':
           description: Challenge verified
+        '400':
+          description: Wrong number, or the challenge is answered or expired
+        '401':
+          description: Deny recorded
+        '403':
+          description: >-
+            Not this user's challenge, or the approval does not prove a device that may approve.
+            A missing or wrong device_secret carries code push_device_secret_invalid.
 
   /api/v1/identity/mfa/push/challenge/{challenge_id}:
     get:
@@ -3476,6 +3514,10 @@ paths:
     post:
       tags: [MFA]
       summary: Complete push enrollment
+      description: >-
+        Binds the phone using the single-use ticket. With device_secret_supported the answer
+        carries device_secret, shown only here. A ticket from a device enrollment carries none for an account that already had a
+        second factor: the phone keeps the secret it has.
       operationId: completePushEnrollment
       x-openidx-handler: internal/identity.(*Service).handleCompletePushEnrollment
       requestBody:
@@ -3486,8 +3528,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
-        '200':
-          description: Success
+        '201':
+          description: Device registered
           content:
             application/json:
               schema:
@@ -6000,6 +6042,9 @@ components:
           type: string
         app_version:
           type: string
+        device_secret_supported:
+          type: boolean
+          description: The client keeps device_secret and presents it to approve. None is issued without it.
 
     FactorProofRefusal:
       type: object

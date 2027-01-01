@@ -37,6 +37,8 @@ type fakeBackend struct {
 	requestedReason string
 
 	pushErr         error
+	pushSecret      string
+	pushUserID      string
 	pushServerURL   string
 	pushTicket      string
 	pushDeviceToken string
@@ -74,12 +76,12 @@ func (f *fakeBackend) PamRequest(ctx context.Context, serverURL, token, entryID,
 	f.requestedReason = reason
 	return f.requestErr
 }
-func (f *fakeBackend) CompletePushEnroll(serverURL, path, ticket, deviceToken, platform, deviceName string, insecure bool) error {
+func (f *fakeBackend) CompletePushEnroll(serverURL, path, ticket, deviceToken, platform, deviceName string, insecure bool) (string, string, error) {
 	f.pushServerURL = serverURL
 	f.pushTicket = ticket
 	f.pushDeviceToken = deviceToken
 	f.pushPlatform = platform
-	return f.pushErr
+	return f.pushSecret, f.pushUserID, f.pushErr
 }
 
 // fakeDialer implements zitiDialer.

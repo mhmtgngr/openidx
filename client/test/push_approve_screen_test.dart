@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openidx_client/api/api_client.dart';
 import 'package:openidx_client/api/mfa.dart';
 import 'package:openidx_client/api/token_store.dart';
+import 'package:openidx_client/mobile/push_setup.dart';
 import 'package:openidx_client/state/api_providers.dart';
 import 'package:openidx_client/ui/screens/mobile/push_approve_screen.dart';
 
@@ -31,11 +33,13 @@ class _FakeMfa extends MfaApi {
       : super(ApiClient(baseUrl: 'http://localhost', tokens: _EmptyTokens()));
 
   final answers = <(PushDecision, String?)>[];
+  final secrets = <String?>[];
   Object? failNext;
 
   @override
   Future<PushChallenge> pushChallenge(String id) async => PushChallenge(
         id: id,
+        userId: 'u1',
         appName: 'Admin Console',
         location: 'Berlin, Germany',
         ipAddress: '203.0.113.7',
@@ -48,8 +52,10 @@ class _FakeMfa extends MfaApi {
     required String challengeId,
     required PushDecision decision,
     String? challengeCode,
+    String? deviceSecret,
   }) async {
     answers.add((decision, challengeCode));
+    secrets.add(deviceSecret);
     final failure = failNext;
     failNext = null;
     if (failure != null) throw failure;
@@ -58,6 +64,8 @@ class _FakeMfa extends MfaApi {
 
 Future<_FakeMfa> _open(WidgetTester tester) async {
   final mfa = _FakeMfa();
+  FlutterSecureStorage.setMockInitialValues(
+      {pushDeviceSecretKey: 's3cret', pushDeviceSecretUserKey: 'u1'});
   await tester.pumpWidget(ProviderScope(
     overrides: [mfaApiProvider.overrideWithValue(mfa)],
     child: const MaterialApp(home: PushApproveScreen(challengeId: 'chal-1')),
@@ -192,6 +200,15 @@ void main() {
         find.textContaining('expired or was already answered'), findsOneWidget);
     expect(_button(tester, 'Approve').enabled, isFalse);
     expect(_button(tester, 'Deny').enabled, isFalse);
+  });
+
+  testWidgets('approving sends the secret this phone was issued',
+      (tester) async {
+    final mfa = await _open(tester);
+    await _type(tester, '42');
+    await _tap(tester, 'Approve');
+
+    expect(mfa.secrets, ['s3cret']);
   });
 
   testWidgets('deny sends no number', (tester) async {

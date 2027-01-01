@@ -472,6 +472,35 @@ Platform:
 
 More in [Troubleshooting](../troubleshooting.md).
 
+### A phone cannot be set up again and the account has no password
+
+A push phone registered before an upgrade that brought device secrets has none.
+It still completes a sign-in, but not a step-up, so with `STEPUP_GATE=enforce`
+an account whose only second factor is that phone is refused admin writes. The
+app registers the phone again by asking for the password. An account with no
+password here (it signs in through an identity provider) is answered
+`reauthentication_unavailable`, and cannot remove the old phone itself either.
+
+- **Another administrator can act.** They use **Reset MFA** on the person
+  (`POST /api/v1/identity/users/:id/mfa/reset`), after the identity checks in
+  `docs/security/input-rules.md`, "Resetting a person's second factor". The
+  person then signs in on the phone, which registers as the first factor. Do
+  this before any other factor is added: if the MFA policy has them add an
+  authenticator app first, that app confirms their changes and the phone cannot
+  be added.
+- **The account may hold a password** (it is not from Azure AD or a directory).
+  **Forgot password** on the sign-in page sets one, and the app then asks for it.
+- **The only administrator.** Nobody can reset their own factors, so make a
+  second administrator for the repair:
+    1. Set `STEPUP_GATE=observe` (Helm: `config.stepupGate`). In production also
+       set `ENFORCEMENT_OBSERVE_UNTIL` to a near date. Restart the services.
+    2. Sign in as the administrator, approving on the phone as before. Create a
+       temporary local user, set its password and give it the `admin` role.
+    3. Sign in as that user and **Reset MFA** on the first administrator.
+    4. The first administrator signs in on the phone, which registers it.
+    5. Set `STEPUP_GATE=enforce` again, remove `ENFORCEMENT_OBSERVE_UNTIL`,
+       restart, and delete the temporary user.
+
 ---
 
 ## 13. What is not done, and not claimed

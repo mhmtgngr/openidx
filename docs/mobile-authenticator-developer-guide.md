@@ -281,10 +281,18 @@ The number is **2 digits (10–99)**; the challenge times out after
 ```jsonc
 // request
 { "device_token": "<FCM/APNs token>", "platform": "ios", // ios|android|web
-  "device_name": "Alice's iPhone", "device_model": "iPhone15,2", "os_version": "17.5" }
+  "device_name": "Alice's iPhone", "device_model": "iPhone15,2", "os_version": "17.5",
+  "device_secret_supported": true }   // without it no secret is issued
 // 201 — the stored device (device_token omitted)
-{ "id": "<uuid>", "platform": "ios", "device_name": "…", "enabled": true, "trusted": false, "created_at": "…" }
+{ "id": "<uuid>", "platform": "ios", "device_name": "…", "enabled": true, "trusted": false, "created_at": "…",
+  "has_device_secret": true, "device_secret": "<43 characters>" }
 ```
+**Keep `device_secret` in the platform's secure storage.** It is returned only by the
+registration that issued it (this route and
+`POST /api/v1/identity/mfa/push/enroll/complete`); the server stores its SHA-256. Every
+registration of the same `device_token` by its owner that sends the flag issues a new one
+and ends the old. When an answer carries none, keep the one you have. Never log it. Run one
+registration at a time, or the phone may keep a secret the server has replaced.
 Re-registering the same `device_token` updates the row (idempotent). Until real push is
 wired, the app registers a stable per-install UUID as `device_token`
 (`client/lib/mobile/push_token_service.dart`). On an account that already has a second
@@ -292,18 +300,28 @@ factor, the request must carry the account's password (`"current_password"`), or
 refused with 403 `reauthentication_required`. The ticket a device enrollment hands the
 phone binds it only as the account's first factor, or re-registers a phone the account
 already has; otherwise the user adds the phone from Push Devices, which asks for the
-password.
+password. Such a ticket issues a secret only for the account's first factor.
 
 **Approve/deny a challenge (number-match)** —
 `POST /api/v1/identity/mfa/push/verify` (`handlers_mfa.go:272`):
 ```jsonc
 // request — challenge_code is the 2-digit number the user reads off the OTHER device
-{ "challenge_id": "<uuid>", "challenge_code": "42", "approved": true }
+{ "challenge_id": "<uuid>", "challenge_code": "42", "approved": true, "device_secret": "…" }
+// 403 {"error":"…","code":"push_device_secret_invalid"} when the secret is missing or wrong
+// (a wrong one counts like a wrong number): drop yours and register again, once
 // 200 approved
 { "verified": true, "method": "push_mfa" }
 // 401 when approved:false
 { "verified": false, "message": "Challenge denied by user" }
 ```
+
+An approval has to prove the device, because the access token alone can raise a prompt,
+read its number and answer it. A device without a secret (an older app; the server
+holds no hash for it) may still approve a sign-in that started with a password or an
+upstream provider, but that approval does not count for a step-up
+(`/oauth/stepup-verify`), an `acr_values` challenge, passwordless phone sign-in, a push
+after QR sign-in or an Entra external method, and push is not offered for those until the
+user has a device with a secret. Register again to get one. A deny needs no secret.
 
 **Poll a challenge** — `GET /api/v1/identity/mfa/push/challenge/:challenge_id`
 (`handlers_mfa.go:309`; the `challenge_code` is blanked in this response for security) →
@@ -401,7 +419,8 @@ Credentials are injected **server-side** and never touch the phone
    ```
    Handle `403 {"approval_required": true}` (do step 2 first) and
    `503 {"code":"ziti_broker_unconfigured"|"ziti_unavailable"}`.
-4. **End** — `POST /api/v1/access/pam/sessions/:id/end`.
+4. **End** — `POST /api/v1/access/pam/sessions/:id/end`. `409 session_shared` or
+   `502 session_not_ended` means the session is still live.
 
 App code: `client/lib/api/access.dart`, `client/lib/ui/screens/my_access_screen.dart` (session rendered
 in a `react-native-webview`).

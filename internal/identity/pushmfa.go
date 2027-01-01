@@ -85,6 +85,12 @@ type PushMFADevice struct {
 	// other way has neither.
 	DisabledAt     *time.Time `json:"disabled_at,omitempty"`
 	DisabledReason string     `json:"disabled_reason,omitempty"`
+	// DeviceSecret is set only on the answer to the registration that issued
+	// it (pushmfa_secret.go). No read returns it.
+	DeviceSecret string `json:"device_secret,omitempty"`
+	// HasDeviceSecret says whether the registration holds one. Its presence
+	// also tells a client that this server issues them.
+	HasDeviceSecret bool `json:"has_device_secret"`
 }
 
 // pushDeviceColumns is the column list every push device read scans, in
@@ -94,7 +100,8 @@ const pushDeviceColumns = `id, user_id, device_token, platform, COALESCE(device_
 	       created_at, last_used_at, expires_at,
 	       COALESCE(agent_id, ''), COALESCE(device_id, ''),
 	       COALESCE(enrollment_session_id::text, ''),
-	       COALESCE(last_seen_at, last_used_at, created_at), disabled_at, COALESCE(disabled_reason, '')`
+	       COALESCE(last_seen_at, last_used_at, created_at), disabled_at, COALESCE(disabled_reason, ''),
+	       secret_hash IS NOT NULL`
 
 // rowScanner is the Scan half of pgx.Row and pgx.Rows.
 type rowScanner interface {
@@ -109,6 +116,7 @@ func scanPushDevice(row rowScanner) (*PushMFADevice, error) {
 		&d.CreatedAt, &d.LastUsedAt, &d.ExpiresAt,
 		&d.AgentID, &d.DeviceID, &d.EnrollmentSessionID,
 		&d.LastSeenAt, &d.DisabledAt, &d.DisabledReason,
+		&d.HasDeviceSecret,
 	); err != nil {
 		return nil, err
 	}
@@ -129,6 +137,8 @@ type PushMFAChallenge struct {
 	IPAddress     string                 `json:"ip_address,omitempty"`
 	UserAgent     string                 `json:"user_agent,omitempty"`
 	Location      string                 `json:"location,omitempty"`
+	// DeviceProven: the approval presented the device's secret.
+	DeviceProven bool `json:"-"`
 }
 
 // PushMFAEnrollment represents enrollment request
@@ -139,6 +149,10 @@ type PushMFAEnrollment struct {
 	DeviceModel string `json:"device_model,omitempty"`
 	OSVersion   string `json:"os_version,omitempty"`
 	AppVersion  string `json:"app_version,omitempty"`
+	// DeviceSecretSupported: the client keeps the secret and presents it to
+	// approve. Only then is one issued; an app that ignored it could never
+	// approve again.
+	DeviceSecretSupported bool `json:"device_secret_supported,omitempty"`
 }
 
 // PushMFAChallengeRequest represents challenge creation request
@@ -161,6 +175,8 @@ type PushMFAChallengeResponse struct {
 	// Reported marks a deny as "this wasn't me" — a suspicious-activity signal.
 	// Only meaningful when Approved is false.
 	Reported bool `json:"reported,omitempty"`
+	// DeviceSecret proves the approving device. A deny needs none.
+	DeviceSecret string `json:"device_secret,omitempty"`
 }
 
 // PushDeviceLink optionally ties a registered push device to an enrolled agent
@@ -173,6 +189,9 @@ type PushDeviceLink struct {
 	AgentID             string
 	DeviceID            string
 	EnrollmentSessionID string
+	// NoSecret: the registration rests on a bearer token alone, so it neither
+	// issues a device secret nor replaces one.
+	NoSecret bool
 }
 
 // RegisterPushMFADevice registers a new push notification device (self-enrolled,
@@ -221,6 +240,14 @@ func (s *Service) registerPushMFADevice(ctx context.Context, userID string, enro
 		if err := s.updatePushDevice(ctx, existingDevice); err != nil {
 			return nil, fmt.Errorf("failed to update device: %w", err)
 		}
+		// A new secret for the owner only: the lookup is by token, which
+		// proves nothing about who is asking. Otherwise the stored one stays,
+		// so no registration turns a proven device into an unproven one.
+		if existingDevice.UserID == userID && !link.NoSecret && enrollment.DeviceSecretSupported {
+			if err := s.issuePushDeviceSecret(ctx, existingDevice); err != nil {
+				return nil, err
+			}
+		}
 
 		s.logger.Info("Push MFA device updated",
 			zap.String("user_id", userID),
@@ -254,6 +281,11 @@ func (s *Service) registerPushMFADevice(ctx context.Context, userID string, enro
 	if err := s.storePushDevice(ctx, device); err != nil {
 		return nil, fmt.Errorf("failed to store device: %w", err)
 	}
+	if !link.NoSecret && enrollment.DeviceSecretSupported {
+		if err := s.issuePushDeviceSecret(ctx, device); err != nil {
+			return nil, err
+		}
+	}
 	s.removeSupersededPushDevices(ctx, device)
 
 	s.logger.Info("Push MFA device registered",
@@ -266,6 +298,25 @@ func (s *Service) registerPushMFADevice(ctx context.Context, userID string, enro
 	return device, nil
 }
 
+// issuePushDeviceSecret gives the registration a new secret, replacing any.
+func (s *Service) issuePushDeviceSecret(ctx context.Context, device *PushMFADevice) error {
+	org, err := orgctx.From(ctx)
+	if err != nil {
+		return err
+	}
+	secret, hash, err := newPushDeviceSecret()
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.Pool.Exec(ctx,
+		`UPDATE mfa_push_devices SET secret_hash = $1 WHERE id = $2 AND org_id = $3`,
+		hash, device.ID, org.ID); err != nil {
+		return fmt.Errorf("failed to store device secret: %w", err)
+	}
+	device.DeviceSecret, device.HasDeviceSecret = secret, true
+	return nil
+}
+
 // removeSupersededPushDevices deletes the user's earlier registrations on the
 // same platform that never approved anything, once a new install registers.
 //
@@ -275,7 +326,8 @@ func (s *Service) registerPushMFADevice(ctx context.Context, userID string, enro
 // user's list of factors and the newest of them took the challenge. A row that
 // has approved a sign-in (last_used_at set) is a real phone and is kept, as is
 // one an enrolled agent registered (it is replaced through its agent, not
-// here). Failure is logged and ignored: the registration itself succeeded.
+// here). A new row without a secret does not remove one that has a secret.
+// Failure is logged and ignored: the registration itself succeeded.
 func (s *Service) removeSupersededPushDevices(ctx context.Context, device *PushMFADevice) {
 	org, err := orgctx.From(ctx)
 	if err != nil {
@@ -284,8 +336,9 @@ func (s *Service) removeSupersededPushDevices(ctx context.Context, device *PushM
 	tag, err := s.db.Pool.Exec(ctx, `
 		DELETE FROM mfa_push_devices
 		WHERE org_id = $1 AND user_id = $2 AND platform = $3 AND id <> $4
-		  AND last_used_at IS NULL AND COALESCE(agent_id, '') = ''`,
-		org.ID, device.UserID, device.Platform, device.ID)
+		  AND last_used_at IS NULL AND COALESCE(agent_id, '') = ''
+		  AND ($5 OR secret_hash IS NULL)`,
+		org.ID, device.UserID, device.Platform, device.ID, device.HasDeviceSecret)
 	if err != nil {
 		s.logger.Warn("could not remove superseded push devices",
 			zap.String("user_id", device.UserID), zap.Error(err))
@@ -452,8 +505,41 @@ func (s *Service) VerifyPushMFAChallenge(ctx context.Context, callerUserID strin
 	// An approval is the device speaking for its user, so the device must still
 	// be one that may. A deny is not: a revoked or disabled phone rejecting a
 	// prompt is a signal to keep, never one to refuse.
+	deviceID := challenge.DeviceID
 	if response.Approved {
-		usable, why, derr := s.approvingDeviceUsable(ctx, challenge.DeviceID)
+		if response.DeviceSecret != "" {
+			proven, perr := s.pushDeviceBySecret(ctx, challenge.UserID, response.DeviceSecret)
+			if perr != nil {
+				s.logger.Error("push MFA: could not check the device secret; refusing the approval",
+					zap.String("challenge_id", logsafe.Clean(challenge.ID)), zap.Error(perr))
+				return false, fmt.Errorf("%w: device state unavailable", ErrPushDeviceNotApprovable)
+			}
+			if proven == "" {
+				// Counted like a wrong number.
+				exhausted := s.registerFailedPushAttempt(ctx, challenge)
+				s.logger.Warn("SECURITY: push MFA approval with a wrong device secret",
+					zap.String("challenge_id", logsafe.Clean(challenge.ID)),
+					zap.Bool("attempts_exhausted", exhausted))
+				if exhausted {
+					s.denyChallengeForFailedAttempts(ctx, challenge)
+				}
+				return false, ErrPushDeviceSecret
+			}
+			deviceID, challenge.DeviceProven = proven, true
+		} else {
+			required, perr := s.pushDeviceHasSecret(ctx, challenge.DeviceID)
+			if perr != nil {
+				s.logger.Error("push MFA: could not check the device secret; refusing the approval",
+					zap.String("challenge_id", logsafe.Clean(challenge.ID)), zap.Error(perr))
+				return false, fmt.Errorf("%w: device state unavailable", ErrPushDeviceNotApprovable)
+			}
+			if required {
+				s.logger.Warn("SECURITY: push MFA approval without the device secret",
+					zap.String("challenge_id", logsafe.Clean(challenge.ID)))
+				return false, ErrPushDeviceSecret
+			}
+		}
+		usable, why, derr := s.approvingDeviceUsable(ctx, deviceID)
 		if derr != nil {
 			// The check could not run. Refusing is the only safe answer for an
 			// MFA approval; the user can retry, and the operator sees why.
@@ -464,7 +550,7 @@ func (s *Service) VerifyPushMFAChallenge(ctx context.Context, callerUserID strin
 		if !usable {
 			s.logger.Warn("SECURITY: push MFA approval refused — the approving device may no longer approve",
 				zap.String("challenge_id", logsafe.Clean(challenge.ID)),
-				zap.String("device_id", logsafe.Clean(challenge.DeviceID)),
+				zap.String("device_id", logsafe.Clean(deviceID)),
 				zap.String("reason", why))
 			return false, fmt.Errorf("%w: %s", ErrPushDeviceNotApprovable, why)
 		}
@@ -496,7 +582,7 @@ func (s *Service) VerifyPushMFAChallenge(ctx context.Context, callerUserID strin
 	}
 
 	// Update device last used time
-	s.updatePushDeviceLastUsed(ctx, challenge.DeviceID)
+	s.updatePushDeviceLastUsed(ctx, deviceID)
 
 	s.logger.Info("Push MFA challenge verified",
 		zap.String("challenge_id", challenge.ID),
@@ -689,7 +775,7 @@ func (s *Service) storePushChallenge(ctx context.Context, challenge *PushMFAChal
 func (s *Service) getPushChallenge(ctx context.Context, challengeID string) (*PushMFAChallenge, error) {
 	query := `
 		SELECT id, user_id, device_id, challenge_code, status, session_info,
-		       created_at, expires_at, responded_at, ip_address, user_agent, location
+		       created_at, expires_at, responded_at, ip_address, user_agent, location, device_proven
 		FROM mfa_push_challenges
 		WHERE id = $1
 	`
@@ -710,6 +796,7 @@ func (s *Service) getPushChallenge(ctx context.Context, challengeID string) (*Pu
 		&challenge.IPAddress,
 		&challenge.UserAgent,
 		&challenge.Location,
+		&challenge.DeviceProven,
 	)
 
 	if err != nil {
@@ -743,7 +830,7 @@ func (s *Service) SpendPushMFAChallenge(ctx context.Context, challengeID, userID
 func (s *Service) updatePushChallenge(ctx context.Context, challenge *PushMFAChallenge) error {
 	query := `
 		UPDATE mfa_push_challenges
-		SET status = $1, responded_at = $2
+		SET status = $1, responded_at = $2, device_proven = $4
 		WHERE id = $3
 	`
 
@@ -751,6 +838,7 @@ func (s *Service) updatePushChallenge(ctx context.Context, challenge *PushMFACha
 		challenge.Status,
 		challenge.RespondedAt,
 		challenge.ID,
+		challenge.DeviceProven,
 	)
 
 	return err

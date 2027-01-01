@@ -348,7 +348,8 @@ class DesktopEngineClient implements EngineClient {
           '/enroll'));
 
   @override
-  Future<bool> registerPushDevice(String deviceToken, String platform) async {
+  Future<bool> registerPushDevice(String deviceToken, String platform,
+      {Future<void> Function(String secret, String userId)? onSecret}) async {
     // Desktop is not a push-MFA authenticator; nothing to register.
     return false;
   }

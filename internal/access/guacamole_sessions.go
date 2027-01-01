@@ -216,8 +216,8 @@ func (s *Service) handleListGuacSessionHistory(c *gin.Context) {
 // ---- handleListActiveGuacSessions ----
 // GET /api/v1/access/guacamole/sessions (admin)
 //
-// Returns all currently active Guacamole connections via the Guacamole
-// activeConnections API.
+// Returns the caller's organization's active Guacamole connections
+// (guacamole_session_scope.go).
 func (s *Service) handleListActiveGuacSessions(c *gin.Context) {
 	brokers := s.guacBrokers()
 	if len(brokers) == 0 {
@@ -243,6 +243,14 @@ func (s *Service) handleListActiveGuacSessions(c *gin.Context) {
 		for i := range listed {
 			listed[i].Broker = b.name
 		}
+		listed, err = s.visibleGuacSessions(c, b.name, listed)
+		if err != nil {
+			apperrors.HandleErrorWithLogger(c, apperrors.Internal("handleListActiveGuacSessions: scope the sessions", err), s.logger)
+			return
+		}
+		// Guacamole only knows the broker account -- surface the OpenIDX user
+		// who launched each session from our own ledger (best-effort).
+		s.annotateGuacSessionUsers(c.Request.Context(), b.name, listed)
 		sessions = append(sessions, listed...)
 	}
 	if len(unavailable) == len(brokers) {
@@ -250,10 +258,6 @@ func (s *Service) handleListActiveGuacSessions(c *gin.Context) {
 			errors.New("no broker could be listed")), s.logger)
 		return
 	}
-
-	// Guacamole only knows the shared broker account — surface the real OpenIDX
-	// user who launched each session from our own ledger (best-effort).
-	s.annotateGuacSessionUsers(c.Request.Context(), sessions)
 
 	c.JSON(http.StatusOK, gin.H{"sessions": sessions, "unavailable": unavailable})
 }
@@ -307,10 +311,15 @@ func (s *Service) brokerHolding(ctx context.Context, activeConnID string) (*Guac
 
 // annotateGuacSessionUsers fills OpenIDXUser on each active session by matching
 // its Guacamole connection identifier to the most recent OpenIDX PAM session
-// ledger row (pam_entry_sessions) for that connection. Best-effort: on any DB
-// error or RLS-hidden row the session simply keeps the shared broker username.
-func (s *Service) annotateGuacSessionUsers(ctx context.Context, sessions []GuacActiveSession) {
+// ledger row (pam_entry_sessions) of the caller's organization for that
+// connection on that broker. Best-effort: on any error, or with no such row,
+// the session keeps the broker username.
+func (s *Service) annotateGuacSessionUsers(ctx context.Context, broker string, sessions []GuacActiveSession) {
 	if s.db == nil || s.db.Pool == nil || len(sessions) == 0 {
+		return
+	}
+	org, err := orgctx.From(ctx)
+	if err != nil {
 		return
 	}
 	seen := make(map[string]struct{})
@@ -328,16 +337,17 @@ func (s *Service) annotateGuacSessionUsers(ctx context.Context, sessions []GuacA
 		return
 	}
 
-	//orgscope:ignore pam_entry_sessions,users RLS enforces org scope via the request ctx; keys are the global Guacamole connection identifiers of the active sessions
 	rows, err := s.db.Pool.Query(ctx, `
 		SELECT DISTINCT ON (pes.guac_connection_id)
 		       pes.guac_connection_id,
 		       COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''),
 		                u.username, u.email, pes.user_id::text)
 		  FROM pam_entry_sessions pes
-		  LEFT JOIN users u ON u.id = pes.user_id
-		 WHERE pes.guac_connection_id = ANY($1)
-		 ORDER BY pes.guac_connection_id, pes.started_at DESC`, ids)
+		  JOIN pam_entries e ON e.id = pes.entry_id AND e.org_id = pes.org_id
+		  LEFT JOIN users u ON u.id = pes.user_id AND u.org_id = pes.org_id
+		 WHERE pes.guac_connection_id = ANY($1) AND pes.org_id = $2
+		   AND (COALESCE(pes.broker, e.reach_mode, '') = 'ziti') = $3
+		 ORDER BY pes.guac_connection_id, pes.started_at DESC`, ids, org.ID, broker == "ziti")
 	if err != nil {
 		s.logger.Warn("annotateGuacSessionUsers: lookup failed", zap.Error(err))
 		return
@@ -378,9 +388,15 @@ func (s *Service) handleTerminateGuacSession(c *gin.Context) {
 
 	ctx := c.Request.Context()
 
+	org, err := orgctx.From(ctx)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "organization context required"})
+		return
+	}
+
 	// The broker the session runs on. This asked the direct broker only, so a
 	// session on the overlay broker could not be ended from here.
-	broker, held, herr := s.brokerHolding(ctx, activeConnID)
+	broker, held, herr := s.callersActiveSession(c, activeConnID)
 	if errors.Is(herr, errNoSuchActiveSession) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "active session not found"})
 		return
@@ -390,18 +406,21 @@ func (s *Service) handleTerminateGuacSession(c *gin.Context) {
 		return
 	}
 
-	// Capture the per-user owner + connection BEFORE terminating (terminate
-	// removes the active connection, after which it can't be resolved) so the
-	// READ grant can be revoked. Best-effort; the stale-grant sweep is the backstop.
-	var termConnID, termGuacUser string
-	if broker.perUserIdentities {
-		termConnID = held.ConnectionIdentifier
-		if termConnID != "" {
-			_ = s.db.Pool.QueryRow(ctx,
-				//orgscope:ignore pam_entry_sessions RLS enforces org scope via the request ctx; the lookup key is the global Guacamole connection identifier
-				`SELECT COALESCE(guac_username,'') FROM pam_entry_sessions
-				  WHERE guac_connection_id = $1 AND guac_username IS NOT NULL
-				  ORDER BY started_at DESC LIMIT 1`, termConnID).Scan(&termGuacUser)
+	// The account is the one this session runs as, when the organization's
+	// ledger records it on the connection; another session's is not guessed at.
+	// The grant goes before the cut, so the open tab cannot reconnect.
+	if connID := held.ConnectionIdentifier; broker.perUserIdentities && connID != "" && held.Username != "" {
+		var recorded bool
+		if err := s.db.Pool.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM pam_entry_sessions
+			  WHERE guac_connection_id = $1 AND org_id = $2 AND guac_username = $3)`,
+			connID, org.ID, held.Username).Scan(&recorded); err != nil {
+			s.logger.Warn("handleTerminateGuacSession: owner lookup failed", zap.Error(err))
+		} else if recorded {
+			if rerr := broker.revokeConnectionRead(ctx, held.Username, connID); rerr != nil {
+				s.logger.Warn("handleTerminateGuacSession: revoke READ failed",
+					logsafe.String("guac_user", held.Username), logsafe.String("conn_id", connID), zap.Error(rerr))
+			}
 		}
 	}
 
@@ -412,28 +431,16 @@ func (s *Service) handleTerminateGuacSession(c *gin.Context) {
 		return
 	}
 
-	if termConnID != "" && termGuacUser != "" {
-		for _, b := range []*GuacamoleClient{s.guacamoleClient, s.guacamoleZitiClient} {
-			if b != nil && b.perUserIdentities {
-				if rerr := b.revokeConnectionRead(ctx, termGuacUser, termConnID); rerr != nil {
-					s.logger.Warn("handleTerminateGuacSession: revoke READ failed",
-						zap.String("guac_user", termGuacUser), zap.String("conn_id", termConnID), zap.Error(rerr))
-				}
-			}
-		}
-	}
-
 	// Best-effort: mark the tracking row as terminated. guacamole_sessions has
 	// org_id and RLS is FORCE-enabled, so the UPDATE is automatically org-scoped
 	// via the request context's app.org_id setting.
 	_, dbErr := s.db.Pool.Exec(ctx,
-		//orgscope:ignore RLS on guacamole_sessions is enforced via the request context's app.org_id setting; the key is the broker's global session uuid
 		`UPDATE guacamole_sessions
 		    SET status   = 'terminated',
 		        ended_at = NOW()
-		  WHERE guac_session_uuid = $1
+		  WHERE guac_session_uuid = $1 AND org_id = $2
 		    AND status = 'active'`,
-		activeConnID)
+		activeConnID, org.ID)
 	if dbErr != nil {
 		s.logger.Warn("handleTerminateGuacSession: could not update session tracking row",
 			logsafe.String("active_conn_id", activeConnID), zap.Error(dbErr))
@@ -475,7 +482,7 @@ func (s *Service) handleShareGuacSession(c *gin.Context) {
 
 	// The broker the session runs on: a monitor link minted on the other
 	// broker names a connection that broker does not have.
-	gc, held, herr := s.brokerHolding(ctx, activeConnID)
+	gc, held, herr := s.callersActiveSession(c, activeConnID)
 	if errors.Is(herr, errNoSuchActiveSession) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "active session not found"})
 		return

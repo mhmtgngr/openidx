@@ -2061,11 +2061,14 @@ func (h *AgentAPIHandler) enforceExpiredGracePeriods(ctx context.Context) {
 	// Find agents with expired grace periods. This sweep runs once per install
 	// over every tenant's fleet (v197 belted the table), so it opts out of RLS
 	// explicitly; each row it returns carries its own tenant.
+	// Only an active device can lapse: a revoked, retired or suspended row
+	// keeps the status it was given.
 	//orgscope:ignore install-wide compliance sweep over every tenant's fleet; the RETURNING rows carry their own org_id
 	rows, err := h.db.Pool.Query(orgctx.WithBypassRLS(ctx), `
 		UPDATE enrolled_agents
 		SET status = 'suspended', compliance_status = 'non_compliant'
 		WHERE compliance_status = 'grace_period'
+		AND status = 'active'
 		AND last_report_at < NOW() - INTERVAL '24 hours'
 		RETURNING agent_id, ziti_identity_id
 	`)
@@ -2712,7 +2715,8 @@ func (h *AgentAPIHandler) HandleRevokeAgent(c *gin.Context) {
 		}
 
 		tag, err := h.db.Pool.Exec(ctx,
-			`UPDATE enrolled_agents SET status = 'revoked' WHERE agent_id = $1 AND org_id = $2 AND status <> 'retired'`,
+			`UPDATE enrolled_agents SET status = 'revoked', compliance_status = 'unknown'
+			  WHERE agent_id = $1 AND org_id = $2 AND status <> 'retired'`,
 			agentID, org.ID,
 		)
 		if err != nil {

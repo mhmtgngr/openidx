@@ -42,6 +42,7 @@ var pushGateSchema = []string{
 		-- names it. The fixture omitted the column, so the query could be
 		-- written without a tenant predicate and this suite would not notice --
 		-- which is exactly what happened until the org-scope lint caught it.
+		secret_hash TEXT,
 		org_id UUID NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS mfa_push_challenges (
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL,
@@ -49,7 +50,8 @@ var pushGateSchema = []string{
 		status VARCHAR(20) DEFAULT 'pending', session_info JSONB,
 		created_at TIMESTAMPTZ DEFAULT NOW(), expires_at TIMESTAMPTZ NOT NULL,
 		responded_at TIMESTAMPTZ, ip_address VARCHAR(45), user_agent TEXT,
-		location VARCHAR(255), org_id UUID NOT NULL)`,
+		location VARCHAR(255), org_id UUID NOT NULL,
+		device_proven BOOLEAN NOT NULL DEFAULT false)`,
 	`CREATE TABLE IF NOT EXISTS enrolled_agents (
 		agent_id VARCHAR(64) PRIMARY KEY, status VARCHAR(20) NOT NULL DEFAULT 'active',
 		enrolled_by_user_id UUID, org_id UUID)`,

@@ -121,6 +121,13 @@ func (s *Service) handlePamWSConnect(c *gin.Context) {
 		return
 	}
 
+	// The same fresh second factor as connect. Asked here, not by route
+	// middleware: this is a GET, which the route gate lets through as a read,
+	// and it opens a shell.
+	if !s.freshFactor(c, s.stepUpMode(), "pam.connect") {
+		return
+	}
+
 	ctx := c.Request.Context()
 	org, err := orgctx.From(ctx)
 	if err != nil {
@@ -200,9 +207,11 @@ func (s *Service) handlePamWSConnect(c *gin.Context) {
 		return
 	}
 	// Approval gate — single-use, atomically consumed (admins bypass their own).
+	spent := "" // the approval to give back if no session comes of it
+	defer func() { s.releasePamApproval(ctx, org.ID, spent) }()
 	if entry.RequireApproval && !isAdmin {
 		consumed, gateErr := s.checkAndConsumePamApproval(ctx, entryID, userID)
-		if gateErr != nil || !consumed {
+		if spent = consumed; gateErr != nil || spent == "" {
 			c.JSON(http.StatusForbidden, gin.H{"error": "session requires approval", "approval_required": true})
 			return
 		}
@@ -295,6 +304,7 @@ func (s *Service) handlePamWSConnect(c *gin.Context) {
 
 	injected := secretType != "" || username != ""
 	sessionID := s.recordPamLaunch(c, org.ID, &entry, "ssh", "", injected, "", "")
+	spent = ""
 	s.logAuditEvent(c, "pam.ws_connect", entryID, "pam_entry", map[string]interface{}{
 		"entry_id": entryID, "renderer": "wasm-ssh", "protocol": "ssh",
 		"user_id": userID, "session_id": sessionID, "outcome": "started",

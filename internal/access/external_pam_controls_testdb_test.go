@@ -37,13 +37,23 @@ type fakeBroker struct {
 	// failAccounts makes the broker refuse to read or create accounts, which
 	// is how a per-user identity fails at the moment of launch.
 	failAccounts bool
+	// failTerminate makes it refuse to end an active session.
+	failTerminate bool
+	// revoked is the accounts a connection was taken back from, in order.
+	revoked []string
+	// passwords holds what each account was made or reset with; signing in
+	// with another is refused, as is an account it does not have.
+	passwords map[string]string
 	// active is the sessions the broker is serving, by active-connection id;
 	// profiles the sharing profiles, by id, naming their connection.
 	active   map[string]fakeBrokerActive
 	profiles map[string]string
 }
 
-type fakeBrokerActive struct{ Conn, User string }
+type fakeBrokerActive struct {
+	Conn, User string
+	Started    int64 // ms since the epoch; 0 reads as long ago
+}
 
 type fakeBrokerConn struct {
 	ID, Name, Protocol string
@@ -52,7 +62,7 @@ type fakeBrokerConn struct {
 
 func newFakeBroker(t *testing.T) (*fakeBroker, string) {
 	t.Helper()
-	b := &fakeBroker{conns: map[string]*fakeBrokerConn{}, accounts: map[string]bool{}, permissions: map[string][]string{},
+	b := &fakeBroker{conns: map[string]*fakeBrokerConn{}, accounts: map[string]bool{}, passwords: map[string]string{}, permissions: map[string][]string{},
 		active: map[string]fakeBrokerActive{}, profiles: map[string]string{}}
 	srv := httptest.NewServer(http.HandlerFunc(b.serve))
 	t.Cleanup(srv.Close)
@@ -72,6 +82,13 @@ func (b *fakeBroker) serve(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch {
 	case path == "/api/tokens":
+		user, pw := r.PostFormValue("username"), r.PostFormValue("password")
+		if user != "guacadmin" || b.accounts[user] {
+			if want, ok := b.passwords[user]; !ok || want != pw {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+		}
 		_, _ = w.Write([]byte(`{"authToken":"tok","dataSource":"postgresql"}`))
 	case path == data+"/connections" && r.Method == http.MethodGet:
 		out := map[string]map[string]string{}
@@ -93,6 +110,9 @@ func (b *fakeBroker) serve(w http.ResponseWriter, r *http.Request) {
 		id := strconv.Itoa(b.nextID)
 		b.conns[id] = &fakeBrokerConn{ID: id, Name: body.Name, Protocol: body.Protocol, Params: body.Parameters}
 		_ = json.NewEncoder(w).Encode(map[string]string{"identifier": id})
+	case strings.HasPrefix(path, data+"/connections/") && r.Method == http.MethodDelete:
+		delete(b.conns, strings.TrimPrefix(path, data+"/connections/"))
+		w.WriteHeader(http.StatusNoContent)
 	case strings.HasPrefix(path, data+"/connections/") && r.Method == http.MethodPut:
 		c, ok := b.conns[strings.TrimPrefix(path, data+"/connections/")]
 		if !ok {
@@ -110,12 +130,21 @@ func (b *fakeBroker) serve(w http.ResponseWriter, r *http.Request) {
 		for _, op := range ops {
 			if op["op"] == "add" {
 				b.permissions[account] = append(b.permissions[account], strings.TrimPrefix(op["path"], "/connectionPermissions/"))
+			} else {
+				b.revoked = append(b.revoked, account)
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 	case strings.HasPrefix(path, data+"/users") && b.failAccounts:
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"message":"broker down"}`))
+	case strings.HasPrefix(path, data+"/users/") && r.Method == http.MethodPut:
+		var body struct {
+			Password string `json:"password"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		b.passwords[strings.TrimPrefix(path, data+"/users/")] = body.Password
+		w.WriteHeader(http.StatusNoContent)
 	case strings.HasPrefix(path, data+"/users/") && r.Method == http.MethodGet:
 		if !b.accounts[strings.TrimPrefix(path, data+"/users/")] {
 			w.WriteHeader(http.StatusNotFound)
@@ -125,17 +154,28 @@ func (b *fakeBroker) serve(w http.ResponseWriter, r *http.Request) {
 	case path == data+"/users" && r.Method == http.MethodPost:
 		var body struct {
 			Username string `json:"username"`
+			Password string `json:"password"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if b.accounts[body.Username] {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"message":"a user with this name already exists"}`))
+			return
+		}
 		b.accounts[body.Username] = true
+		b.passwords[body.Username] = body.Password
 		_, _ = w.Write([]byte(`{}`))
 	case path == data+"/activeConnections" && r.Method == http.MethodGet:
-		out := map[string]map[string]string{}
+		out := map[string]map[string]any{}
 		for id, a := range b.active {
-			out[id] = map[string]string{"connectionIdentifier": a.Conn, "username": a.User}
+			out[id] = map[string]any{"connectionIdentifier": a.Conn, "username": a.User, "startDate": a.Started}
 		}
 		_ = json.NewEncoder(w).Encode(out)
 	case path == data+"/activeConnections" && r.Method == http.MethodPatch:
+		if b.failTerminate {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		var ops []map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&ops)
 		for _, op := range ops {
@@ -326,6 +366,12 @@ func newExternalPamFixture(t *testing.T) *externalPamFixture {
 			// The overlay is up; nothing answers behind it unless a test says so.
 			dialService: func(string) (net.Conn, error) { return nil, errors.New("no terminator") }, logger: zap.NewNop()})}
 	return f
+}
+
+// externalGuac is the external user's account on the overlay broker, which is
+// the only one their sessions run on.
+func (f *externalPamFixture) externalGuac() string {
+	return guacAccountName("guacamole-ziti", f.external)
 }
 
 func (f *externalPamFixture) octx() context.Context {
@@ -546,15 +592,15 @@ func TestAnExternalUsersSessionRunsUnderTheEnforcedControls(t *testing.T) {
 		if after := f.scalar(`SELECT COALESCE(guacamole_connection_id, '') FROM pam_entries WHERE id = $1`, maint); after != sharedBefore {
 			t.Errorf("the entry's stored connection moved from %q to %q: the next internal launch would ride the external one", sharedBefore, after)
 		}
-		if !f.broker.granted(f.externalAccount, own.ID) {
+		if !f.broker.granted(f.externalGuac(), own.ID) {
 			t.Error("the external user's broker account was not given its connection")
 		}
-		if shared := f.broker.conn("pam-" + maint); f.broker.granted(f.externalAccount, shared.ID) {
+		if shared := f.broker.conn("pam-" + maint); f.broker.granted(f.externalGuac(), shared.ID) {
 			t.Error("the external user's broker account was given the shared connection")
 		}
 		row := f.scalar(`SELECT COALESCE(recording_path, '') || ' ' || COALESCE(guac_username, '')
 			FROM pam_entry_sessions WHERE entry_id = $1 AND user_id = $2 ORDER BY started_at DESC LIMIT 1`, maint, f.external)
-		if !strings.HasPrefix(row, "/recordings/pam-"+maint+"-") || !strings.HasSuffix(row, " "+f.externalAccount) {
+		if !strings.HasPrefix(row, "/recordings/pam-"+maint+"-") || !strings.HasSuffix(row, " "+f.externalGuac()) {
 			t.Errorf("the external session's row reads %q, want a recording path and the user's own broker account", row)
 		}
 
@@ -588,18 +634,18 @@ func TestAnExternalUsersSessionRunsUnderTheEnforcedControls(t *testing.T) {
 		f.svc.config.GuacamoleRecordingPath = "/recordings"
 
 		// The per-user identity can also fail at the moment of launch, after
-		// the approval is spent; the launch core then holds only a URL with
-		// the shared token, which opens every connection on the broker, and
-		// drops it rather than hand it to an external user.
+		// the approval is spent. No URL is handed out then, to anyone: the
+		// shared token opens every connection on the broker.
 		f.broker.mu.Lock()
 		f.broker.failAccounts = true
+		delete(f.broker.accounts, f.externalGuac())
 		f.broker.mu.Unlock()
 		f.exec(`DELETE FROM guacamole_users WHERE user_id = $1`, f.external)
 		if code, body := connect(f.external, maint); code != http.StatusServiceUnavailable || body["code"] != "external_broker_identity_required" || body["connect_url"] != nil {
 			t.Errorf("an external user whose broker account fails at launch: %d %v, want 503 external_broker_identity_required and no URL", code, body)
 		}
-		if code, body := connect(f.operator, maint); code != http.StatusOK || body["connect_url"] == nil {
-			t.Errorf("an internal user on the same broker falls back to the shared token: %d %v, want 200", code, body)
+		if code, body := connect(f.operator, maint); code != http.StatusServiceUnavailable || body["code"] != "broker_identity_unavailable" || body["connect_url"] != nil {
+			t.Errorf("an internal user on the same broker is not handed the shared token: %d %v, want 503 broker_identity_unavailable", code, body)
 		}
 		f.broker.mu.Lock()
 		f.broker.failAccounts = false

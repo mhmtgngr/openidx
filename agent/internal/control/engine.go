@@ -47,7 +47,7 @@ type backend interface {
 	PamList(ctx context.Context, serverURL, token string) ([]desktoppam.Entry, error)
 	PamConnect(ctx context.Context, serverURL, token, entryID string) (connectURL string, err error)
 	PamRequest(ctx context.Context, serverURL, token, entryID, reason string) error
-	CompletePushEnroll(serverURL, path, ticket, deviceToken, platform, deviceName string, insecure bool) error
+	CompletePushEnroll(serverURL, path, ticket, deviceToken, platform, deviceName string, insecure bool) (secret, userID string, err error)
 }
 
 // zitiDialer is the seam over the embedded Ziti bridge so tests do not require a
@@ -433,6 +433,11 @@ func (e *Engine) enrollAt(code, server string) (string, error) {
 type pushRegisterResult struct {
 	Registered bool   `json:"registered"`
 	Reason     string `json:"reason,omitempty"`
+	// DeviceSecret is handed to the app, which keeps it in its secure storage.
+	// It is not saved in the agent's config and not logged.
+	DeviceSecret string `json:"device_secret,omitempty"`
+	// UserID is the account the secret was issued to.
+	UserID string `json:"user_id,omitempty"`
 }
 
 // RegisterPushDevice redeems the pending push-MFA enrollment ticket (stamped in
@@ -462,8 +467,9 @@ func (e *Engine) RegisterPushDevice(deviceToken, platform string) (string, error
 		server = e.serverURL
 	}
 	deviceName := strings.TrimSpace(platform + " device")
-	if err := e.be.CompletePushEnroll(server, cfg.PushEnrollPath, cfg.PushEnrollToken,
-		deviceToken, platform, deviceName, cfg.SkipsTLSVerify(e.configDir)); err != nil {
+	secret, userID, err := e.be.CompletePushEnroll(server, cfg.PushEnrollPath, cfg.PushEnrollToken,
+		deviceToken, platform, deviceName, cfg.SkipsTLSVerify(e.configDir))
+	if err != nil {
 		return "", fmt.Errorf("push registration failed: %w", err)
 	}
 	// Single-use: clear the consumed ticket so a later call is a clean no-op.
@@ -473,7 +479,7 @@ func (e *Engine) RegisterPushDevice(deviceToken, platform string) (string, error
 		e.logger.Warn("failed to clear push-enroll ticket from config", zap.Error(serr))
 	}
 	e.logger.Info("push device registered via enrollment ticket", zap.String("platform", platform))
-	return toJSON(pushRegisterResult{Registered: true})
+	return toJSON(pushRegisterResult{Registered: true, DeviceSecret: secret, UserID: userID})
 }
 
 type postureCheck struct {

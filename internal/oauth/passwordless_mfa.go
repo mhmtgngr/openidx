@@ -86,6 +86,14 @@ func (s *Service) passwordlessNeedsMore(c *gin.Context, userID string, oauthPara
 			// The same key again would prove possession twice, not two factors.
 			methods = slices.DeleteFunc(slices.Clone(methods), func(m string) bool { return m == "webauthn" })
 		}
+		// "swk" is a phone's QR approval, which rests on that phone's token:
+		// a push after it has to prove the device.
+		if firstFactor == "swk" {
+			oauthParams[paramRequireDeviceProof] = "1"
+			if !s.hasProvenPush(ctx, userID) {
+				methods = slices.DeleteFunc(slices.Clone(methods), func(m string) bool { return m == "push" })
+			}
+		}
 		if len(methods) == 0 {
 			return refuse(http.StatusForbidden, "mfa_required",
 				"This passkey did not check your PIN or biometric. Sign in with your password, then use the passkey as the second factor.")

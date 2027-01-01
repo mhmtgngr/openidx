@@ -22,7 +22,9 @@
 // identity, by that username. A session launched under the shared broker
 // account cannot be told from another user's on the same connection, so it
 // counts as served while anyone is on that connection: the sweep then keeps
-// a row open too long, never closes one too early.
+// a row open too long, never closes one too early. Nor is one ended while
+// another user's may still be opened there: its own URL would then open a
+// session under the other's row (pam_tunnel.go).
 package access
 
 import (
@@ -52,8 +54,15 @@ func (s *Service) reconcileDisconnectedPamSessions(ctx context.Context) {
 	rows, err := s.db.Pool.Query(ctx,
 		//orgscope:ignore install-wide lifecycle reconcile sweep; each row is stamped or ended under its own org
 		`SELECT s.id::text, s.org_id::text, COALESCE(s.user_id::text, ''), s.guac_connection_id,
-		        COALESCE(s.guac_username, ''), COALESCE(e.reach_mode, ''),
+		        COALESCE(s.guac_username, ''), COALESCE(s.broker, e.reach_mode, ''),
 		        COALESCE(s.broker_last_seen_at, s.started_at) < NOW() - make_interval(secs => $1)
+		        AND NOT (COALESCE(s.guac_username, '') = '' AND EXISTS (
+		          SELECT 1 FROM pam_entry_sessions o
+		            JOIN pam_entries oe ON oe.id = o.entry_id AND oe.org_id = o.org_id
+		           WHERE o.org_id = s.org_id AND o.status = 'active' AND o.user_id IS DISTINCT FROM s.user_id
+		             AND o.guac_connection_id = s.guac_connection_id AND COALESCE(o.guac_username, '') = ''
+		             AND (COALESCE(o.broker, oe.reach_mode, '') = 'ziti') = (COALESCE(s.broker, e.reach_mode, '') = 'ziti')
+		             AND COALESCE(o.broker_last_seen_at, o.started_at) >= NOW() - make_interval(secs => $1)))
 		   FROM pam_entry_sessions s
 		   JOIN pam_entries e ON e.id = s.entry_id AND e.org_id = s.org_id
 		  WHERE s.status = 'active' AND COALESCE(s.guac_connection_id, '') <> ''
@@ -128,6 +137,13 @@ func (s *Service) reconcileDisconnectedPamSessions(ctx context.Context) {
 			continue
 		}
 		octx := orgctx.With(ctx, orgctx.Org{ID: r.orgID})
+		// Not opened, or closed: the connect URL must not open it once the
+		// ledger says it ended.
+		if err := s.revokeDisconnectedGrant(octx, b, r); err != nil {
+			s.logger.Warn("lifecycle sweep: the grant of a disconnected PAM entry session was not revoked; retrying next tick",
+				zap.String("session_id", r.id), zap.Error(err))
+			continue
+		}
 		tag, err := s.db.Pool.Exec(octx,
 			`UPDATE pam_entry_sessions SET status = 'ended', ended_at = COALESCE(broker_last_seen_at, NOW())
 			  WHERE id = $1 AND org_id = $2 AND status = 'active'`, r.id, r.orgID)
@@ -160,4 +176,89 @@ func (s *Service) reconcileDisconnectedPamSessions(ctx context.Context) {
 		s.logger.Info("lifecycle sweep: ended PAM entry sessions the broker no longer serves",
 			zap.Int("count", ended))
 	}
+}
+
+// pamEndedCutGrace is how long a broker connection must have been open before
+// the sweep cuts it for having no active session behind it.
+const pamEndedCutGrace = time.Minute
+
+// cutEndedPamSessionConnections cuts each tunnel of a broker that only an
+// ended session could have opened (pamTunnelEndedBy): a connect URL outlives
+// the session it was issued for, and one opened after the end is a session no
+// other control looks at.
+func (s *Service) cutEndedPamSessionConnections(ctx context.Context) {
+	for _, b := range s.guacBrokers() {
+		active, err := b.client.ListActiveSessions(ctx)
+		if err != nil {
+			s.logger.Warn("lifecycle sweep: the broker's active sessions could not be listed",
+				zap.String("broker", b.name), zap.Error(err))
+			continue
+		}
+		var open []GuacActiveSession
+		ids := []string{}
+		for _, a := range active {
+			if a.StartDate == 0 || time.Since(time.UnixMilli(a.StartDate)) >= pamEndedCutGrace {
+				open = append(open, a)
+				ids = append(ids, a.ConnectionIdentifier)
+			}
+		}
+		if len(open) == 0 {
+			continue
+		}
+		ledger, err := s.pamLedgerOf(ctx, b.name == "ziti", ids, false)
+		if err != nil {
+			s.logger.Warn("lifecycle sweep: reading the sessions of served connections failed", zap.Error(err))
+			continue
+		}
+		for _, a := range open {
+			if row := pamTunnelEndedBy(a, ledger, b.client.username, false); row != nil {
+				s.cutEndedTunnel(ctx, b, a, row)
+			}
+		}
+	}
+}
+
+// cutEndedTunnel cuts one tunnel the ended session row stands for, and audits it.
+func (s *Service) cutEndedTunnel(ctx context.Context, b guacBroker, a GuacActiveSession, row *pamLedgerRow) {
+	octx := orgctx.With(ctx, orgctx.Org{ID: row.orgID})
+	if b.client.perUserIdentities && row.guacUser != "" && a.Username != "" {
+		if err := b.client.revokeConnectionRead(octx, row.guacUser, a.ConnectionIdentifier); err != nil {
+			s.logger.Warn("lifecycle sweep: the grant of an ended session was not revoked", zap.Error(err))
+		}
+	}
+	if err := b.client.TerminateSession(octx, a.Identifier); err != nil {
+		s.logger.Warn("lifecycle sweep: a connection with no active session was not cut (will retry next tick)",
+			zap.String("broker", b.name), zap.String("connection_id", a.ConnectionIdentifier), zap.Error(err))
+		return
+	}
+	s.logger.Warn("lifecycle sweep: cut a broker connection with no active session",
+		zap.String("broker", b.name), zap.String("connection_id", a.ConnectionIdentifier))
+	if s.auditService != nil {
+		if err := s.auditService.RecordEvent(octx, "openidx", "pam.session_connection_cut", "", row.userID, "",
+			map[string]interface{}{"session_id": row.id, "broker": b.name, "connection_id": a.ConnectionIdentifier}); err != nil {
+			s.logger.Warn("lifecycle sweep: could not audit a cut connection", zap.Error(err))
+		}
+	}
+}
+
+// revokeDisconnectedGrant takes back the READ the session's own broker account
+// holds on its connection, unless a session still within its grace uses it.
+func (s *Service) revokeDisconnectedGrant(ctx context.Context, b *GuacamoleClient, r pamLiveRow) error {
+	if !b.perUserIdentities || r.guacUser == "" {
+		return nil
+	}
+	var used bool
+	if err := s.db.Pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM pam_entry_sessions
+			 WHERE org_id = $1 AND status = 'active' AND id <> $2
+			   AND guac_connection_id = $3 AND guac_username = $4
+			   AND COALESCE(broker_last_seen_at, started_at) >= NOW() - make_interval(secs => $5))`,
+		r.orgID, r.id, r.connID, r.guacUser, pamDisconnectGrace.Seconds()).Scan(&used); err != nil {
+		return err
+	}
+	if used {
+		return nil
+	}
+	return b.revokeConnectionRead(ctx, r.guacUser, r.connID)
 }

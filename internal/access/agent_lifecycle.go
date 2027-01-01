@@ -302,18 +302,18 @@ func (zm *ZitiManager) deleteIdentityOrGone(ctx context.Context, zitiID string) 
 	return err
 }
 
-// removeRetiredIdentities deletes the overlay identities that retired devices
-// still have because the controller was away when they were retired. The poller
-// runs it; at most a page per cycle.
+// removeRetiredIdentities deletes the overlay identities that retired or
+// revoked devices still have because the controller was away. The poller runs
+// it; at most a page per cycle.
 func (zm *ZitiManager) removeRetiredIdentities(ctx context.Context) {
 	ctx = orgctx.WithBypassRLS(ctx)
-	//orgscope:ignore background sweep across orgs for retired devices' identities; bounded to a page, and each update names the row's own org_id
+	//orgscope:ignore background sweep across orgs for retired and revoked devices' identities; bounded to a page, and each update names the row's own org_id
 	rows, err := zm.db.Pool.Query(ctx, `
 		SELECT agent_id, org_id::text, ziti_identity_id FROM enrolled_agents ea
-		 WHERE status = $1 AND COALESCE(ziti_identity_id, '') <> ''
+		 WHERE status IN ($1, $2) AND COALESCE(ziti_identity_id, '') <> ''
 		   AND NOT EXISTS (SELECT 1 FROM enrolled_agents o
-		                    WHERE o.ziti_identity_id = ea.ziti_identity_id AND o.status <> $1)
-		 ORDER BY retired_at LIMIT 50`, agentStatusRetired)
+		                    WHERE o.ziti_identity_id = ea.ziti_identity_id AND o.status NOT IN ($1, $2))
+		 ORDER BY retired_at LIMIT 50`, agentStatusRetired, agentStatusRevoked)
 	if err != nil {
 		zm.logger.Debug("retired devices: scan failed", zap.Error(err))
 		return
@@ -385,7 +385,7 @@ func (h *AgentAPIHandler) HandleRetireAgent(c *gin.Context) {
 	}
 	if _, err := h.db.Pool.Exec(ctx, `
 		UPDATE enrolled_agents
-		   SET status = $3, retired_at = NOW(),
+		   SET status = $3, retired_at = NOW(), compliance_status = 'unknown',
 		       ziti_identity_id = CASE WHEN $4 THEN NULL ELSE ziti_identity_id END
 		 WHERE agent_id = $1 AND org_id = $2`, agentID, orgID, agentStatusRetired, identityGone); err != nil {
 		h.logger.Error("retire agent: update", logsafe.String("agent_id", agentID), zap.Error(err))

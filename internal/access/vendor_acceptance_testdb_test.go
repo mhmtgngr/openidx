@@ -406,7 +406,7 @@ func TestAVendorReachesOnlyWhatTheirSponsorApprovedAndOnlyInTheWindow(t *testing
 		if own == nil {
 			t.Fatal("PAM: the vendor's session has no connection on the broker")
 		}
-		session = f.broker.serving(own.ID, f.externalAccount)
+		session = f.broker.serving(own.ID, f.externalGuac())
 
 		// The other two, each with a launch approval of its own, so that what
 		// refuses them is the missing grant: the approval is not spent.

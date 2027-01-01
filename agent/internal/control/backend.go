@@ -48,7 +48,7 @@ func (realBackend) PamRequest(ctx context.Context, serverURL, token, entryID, re
 	return desktoppam.RequestAccess(ctx, serverURL, token, entryID, reason)
 }
 
-func (realBackend) CompletePushEnroll(serverURL, path, ticket, deviceToken, platform, deviceName string, insecure bool) error {
+func (realBackend) CompletePushEnroll(serverURL, path, ticket, deviceToken, platform, deviceName string, insecure bool) (string, string, error) {
 	return enrollment.CompletePushEnroll(serverURL, path, ticket, deviceToken, platform, deviceName, insecure)
 }
 

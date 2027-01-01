@@ -20,17 +20,15 @@ func testResilient(c *http.Client) *resilience.ResilientHTTPClient {
 	return resilience.NewResilientHTTPClient(c, resilience.New("test", 100, time.Second))
 }
 
-func TestGuacUsernameFor(t *testing.T) {
-	cases := []struct{ email, username, id, want string }{
-		{"a@x.com", "alice", "uid", "a@x.com"},
-		{"", "alice", "uid", "alice"},
-		{"  ", "", "uid", "uid"},
-		{"", "", "", ""},
+// A broker account is named from ids: nothing a person can edit chooses it,
+// and the two brokers' names differ.
+func TestGuacAccountName(t *testing.T) {
+	const user = "11111111-1111-1111-1111-111111111111"
+	if got := guacAccountName("guacamole", user); got != "openidx-guacamole-"+user {
+		t.Errorf("guacAccountName = %q", got)
 	}
-	for _, c := range cases {
-		if got := guacUsernameFor(c.email, c.username, c.id); got != c.want {
-			t.Errorf("guacUsernameFor(%q,%q,%q)=%q want %q", c.email, c.username, c.id, got, c.want)
-		}
+	if guacAccountName("guacamole", user) == guacAccountName("guacamole-ziti", user) {
+		t.Error("the two brokers' account names collide")
 	}
 }
 

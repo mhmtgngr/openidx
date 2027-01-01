@@ -536,7 +536,9 @@ func RegisterRoutes(router *gin.Engine, svc *Service, authMiddleware ...gin.Hand
 
 		// Any signed-in caller: a ticket carries the caller's own token, and
 		// the socket it opens applies its own gates.
-		api.POST("/ws-tickets", wsticket.Handler(svc.ticketRedis, "/api/v1/access/"))
+		// The terminal's handshake needs a fresh second factor, and a browser
+		// cannot read why a handshake failed, so its ticket asks first.
+		api.POST("/ws-tickets", svc.terminalTicketStepUp(), wsticket.Handler(svc.ticketRedis, "/api/v1/access/"))
 
 		// The proxy route table and the proxy sessions are administration,
 		// reads included. A route decides who may reach which upstream, with

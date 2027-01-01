@@ -377,6 +377,10 @@ func (s *Service) handleVerifyPushChallenge(c *gin.Context) {
 
 	approved, err := s.VerifyPushMFAChallenge(c.Request.Context(), callerID, &response)
 	if err != nil {
+		if errors.Is(err, ErrPushDeviceSecret) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "code": pushDeviceSecretCode})
+			return
+		}
 		if errors.Is(err, ErrPushChallengeNotYours) || errors.Is(err, ErrPushDeviceNotApprovable) {
 			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return

@@ -125,6 +125,8 @@ type activePAMSession struct {
 	OrgID         string
 	UserID        string
 	GuacConnID    string
+	GuacUser      string
+	Reach         string
 	StartedAt     time.Time
 	UserRiskScore int
 }
@@ -145,7 +147,9 @@ func (p *PAMSessionRiskScorer) scoreActiveSessions(ctx context.Context) {
 		           SELECT ps.risk_score FROM proxy_sessions ps
 		            WHERE ps.user_id = s.user_id AND ps.revoked = false
 		            ORDER BY ps.started_at DESC LIMIT 1
-		       ), 0) AS user_risk
+		       ), 0) AS user_risk,
+		       COALESCE(s.guac_username,''),
+		       COALESCE(s.broker, (SELECT e.reach_mode FROM pam_entries e WHERE e.id = s.entry_id AND e.org_id = s.org_id), '')
 		  FROM pam_entry_sessions s
 		 WHERE s.status = 'active' AND s.ended_at IS NULL AND s.user_id IS NOT NULL`)
 	if err != nil {
@@ -157,7 +161,7 @@ func (p *PAMSessionRiskScorer) scoreActiveSessions(ctx context.Context) {
 	var sessions []activePAMSession
 	for rows.Next() {
 		var a activePAMSession
-		if err := rows.Scan(&a.SessionID, &a.OrgID, &a.UserID, &a.GuacConnID, &a.StartedAt, &a.UserRiskScore); err != nil {
+		if err := rows.Scan(&a.SessionID, &a.OrgID, &a.UserID, &a.GuacConnID, &a.StartedAt, &a.UserRiskScore, &a.GuacUser, &a.Reach); err != nil {
 			p.logger.Warn("pam risk: scan failed", zap.Error(err))
 			continue
 		}
@@ -184,25 +188,17 @@ func (p *PAMSessionRiskScorer) scoreActiveSessions(ctx context.Context) {
 			p.audit(ctx, a, score, reason, "observe")
 			continue
 		}
-		// enforce: terminate the live Guacamole connection, mark the row, audit.
-		if a.GuacConnID != "" && p.svc.guacamoleClient != nil {
-			if err := p.svc.guacamoleClient.TerminateSession(ctx, a.GuacConnID); err != nil {
-				p.logger.Warn("pam risk: terminate failed", zap.String("session_id", a.SessionID), zap.Error(err))
-			}
-		}
-		// The live connection is torn down above; this is the record that says
-		// so. Its error was discarded, so a suspended session could still read
-		// as active on the PAM dashboard and in every report built from this
-		// table.
-		//orgscope:ignore write scoped to this session's own org_id (selected above); background ticker has no request org
-		if _, err := p.svc.db.Pool.Exec(ctx,
-			`UPDATE pam_entry_sessions SET status = 'suspended', ended_at = NOW()
-			  WHERE id = $1 AND org_id = $2`, a.SessionID, a.OrgID); err != nil {
-			p.logger.Error("pam risk: could not mark the session suspended",
+		// enforce: cut the session on its broker, then mark the row. One the
+		// broker did not confirm stays active and is scored again next tick.
+		warn := func(step string, err error) {
+			p.logger.Warn("pam risk: the session was not suspended", zap.String("step", step),
 				logsafe.String("session_id", a.SessionID), zap.Error(err))
-		} else {
-			p.svc.pamSessionEnded(a.OrgID, a.SessionID, sessionEndRiskSuspended, "")
 		}
+		row := pamSessionRow{rowID: a.SessionID, connID: a.GuacConnID, guacUser: a.GuacUser, reach: a.Reach}
+		if len(p.svc.cutPamEntrySessionRows(ctx, a.OrgID, "suspended", []pamSessionRow{row}, warn)) == 0 {
+			continue
+		}
+		p.svc.pamSessionEnded(a.OrgID, a.SessionID, sessionEndRiskSuspended, "")
 		p.logger.Warn("PAM session auto-suspended (enforce)",
 			zap.String("session_id", a.SessionID), zap.String("user_id", a.UserID), zap.Int("score", score))
 		p.audit(ctx, a, score, reason, "enforce")

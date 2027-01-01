@@ -36,16 +36,18 @@ func (s *Service) SetWebhookPublisher(w WebhookPublisher) { s.webhooks = w }
 
 // Why a PAM entry session ended, as pam.session.ended says it.
 const (
-	sessionEndGrantEnded     = "grant_ended"      // the grant that let the user connect ended
-	sessionEndMaxDuration    = "max_duration"     // an external user's session reached its maximum length
-	sessionEndAccountOff     = "account_disabled" // the user was disabled or deleted
-	sessionEndKillSwitch     = "kill_switch"      // an administrator's kill switch
-	sessionEndSponsor        = "sponsor_ended"    // the external user's sponsor ended it
-	sessionEndRiskSuspended  = "risk_suspended"   // the session risk scorer suspended it
-	sessionEndTerminalClosed = "closed"           // the browser terminal closed
-	sessionEndRequested      = "ended"            // someone asked for it to end; the event names who
-	sessionEndModeration     = "moderation_ended" // the moderation that admitted it ended
-	sessionEndDisconnected   = "disconnected"     // the broker stopped serving it and nobody ended it (pam_session_disconnect.go)
+	sessionEndGrantEnded     = "grant_ended"           // the grant that let the user connect ended
+	sessionEndMaxDuration    = "max_duration"          // an external user's session reached its maximum length
+	sessionEndAccountOff     = "account_disabled"      // the user was disabled or deleted
+	sessionEndKillSwitch     = "kill_switch"           // an administrator's kill switch
+	sessionEndSponsor        = "sponsor_ended"         // the external user's sponsor ended it
+	sessionEndRiskSuspended  = "risk_suspended"        // the session risk scorer suspended it
+	sessionEndTerminalClosed = "closed"                // the browser terminal closed
+	sessionEndRequested      = "ended"                 // someone asked for it to end; the event names who
+	sessionEndModeration     = "moderation_ended"      // the moderation that admitted it ended
+	sessionEndDisconnected   = "disconnected"          // the broker stopped serving it and nobody ended it (pam_session_disconnect.go)
+	sessionEndSharedCut      = "shared_connection"     // another session on its connection ended, under the same broker account (pam_tunnel.go)
+	sessionEndNoBroker       = "broker_not_configured" // an administrator ended it and its broker is not configured, so nothing was cut
 )
 
 // publishPamEvent publishes eventType to orgID's webhook subscribers, and

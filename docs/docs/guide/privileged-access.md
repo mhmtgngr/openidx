@@ -130,7 +130,11 @@ for the lack of one.
      - `risk_suspended` (the session risk scorer);
      - `closed` (a browser terminal closed);
      - `ended` (the user or an administrator ended it);
-     - `moderation_ended` (the moderation that admitted it ended).
+     - `moderation_ended` (the moderation that admitted it ended);
+     - `shared_connection` (another session on its connection ended, under the
+       same broker account: the user's own, or the shared one);
+     - `broker_not_configured` (an administrator ended it, and its broker is
+       not configured, so nothing was cut).
    - `pam.break_glass`: the entry, the user and their justification.
    - `pam.session.risky_command`: an ended SSH session's transcript matched
      the policy's risky command patterns; the patterns and line numbers, not
@@ -159,11 +163,67 @@ reveal. The form's own switches decide for everyone else.
    You are told when a request of yours is decided, and when the window is
    about to end and has ended (**Your access requests**). That holds for a
    launch approval too.
+   A launch approval is spent by the launch it admits; a launch that fails
+   before a session exists gives it back.
 3. Need a credential itself (rare, discouraged)? **Reveal** is a separate,
    separately-granted, separately-audited action with checkout semantics —
    return it when done.
 4. Your sessions, requests, and JIT elevations show under **My Access**;
    an admin (or an access-review revoke) can end them at any time.
+
+`POST /api/v1/access/pam/sessions/{id}/end` cuts the session on the broker it
+was launched on and then marks it ended; while the broker does not confirm, it
+stays active (`session_not_ended`). An administrator can also end a session
+whose broker is no longer configured; nothing is cut then, and the audit trail
+says so (`broker_not_configured`).
+
+A connect URL outlives its session. A broker connection that only an ended
+session could have opened is cut by the lifecycle sweep within minutes
+(`pam.session_connection_cut` in the audit trail), and the kill switch cuts
+those of the user's sessions of the last 24 hours at once. Someone watching a
+live session is left, and so is a connection OpenIDX has no session for.
+
+Under the shared broker account (the default), the broker cannot tell two
+people on the same entry apart, so their sessions on it end together:
+
+- A user cannot end a session while another user has an active one on the same
+  connection, opened or not (`session_shared`). It stays active, under every
+  control, until both are closed or an administrator ends it.
+- The kill switch, an administrator's end, a lapsed grant and every other end
+  cut the whole connection. The other users' sessions on it end too
+  (`shared_connection`) and they launch again. The kill switch does this for
+  the connections the user had in the last 24 hours as well.
+- A URL whose session has ended, opened again while someone else has an active
+  session on the entry, is not cut by the sweep. The kill switch cuts it.
+
+With per-user broker accounts, other users' sessions are not touched. A user's
+own sessions on one entry still end together: when a user has launched an entry
+twice, ending either session, by any control, cuts both, and the other one ends
+with `shared_connection`.
+
+Deleting an entry, or turning its overlay reach on or off, ends its live
+sessions first. When one cannot be cut, nothing is changed. A session whose
+broker is no longer configured is marked ended (`broker_not_configured`); if
+that broker still runs, end the connection there.
+
+The live-session list, and ending or watching one from it, cover the
+administrator's own organization. A broker session OpenIDX has no record of,
+or one that two organizations' records claim, is shown to an administrator of
+the install only.
+
+## Per-user broker accounts
+
+With `GUACAMOLE_PER_USER_IDENTITIES=true`, each user's session is opened by a
+broker account of their own, named `openidx-<broker>-<user id>`, that can open
+only the connection being launched. Nobody is handed the shared broker token:
+when the account cannot be set up, the launch is refused
+(`broker_identity_unavailable`). An account of that name that OpenIDX has no
+record of is not taken over; delete it on the broker and launch again. Accounts
+made earlier keep their names, except one that is the broker's administrator or
+whose password the broker refuses, which is replaced. A platform administrator
+working in another organization has no account there, so their launch is
+refused before anything starts (`broker_identity_other_organization`); no
+approval is spent.
 
 ## Moderated sessions
 
