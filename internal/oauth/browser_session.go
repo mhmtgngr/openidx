@@ -429,6 +429,9 @@ func (s *Service) authorizeFromBrowserSession(c *gin.Context, oauthParams map[st
 					challenge[k] = v
 				}
 			}
+			// The challenge carries no session, so what this one proved goes
+			// with it.
+			markKeyOnlySession(challenge, a)
 			s.acrGateAllows(c, challenge, sess.UserID, true)
 			return true
 		}

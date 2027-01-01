@@ -1832,6 +1832,10 @@ func (zm *ZitiManager) PatchIdentityName(ctx context.Context, zitiID, name strin
 	return nil
 }
 
+// errZitiIdentityGone marks the controller's 404 for an identity: there is
+// nothing left on it to change.
+var errZitiIdentityGone = errors.New("no such identity on the controller")
+
 func (zm *ZitiManager) PatchIdentityRoleAttributes(ctx context.Context, zitiID string, attrs []string) error {
 	body, _ := json.Marshal(map[string]interface{}{
 		"roleAttributes": attrs,
@@ -1841,6 +1845,9 @@ func (zm *ZitiManager) PatchIdentityRoleAttributes(ctx context.Context, zitiID s
 		"/edge/management/v1/identities/"+url.PathEscape(zitiID), body)
 	if err != nil {
 		return fmt.Errorf("failed to patch identity role attributes: %w", err)
+	}
+	if statusCode == http.StatusNotFound {
+		return fmt.Errorf("unexpected status %d patching identity: %w", statusCode, errZitiIdentityGone)
 	}
 	if statusCode != http.StatusOK {
 		return fmt.Errorf("unexpected status %d patching identity", statusCode)
@@ -1854,6 +1861,9 @@ func (zm *ZitiManager) GetIdentityRoleAttributes(ctx context.Context, zitiID str
 		"/edge/management/v1/identities/"+url.PathEscape(zitiID), nil)
 	if err != nil {
 		return nil, err
+	}
+	if statusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("unexpected status %d getting identity: %w", statusCode, errZitiIdentityGone)
 	}
 	if statusCode != http.StatusOK {
 		return nil, fmt.Errorf("unexpected status %d getting identity", statusCode)

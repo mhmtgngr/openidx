@@ -49,6 +49,11 @@ stage
 sed -i 's/Validate version input/Trust the caller/' "$WD/release.yml"
 expect red "dispatched version unvalidated"
 
+# 3b. A dispatch from any branch, or over a published version, is released.
+stage
+sed -i '/scripts\/release-dispatch-allowed.sh/d' "$WD/release.yml"
+expect red "dispatched ref and tag unchecked"
+
 # 4. The hand-off is dropped — this is the gap the guard exists for.
 stage
 sed -i 's/gh workflow run docker.yml/echo skip/' "$WD/release.yml"

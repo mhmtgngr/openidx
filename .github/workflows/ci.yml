@@ -308,8 +308,16 @@ jobs:
         run: bash scripts/check-release-dispatch.test.sh
       - name: A dispatched release must stamp images like a tagged one
         run: bash scripts/check-release-dispatch.sh --enforce
+      - name: A release is dispatched from main, for a new tag
+        run: bash scripts/release-dispatch-allowed.test.sh
+      - name: Verify the release-identity guard can go red
+        run: bash scripts/check-release-identities.test.sh
+      - name: A verification identity names the refs that sign
+        run: bash scripts/check-release-identities.sh
       - name: A candidate or an older line's fix leaves `stable` alone
         run: bash scripts/release-tags.test.sh
+      - name: The channel refresh renews only the newest agent release
+        run: bash scripts/newest-agent-release.test.sh
       - name: A release without its notes is refused
         run: bash scripts/release-notes.test.sh
       # PRs write changelog.d/<slug>.md instead of CHANGELOG.md's [Unreleased]

@@ -35,7 +35,7 @@ route via the Feature Manager (`EnableFeature`/`DisableFeature`,
 trust and posture. Order, each step short-circuits to DENY or adds risk:
 
 1. **IP threat hard-block** — `ip_threat_list` active → DENY (risk 100).
-2. **Geo-fence** — `allowed_countries` set and client country not in it → DENY.
+2. **Geo-fence** — `allowed_countries` set and client country not in it → DENY. The country comes from `GEOIP_SERVICE_URL`; with no service, or for a private or loopback address, the condition is not judged. With the service set, a public address whose country cannot be read is refused (an allow list fails closed). The last country read for an address is used while the service fails, and continuous verification keeps a session whose country it cannot read.
 3. **User-agent pinning** — major UA change → +risk.
 4. **Device trust** — `require_device_trust` and session not trusted → DENY (step-up).
 5. **Posture** — `posture_check_ids`; posture score below threshold → +risk / DENY.

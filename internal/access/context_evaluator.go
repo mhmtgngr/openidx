@@ -3,7 +3,6 @@ package access
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,7 +15,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
-	"github.com/openidx/openidx/internal/common/netutil"
 	"github.com/openidx/openidx/internal/common/orgctx"
 )
 
@@ -28,6 +26,7 @@ type AccessContext struct {
 	UserAgent      string
 	GeoCountry     string
 	GeoCity        string
+	GeoUnknown     bool // see locate
 	IPThreatType   string
 	IPBlocked      bool
 	DeviceTrusted  bool
@@ -79,10 +78,10 @@ func (s *Service) buildAccessContext(c *gin.Context, route *ProxyRoute, session 
 		forRequest:     true,
 	}
 
-	// IP geolocation
-	country, city := s.lookupIPGeo(ctx, ac.ClientIP)
-	ac.GeoCountry = country
-	ac.GeoCity = city
+	// IP geolocation, only where something reads it.
+	if s.countryIsRead(ctx, route) {
+		s.locate(ctx, ac)
+	}
 
 	// IP threat check
 	threatType, blocked := s.checkIPThreat(ctx, ac.ClientIP)
@@ -235,6 +234,15 @@ func (s *Service) scoreAccessContext(ac *AccessContext) (risk int, early *Access
 func (s *Service) judgeRouteContext(ac *AccessContext, riskScore int, routeConditionsRule bool) *AccessDecision {
 	if routeConditionsRule {
 		// 2. Geo-fence check
+		// An unknown country refuses a live request. Continuous verification
+		// keeps the session and judges again next time.
+		if len(ac.Route.AllowedCountries) > 0 && ac.GeoUnknown && ac.forRequest {
+			return &AccessDecision{
+				Allowed:   false,
+				Reason:    "access denied: the country of this address could not be determined, and only listed countries are allowed",
+				RiskScore: 80,
+			}
+		}
 		if len(ac.Route.AllowedCountries) > 0 && ac.GeoCountry != "" {
 			allowed := false
 			for _, c := range ac.Route.AllowedCountries {
@@ -323,7 +331,16 @@ func (s *Service) judgeRouteContext(ac *AccessContext, riskScore int, routeCondi
 				RequestPath:   ac.OriginalURI,
 			}
 
-			allowed, err := EvaluatePolicy(node, policyCtx)
+			var allowed bool
+			if ac.GeoUnknown && !ac.forRequest {
+				// A failed lookup alone does not end a session: only a rule that
+				// is false whatever the country is does. The next round judges it.
+				var known bool
+				allowed, known, err = evaluateWithoutCountry(node, policyCtx)
+				allowed = allowed || !known
+			} else {
+				allowed, err = EvaluatePolicy(node, policyCtx)
+			}
 			if err != nil {
 				s.logger.Error("Inline policy evaluation error", zap.Error(err))
 				// Fail closed
@@ -370,78 +387,6 @@ func (s *Service) refuseOnContext(c *gin.Context, route *ProxyRoute, session *Pr
 		body["code"] = d.Code
 	}
 	s.refuse(c, http.StatusForbidden, refusedAccess, body)
-}
-
-// lookupIPGeo returns the country code and city for an IP address, using cache
-func (s *Service) lookupIPGeo(ctx context.Context, ip string) (country, city string) {
-	if ip == "" || ip == "127.0.0.1" || ip == "::1" {
-		return "", ""
-	}
-
-	// Check database cache
-	err := s.db.Pool.QueryRow(ctx,
-		`SELECT country_code, city FROM ip_geolocation_cache WHERE ip_address=$1 AND cached_at > NOW() - INTERVAL '24 hours'`,
-		ip).Scan(&country, &city)
-	if err == nil {
-		return country, city
-	}
-
-	// Check request headers (set by upstream proxies/CDNs)
-	// These headers are commonly set by APISIX, Cloudflare, AWS ALB, etc.
-	if country == "" {
-		// Try common geo headers (not available through gin.Context here, store in session later)
-		return "", ""
-	}
-
-	// If a GeoIP service URL is configured, call it
-	if s.config.GeoIPServiceURL != "" {
-		geoCountry, geoCity := s.fetchGeoIP(ctx, ip)
-		if geoCountry != "" {
-			// Cache the result.
-			//silentwrite:ok the caller is served the country and city that were just fetched either way; a failed cache write costs one extra call to the GeoIP service on the next lookup for this address, and the row is re-written on that call
-			s.db.Pool.Exec(ctx,
-				`INSERT INTO ip_geolocation_cache (ip_address, country_code, city, cached_at)
-				 VALUES ($1, $2, $3, NOW())
-				 ON CONFLICT (ip_address) DO UPDATE SET country_code=$2, city=$3, cached_at=NOW()`,
-				ip, geoCountry, geoCity)
-			return geoCountry, geoCity
-		}
-	}
-
-	return "", ""
-}
-
-func (s *Service) fetchGeoIP(ctx context.Context, ip string) (country, city string) {
-	req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/%s", s.config.GeoIPServiceURL, ip), nil)
-	if err != nil {
-		return "", ""
-	}
-	req.Header.Set("Accept", "application/json")
-
-	client := &http.Client{CheckRedirect: netutil.NoRedirect, Timeout: 5 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", ""
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", ""
-	}
-
-	var result struct {
-		CountryCode string `json:"country_code"`
-		Country     string `json:"country"`
-		City        string `json:"city"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", ""
-	}
-
-	if result.CountryCode != "" {
-		return result.CountryCode, result.City
-	}
-	return "", ""
 }
 
 // isMajorUAChange detects whether the user-agent changed in a way that indicates

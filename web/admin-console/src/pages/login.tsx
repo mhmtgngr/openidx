@@ -943,6 +943,9 @@ export function LoginPage() {
               return
             }
 
+            // A phone sign-in is one factor: the answer may ask for another.
+            setPushLoading(false)
+            if (beginSecondFactor(verifyData)) return
             finishAuth(verifyData)
           } else if (statusData.status === 'denied') {
             clearInterval(pollInterval)

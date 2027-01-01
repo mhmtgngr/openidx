@@ -93,7 +93,7 @@ commit and the run that built it:
 ```sh
 cosign verify-blob-attestation --type slsaprovenance1 --bundle <name>.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github\.com/mhmtgngr/openidx/\.github/workflows/windows-client-build\.yml@' \
+  --certificate-identity-regexp '^https://github\.com/mhmtgngr/openidx/\.github/workflows/windows-client-build\.yml@refs/(heads/main|tags/agent-v.*)$' \
   <name>
 ```
 

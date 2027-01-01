@@ -20,11 +20,11 @@ func TestTheChecksARouteWithoutSignInLeavesOut(t *testing.T) {
 	signedIn.RequireAuth, published.RequiresApplication = true, true
 	bare := ProxyRoute{MaxRiskScore: 100, InlinePolicy: "x"} // the default score rules nothing out
 	for name, r := range map[string]*ProxyRoute{"signed in": &signedIn, "published": &published, "bare": &bare} {
-		if got := routeWarning("", r); got != "" {
+		if got := routeWarning("", r, "http://geo.example.com"); got != "" {
 			t.Errorf("%s: unexpected warning %q", name, got)
 		}
 	}
-	if got := routeWarning("not registered.", &open); !strings.HasPrefix(got, "not registered. ") || !strings.Contains(got, all) {
+	if got := routeWarning("not registered.", &open, ""); !strings.HasPrefix(got, "not registered. ") || !strings.Contains(got, all) {
 		t.Errorf("both warnings: %q", got)
 	}
 }

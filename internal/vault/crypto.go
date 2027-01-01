@@ -125,22 +125,24 @@ func newKeyring(multiForm string, activeID int, singleKey string) (*keyring, err
 		return &keyring{keys: map[byte][]byte{0: raw}, activeID: 0}, nil
 	}
 	ring := &keyring{keys: make(map[byte][]byte)}
-	for _, entry := range strings.Split(multiForm, ",") {
+	// Errors name an entry by position and never quote it: a mistyped entry is
+	// the key itself.
+	for i, entry := range strings.Split(multiForm, ",") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue
 		}
 		idStr, keyStr, ok := strings.Cut(entry, ":")
 		if !ok {
-			return nil, fmt.Errorf("vault_keks: entry %q is not id:base64key", entry)
+			return nil, fmt.Errorf("vault_keks: entry %d is not id:base64key", i+1)
 		}
 		id, err := strconv.Atoi(strings.TrimSpace(idStr))
 		if err != nil || id < 0 || id > 255 {
-			return nil, fmt.Errorf("vault_keks: id %q must be 0-255", idStr)
+			return nil, fmt.Errorf("vault_keks: entry %d: the id must be 0-255", i+1)
 		}
 		raw, err := decodeKEK(keyStr)
 		if err != nil {
-			return nil, fmt.Errorf("vault_keks: id %d: %w", id, err)
+			return nil, fmt.Errorf("vault_keks: entry %d: %w", i+1, err)
 		}
 		ring.keys[byte(id)] = raw
 	}

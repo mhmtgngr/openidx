@@ -3,11 +3,13 @@ package access
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 
 	"github.com/openidx/openidx/internal/common/logsafe"
@@ -109,11 +111,12 @@ func sanitizeAttr(s string) string {
 // SyncUserToZiti creates a Ziti identity for a user if one doesn't exist,
 // and syncs their group memberships as role attributes.
 func (zm *ZitiManager) SyncUserToZiti(ctx context.Context, userID string) (*SyncResult, error) {
-	// Check if user already has a Ziti identity
+	// Check if the user already has an identity of their own; their devices'
+	// rows carry user_id too.
 	var existingID string
 	err := zm.db.Pool.QueryRow(ctx,
 		//orgscope:ignore Ziti user-sync engine; one identity per globally-unique user_id, so the lookup is org-bounded
-		`SELECT id FROM ziti_identities WHERE user_id = $1`, userID).Scan(&existingID)
+		`SELECT id FROM ziti_identities WHERE user_id = $1 AND agent_id IS NULL`, userID).Scan(&existingID)
 	if err == nil {
 		// Already has identity — just sync group attributes
 		if syncErr := zm.SyncGroupAttributesForUser(ctx, userID); syncErr != nil {
@@ -267,7 +270,7 @@ func (zm *ZitiManager) SyncAllUsersToZiti(ctx context.Context) (*BatchSyncResult
 	rows, err := zm.db.Pool.Query(ctx,
 		//orgscope:ignore Ziti user-sync background sweep across all orgs (install-wide users -> Ziti mirror)
 		`SELECT u.id FROM users u
-		 LEFT JOIN ziti_identities zi ON zi.user_id = u.id
+		 LEFT JOIN ziti_identities zi ON zi.user_id = u.id AND zi.agent_id IS NULL
 		 WHERE zi.id IS NULL AND u.enabled = true`)
 	if err != nil {
 		zm.recordSyncState(ctx, "failed",
@@ -529,13 +532,63 @@ func (zm *ZitiManager) applyBrowZerAuth(ctx context.Context, zitiID, userID stri
 }
 
 // SyncGroupAttributesForUser fetches the user's current group memberships
-// and device trust status, then patches their Ziti identity's role attributes.
+// and device trust status, then patches their Ziti identity's role attributes
+// and those of the devices they enrolled.
 func (zm *ZitiManager) SyncGroupAttributesForUser(ctx context.Context, userID string) error {
-	// Get the user's Ziti identity
+	// Without an identity of their own there is only the devices' to patch; the
+	// poller creates the missing one.
+	if err := zm.syncUserIdentity(ctx, userID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	// The user's devices carry the same groups and applications.
+	zm.syncDeviceIdentitiesForUser(ctx, userID)
+	return nil
+}
+
+// resyncAfterRevocation brings the user's own identity and every enrolled
+// device to what the database grants now, and reports what could not be
+// patched. An identity the controller no longer has is not a failure.
+func (zm *ZitiManager) resyncAfterRevocation(ctx context.Context, userID string) error {
+	var own bool
+	if err := zm.db.Pool.QueryRow(ctx,
+		//orgscope:ignore revocation worker; the subject's own identity by their globally-unique user_id
+		`SELECT EXISTS (SELECT 1 FROM ziti_identities WHERE user_id = $1 AND agent_id IS NULL)`, userID).Scan(&own); err != nil {
+		return fmt.Errorf("look for the ziti identity of user %s: %w", userID, err)
+	}
+	var failed []error
+	if own {
+		if err := zm.syncUserIdentity(ctx, userID); err != nil && !errors.Is(err, errZitiIdentityGone) {
+			failed = append(failed, err)
+		}
+	}
+	rows, err := zm.db.Pool.Query(ctx,
+		//orgscope:ignore revocation worker; the subject's own enrolled devices by their user id
+		`SELECT agent_id FROM enrolled_agents
+		  WHERE enrolled_by_user_id = $1 AND COALESCE(ziti_identity_id,'') <> ''`, userID)
+	if err != nil {
+		return fmt.Errorf("list the devices of user %s: %w", userID, err)
+	}
+	agents, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("list the devices of user %s: %w", userID, err)
+	}
+	for _, a := range agents {
+		if err := zm.SyncDeviceIdentity(ctx, a); err != nil && !errors.Is(err, errZitiIdentityGone) {
+			failed = append(failed, err)
+		}
+	}
+	return errors.Join(failed...)
+}
+
+// syncUserIdentity patches the user's own identity, and no device's.
+func (zm *ZitiManager) syncUserIdentity(ctx context.Context, userID string) error {
+	// Get the user's Ziti identity. Device rows carry user_id too, and a
+	// quarantined device must not be given the user's attributes back.
 	var zitiIdentityID, zitiID string
 	err := zm.db.Pool.QueryRow(ctx,
 		//orgscope:ignore Ziti user-sync engine; one identity per globally-unique user_id, so the lookup is org-bounded
-		`SELECT id, ziti_id FROM ziti_identities WHERE user_id = $1`, userID).Scan(&zitiIdentityID, &zitiID)
+		`SELECT id, ziti_id FROM ziti_identities WHERE user_id = $1 AND agent_id IS NULL LIMIT 1`,
+		userID).Scan(&zitiIdentityID, &zitiID)
 	if err != nil {
 		return fmt.Errorf("no ziti identity for user %s: %w", userID, err)
 	}
@@ -575,8 +628,6 @@ func (zm *ZitiManager) SyncGroupAttributesForUser(ctx context.Context, userID st
 	// before BrowZer was enabled), so it retrofits externalId + auth policy on
 	// existing identities, not just freshly created ones.
 	zm.applyBrowZerAuth(ctx, zitiID, userID)
-	// The user's devices carry the same groups and applications.
-	zm.syncDeviceIdentitiesForUser(ctx, userID)
 
 	return nil
 }
@@ -631,7 +682,7 @@ func (zm *ZitiManager) GetSyncStatus(ctx context.Context) (*SyncStatus, error) {
 		//orgscope:ignore install-wide Ziti sync status; counts the whole users->Ziti mirror across all orgs
 		`SELECT zus.status, zus.last_full_sync_at, zus.last_auto_sync_at,
 		        zus.users_synced, zus.users_failed, zus.groups_synced,
-		        (SELECT COUNT(*) FROM users u LEFT JOIN ziti_identities zi ON zi.user_id = u.id
+		        (SELECT COUNT(*) FROM users u LEFT JOIN ziti_identities zi ON zi.user_id = u.id AND zi.agent_id IS NULL
 		         WHERE zi.id IS NULL AND u.enabled = true),
 		        (SELECT COUNT(*) FROM users WHERE enabled = true),
 		        (SELECT COUNT(*) FROM ziti_identities)
@@ -733,7 +784,7 @@ func (zm *ZitiManager) runAutoSync(ctx context.Context) {
 	rows, err := zm.db.Pool.Query(ctx,
 		//orgscope:ignore Ziti user-sync background poller sweep across all orgs (install-wide users -> Ziti mirror)
 		`SELECT u.id FROM users u
-		 LEFT JOIN ziti_identities zi ON zi.user_id = u.id
+		 LEFT JOIN ziti_identities zi ON zi.user_id = u.id AND zi.agent_id IS NULL
 		 WHERE zi.id IS NULL AND u.enabled = true
 		 LIMIT $1`, batch)
 	if err != nil {
@@ -768,7 +819,7 @@ func (zm *ZitiManager) runAutoSync(ctx context.Context) {
 	staleRows, err := zm.db.Pool.Query(ctx,
 		//orgscope:ignore Ziti user-sync background poller sweep across all orgs; refreshes stale identity attributes
 		`SELECT zi.user_id FROM ziti_identities zi
-		 WHERE zi.user_id IS NOT NULL
+		 WHERE zi.user_id IS NOT NULL AND zi.agent_id IS NULL
 		 AND (zi.group_attrs_synced_at IS NULL OR zi.group_attrs_synced_at < NOW() - INTERVAL '5 minutes')
 		 LIMIT $1`, batch)
 	if err != nil {

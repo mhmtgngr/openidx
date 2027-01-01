@@ -2577,6 +2577,11 @@ paths:
     post:
       tags: [Passwordless]
       summary: Passwordless phone init
+      description: >-
+        Starts a sign-in by push approval. The approval is one factor: the
+        session records amr `swk`. After it, `/oauth/mfa-verify` applies the
+        country block, risk and MFA policy, and may answer `mfa_required` with
+        further methods (never push) or refuse the sign-in.
       operationId: passwordlessPhoneInit
       x-openidx-handler: internal/oauth.(*Service).handlePasswordlessPhoneInit
       requestBody:
@@ -3009,6 +3014,9 @@ paths:
     post:
       tags: [Step-up and MFA]
       summary: Step up verify
+      description: >-
+        When a security key without user verification was the session's only
+        factor, a `webauthn` answer must verify the user (PIN or biometric).
       operationId: stepUpVerify
       x-openidx-handler: internal/oauth.(*Service).handleStepUpVerify
       requestBody:

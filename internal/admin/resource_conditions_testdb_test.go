@@ -90,6 +90,10 @@ func TestApplicationConditionsWritePath(t *testing.T) {
 		strings.Join(got.AllowedCountries, ",") != "TR,DE" {
 		t.Fatalf("PUT answered %+v", got)
 	}
+	// No location service is configured here, and the answer says so.
+	if !strings.Contains(got.Warning, "GEOIP_SERVICE_URL") {
+		t.Errorf("PUT with countries and no location service: warning %q", got.Warning)
+	}
 	if n := scalar(`SELECT count(*)::text FROM admin_audit_log WHERE action = 'update_application_conditions' AND target_id = $1`, appA); n != "1" {
 		t.Fatalf("audit rows = %s", n)
 	}

@@ -848,7 +848,7 @@ func (s *Service) handleQRLoginPoll(c *gin.Context) {
 		return
 	}
 
-	if s.sessionLimitStops(c, userID, oauthParams, finishedSignIn{}) {
+	if s.sessionLimitStops(c, userID, oauthParams, finishedSignIn{methods: []string{"swk"}}) {
 		s.redis.Client.Del(ctx, "qr_oauth:"+sessionToken)
 		return
 	}
@@ -860,6 +860,8 @@ func (s *Service) handleQRLoginPoll(c *gin.Context) {
 	}
 	if session != nil {
 		oauthParams["session_id"] = session.ID
+		// One factor: the signed-in phone that approved the code.
+		s.recordSessionAuthMethods(ctx, session.ID, []string{"swk"})
 	}
 
 	// Clean up Redis keys

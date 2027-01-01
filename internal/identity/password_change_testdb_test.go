@@ -13,9 +13,17 @@ import (
 
 	"github.com/openidx/openidx/internal/common/config"
 	"github.com/openidx/openidx/internal/common/orgctx"
+	"github.com/openidx/openidx/internal/common/pwhash"
 )
 
 type changeDirectory struct{ DirectoryAuthenticator }
+
+func (changeDirectory) AuthenticateUser(_ context.Context, _, _, password string) error {
+	if password != "right" {
+		return errors.New("the directory refused")
+	}
+	return nil
+}
 
 func (changeDirectory) ChangePassword(_ context.Context, _, _, current, _ string) error {
 	if current != "right" {
@@ -172,5 +180,80 @@ func TestARecordedConsentIsListedWithoutAToken(t *testing.T) {
 	}
 	if got := list(); !strings.Contains(got, "some-app") || !strings.Contains(got, "email") {
 		t.Errorf("a recorded consent is not listed: %s", got)
+	}
+}
+
+// The current password is a place to guess it, so it is held to the sign-in
+// lockout, for a local account and a directory one.
+func TestAPasswordChangeCountsWrongPasswordsAndRefusesALockedAccount(t *testing.T) {
+	db, cleanup := setupMigratedDB(t)
+	if db == nil {
+		return
+	}
+	defer cleanup()
+	const org = "00000000-0000-0000-0000-000000000010"
+	ctx := orgctx.With(t.Context(), orgctx.Org{ID: org})
+	svc := NewService(db, nil, &config.Config{}, zap.NewNop())
+	svc.SetDirectoryService(changeDirectory{})
+
+	hash, err := pwhash.Hash("right")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dir string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO directory_integrations (id, name, type, config, org_id)
+		VALUES (gen_random_uuid(), 'lockout', 'ldap', '{}', $1) RETURNING id::text`, org).Scan(&dir); err != nil {
+		t.Fatal(err)
+	}
+	user := func(source string, directoryID *string) string {
+		var id string
+		if err := db.Pool.QueryRow(ctx, `INSERT INTO users (org_id, username, email, source, directory_id, password_hash)
+			VALUES ($1, 'lk-' || gen_random_uuid(), gen_random_uuid() || '@example.test', $2, $3, $4) RETURNING id::text`,
+			org, source, directoryID, hash).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	failures := func(id string) (n int, locked bool) {
+		if err := db.Pool.QueryRow(ctx, `SELECT failed_login_count, COALESCE(locked_until > NOW(), false)
+			FROM users WHERE id = $1 AND org_id = $2`, id, org).Scan(&n, &locked); err != nil {
+			t.Fatal(err)
+		}
+		return n, locked
+	}
+	change := func(id, current string) string {
+		_, err := svc.ChangeOwnPassword(ctx, id, current, "Mine0nly-Pass!", "")
+		var refused *PasswordChangeError
+		if err != nil && !errors.As(err, &refused) {
+			t.Fatalf("change: %v", err)
+		}
+		if err != nil {
+			return refused.Message
+		}
+		return ""
+	}
+
+	for name, id := range map[string]string{"local": user("local", nil), "directory": user("ldap", &dir)} {
+		t.Run(name, func(t *testing.T) {
+			change(id, "wrong")
+			if n, _ := failures(id); n != 1 {
+				t.Fatalf("a wrong password counted %d, want 1", n)
+			}
+			if msg := change(id, "right"); msg != "" {
+				t.Fatalf("the right password was refused: %s", msg)
+			}
+			if n, _ := failures(id); n != 0 {
+				t.Errorf("the right password left the count at %d", n)
+			}
+			for range 5 {
+				change(id, "wrong")
+			}
+			if _, locked := failures(id); !locked {
+				t.Fatal("five wrong passwords did not lock the account")
+			}
+			if msg := change(id, "right"); !strings.Contains(msg, "Too many attempts") {
+				t.Errorf("a locked account answered %q", msg)
+			}
+		})
 	}
 }

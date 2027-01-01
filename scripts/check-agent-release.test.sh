@@ -104,6 +104,48 @@ sed -i 's/WINDOWS_CERT_PFX_BASE64: ${{ .*/WINDOWS_CERT_PFX_BASE64: ${{ secrets.W
 expect red "a pull request build reads the signing key"
 
 stage
+sed -i 's/^      SIGNING: .*/&\n      WINDOWS_CERT_PASSWORD: x/' "$(WF)"
+expect red "the key is back in the job env"
+
+stage
+sed -i '/finally { Remove-Item \$pfxPath/s/Remove-Item \$pfxPath/Write-Host/' "$(WF)"
+expect red "a signing step leaves cert.pfx behind"
+
+stage
+sed -i 's/trap .rm -f "$key" "$pfx". EXIT/trap "rm -f x" EXIT/' "$(WF)"
+expect red "the Linux signing step leaves cert.pfx behind"
+
+for s in 'Sign openidx-agent.exe' 'Sign MSI' 'Generate and sign latest.json'; do
+  stage
+  sed -i "/^      - name: $s\$/,/^        shell:/s/^        shell: .*/        shell: pwsh/" "$(WF)"
+  expect red "$s loads the PowerShell profile"
+done
+
+stage
+sed -i '/^          BASH_ENV: /d' "$(WF)"
+expect red "the Linux signing step runs BASH_ENV"
+
+stage
+sed -i 's/^      - name: Upload artifacts$/      - name: Sign more\n        env:\n          WINDOWS_CERT_PASSWORD: ${{ (startsWith(github.ref, '"'"'refs\/tags\/agent-v'"'"') || (github.event_name == '"'"'workflow_dispatch'"'"' \&\& inputs.release)) \&\& secrets.WINDOWS_CERT_PASSWORD }}\n        run: echo\n&/' "$(WF)"
+expect red "a new signing step with the default shell"
+
+stage
+sed -i 's/^      - name: Upload artifacts$/      - run: choco install -y extra --version 1.0\n&/' "$(WF)"
+expect red "a third-party tool is installed after the key is used"
+
+stage
+sed -i 's/sha256sum -c -$/cat/' "$(WF)"
+expect red "nfpm is not checked"
+
+stage
+sed -i 's/choco install -y mingw --version .*/choco install -y mingw/' "$(WF)"
+expect red "a Chocolatey package floats"
+
+stage
+sed -i 's/openidx-codesign.cer 90 "$newest"/openidx-codesign.cer 90 "$served"/' "$T/.github/workflows/agent-channel-refresh.yml"
+expect red "the refresh renews whatever the channel serves"
+
+stage
 sed -i '/^    environment: .*release-signing/d' "$(WF)"
 expect red "a release runs outside the release-signing environment"
 

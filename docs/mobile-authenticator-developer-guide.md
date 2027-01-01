@@ -319,9 +319,10 @@ An approval has to prove the device, because the access token alone can raise a 
 read its number and answer it. A device without a secret (an older app; the server
 holds no hash for it) may still approve a sign-in that started with a password or an
 upstream provider, but that approval does not count for a step-up
-(`/oauth/stepup-verify`), an `acr_values` challenge, passwordless phone sign-in, a push
-after QR sign-in or an Entra external method, and push is not offered for those until the
-user has a device with a secret. Register again to get one. A deny needs no secret.
+(`/oauth/stepup-verify`), an `acr_values` challenge, passwordless phone sign-in or an Entra
+external method, and push is not offered for those until the user has a device with a
+secret. Register again to get one. After a phone or QR sign-in, push is never the further
+factor, with or without a secret. A deny needs no secret.
 
 **Poll a challenge** — `GET /api/v1/identity/mfa/push/challenge/:challenge_id`
 (`handlers_mfa.go:309`; the `challenge_code` is blanked in this response for security) →

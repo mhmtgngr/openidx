@@ -501,7 +501,7 @@ func BenchmarkBatchSubmitDecisions(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = svc.BatchSubmitDecisions(ctx, reviewID, itemIDs, ReviewDecisionApproved, "Batch approve", reviewerID)
+		_, _ = svc.BatchSubmitDecisions(ctx, reviewID, itemIDs, ReviewDecisionApproved, "Batch approve", reviewerID)
 	}
 }
 

@@ -8,6 +8,10 @@ import (
 	"go.uber.org/zap"
 )
 
+// paramPhoneLoginSession names, in a phone sign-in's mfa_session, the
+// login_session it started from. mfa-verify retires that when the sign-in ends.
+const paramPhoneLoginSession = "phone_login_session"
+
 // handlePasswordlessPhoneInit begins a passwordless "phone sign-in": the user
 // proves who they are by approving a push on their registered device, with no
 // password (Microsoft / Okta phone-sign-in parity).
@@ -126,15 +130,17 @@ func (s *Service) handlePasswordlessPhoneInit(c *gin.Context) {
 	for k, v := range oauthParams {
 		mfaData[k] = v
 	}
+	mfaData[paramPhoneLoginSession] = req.LoginSession
 	mfaDataJSON, _ := json.Marshal(mfaData)
 	if err := s.redis.Client.Set(c.Request.Context(), "mfa_session:"+mfaSession, string(mfaDataJSON), 5*time.Minute).Err(); err != nil {
 		c.JSON(500, gin.H{"error": "server_error"})
 		return
 	}
 
-	// The password step is skipped, but the pending OAuth request is now bound to
-	// the mfa_session; consume the login_session so it can't be replayed.
-	s.redis.Client.Del(c.Request.Context(), "login_session:"+req.LoginSession)
+	// The login_session is only the pointer to the pending request. It stays for
+	// the approval's lifetime, as in handleLogin: a person whose phone sign-in
+	// is refused goes back and types a password with it.
+	s.redis.Client.Expire(c.Request.Context(), "login_session:"+req.LoginSession, 10*time.Minute)
 
 	s.logAuditEvent(c.Request.Context(), "authentication", "security", "passwordless_phone_init", "success",
 		user.ID, clientIP, user.ID, "user",

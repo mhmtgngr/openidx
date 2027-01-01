@@ -193,7 +193,7 @@ func TestSubmitReviewDecision_ActuallyRevokes(t *testing.T) {
 		item := "cccccccc-0000-0000-0000-000000000004"
 		seedItem(item, "role", roleID)
 
-		if err := s.BatchSubmitDecisions(ctx, reviewID, []string{item}, ReviewDecisionRevoked, "bulk", decidedBy); err != nil {
+		if _, err := s.BatchSubmitDecisions(ctx, reviewID, []string{item}, ReviewDecisionRevoked, "bulk", decidedBy); err != nil {
 			t.Fatalf("BatchSubmitDecisions: %v", err)
 		}
 		if got := countUserRole(); got != 0 {

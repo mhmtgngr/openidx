@@ -58,6 +58,12 @@ interface ReviewItem {
   comments: string
 }
 
+interface BatchResult {
+  count: number
+  refused?: string[]
+  refused_reason?: string
+}
+
 const decisionIcons: Record<string, React.ReactNode> = {
   pending: <Clock className="h-4 w-4 text-yellow-600" />,
   approved: <CheckCircle className="h-4 w-4 text-green-600" />,
@@ -198,21 +204,25 @@ export function ReviewDetailPage() {
 
   const batchDecisionMutation = useMutation({
     mutationFn: ({ itemIds, decision, comments }: { itemIds: string[]; decision: string; comments: string }) =>
-      api.post(`/api/v1/governance/reviews/${id}/items/batch-decision`, {
+      api.post<BatchResult>(`/api/v1/governance/reviews/${id}/items/batch-decision`, {
         item_ids: itemIds,
         decision,
         comments,
       }),
-    onSuccess: () => {
+    onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['review-items', id] })
       queryClient.invalidateQueries({ queryKey: ['review', id] })
       setSelectedItems([])
       setDecisionModal(false)
       setComments('')
+      // The service leaves some items undecided, the caller's own, and says why.
+      const refused = result?.refused?.length ?? 0
       toast({
         title: t('pages.reviewDetail.toasts.batchTitle'),
-        description: t('pages.reviewDetail.toasts.batchDesc', { count: selectedItems.length }),
-        variant: 'success',
+        description: refused
+          ? t('pages.reviewDetail.toasts.batchRefused', { recorded: result.count, refused, reason: result.refused_reason })
+          : t('pages.reviewDetail.toasts.batchDesc', { count: selectedItems.length }),
+        variant: refused ? 'destructive' : 'success',
       })
     },
     onError: (error: Error) => {

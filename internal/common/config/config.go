@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
+
+	"github.com/openidx/openidx/internal/common/secretcrypt"
 )
 
 // sslmodeRe extracts the sslmode from a DATABASE_URL (URL "?sslmode=" or DSN
@@ -2250,6 +2252,14 @@ func (c *Config) ValidateProduction() error {
 	if c.EncryptionKey == "" || strings.Contains(strings.ToLower(c.EncryptionKey), "change") {
 		criticalIssues = append(criticalIssues,
 			"encryption_key must be set to a secure random value (at least 32 bytes)")
+	}
+
+	// Critical: a keyring that is set and unusable would otherwise leave each
+	// service writing its secrets unencrypted, with only a warning.
+	if strings.TrimSpace(os.Getenv("ENCRYPTION_KEYS")) != "" {
+		if _, err := secretcrypt.New(c.EncryptionKey); err != nil {
+			criticalIssues = append(criticalIssues, "ENCRYPTION_KEYS is set and unusable: "+err.Error())
+		}
 	}
 
 	// Critical: the PAM vault must have an explicit KEK in production. vault

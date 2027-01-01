@@ -443,14 +443,29 @@ func (s *Service) executeKillSwitch(ctx context.Context, orgID, userID, username
 	res.ZitiControllerOnline = zm != nil
 
 	// The user's own (User-type) identity, plus any device identities from
-	// agents this user enrolled.
+	// agents this user enrolled. Device rows carry user_id too; only the user's
+	// own one, which names no agent, may be deleted below.
 	var zitiIDs []string
 	var userZitiRowID, userZitiID string
-	err = s.db.Pool.QueryRow(ctx,
-		`SELECT id, ziti_id FROM ziti_identities WHERE user_id = $1 AND org_id = $2`,
-		userID, orgID).Scan(&userZitiRowID, &userZitiID)
-	if err == nil && userZitiID != "" {
-		zitiIDs = append(zitiIDs, userZitiID)
+	idRows, err := s.db.Pool.Query(ctx,
+		`SELECT id, ziti_id, agent_id IS NULL FROM ziti_identities
+		  WHERE user_id = $1 AND org_id = $2 AND COALESCE(ziti_id, '') <> ''`,
+		userID, orgID)
+	if err != nil {
+		warn("list_user_identities", err)
+	} else {
+		for idRows.Next() {
+			var rowID, zid string
+			var own bool
+			if err := idRows.Scan(&rowID, &zid, &own); err != nil {
+				continue
+			}
+			zitiIDs = append(zitiIDs, zid)
+			if own {
+				userZitiRowID, userZitiID = rowID, zid
+			}
+		}
+		idRows.Close()
 	}
 	agentRows, err := s.db.Pool.Query(ctx,
 		`SELECT ziti_identity_id FROM enrolled_agents
@@ -461,7 +476,7 @@ func (s *Service) executeKillSwitch(ctx context.Context, orgID, userID, username
 	} else {
 		for agentRows.Next() {
 			var zid string
-			if err := agentRows.Scan(&zid); err == nil && zid != "" {
+			if err := agentRows.Scan(&zid); err == nil && zid != "" && !slices.Contains(zitiIDs, zid) {
 				zitiIDs = append(zitiIDs, zid)
 			}
 		}
@@ -479,7 +494,8 @@ func (s *Service) executeKillSwitch(ctx context.Context, orgID, userID, username
 		}
 		// Disabling the account = full network deprovision, immediately rather
 		// than on the next 30s sweep tick. Device identities are left in place
-		// (their sessions are severed above): a device may be re-assigned, and
+		// here (their sessions are severed above; the deprovision sweep removes
+		// them if the account stays disabled): a device may be re-assigned, and
 		// the posture/agent lifecycle owns its teardown. Its agents are
 		// suspended, though, and their identities re-synced: a suspended
 		// device carries no trust and none of the user's access, so it cannot

@@ -49,6 +49,10 @@ type Subject struct {
 	DeviceTrusted  bool
 	RiskScore      int
 	Country        string
+	// CountryUnknown says the country should be known and is not (a location
+	// service is set and did not name a public address's country): an
+	// allowed-countries condition then refuses.
+	CountryUnknown bool
 	// FreshMFA is judged only when MFAKnown: the proxy knows the device, the
 	// country and the risk of a request but not when the person last proved a
 	// second factor (its session is not the login session), so it reports a
@@ -63,6 +67,7 @@ const (
 	ReasonDeviceTrust     = "device_trust_required"
 	ReasonRiskAboveMax    = "risk_above_max"
 	ReasonCountry         = "country_not_allowed"
+	ReasonCountryUnknown  = "country_unknown"
 	ReasonStepUp          = "step_up_required"
 	ReasonAppDisabled     = "application_disabled"
 	ReasonNoSuchApp       = "no_such_application"
@@ -227,8 +232,13 @@ func judgeConditions(d Decision, c Conditions, s Subject) Decision {
 			}
 		}
 		known := s.KnowsSituation && s.Country != ""
+		unknown := s.KnowsSituation && s.Country == "" && s.CountryUnknown
+		reason := ReasonCountry
+		if unknown {
+			reason = ReasonCountryUnknown
+		}
 		add(ConditionResult{Name: ConditionCountry, Required: strings.Join(c.AllowedCountries, ","), Observed: observed(known, s.Country),
-			Satisfied: ok, Judged: known}, ReasonCountry)
+			Satisfied: ok, Judged: known || unknown}, reason)
 	}
 	if c.RequireStepUp {
 		known := s.KnowsSituation && s.MFAKnown

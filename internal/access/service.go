@@ -231,6 +231,10 @@ type Service struct {
 	// assignCache memoizes the assignment predicate used by the same overlay,
 	// keyed by "userID|applicationID" with a short TTL.
 	assignCache sync.Map
+	// appCountryCache remembers whether an application lists allowed
+	// countries, and geo is what the location lookups share (geo_lookup.go).
+	appCountryCache sync.Map
+	geo             geoLookups
 	// live is the open connections of this replica (live_connections.go).
 	live liveRegistry
 	// sshGate relays the Guacamole SSH sessions that have command rules
@@ -1863,7 +1867,7 @@ func (s *Service) handleCreateRoute(c *gin.Context) {
 	saved := &ProxyRoute{RequireAuth: requireAuth, AllowedRoles: req.AllowedRoles, AllowedGroups: req.AllowedGroups,
 		PolicyIDs: req.PolicyIDs, PostureCheckIDs: req.PostureCheckIDs, RequireDeviceTrust: req.RequireDeviceTrust,
 		AllowedCountries: req.AllowedCountries, MaxRiskScore: req.MaxRiskScore}
-	if warning := routeWarning(s.registerRouteCallback(c.Request.Context(), req.FromURL, requireAuth, enabled), saved); warning != "" {
+	if warning := routeWarning(s.registerRouteCallback(c.Request.Context(), req.FromURL, requireAuth, enabled), saved, s.config.GeoIPServiceURL); warning != "" {
 		answer["warning"] = warning
 	}
 	c.JSON(http.StatusCreated, answer)
@@ -2162,7 +2166,7 @@ func (s *Service) handleUpdateRoute(c *gin.Context) {
 	s.upsertAppTile(c.Request.Context(), id, existing.Name, existing.Description, existing.FromURL, existing.LandingPath, org.ID)
 
 	answer := gin.H{"message": "route updated"}
-	if warning := routeWarning(s.registerRouteCallback(c.Request.Context(), existing.FromURL, existing.RequireAuth, existing.Enabled), existing); warning != "" {
+	if warning := routeWarning(s.registerRouteCallback(c.Request.Context(), existing.FromURL, existing.RequireAuth, existing.Enabled), existing, s.config.GeoIPServiceURL); warning != "" {
 		answer["warning"] = warning
 	}
 	c.JSON(http.StatusOK, answer)

@@ -33,8 +33,9 @@ func checksLeftOut(route *ProxyRoute) []string {
 }
 
 // routeWarning is what to tell the administrator who saved route: what kept
-// its sign-in address from being registered, and the checks it leaves out.
-func routeWarning(callback string, route *ProxyRoute) string {
+// its sign-in address from being registered, the checks it leaves out, and a
+// country condition that no location service can judge.
+func routeWarning(callback string, route *ProxyRoute, geoIPServiceURL string) string {
 	var parts []string
 	if callback != "" {
 		parts = append(parts, callback)
@@ -42,6 +43,8 @@ func routeWarning(callback string, route *ProxyRoute) string {
 	if left := checksLeftOut(route); len(left) > 0 {
 		parts = append(parts, "This route asks for no sign-in, so these settings are not enforced: "+
 			strings.Join(left, ", ")+". Only its inline policy is.")
+	} else if len(route.AllowedCountries) > 0 && geoIPServiceURL == "" {
+		parts = append(parts, "GEOIP_SERVICE_URL is not set, so no address is looked up and allowed_countries is not enforced.")
 	}
 	return strings.Join(parts, " ")
 }

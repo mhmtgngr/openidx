@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -71,6 +72,25 @@ func requireMCPOrg(c *gin.Context) (string, bool) {
 
 // --- server + policy store ---
 
+var errMCPServiceNotHeld = errors.New("ziti_service is not one of this organization's overlay services")
+
+// checkMCPZitiService refuses an overlay service the organization does not
+// hold: the gateway dials it with the access service's own identity. It is
+// asked when a server is saved and again before every dial.
+func (s *Service) checkMCPZitiService(ctx context.Context, orgID, name string) error {
+	if isPamZitiServiceName(name) {
+		return errPamServiceNotProxied
+	}
+	held, err := s.holdsZitiServiceName(ctx, orgID, name)
+	if err != nil {
+		return fmt.Errorf("check ziti_service: %w", err)
+	}
+	if !held {
+		return errMCPServiceNotHeld
+	}
+	return nil
+}
+
 func (s *Service) CreateMCPServer(ctx context.Context, orgID string, in *MCPServerInput) (*MCPServer, error) {
 	if in.Name == "" {
 		return nil, fmt.Errorf("name is required")
@@ -84,6 +104,11 @@ func (s *Service) CreateMCPServer(ctx context.Context, orgID string, in *MCPServ
 	// either, because NULL is distinct from NULL in a unique index.
 	if orgID == "" {
 		return nil, fmt.Errorf("organization context required")
+	}
+	if in.ZitiService != "" {
+		if err := s.checkMCPZitiService(ctx, orgID, in.ZitiService); err != nil {
+			return nil, err
+		}
 	}
 	id := uuid.NewString()
 	_, err := s.db.Pool.Exec(ctx, `
@@ -286,6 +311,9 @@ func (s *Service) forwardMCP(ctx context.Context, server *MCPServer, tool string
 	var client *http.Client
 	var target string
 	if server.ZitiService != "" {
+		if err := s.checkMCPZitiService(ctx, server.OrgID, server.ZitiService); err != nil {
+			return 0, nil, err
+		}
 		zm := s.ziti()
 		if zm == nil {
 			return 0, nil, fmt.Errorf("overlay not active; cannot reach dark mcp service")

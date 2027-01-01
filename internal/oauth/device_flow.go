@@ -158,6 +158,19 @@ func (s *Service) deviceVerificationURI(org orgctx.Org) string {
 	return base + "/device"
 }
 
+// refuseClientlessDeviceGrant refuses the shared clientless client, whose tokens
+// open overlay applications: this grant asks neither for the application's
+// assignment nor about the device (clientless_device_gate.go). Another client
+// that is not registered for the grant is only reported, by
+// noteUnregisteredGrant: nothing told its owner to register it.
+func (s *Service) refuseClientlessDeviceGrant(c *gin.Context, clientID string) bool {
+	if !s.isBrowZerClient(clientID) {
+		return false
+	}
+	c.JSON(400, gin.H{"error": ErrorUnauthorizedClient, "error_description": "this client cannot use the device authorization grant"})
+	return true
+}
+
 // handleDeviceAuthorization implements RFC 8628 §3.1/§3.2: the device asks for a
 // code pair and is told where to send the user.
 func (s *Service) handleDeviceAuthorization(c *gin.Context) {
@@ -200,6 +213,9 @@ func (s *Service) handleDeviceAuthorization(c *gin.Context) {
 	if !client.secretAccepted(clientSecret) {
 		s.auditClientAuthFailure(c)
 		c.JSON(401, gin.H{"error": "invalid_client"})
+		return
+	}
+	if s.refuseClientlessDeviceGrant(c, clientID) {
 		return
 	}
 
@@ -352,6 +368,9 @@ func (s *Service) handleDeviceCodeGrant(c *gin.Context) {
 	if !client.secretAccepted(clientSecret) {
 		s.auditClientAuthFailure(c)
 		c.JSON(401, gin.H{"error": "invalid_client"})
+		return
+	}
+	if s.refuseClientlessDeviceGrant(c, clientID) {
 		return
 	}
 

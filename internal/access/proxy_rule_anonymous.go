@@ -34,7 +34,9 @@ func (s *Service) judgeRuleWithoutSession(c *gin.Context, route *ProxyRoute, met
 		SentTarget:     sent,
 		forRequest:     true,
 	}
-	ac.GeoCountry, ac.GeoCity = s.lookupIPGeo(ctx, ac.ClientIP)
+	if policyReadsCountry(route.InlinePolicy) {
+		s.locate(ctx, ac)
+	}
 	ac.IPThreatType, ac.IPBlocked = s.checkIPThreat(ctx, ac.ClientIP)
 	// Only the score is taken, for a rule that reads session.risk_score.
 	risk, early := s.scoreAccessContext(ac)

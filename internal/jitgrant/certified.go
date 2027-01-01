@@ -3,6 +3,8 @@ package jitgrant
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -17,6 +19,17 @@ const AdministratorsSQL = `
 	  JOIN roles r ON r.id = ur.role_id AND r.org_id = u.org_id AND r.name IN ('admin', 'super_admin')
 	 WHERE u.org_id = $1 AND u.enabled AND COALESCE(u.user_type, '') <> 'external'
 	 ORDER BY r.name, u.created_at, u.id`
+
+// OnlyAdministrator reports whether userID is the organization's only
+// administrator who can sign in: the one case in which a person may certify
+// their own access.
+func OnlyAdministrator(ctx context.Context, tx pgx.Tx, orgID, userID string) (bool, error) {
+	var isAdministrator, another bool
+	err := tx.QueryRow(ctx,
+		`SELECT COALESCE(bool_or(a.id = $2), false), COALESCE(bool_or(a.id <> $2), false)
+		   FROM (`+AdministratorsSQL+`) a(id)`, orgID, strings.ToLower(userID)).Scan(&isAdministrator, &another)
+	return isAdministrator && !another, err
+}
 
 // ErrLastAdministrator is what a change answers instead of leaving the
 // organization with no administrator who can sign in.
@@ -97,7 +110,9 @@ func RevokeKeepingAdministrator(ctx context.Context, tx pgx.Tx, resourceType str
 // RevokeCertified removes the access an attestation item names, for a
 // reviewer's revocation and for the one a campaign's due date makes. userID is
 // nil for access that is no user's: a vault grant is removed by its own id and
-// a rotation policy is disabled. An entitlement item names a role.
+// a rotation policy is disabled. An entitlement item names a role. The engine
+// that would grant it again and the circuits it opened are dealt with in the
+// same transaction, so q is the caller's.
 func RevokeCertified(ctx context.Context, q Execer, resourceType string, userID, resourceID *string, orgID string) error {
 	if resourceID == nil {
 		return nil
@@ -124,6 +139,58 @@ func RevokeCertified(ctx context.Context, q Execer, resourceType string, userID,
 		}
 		args = append(args, *userID)
 	}
-	_, err := q.Exec(ctx, sql, args...)
-	return err
+	if _, err := q.Exec(ctx, sql, args...); err != nil {
+		return err
+	}
+	if userID == nil || resourceType == "vault_access" || resourceType == "rotation_policy" {
+		return nil
+	}
+	attribute := ""
+	if resourceType == "application" {
+		if err := ExcludeFromEngagements(ctx, q, orgID, *userID, resourceType, *resourceID); err != nil {
+			return err
+		}
+		attribute = "app-" + *resourceID
+	}
+	// The access service removes the named overlay attribute, if any, and cuts
+	// the user's live circuits.
+	if _, err := q.Exec(ctx, `
+		INSERT INTO network_revocation_queue (org_id, user_id, reason, attribute)
+		VALUES ($1::uuid, $2::uuid, 'attestation', NULLIF($3, ''))`, orgID, *userID, attribute); err != nil {
+		return fmt.Errorf("queue circuit severance: %w", err)
+	}
+	if _, err := q.Exec(ctx,
+		`UPDATE ziti_identities SET group_attrs_synced_at = NULL WHERE org_id = $1::uuid AND user_id = $2::uuid`,
+		orgID, *userID); err != nil {
+		return fmt.Errorf("resync overlay identities: %w", err)
+	}
+	return nil
+}
+
+// ExcludeFromEngagements stops every open vendor engagement from granting
+// (targetType, targetID) to userID again, for a review that took it away: an
+// engagement's sync would otherwise write the grant back. It changes nothing for
+// a user or a target no engagement covers.
+func ExcludeFromEngagements(ctx context.Context, q Execer, orgID, userID, targetType, targetID string) error {
+	if _, err := q.Exec(ctx, `
+		INSERT INTO vendor_access_exclusions (org_id, engagement_id, user_id, target_type, target_id)
+		SELECT e.org_id, e.id, u.id, t.target_type, t.target_id
+		  FROM vendor_engagements e
+		  JOIN vendor_engagement_targets t ON t.engagement_id = e.id AND t.org_id = e.org_id
+		  JOIN users u ON u.vendor_org_id = e.vendor_org_id AND u.org_id = e.org_id
+		 WHERE e.org_id = $1::uuid AND u.id = $2::uuid AND e.status = 'open' AND e.ends_at > NOW()
+		   AND (cardinality(e.member_user_ids) = 0 OR u.id = ANY (e.member_user_ids))
+		   AND t.target_type = $3 AND t.target_id = $4
+		ON CONFLICT DO NOTHING`, orgID, userID, targetType, targetID); err != nil {
+		return fmt.Errorf("exclude from engagements: %w", err)
+	}
+	if targetType != "application" {
+		return nil
+	}
+	if _, err := q.Exec(ctx, `
+		DELETE FROM vendor_engagement_app_grants
+		 WHERE org_id = $1::uuid AND user_id = $2::uuid AND application_id = $3::uuid`, orgID, userID, targetID); err != nil {
+		return fmt.Errorf("forget the engagement's assignment: %w", err)
+	}
+	return nil
 }

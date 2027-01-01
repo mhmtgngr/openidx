@@ -74,6 +74,12 @@ For those, run **Actions → Release → Run workflow** with the version, or:
 gh workflow run release.yml --ref main -f version=vX.Y.Z
 ```
 
+The run is refused unless it is on `main` and the tag does not exist yet
+(`scripts/release-dispatch-allowed.sh`). Re-running its failed jobs works: a
+re-run may find the tag its first attempt created, if that tag is the commit of
+the run. To release a version again with a new dispatch, delete the Release and
+the tag first.
+
 `release.yml` creates the tag at the chosen commit and then does everything the
 tag push would have. **It is not a lesser path**: because a tag created under
 `GITHUB_TOKEN` starts no workflow, `release.yml` explicitly hands off to
@@ -200,13 +206,21 @@ The release job signs `SHA256SUMS` with keyless cosign (Sigstore): the
 signing certificate is minted from the workflow's GitHub OIDC identity, so
 verification proves the checksums were produced by *this repository's
 `release.yml`* — no key to distribute or leak. Then the checksum file
-vouches for each binary:
+vouches for each binary.
+
+The identity ends in the ref the workflow ran on: `main` or a `v*` tag for
+`release.yml`, a `v*` tag for `docker.yml`. Keep that ending: a pattern that
+stops at `@` accepts a signature made on any branch.
+
+A run on a tag uses the workflow file of the tagged commit, so this holds only
+while a repository ruleset restricts who can create `v*` tags, and `main` takes
+changes through review.
 
 ```sh
 cosign verify-blob \
   --certificate SHA256SUMS.pem --signature SHA256SUMS.sig \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github.com/mhmtgngr/openidx/\.github/workflows/release\.yml@' \
+  --certificate-identity-regexp '^https://github.com/mhmtgngr/openidx/\.github/workflows/release\.yml@refs/(heads/main|tags/v.*)$' \
   SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
 ```
@@ -219,7 +233,7 @@ v1.53.0 have no image signature.
 ```bash
 cosign verify \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github.com/mhmtgngr/openidx/\.github/workflows/docker\.yml@' \
+  --certificate-identity-regexp '^https://github.com/mhmtgngr/openidx/\.github/workflows/docker\.yml@refs/tags/v.*$' \
   ghcr.io/mhmtgngr/openidx/identity-service:vX.Y.Z
 ```
 
@@ -242,7 +256,7 @@ verification pin is identical — verify, then install by the same reference:
 ```sh
 cosign verify \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github.com/mhmtgngr/openidx/\.github/workflows/release\.yml@' \
+  --certificate-identity-regexp '^https://github.com/mhmtgngr/openidx/\.github/workflows/release\.yml@refs/(heads/main|tags/v.*)$' \
   ghcr.io/mhmtgngr/openidx/charts/openidx:X.Y.Z
 helm install openidx oci://ghcr.io/mhmtgngr/openidx/charts/openidx \
   --version X.Y.Z --namespace openidx --create-namespace \
@@ -295,5 +309,6 @@ changelog: `v2.0.0-rc.1`.
 
 **A fix on the LTS line** is made on `main` first. Then create `release/2.0` from
 the last `v2.0.x` tag if it does not exist, cherry-pick the fix with its changelog
-fragment, assemble the changelog there and tag that commit. Copy the new
-`CHANGELOG.md` section to `main`.
+fragment, assemble the changelog there, tag that commit and push the tag. A
+release cannot be dispatched from `release/*`. Copy the new `CHANGELOG.md`
+section to `main`.

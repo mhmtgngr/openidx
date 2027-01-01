@@ -59,13 +59,16 @@ for name in event-relay verify-service; do
   grep -q "/$name:" <<<"${images[*]}" || images+=("$registry/$name:$version")
 done
 
-signed_by="^https://github.com/$repository/\.github/workflows/(release|docker)\.yml@"
-signed() {
+# Each pattern ends in the refs its workflow signs on. Without them a signature
+# made by the same workflow on any branch would pass.
+chart_signed_by="^https://github.com/$repository/\.github/workflows/release\.yml@refs/(heads/main|tags/v.*)$"
+image_signed_by="^https://github.com/$repository/\.github/workflows/docker\.yml@refs/tags/v.*$"
+signed() { # signed <identity pattern> <artifact>
   cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-    --certificate-identity-regexp "$signed_by" "$1" >/dev/null 2>&1
+    --certificate-identity-regexp "$1" "$2" >/dev/null 2>&1
 }
 if [ "$signatures" = --signatures ]; then
-  if signed "$registry/charts/openidx:${version#v}"; then ok "the chart is signed"; else bad "the chart is not signed by this repository"; fi
+  if signed "$chart_signed_by" "$registry/charts/openidx:${version#v}"; then ok "the chart is signed"; else bad "the chart is not signed by this repository"; fi
 fi
 
 for image in "${images[@]}"; do
@@ -75,7 +78,7 @@ for image in "${images[@]}"; do
   *) bad "the chart asks for ${image##*:}, not for $version" ;;
   esac
   if [ "$signatures" = --signatures ]; then
-    if signed "$image"; then ok "signed"; else bad "not signed by this repository"; fi
+    if signed "$image_signed_by" "$image"; then ok "signed"; else bad "not signed by this repository"; fi
   fi
   for arch in amd64 arm64; do
     if ! docker pull --quiet --platform "linux/$arch" "$image" >/dev/null 2>"$work/log"; then

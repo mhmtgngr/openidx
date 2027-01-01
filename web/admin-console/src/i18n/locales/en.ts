@@ -3925,6 +3925,7 @@ const en = {
         decisionFailed: 'Failed to record decision: {{message}}',
         batchTitle: 'Decisions Recorded',
         batchDesc: 'Successfully recorded decisions for {{count}} items.',
+        batchRefused: 'Recorded: {{recorded}}. Not recorded: {{refused}}, because {{reason}}.',
         batchFailed: 'Failed to record decisions: {{message}}',
       },
     },

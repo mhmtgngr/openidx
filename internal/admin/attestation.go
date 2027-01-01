@@ -1109,13 +1109,11 @@ func (s *Service) refuseSelfReview(c *gin.Context, tx pgx.Tx, orgID, campaignID,
 	if userID == nil || !strings.EqualFold(*userID, caller) {
 		return false, false
 	}
-	var isAdministrator, another bool
-	if err := tx.QueryRow(ctx,
-		`SELECT COALESCE(bool_or(a.id = $2), false), COALESCE(bool_or(a.id <> $2), false)
-		   FROM (`+jitgrant.AdministratorsSQL+`) a(id)`, orgID, *userID).Scan(&isAdministrator, &another); err != nil {
+	only, err := jitgrant.OnlyAdministrator(ctx, tx, orgID, *userID)
+	if err != nil {
 		return fail(err)
 	}
-	if isAdministrator && !another {
+	if only {
 		return true, false
 	}
 	if itemReviewer == *userID {

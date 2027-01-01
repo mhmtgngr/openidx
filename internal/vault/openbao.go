@@ -15,6 +15,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -135,7 +136,7 @@ func fetchBaoKeyMaterial(ctx context.Context, cfg BaoConfig) (*baoKeyMaterial, e
 				return nil, fmt.Errorf("openbao: active_kek_id is neither number nor string")
 			}
 			if _, err := fmt.Sscanf(strings.TrimSpace(asStr), "%d", &asInt); err != nil {
-				return nil, fmt.Errorf("openbao: active_kek_id %q is not an integer", asStr)
+				return nil, errors.New("openbao: active_kek_id is not an integer")
 			}
 			mat.ActiveKEKID = asInt
 		}

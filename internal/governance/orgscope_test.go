@@ -48,7 +48,8 @@ func TestGovernance_Service_requireOrgContext(t *testing.T) {
 		requireNoOrg(t, err)
 	})
 	t.Run("BatchSubmitDecisions", func(t *testing.T) {
-		requireNoOrg(t, s.BatchSubmitDecisions(ctx, "r-1", []string{"i-1"}, ReviewDecisionApproved, "", "by"))
+		_, err := s.BatchSubmitDecisions(ctx, "r-1", []string{"i-1"}, ReviewDecisionApproved, "", "by")
+		requireNoOrg(t, err)
 	})
 	t.Run("RunCampaign", func(t *testing.T) {
 		_, err := s.RunCampaign(ctx, "c-1")

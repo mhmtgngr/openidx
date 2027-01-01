@@ -73,6 +73,8 @@ var authPaths = []string{
 	"/api/v1/identity/users/login",
 	"/api/v1/identity/users/forgot-password",
 	"/api/v1/identity/users/reset-password",
+	// Takes the current password, so it is a place to guess it.
+	"/api/v1/identity/users/me/change-password",
 }
 
 // skipPaths are paths exempt from rate limiting

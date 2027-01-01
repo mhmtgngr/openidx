@@ -80,6 +80,10 @@ grep -q "inputs.version || github.ref_name" <<<"$rbody" ||
 grep -q 'Validate version input' <<<"$rbody" ||
   finding "release.yml does not validate the dispatched version before releasing it"
 
+# …and refuse one from another branch, or over a tag that exists.
+grep -qE '^ +scripts/release-dispatch-allowed\.sh "\$RELEASE_VERSION"$' <<<"$rbody" ||
+  finding "release.yml does not run scripts/release-dispatch-allowed.sh, so any branch can be released, over a published version too"
+
 # 4. The hand-off itself: on dispatch, release.yml must start docker.yml.
 grep -q 'gh workflow run docker.yml' <<<"$rbody" ||
   finding "release.yml never starts docker.yml, so a dispatched release leaves the images unstamped"
