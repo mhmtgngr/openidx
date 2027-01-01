@@ -52,7 +52,11 @@ abstract class EngineClient {
   /// this device's push token, so the enrolled phone becomes a push approver in
   /// one step (FastPass convergence). Returns true when a device was registered,
   /// false when there was nothing pending. Mobile-only; desktop is a no-op.
-  Future<bool> registerPushDevice(String deviceToken, String platform);
+  ///
+  /// [onSecret] receives the device secret the server issued, if it did, and the
+  /// id of the account it was issued to.
+  Future<bool> registerPushDevice(String deviceToken, String platform,
+      {Future<void> Function(String secret, String userId)? onSecret});
 
   /// What the server currently allows this device to do: waiting for approval,
   /// working, trusted, or revoked. Never throws for an ordinary reason — an

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../api/api_client.dart';
 import '../../../api/mfa.dart';
 import '../../../l10n/strings.dart';
+import '../../../mobile/push_setup.dart';
 import '../../../state/api_providers.dart';
 
 /// Number-match push approval. Reached via the `openidx://approve/<challengeId>`
@@ -34,6 +35,10 @@ class _PushApproveScreenState extends ConsumerState<PushApproveScreen> {
   /// deny or report can still be recorded, so only Approve is taken away.
   bool _approveRefused = false;
 
+  /// Set once this screen has registered the phone again, so that a refusal
+  /// that repeats is not answered by registering forever.
+  bool _setUpAgain = false;
+
   /// Why the server refused the last answer, in words the person can act on.
   String? _problem;
 
@@ -56,17 +61,34 @@ class _PushApproveScreenState extends ConsumerState<PushApproveScreen> {
       !_approveRefused &&
       isPushChallengeCode(_code.text);
 
+  /// The secret this phone was issued for [userId], or null. A keystore that
+  /// cannot be read sends none, and the server decides.
+  Future<String?> _deviceSecret(String userId) async {
+    try {
+      return await pushDeviceSecretFor(ref.read(secureStorageProvider), userId);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _decide(PushDecision decision) async {
     final l10n = Strings.of(context);
     setState(() {
       _submitting = true;
       _problem = null;
     });
+    var userId = '';
+    String? sent;
     try {
+      if (decision == PushDecision.approve) {
+        userId = (await _challenge).userId;
+        sent = await _deviceSecret(userId);
+      }
       await ref.read(mfaApiProvider).pushVerify(
             challengeId: widget.challengeId,
             decision: decision,
             challengeCode: decision == PushDecision.approve ? _code.text : null,
+            deviceSecret: sent,
           );
       if (!mounted) return;
       final label = l10n.t(switch (decision) {
@@ -78,7 +100,12 @@ class _PushApproveScreenState extends ConsumerState<PushApproveScreen> {
           .showSnackBar(SnackBar(content: Text(label)));
       Navigator.of(context).maybePop();
     } on ApiException catch (e) {
-      if (mounted) _showRefusal(e);
+      if (!mounted) return;
+      if (e.code == pushDeviceSecretRefused && !_setUpAgain) {
+        await _setUpPhoneAgain(userId, sent);
+      } else {
+        _showRefusal(e);
+      }
     } catch (e) {
       if (mounted) {
         setState(
@@ -89,10 +116,45 @@ class _PushApproveScreenState extends ConsumerState<PushApproveScreen> {
     }
   }
 
+  /// The server did not accept what this phone sent: register again, with the
+  /// password if the server asks for it. The request stays open, to be approved
+  /// with a new secret. The stored one may be another account's, so only a new
+  /// one replaces it.
+  Future<void> _setUpPhoneAgain(String userId, String? sent) async {
+    final l10n = Strings.of(context);
+    _setUpAgain = true;
+    PushSetupOutcome? outcome;
+    String? now;
+    try {
+      outcome = await registerThisPhone(ref);
+      if (outcome == PushSetupOutcome.needsPassword && mounted) {
+        outcome = await askForPushPassword(context, ref, confirm: false);
+      }
+      if (mounted) now = await _deviceSecret(userId);
+    } catch (_) {
+      outcome = PushSetupOutcome.failed;
+    }
+    if (!mounted) return;
+    setState(() {
+      final registered = outcome == PushSetupOutcome.registered;
+      if (registered && now != null && now != sent) {
+        _problem = l10n.t(Msg.phoneSetUpAgain);
+        _code.clear();
+      } else {
+        _problem = l10n.t(registered
+            ? Msg.cannotApproveHere
+            : outcome == PushSetupOutcome.unavailable
+                ? Msg.noPasswordForPush
+                : Msg.phoneNotSetUp);
+        _approveRefused = true;
+      }
+    });
+  }
+
   /// Explains a refusal from the push verify endpoint. The statuses and error
   /// texts matched here are the ones handleVerifyPushChallenge and
   /// VerifyPushMFAChallenge return (internal/identity/handlers_mfa.go and
-  /// pushmfa.go): the server sends no error codes, only these.
+  /// pushmfa.go). The one refusal with a code is handled before this.
   void _showRefusal(ApiException e) {
     final l10n = Strings.of(context);
     setState(() {

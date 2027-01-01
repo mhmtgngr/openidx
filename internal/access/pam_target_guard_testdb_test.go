@@ -146,8 +146,16 @@ func TestAPamEntrysTargetIsJudged(t *testing.T) {
 				t.Errorf("%s at a platform address: %d %v, approval %s; want 403 target_refused, approved", path, code, resp, state())
 			}
 			f.exec(`UPDATE pam_entries SET hostname = '10.0.0.20' WHERE id = $1`, id)
-			if code, resp := f.call(f.operator, method, path, ""); resp["code"] == "target_refused" || state() != "consumed" {
-				t.Errorf("%s at an allowed address: %d %v, approval %s; want it consumed", path, code, resp, state())
+			// The app opens a session and spends the approval. The terminal gets
+			// as far as the credential, which the fixture has none of, and a
+			// launch that opens nothing gives its approval back.
+			want := "consumed"
+			if id == ssh {
+				want = "approved"
+			}
+			code, resp := f.call(f.operator, method, path, "")
+			if resp["code"] == "target_refused" || state() != want || (id == ssh && resp["error"] != "invalid credential for ssh") {
+				t.Errorf("%s at an allowed address: %d %v, approval %s; want %s", path, code, resp, state(), want)
 			}
 		}
 	})

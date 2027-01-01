@@ -253,7 +253,7 @@ func Enroll(code string) (string, error) {
 // Enroll, using this device's push token, so the enrolled phone becomes a push
 // approver in one step (FastPass). deviceToken is the FCM/APNs token the Flutter
 // layer obtains; platform is "ios" or "android". Returns a small JSON status
-// ({"registered":true} or {"registered":false,"reason":...}). Safe to call when
+// ({"registered":true,"device_secret":...} or {"registered":false,"reason":...}). Safe to call when
 // there is no pending ticket (reports registered=false).
 func RegisterPushDevice(deviceToken, platform string) (string, error) {
 	e, err := get()

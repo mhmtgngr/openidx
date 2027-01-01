@@ -53,7 +53,18 @@ export function MyWindowsAppsSection({ search }: { search: string }) {
       })
     },
     onError: (e: unknown, v) => {
-      if (isAxiosError(e) && e.response?.status === 409 && e.response.data) {
+      // The session chosen for replacement could not be ended: say why.
+      const code = isAxiosError(e) ? e.response?.data?.code : undefined
+      if (code === 'session_shared' || code === 'session_not_ended') {
+        setConflict(null)
+        toast({
+          title: t('components.windowsApps.launchFailed'),
+          description: t(code === 'session_shared' ? 'components.windowsApps.sessionShared' : 'components.windowsApps.sessionNotEnded'),
+          variant: 'destructive',
+        })
+        return
+      }
+      if (isAxiosError(e) && e.response?.status === 409 && e.response.data?.reason) {
         setConflict({ app: v.app, body: e.response.data as WindowsAppLaunchConflict })
         return
       }

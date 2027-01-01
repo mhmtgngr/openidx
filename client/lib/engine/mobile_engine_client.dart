@@ -134,12 +134,18 @@ class MobileEngineClient implements EngineClient {
   }
 
   @override
-  Future<bool> registerPushDevice(String deviceToken, String platform) async {
+  Future<bool> registerPushDevice(String deviceToken, String platform,
+      {Future<void> Function(String secret, String userId)? onSecret}) async {
     await _ensureStarted();
     final json = await _guard(
         () => _engine.registerPushDevice(deviceToken, platform),
         'registerPushDevice');
     final map = _decodeMap(json, 'registerPushDevice');
+    final secret = map['device_secret'];
+    if (secret is String && secret.isNotEmpty) {
+      final owner = map['user_id'];
+      await onSecret?.call(secret, owner is String ? owner : '');
+    }
     return map['registered'] == true;
   }
 

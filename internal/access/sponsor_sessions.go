@@ -90,7 +90,7 @@ func (s *Service) sponsoredSession(c *gin.Context, orgID string) (pamSessionRow,
 	var row pamSessionRow
 	var entryID, userID string
 	err := s.db.Pool.QueryRow(c.Request.Context(), `
-		SELECT s.id::text, COALESCE(s.guac_connection_id, ''), COALESCE(s.guac_username, ''), COALESCE(e.reach_mode, ''),
+		SELECT s.id::text, COALESCE(s.guac_connection_id, ''), COALESCE(s.guac_username, ''), COALESCE(s.broker, e.reach_mode, ''),
 		       s.entry_id::text, s.user_id::text
 		  FROM pam_entry_sessions s
 		  JOIN pam_entries e ON e.id = s.entry_id AND e.org_id = s.org_id

@@ -2352,8 +2352,11 @@ paths:
       tags: [Guacamole]
       summary: List active Guacamole sessions
       description: >
-        Every configured broker's sessions: the direct broker's and the
-        OpenZiti overlay broker's. Each session names its broker.
+        Admin only. The sessions of the caller's organization on every
+        configured broker, the direct broker and the OpenZiti overlay broker.
+        Each session names its broker. A session on a connection OpenIDX has no
+        record of, or one recorded by two organizations, is listed to an
+        administrator of the install only.
       operationId: listGuacActiveSessions
       responses:
         '200':
@@ -2381,6 +2384,10 @@ paths:
     post:
       tags: [Guacamole]
       summary: Terminate an active Guacamole session
+      description: >
+        Admin only. A session the list would not show the caller answers 404.
+        The connection is taken back from the account the ended session runs
+        under before it is cut.
       operationId: terminateGuacSession
       parameters:
         - $ref: '#/components/parameters/IdPath'
@@ -2412,6 +2419,8 @@ paths:
     post:
       tags: [Guacamole]
       summary: Generate a share link for an active Guacamole session
+      description: >
+        Admin only. A session the list would not show the caller answers 404.
       operationId: shareGuacSession
       parameters:
         - $ref: '#/components/parameters/IdPath'
@@ -2778,7 +2787,10 @@ paths:
     delete:
       tags: [PAM Entries]
       summary: Delete entry
-      description: Admin only. Deletes the vault secret (cryptographic erasure) and the per-entry broker connection; tears down any Ziti reach service.
+      description: >-
+        Admin only. The entry's live sessions end first. Then deletes the vault
+        secret (cryptographic erasure) and the entry's connections on the broker
+        that holds them, and tears down any Ziti reach service.
       operationId: pamDeleteEntry
       parameters:
         - $ref: '#/components/parameters/IdPath'
@@ -2787,6 +2799,8 @@ paths:
           description: Entry deleted
         '404':
           $ref: '#/components/responses/NotFound'
+        '502':
+          description: "`session_not_ended`: a live session could not be cut; the entry is not deleted"
 
   /api/v1/access/pam/entries/{id}/rdp-certificate:
     post:
@@ -2975,7 +2989,8 @@ paths:
         sees the secret. Requires a `connect` grant (or admin); entries with
         `require_approval` need an approved access request; checkout controls
         (dual control, exclusivity) apply. Website entries return a URL launch
-        instead of a brokered connection.
+        instead of a brokered connection. With per-user broker identities on,
+        a launch whose broker account cannot be set up is refused (503).
       operationId: pamConnectEntry
       parameters:
         - $ref: '#/components/parameters/IdPath'
@@ -2994,10 +3009,18 @@ paths:
                 $ref: '#/components/schemas/PamDualControlPending'
         '403':
           description: >-
-            Not permitted, or `target_refused`: the entry's hostname or RDP
-            gateway may not be reached. No approval is spent.
+            Not permitted; `target_refused`: the entry's hostname or RDP gateway
+            may not be reached; or `broker_identity_other_organization`: with
+            per-user broker accounts, the caller belongs to another organization
+            and no account is made for them. No approval is spent.
         '404':
           $ref: '#/components/responses/NotFound'
+        '503':
+          description: >-
+            No broker for the entry, or `broker_identity_unavailable`
+            (`external_broker_identity_required` for an external user): the
+            per-user broker account could not be set up. No session is opened,
+            and the shared broker token is not handed out.
         '409':
           description: Exclusive checkout held by another user, or broker conflict
           content:
@@ -3013,7 +3036,9 @@ paths:
         A browser cannot set an Authorization header on a WebSocket. It asks
         here for a ticket and offers it as the subprotocol `ticket.<value>`.
         The ticket opens one WebSocket, at the path it was asked for, within 30
-        seconds, with the authority of the caller's own token.
+        seconds, with the authority of the caller's own token. Under
+        `STEPUP_GATE=enforce`, a ticket for the SSH terminal needs a freshly
+        verified second factor.
       operationId: createWebSocketTicket
       requestBody:
         required: true
@@ -3046,6 +3071,8 @@ paths:
           description: No path, or one this service does not serve
         '401':
           description: Not signed in
+        '403':
+          description: '`step_up_required`, for the SSH terminal'
         '503':
           description: Tickets cannot be stored right now
 
@@ -3055,7 +3082,8 @@ paths:
       summary: Clientless SSH relay (WebSocket)
       description: >
         WebSocket upgrade for the in-browser wasm-ssh terminal
-        (`?proto=ssh`). Same grant and approval gates as connect. A browser
+        (`?proto=ssh`). Same grant, approval and second-factor gates as
+        connect. A browser
         authenticates with a ticket from `/api/v1/access/ws-tickets`.
       operationId: pamEntryWebSocket
       parameters:
@@ -3070,6 +3098,8 @@ paths:
           description: Switching protocols (WebSocket session established)
         '403':
           description: >-
+            `step_up_required` (no freshly verified second factor, under
+            `STEPUP_GATE=enforce`).
             Not permitted, or `target_refused`: the entry's hostname or RDP
             gateway may not be reached. No approval is spent.
         '404':
@@ -3436,7 +3466,11 @@ paths:
     post:
       tags: [PAM Launch]
       summary: End entry session
-      description: The launcher, or an admin, force-ends a live session.
+      description: >
+        The launcher, or an admin, ends a live session. It is cut on the broker
+        it was launched on first, and marked ended only once that broker no
+        longer serves it. Other sessions on the same connection under the same
+        broker account end with it.
       operationId: pamEndSession
       parameters:
         - $ref: '#/components/parameters/IdPath'
@@ -3449,6 +3483,15 @@ paths:
                 $ref: '#/components/schemas/PamEndedResponse'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: >-
+            `session_shared`: under the shared broker account, another user's
+            session is active on the same connection, so only an administrator
+            may end it, which ends both. The session stays active.
+        '502':
+          description: >-
+            `session_not_ended`: the broker did not confirm the cut. The
+            session stays active.
 
   /api/v1/access/pam/import/rdm:
     post:
@@ -4039,13 +4082,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: >-
+            `session_not_ended`: the entry's live sessions end before it changes
+            broker, and one could not be cut. Nothing was changed.
 
   /api/v1/access/pam/entries/{id}/ziti/disable:
     post:
       tags: [PAM Ziti Reach]
       summary: Disable Ziti reach for entry
       description: >-
-        Admin only. Tears down the overlay service and reverts to direct reach.
+        Admin only. Ends the entry's live sessions, tears down the overlay
+        service and reverts to direct reach.
         Under `PAM_REQUIRE_ZTNA=enforce` an entry on the overlay is not
         reverted (`409`, `ztna_required_direct_reach`): it could no longer be
         launched. Under `observe` the revert is audited as one enforce would
@@ -4065,6 +4113,10 @@ paths:
                   reach_mode: {type: string, enum: [direct]}
         '409':
           description: "`ztna_required_direct_reach`: under `PAM_REQUIRE_ZTNA=enforce` the entry stays on the overlay"
+        '502':
+          description: >-
+            `session_not_ended`: a live session could not be cut. Nothing was
+            changed.
 
   # --- PAM: Windows application delivery (RemoteApp) ---
   /api/v1/access/pam/apps:
@@ -4186,7 +4238,8 @@ paths:
       description: >
         RemoteApp launch through the same brokered path as entry connect (ACL +
         approval gates + placement across pool hosts). `?replace=<session_id>`
-        replaces the caller's existing session on the chosen host.
+        replaces the caller's existing session on the chosen host; when that
+        session cannot be ended, nothing is launched.
       operationId: pamLaunchWindowsApp
       parameters:
         - $ref: '#/components/parameters/IdPath'
@@ -4208,15 +4261,23 @@ paths:
               schema:
                 $ref: '#/components/schemas/PamDualControlPending'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            Not permitted, `target_refused`, or
+            `broker_identity_other_organization` (see entry connect).
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: No placeable host (capacity, or caller session conflict)
+          description: >-
+            No placeable host (capacity, or caller session conflict), or
+            `session_shared`: the session named by `replace` shares its
+            connection with another user's active one.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: "`session_not_ended`: the broker did not confirm ending the session named by `replace`"
+
 
   /api/v1/access/pam/apps/{id}/icon:
     get:

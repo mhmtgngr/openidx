@@ -94,7 +94,7 @@ func (s *Service) handleStepUpChallenge(c *gin.Context) {
 			)
 		} else {
 			for _, m := range []string{"totp", "sms", "email", "push", "webauthn"} {
-				if enrolled[m] {
+				if enrolled[m] && (m != "push" || s.hasProvenPush(ctx, userID)) {
 					availableMethods = append(availableMethods, m)
 				}
 			}
@@ -404,6 +404,17 @@ func (s *Service) handleStepUpStatus(c *gin.Context) {
 // sanitizeForLog strips CR/LF from user-supplied values before they are written
 // to logs, preventing forged or split log entries (CWE-117 log injection).
 
+// hasProvenPush reports whether push can raise this user's assurance: an error
+// reads as no.
+func (s *Service) hasProvenPush(ctx context.Context, userID string) bool {
+	has, err := s.identityService.HasProvenPushDevice(ctx, userID)
+	if err != nil {
+		s.logger.Warn("could not check the user's push devices; push is not offered",
+			zap.String("user_id", logsafe.Clean(userID)), zap.Error(err))
+	}
+	return has
+}
+
 // verifyStepUpFactor verifies an MFA factor for step-up authentication using the
 // same verifiers as the primary login MFA flow (handleMFAVerify). It returns true
 // only when the supplied credential is genuinely valid for the user, so a step-up
@@ -439,7 +450,10 @@ func (s *Service) verifyStepUpFactor(ctx context.Context, userID, method, code, 
 		if err != nil {
 			return false, err
 		}
-		if challenge.UserID != userID || challenge.Status != "approved" || time.Now().After(challenge.ExpiresAt) {
+		// The bearer raising the step-up can raise and answer a prompt itself,
+		// so only an approval that proved the device counts.
+		if challenge.UserID != userID || challenge.Status != "approved" || !challenge.DeviceProven ||
+			time.Now().After(challenge.ExpiresAt) {
 			return false, nil
 		}
 		return s.identityService.SpendPushMFAChallenge(ctx, challenge.ID, userID)

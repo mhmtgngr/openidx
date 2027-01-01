@@ -65,8 +65,8 @@ func TestGuacamoleConnections_TenantIsolation(t *testing.T) {
 		t.Helper()
 		var id string
 		if err := db.Pool.QueryRow(ctx, `
-			INSERT INTO proxy_routes (org_id, name, from_url, to_url, enabled)
-			VALUES ($1::uuid, $2, $3, 'ssh://internal.corp:22', true)
+			INSERT INTO proxy_routes (org_id, name, from_url, to_url, enabled, route_type)
+			VALUES ($1::uuid, $2, $3, 'ssh://internal.corp:22', true, 'rdp')
 			RETURNING id::text`,
 			org, name, "https://"+name+".example.test").Scan(&id); err != nil {
 			t.Fatalf("seed route %s: %v", name, err)
@@ -95,10 +95,15 @@ func TestGuacamoleConnections_TenantIsolation(t *testing.T) {
 	connA := seedConn(orgA, routeA, guacA, hostA, true) // approval required
 	seedConn(orgB, routeB, "guac-b-"+suffix, "198.51.100.11", false)
 
-	// A broker stub so the handler's success path is deterministic and offline.
-	// perUserIdentities is false, so the only call it makes is the token mint.
+	// A broker stub so the handler's success path is deterministic and offline:
+	// org A's connection under the name provisioning gives it, and a token for
+	// everything else.
 	broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/connections") {
+			_ = json.NewEncoder(w).Encode(map[string]any{guacA: map[string]string{"identifier": guacA, "name": "openidx-rdp-gc-a-" + suffix}})
+			return
+		}
 		_, _ = w.Write([]byte(`{"authToken":"stub-token","dataSource":"postgresql"}`))
 	}))
 	defer broker.Close()

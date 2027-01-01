@@ -3,6 +3,9 @@ package control
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/openidx/openidx/agent/internal/agent"
@@ -110,5 +113,29 @@ func TestRegisterPushDevice_BackendFailureKeepsTicket(t *testing.T) {
 	cfg, _ := agent.LoadConfig(e.configDir)
 	if cfg.PushEnrollToken != "ticket-keep" {
 		t.Fatalf("ticket should be retained on failure, got %q", cfg.PushEnrollToken)
+	}
+}
+
+// The secret the server issued goes to the app and nowhere else.
+func TestRegisterPushDevice_HandsTheDeviceSecretToTheApp(t *testing.T) {
+	be := &fakeBackend{pushSecret: "issued-device-secret", pushUserID: "owner-id"}
+	e := newTestEngine(t, be)
+	writePendingPushConfig(t, e, "ticket-abc", "/api/v1/identity/mfa/push/enroll/complete")
+	out, err := e.RegisterPushDevice("fcm", "android")
+	if err != nil {
+		t.Fatalf("RegisterPushDevice: %v", err)
+	}
+	if !strings.Contains(out, `"device_secret":"issued-device-secret"`) {
+		t.Errorf("answer %q lacks the device secret", out)
+	}
+	if !strings.Contains(out, `"user_id":"owner-id"`) {
+		t.Fatalf("the secret's owner did not reach the app: %s", out)
+	}
+	saved, err := os.ReadFile(filepath.Join(e.configDir, "agent.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), "issued-device-secret") {
+		t.Error("the device secret was written to the agent's config")
 	}
 }

@@ -106,6 +106,18 @@ func TestTheAdminSessionPageCoversTheOverlayBroker(t *testing.T) {
 	overlay := newFakeGuacBroker(t, map[string]string{"ziti-1": "conn-z", "ziti-2": "conn-z2"})
 	svc := &Service{db: db, config: &config.Config{}, logger: zap.NewNop(),
 		guacamoleClient: direct.client(), guacamoleZitiClient: overlay.client()}
+	// The page shows an organization the connections its own records name.
+	for conn, reach := range map[string]string{"conn-d": "direct", "conn-z": "ziti", "conn-z2": "ziti"} {
+		if _, err := db.Pool.Exec(orgctx.With(ctx, orgctx.Org{ID: org}), `
+			WITH e AS (INSERT INTO pam_entries (org_id, name, entry_type, hostname, port, reach_mode, ziti_intercept_port)
+				VALUES ($1, 'overlay-page-' || $2::text || gen_random_uuid(), 'ssh', 'target.example.test', 22, $3::text,
+					CASE WHEN $3::text = 'ziti' THEN (SELECT COALESCE(MAX(ziti_intercept_port), 13999) + 1 + length($2::text) FROM pam_entries) END)
+				RETURNING id)
+			INSERT INTO pam_entry_sessions (org_id, entry_id, protocol, guac_connection_id)
+			SELECT $1, e.id, 'ssh', $2 FROM e`, org, conn, reach); err != nil {
+			t.Fatalf("seed %s: %v", conn, err)
+		}
+	}
 
 	r := gin.New()
 	r.Use(func(c *gin.Context) {

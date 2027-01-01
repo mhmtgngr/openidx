@@ -4,9 +4,13 @@ import 'token_store.dart';
 
 /// Thrown for non-2xx backend responses that the caller should surface.
 class ApiException implements Exception {
-  const ApiException(this.status, this.message);
+  const ApiException(this.status, this.message, {this.code});
   final int status;
   final String message;
+
+  /// The machine-readable `code` of the refusal, where the server sends one
+  /// beside the text.
+  final String? code;
   @override
   String toString() => 'ApiException($status): $message';
 }
@@ -202,7 +206,10 @@ class ApiClient {
       return resp.data as T;
     } on DioException catch (e) {
       final status = e.response?.statusCode ?? 0;
-      throw ApiException(status, _messageOf(e));
+      final data = e.response?.data;
+      final code = data is Map ? data['code'] : null;
+      throw ApiException(status, _messageOf(e),
+          code: code is String ? code : null);
     }
   }
 

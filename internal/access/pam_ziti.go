@@ -413,6 +413,11 @@ func (s *Service) handlePamEnableZiti(c *gin.Context) {
 		return
 	}
 
+	// The entry changes broker: its live sessions end first, or nothing changes.
+	if !s.endLivePamSessionsOfEntry(c, org.ID, entryID, true) {
+		return
+	}
+
 	// Allocate a globally-unique loopback port for the broker's ziti-tunnel.
 	used, err := s.usedLoopbackPorts(ctx)
 	if err != nil {
@@ -436,11 +441,12 @@ func (s *Service) handlePamEnableZiti(c *gin.Context) {
 		return
 	}
 
-	tag, err := s.db.Pool.Exec(ctx, `
+	tag, err := s.db.Pool.Exec(ctx, keepPamSessionBrokers+`
 		UPDATE pam_entries
-		   SET reach_mode = 'ziti', ziti_service_name = $1, ziti_intercept_port = $2, updated_at = NOW()
-		 WHERE id = $3 AND org_id = $4
-		   AND COALESCE(hostname,'') = $5 AND COALESCE(port,0) = $6`, serviceName, port2, entryID, org.ID, hostname, port)
+		   SET reach_mode = 'ziti', ziti_service_name = $3, ziti_intercept_port = $4, updated_at = NOW(),
+		       guacamole_connection_id = NULL
+		 WHERE id = $1 AND org_id = $2
+		   AND COALESCE(hostname,'') = $5 AND COALESCE(port,0) = $6`, entryID, org.ID, serviceName, port2, hostname, port)
 	if err != nil || tag.RowsAffected() == 0 {
 		// DB write failed after provisioning, or the entry's address changed
 		// while it ran — tear the service back down so we don't leak an
@@ -459,6 +465,18 @@ func (s *Service) handlePamEnableZiti(c *gin.Context) {
 		"ziti_service_name": serviceName, "ziti_intercept_port": port2,
 	})
 }
+
+// keepPamSessionBrokers opens an UPDATE that moves entry $1 of organization $2
+// to the other broker: its session rows with no broker recorded (from before
+// v294) get the one it is leaving, whose connections their ids name.
+const keepPamSessionBrokers = `
+		WITH kept AS (
+			UPDATE pam_entry_sessions s
+			   SET broker = CASE WHEN e.reach_mode = 'ziti' THEN 'ziti' ELSE 'direct' END
+			  FROM pam_entries e
+			 WHERE e.id = $1 AND e.org_id = $2 AND s.entry_id = e.id AND s.org_id = e.org_id
+			   AND s.broker IS NULL AND COALESCE(s.guac_connection_id, '') <> ''
+		)`
 
 // handlePamDisableZiti — POST /pam/entries/:id/ziti/disable (admin).
 // Tears down the overlay service and reverts the entry to direct reach.
@@ -505,6 +523,11 @@ func (s *Service) handlePamDisableZiti(c *gin.Context) {
 		return
 	}
 
+	// The entry changes broker: its live sessions end first, or nothing changes.
+	if reachMode == "ziti" && !s.endLivePamSessionsOfEntry(c, org.ID, entryID, true) {
+		return
+	}
+
 	// Tear the overlay service down first (best-effort; the DB revert is the
 	// source of truth for reach behaviour).
 	if serviceName != "" {
@@ -519,9 +542,10 @@ func (s *Service) handlePamDisableZiti(c *gin.Context) {
 		}
 	}
 
-	if _, err := s.db.Pool.Exec(ctx, `
+	if _, err := s.db.Pool.Exec(ctx, keepPamSessionBrokers+`
 		UPDATE pam_entries
-		   SET reach_mode = 'direct', ziti_service_name = NULL, ziti_intercept_port = NULL, updated_at = NOW()
+		   SET reach_mode = 'direct', ziti_service_name = NULL, ziti_intercept_port = NULL, updated_at = NOW(),
+		       guacamole_connection_id = NULL
 		 WHERE id = $1 AND org_id = $2`, entryID, org.ID); err != nil {
 		s.logger.Error("handlePamDisableZiti: db update failed", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to disable Ziti reach"})

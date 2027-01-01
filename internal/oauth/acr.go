@@ -3,6 +3,7 @@ package oauth
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -300,7 +301,10 @@ func (s *Service) acrGateAllows(c *gin.Context, oauthParams map[string]string, u
 		})
 		return false
 	}
-	mfaSession, err := s.createMFASession(ctx, userID, oauthParams, 0, "", "", methods)
+	// This raises a session the caller already holds.
+	mfaParams := maps.Clone(oauthParams)
+	mfaParams[paramRequireDeviceProof] = "1"
+	mfaSession, err := s.createMFASession(ctx, userID, mfaParams, 0, "", "", methods)
 	if err != nil {
 		s.logger.Error("acr: MFA session not created", zap.Error(err))
 		c.JSON(500, gin.H{"error": "server_error"})
@@ -359,7 +363,8 @@ func (s *Service) acrChallengeMethods(ctx context.Context, userID string, requir
 	}
 	if !onlyPasskey {
 		devices, _ := s.identityService.GetPushDevices(ctx, userID)
-		if identity.AssessPushLiveness(devices, time.Now(), s.identityService.PushDeviceStaleAfter()).Offerable() {
+		if identity.AssessPushLiveness(devices, time.Now(), s.identityService.PushDeviceStaleAfter()).Offerable() &&
+			s.hasProvenPush(ctx, userID) {
 			methods = append(methods, "push")
 		}
 	}

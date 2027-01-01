@@ -360,7 +360,7 @@ func (s *Service) handleWatchModeratedSession(c *gin.Context) {
 	var row pamSessionRow
 	var entryID, userID string
 	err = s.db.Pool.QueryRow(ctx, `
-		SELECT s.id::text, COALESCE(s.guac_connection_id, ''), COALESCE(s.guac_username, ''), COALESCE(e.reach_mode, ''),
+		SELECT s.id::text, COALESCE(s.guac_connection_id, ''), COALESCE(s.guac_username, ''), COALESCE(s.broker, e.reach_mode, ''),
 		       s.entry_id::text, s.user_id::text
 		  FROM guacamole_moderation_sessions m
 		  JOIN pam_entry_sessions s ON s.moderation_id = m.id AND s.org_id = m.org_id AND s.status = 'active'
@@ -394,7 +394,7 @@ func (s *Service) handleWatchModeratedSession(c *gin.Context) {
 func (s *Service) endModeratedSessions(c *gin.Context, orgID, moderationID, actor string) {
 	ctx := c.Request.Context()
 	rows, err := s.db.Pool.Query(ctx, `
-		SELECT s.id, COALESCE(s.guac_connection_id, ''), COALESCE(s.guac_username, ''), COALESCE(e.reach_mode, '')
+		SELECT s.id, COALESCE(s.guac_connection_id, ''), COALESCE(s.guac_username, ''), COALESCE(s.broker, e.reach_mode, '')
 		  FROM pam_entry_sessions s
 		  JOIN pam_entries e ON e.id = s.entry_id AND e.org_id = s.org_id
 		 WHERE s.moderation_id = $1::uuid AND s.org_id = $2 AND s.status = 'active'`, moderationID, orgID)

@@ -1,7 +1,11 @@
 package access
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -73,6 +77,30 @@ func (s *Service) requireFreshMFA(action string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if s.freshMFAAllows(c, appaccess.EnforcementPointPAMLaunch, action) {
 			c.Next()
+		}
+	}
+}
+
+// terminalTicketStepUp refuses a ticket for the browser terminal where the
+// handshake it opens would be refused (handlePamWSConnect, which enforces it),
+// so the console gets the step_up_required it can act on.
+func (s *Service) terminalTicketStepUp() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if s.stepUpMode() != stepup.ModeEnforce {
+			return
+		}
+		raw, err := io.ReadAll(io.LimitReader(c.Request.Body, 4096))
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "the request could not be read"})
+			return
+		}
+		c.Request.Body = io.NopCloser(io.MultiReader(bytes.NewReader(raw), c.Request.Body))
+		var body struct {
+			Path string `json:"path"`
+		}
+		if json.Unmarshal(raw, &body) == nil && strings.HasPrefix(body.Path, "/api/v1/access/pam/entries/") &&
+			strings.HasSuffix(body.Path, "/ws") {
+			s.freshFactor(c, stepup.ModeEnforce, "pam.connect")
 		}
 	}
 }

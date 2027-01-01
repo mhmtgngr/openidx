@@ -73,6 +73,7 @@ func (s *Service) consumeApprovedToolCall(ctx context.Context, orgID, serverID, 
                AND (expires_at IS NULL OR expires_at > NOW())
              ORDER BY created_at DESC LIMIT 1)
            AND org_id::text = $5
+           AND status = 'approved'
          RETURNING id`,
 		serverID, tool, clientID, requestHash(body), orgID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {

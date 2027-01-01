@@ -6,6 +6,7 @@ import '../engine/engine_client.dart';
 import '../engine/engine_client_factory.dart';
 import '../engine/engine_supervisor.dart';
 import '../engine/models.dart';
+import '../mobile/push_setup.dart';
 import '../mobile/push_token_service.dart';
 
 /// Resolves the push token used to auto-register the enrolled phone as a push
@@ -151,7 +152,9 @@ class EngineActions {
     try {
       final push = await _ref.read(pushTokenServiceProvider).resolve();
       if (push == null) return; // desktop / unsupported platform
-      await _engine.registerPushDevice(push.token, push.platform);
+      await _ref
+          .read(pushRegistrarProvider)
+          .redeemTicket(_engine, push.token, push.platform);
       _ref.invalidate(statusProvider);
     } catch (_) {
       // Non-fatal: enrollment already succeeded; push can be set up later.

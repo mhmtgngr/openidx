@@ -82,7 +82,7 @@ func TestTheSponsorIsToldWhenAnExternalSessionStartsAndCanWatchAndEndIt(t *testi
 	if own == nil {
 		t.Fatal("the external session has no connection of its own")
 	}
-	active := f.broker.serving(own.ID, f.externalAccount)
+	active := f.broker.serving(own.ID, f.externalGuac())
 	for _, who := range []string{otherAdmin, f.operator} {
 		if code, body := f.call(who, http.MethodPost, "/pam/sponsored/sessions/"+session+"/watch", "{}", "admin"); code != http.StatusNotFound {
 			t.Errorf("watch as someone who does not sponsor the user: %d %v, want 404", code, body)

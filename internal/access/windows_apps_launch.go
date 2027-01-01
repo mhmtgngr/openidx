@@ -106,7 +106,17 @@ func (s *Service) handleWindowsAppLaunch(c *gin.Context) {
 	// If the caller chose to replace a session, end it first so its host frees
 	// a slot for the placement below.
 	if replace := c.Query("replace"); replace != "" {
-		s.endPamSession(ctx, org.ID, userID, replace)
+		switch err := s.endPamSession(ctx, org.ID, userID, replace); {
+		case errors.Is(err, errPamSessionShared):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "session_shared"})
+			return
+		case errors.Is(err, errPamSessionNotCut):
+			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "code": "session_not_ended"})
+			return
+		case err != nil:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to end session"})
+			return
+		}
 	}
 
 	candidates, err := s.appCandidateHosts(ctx, org.ID, userID, &app)
@@ -161,6 +171,9 @@ func (s *Service) handleWindowsAppLaunch(c *gin.Context) {
 	if s.refuseIneffectiveExternal(c, org.ID, userID) {
 		return
 	}
+	if s.refuseForeignBrokerIdentity(c, org.ID, userID, &entry) {
+		return
+	}
 	if s.refuseClosedTarget(c, org.ID, caller, chosen.HostEntryID) {
 		return
 	}
@@ -186,9 +199,11 @@ func (s *Service) handleWindowsAppLaunch(c *gin.Context) {
 	if s.refuseUnmoderatedLaunch(c, org.ID, &entry, userID) {
 		return
 	}
+	spent := "" // the approval to give back if no session comes of it
+	defer func() { s.releasePamApproval(ctx, org.ID, spent) }()
 	if entry.RequireApproval && !isAdmin {
 		consumed, gateErr := s.checkAndConsumePamApproval(ctx, chosen.HostEntryID, userID)
-		if gateErr != nil || !consumed {
+		if spent = consumed; gateErr != nil || spent == "" {
 			c.JSON(http.StatusForbidden, gin.H{"error": "session requires approval", "approval_required": true})
 			return
 		}
@@ -221,6 +236,7 @@ func (s *Service) handleWindowsAppLaunch(c *gin.Context) {
 		fail.writeJSON(c)
 		return
 	}
+	spent = ""
 
 	s.logAuditEvent(c, "windows_app.launched", app.ID, "windows_app", map[string]interface{}{
 		"app_name": app.DisplayName, "alias": app.Alias, "host_entry_id": chosen.HostEntryID,
@@ -332,28 +348,21 @@ func (s *Service) appCandidateHosts(ctx context.Context, orgID, userID string, a
 	return out, rows.Err()
 }
 
-// endPamSession marks one of the user's own sessions ended, freeing its host's
+// endPamSession ends one of the user's own sessions, freeing its host's
 // capacity slot. The user explicitly asked to disconnect it (the 409
-// resolution flow). Best-effort.
+// resolution flow). A session that could not be cut stays active, and the
+// error says why. One that is not there any more is not an error.
 //
-// Only the caller's own: the session id comes from the query string, and
-// without the user term any user could end anyone's session in the
-// organization, a browser terminal's included, whose watcher closes it once
-// its row is no longer active.
-func (s *Service) endPamSession(ctx context.Context, orgID, userID, sessionID string) {
-	if _, err := uuid.Parse(sessionID); err != nil {
-		return
+// Only the caller's own: the session id comes from the query string.
+func (s *Service) endPamSession(ctx context.Context, orgID, userID, sessionID string) error {
+	err := s.endPamSessionOnRequest(ctx, orgID, userID, sessionID, false)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
 	}
-	tag, err := s.db.Pool.Exec(ctx,
-		`UPDATE pam_entry_sessions SET status = 'ended', ended_at = NOW()
-		  WHERE id = $1 AND org_id = $2 AND user_id::text = $3 AND status = 'active'`, sessionID, orgID, userID)
 	if err != nil {
-		s.logger.Warn("endPamSession: update failed", zap.String("session_id", logsafe.Clean(sessionID)), zap.Error(err))
-		return
+		s.logger.Warn("endPamSession: the session was not ended", zap.String("session_id", logsafe.Clean(sessionID)), zap.Error(err))
 	}
-	if tag.RowsAffected() == 1 {
-		s.pamSessionEnded(orgID, sessionID, sessionEndRequested, userID)
-	}
+	return err
 }
 
 func (s *Service) loadLaunchApp(ctx context.Context, orgID, appID string) (launchAppRow, error) {

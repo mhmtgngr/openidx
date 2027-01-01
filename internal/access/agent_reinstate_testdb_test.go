@@ -294,3 +294,54 @@ func TestRetireKeepsAnIdentityUntilItIsRemoved(t *testing.T) {
 		t.Errorf("purging it afterwards answered %d", w.Code)
 	}
 }
+
+// Revoke and retire end a running grace period, so the sweep cannot turn such a
+// device back into a suspended one; reinstate still lifts the revoke. The
+// poller removes the identity a revoked row still names.
+func TestARevokedOrRetiredDeviceDoesNotLapseIntoSuspended(t *testing.T) {
+	c, exec, query := newContinuityHarness(t, "revoke-grace-org")
+	gone := c.enrolled(c.enrol("revoke-grace-org-fleet", machine("PC-R", "win2:grace-revoked", "")))
+	old := c.enrolled(c.enrol("revoke-grace-org-fleet", machine("PC-T", "win2:grace-retired", "")))
+	if err := exec(`UPDATE enrolled_agents SET compliance_status = 'grace_period',
+		last_report_at = NOW() - INTERVAL '30 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	if w := c.send(http.MethodDelete, reinstatePath+gone.AgentID, nil, nil); w.Code != http.StatusOK {
+		t.Fatalf("revoke answered %d", w.Code)
+	}
+	if w := c.send(http.MethodPost, reinstatePath+old.AgentID+"/retire", nil, nil); w.Code != http.StatusOK {
+		t.Fatalf("retire answered %d: %s", w.Code, w.Body.String())
+	}
+	c.h.enforceExpiredGracePeriods(c.ctx)
+
+	for agent, want := range map[string]string{gone.AgentID: agentStatusRevoked, old.AgentID: agentStatusRetired} {
+		var status, compliance string
+		query([]any{&status, &compliance},
+			`SELECT status, compliance_status FROM enrolled_agents WHERE agent_id = $1`, agent)
+		if status != want || compliance != "unknown" {
+			t.Errorf("status=%q compliance=%q, want %q and unknown", status, compliance, want)
+		}
+	}
+	if code := c.config(gone); code != http.StatusForbidden {
+		t.Errorf("the revoked device's config request answered %d, want 403", code)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer srv.Close()
+	zm := newTestZitiManager(t, srv.URL)
+	zm.db = c.h.db
+	if err := exec(`UPDATE enrolled_agents SET ziti_identity_id = 'zid-kept' WHERE agent_id = $1`, gone.AgentID); err != nil {
+		t.Fatal(err)
+	}
+	zm.removeRetiredIdentities(c.ctx)
+	var named string
+	query([]any{&named}, `SELECT COALESCE(ziti_identity_id, '') FROM enrolled_agents WHERE agent_id = $1`, gone.AgentID)
+	if named != "" {
+		t.Errorf("the revoked device still names identity %q", named)
+	}
+	if w := c.send(http.MethodPost, reinstatePath+gone.AgentID+"/reinstate", nil, nil); w.Code != http.StatusOK {
+		t.Errorf("reinstate answered %d: %s", w.Code, w.Body.String())
+	}
+}

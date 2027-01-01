@@ -80,23 +80,16 @@ func (s *Service) handlePasswordlessPhoneInit(c *gin.Context) {
 		return
 	}
 
-	// Require at least one ENABLED push device — this is the authentication
-	// factor. No device -> no passwordless.
-	devices, derr := s.identityService.GetPushMFADevices(c.Request.Context(), user.ID)
+	// The push approval is the whole sign-in, so it takes a device that can
+	// prove itself: an access token alone must not become a new session.
+	proven, derr := s.identityService.HasProvenPushDevice(c.Request.Context(), user.ID)
 	if derr != nil {
 		s.logger.Warn("passwordless phone init: device lookup failed", zap.Error(derr))
 		genericReject()
 		return
 	}
-	hasEnabled := false
-	for _, d := range devices {
-		if d.Enabled {
-			hasEnabled = true
-			break
-		}
-	}
-	if !hasEnabled {
-		s.logger.Info("passwordless phone init: no enabled push device",
+	if !proven {
+		s.logger.Info("passwordless phone init: no enabled push device with a device secret",
 			zap.String("user_id", user.ID))
 		genericReject()
 		return
@@ -123,11 +116,12 @@ func (s *Service) handlePasswordlessPhoneInit(c *gin.Context) {
 
 	mfaSession := GenerateRandomToken(32)
 	mfaData := map[string]string{
-		"user_id":             user.ID,
-		"fingerprint":         fingerprint,
-		"location":            location,
-		"passwordless":        "phone",
-		"required_mfa_method": "push",
+		"user_id":               user.ID,
+		"fingerprint":           fingerprint,
+		"location":              location,
+		"passwordless":          "phone",
+		"required_mfa_method":   "push",
+		paramRequireDeviceProof: "1",
 	}
 	for k, v := range oauthParams {
 		mfaData[k] = v

@@ -33,6 +33,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -523,6 +524,10 @@ func (s *Service) handleEAMAuthorize(c *gin.Context) {
 		return
 	}
 	allowed := s.eamAllowedMethods(ev.Methods)
+	// /eam/verify takes only a device-proven push.
+	if slices.Contains(allowed, "push") && !s.hasProvenPush(ctx, userID) {
+		allowed = slices.DeleteFunc(allowed, func(m string) bool { return m == "push" })
+	}
 	if len(allowed) == 0 {
 		// Inline enrolment (B3.2) is not wired to this flow yet: a person
 		// with no acceptable factor cannot satisfy Entra here.

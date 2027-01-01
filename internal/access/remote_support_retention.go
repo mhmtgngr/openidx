@@ -476,26 +476,28 @@ func (h *RemoteSupportHandler) detectEndedGuacSessions(ctx context.Context) {
 		return
 	}
 
-	// Build a set of live keys: connectionIdentifier + "|" + username.
-	// This mirrors the composite key that uniquely identifies an active
-	// connection from Guacamole's perspective.
+	// The broker names a session by its own account, never by the OpenIDX
+	// username: the user's broker account where there is one, else the shared
+	// account, under which a connection counts as live while anyone is on it.
 	live := make(map[string]bool, len(active))
+	onConnection := make(map[string]bool, len(active))
 	for _, a := range active {
 		live[a.ConnectionIdentifier+"|"+a.Username] = true
+		onConnection[a.ConnectionIdentifier] = true
 	}
 
 	// Query active sessions that are old enough to be past the grace window.
 	// JOIN guacamole_connections to retrieve the Guacamole-side connection
-	// identifier, LEFT JOIN users to resolve the username (COALESCE to '' so
-	// sessions without a matched user row still participate in the key check).
+	// identifier, LEFT JOIN guacamole_users for the user's broker account.
 	//orgscope:ignore background cross-org sweep reconciling active Guacamole sessions against the live set
 	rows, err := h.db.Pool.Query(ctx, `
         SELECT gs.id,
                gc.guacamole_connection_id,
-               COALESCE(u.username, '')
+               COALESCE(gu.guac_username, '')
           FROM guacamole_sessions gs
           JOIN guacamole_connections gc ON gc.id = gs.connection_id
-          LEFT JOIN users u ON u.id = gs.user_id
+          LEFT JOIN guacamole_users gu ON gu.user_id = gs.user_id AND gu.org_id = gs.org_id
+               AND gu.broker = 'guacamole'
          WHERE gs.status = 'active'
            AND gs.started_at < NOW() - INTERVAL '2 minutes'
     `)
@@ -526,7 +528,11 @@ func (h *RemoteSupportHandler) detectEndedGuacSessions(ctx context.Context) {
 	// For each DB-active session not in the live set, mark it ended.
 	ended := 0
 	for _, c := range candidates {
-		if live[c.guacConnID+"|"+c.username] {
+		served := onConnection[c.guacConnID]
+		if h.guacamoleClient.perUserIdentities && c.username != "" {
+			served = live[c.guacConnID+"|"+c.username]
+		}
+		if served {
 			// Still live — leave it alone.
 			continue
 		}

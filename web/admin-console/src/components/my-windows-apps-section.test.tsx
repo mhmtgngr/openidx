@@ -13,7 +13,8 @@ vi.mock('../lib/api', () => ({
     },
   },
 }))
-vi.mock('../hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
+const { toast } = vi.hoisted(() => ({ toast: vi.fn() }))
+vi.mock('../hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
 
 import { MyWindowsAppsSection } from './my-windows-apps-section'
 import { api } from '../lib/api'
@@ -79,5 +80,19 @@ describe('MyWindowsAppsSection', () => {
     expect(await screen.findByText(/you have an active session/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /disconnect & launch here/i }))
     await waitFor(() => expect(wa.launch).toHaveBeenCalledWith('a1', 's1'))
+  })
+
+  it('says why a shared session could not be replaced, without a conflict dialog', async () => {
+    const err = new AxiosError('conflict', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 409, statusText: 'Conflict', headers: {}, config: { headers: new AxiosHeaders() },
+      data: { error: 'shared', code: 'session_shared' },
+    })
+    wa.launch.mockRejectedValueOnce(err)
+    renderSection()
+    fireEvent.click(await screen.findByRole('button', { name: /launch/i }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      description: expect.stringMatching(/shares its connection/i),
+    })))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

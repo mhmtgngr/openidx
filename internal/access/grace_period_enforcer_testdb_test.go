@@ -89,7 +89,7 @@ func seedGracePeriodAgents(t *testing.T, pool *pgxpool.Pool) {
 		DROP TABLE IF EXISTS enrolled_agents, unified_audit_events;
 		CREATE TABLE enrolled_agents (
 			agent_id text primary key, ziti_identity_id text, status text NOT NULL,
-			compliance_status text NOT NULL, last_report_at timestamptz);
+			compliance_status text NOT NULL, last_report_at timestamptz, quarantined_at timestamptz);
 		CREATE TABLE unified_audit_events (
 			id uuid primary key, org_id uuid, source text, event_type text,
 			user_id uuid, details jsonb, created_at timestamptz NOT NULL DEFAULT NOW());`)
@@ -126,4 +126,31 @@ func suspendedAuditRows(t *testing.T, pool *pgxpool.Pool) int {
 	require.NoError(t, pool.QueryRow(context.Background(),
 		`SELECT count(*) FROM unified_audit_events WHERE event_type = 'agent.suspended'`).Scan(&n))
 	return n
+}
+
+// A device an administrator took out of service, or suspended, is left as it
+// is however long its grace period has run out.
+func TestTheGracePeriodSweepLeavesRevokedRetiredAndSuspendedDevices(t *testing.T) {
+	pool := openSweepPool(t)
+	seedGracePeriodAgents(t, pool)
+	ctx := context.Background()
+	for _, status := range []string{"revoked", "retired", "suspended", "pending"} {
+		_, err := pool.Exec(ctx, `
+			INSERT INTO enrolled_agents (agent_id, status, compliance_status, last_report_at)
+			VALUES ('a-' || $1::text, $1, 'grace_period', NOW() - interval '30 hours')`, status)
+		require.NoError(t, err)
+	}
+
+	h := &AgentAPIHandler{db: &database.PostgresDB{Pool: database.NewScopedPool(pool)}, logger: zap.NewNop()}
+	h.enforceExpiredGracePeriods(ctx)
+
+	for _, status := range []string{"revoked", "retired", "suspended", "pending"} {
+		var got, compliance string
+		require.NoError(t, pool.QueryRow(ctx,
+			`SELECT status, compliance_status FROM enrolled_agents WHERE agent_id = 'a-' || $1::text`, status).
+			Scan(&got, &compliance))
+		assert.Equal(t, status, got)
+		assert.Equal(t, "grace_period", compliance, status)
+	}
+	assert.Equal(t, 2, suspendedAuditRows(t, pool), "only the two active devices lapsed")
 }

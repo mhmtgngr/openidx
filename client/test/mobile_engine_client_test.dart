@@ -188,6 +188,19 @@ void main() {
     expect(ok, isFalse);
   });
 
+  test('registerPushDevice() hands over the device secret the server issued',
+      () async {
+    mockEngine({
+      'start': () => null,
+      'registerPushDevice': () =>
+          '{"registered":true,"device_secret":"s3cret","user_id":"u1"}',
+    });
+    String? got;
+    await newClient().registerPushDevice('tok', 'ios',
+        onSecret: (secret, userId) async => got = '$userId:$secret');
+    expect(got, 'u1:s3cret');
+  });
+
   test('channel errors surface as EngineException', () async {
     mockEngine({
       'start': () => null,

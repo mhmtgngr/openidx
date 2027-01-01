@@ -3146,6 +3146,12 @@ func (s *Service) handleMFAVerify(c *gin.Context) {
 			c.JSON(401, gin.H{"error": "invalid_mfa_code", "error_description": "Push challenge has expired"})
 			return
 		}
+		// Where the sign-in rests on a session or a token the caller already
+		// holds, the approval has to prove the device.
+		if mfaData[paramRequireDeviceProof] != "" && !challenge.DeviceProven {
+			c.JSON(401, gin.H{"error": "invalid_mfa_code", "error_description": "This sign-in needs an approval from an updated authenticator app"})
+			return
+		}
 		// One approval, one sign-in.
 		valid, verifyErr = s.identityService.SpendPushMFAChallenge(c.Request.Context(), challenge.ID, userID)
 
@@ -3216,6 +3222,7 @@ func (s *Service) handleMFAVerify(c *gin.Context) {
 	}
 	federatedIdP := oauthParams["idp"]
 	delete(oauthParams, paramFirstFactor)
+	delete(oauthParams, paramRequireDeviceProof)
 	delete(oauthParams, "idp")
 
 	if s.sessionLimitStops(c, userID, oauthParams, finishedSignIn{

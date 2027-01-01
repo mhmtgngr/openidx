@@ -493,6 +493,9 @@ func TestALaunchThatCannotBeEnforcedIsRefused(t *testing.T) {
 	refused("the per-user identity fails")
 	f.broker.mu.Lock()
 	f.broker.failAccounts = false
+	// The rows went, so their accounts go too: one the broker has and OpenIDX
+	// has no record of is not adopted.
+	f.broker.accounts, f.broker.passwords = map[string]bool{}, map[string]string{}
 	f.broker.mu.Unlock()
 
 	f.exec(`UPDATE pam_entries SET reach_mode = 'ziti' WHERE id = $1`, ruled)

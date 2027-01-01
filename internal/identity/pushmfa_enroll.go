@@ -152,11 +152,15 @@ func (s *Service) CompletePushEnrollment(ctx context.Context, token string, enro
 	// already has, and no more. A phone joining an account that has a second
 	// factor is added from the start route, which asks for the password
 	// (factor_proof.go).
+	// Such a ticket also gets a device secret only for the account's first
+	// factor.
+	noSecret := false
 	if ticket.AgentID != "" || ticket.EnrollmentSessionID != "" {
 		has, err := s.hasSecondFactor(ctx, ticket.UserID)
 		if err != nil {
 			return nil, fmt.Errorf("enrollment temporarily unavailable")
 		}
+		noSecret = has
 		if has {
 			existing, _ := s.getPushDeviceByToken(ctx, enrollment.DeviceToken)
 			if existing == nil || existing.UserID != ticket.UserID {
@@ -170,6 +174,7 @@ func (s *Service) CompletePushEnrollment(ctx context.Context, token string, enro
 		AgentID:             ticket.AgentID,
 		DeviceID:            ticket.DeviceID,
 		EnrollmentSessionID: ticket.EnrollmentSessionID,
+		NoSecret:            noSecret,
 	})
 	if err != nil {
 		return nil, err

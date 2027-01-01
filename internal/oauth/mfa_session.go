@@ -17,6 +17,10 @@ import (
 // and POST /oauth/mfa-verify consumes it, and that is the flow every client
 // uses.
 
+// paramRequireDeviceProof marks an MFA session that a push approval completes
+// only when it proved the device (identity/pushmfa_secret.go).
+const paramRequireDeviceProof = "require_device_proof"
+
 // createMFASession stashes the partially-authenticated login in Redis exactly
 // the way the JSON path does, so /oauth/mfa-verify, /oauth/mfa-send-otp and the
 // hosted pages below all read the same session shape.

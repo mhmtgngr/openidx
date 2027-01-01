@@ -177,7 +177,7 @@ func (s *Service) endIdlePamEntrySessions(ctx context.Context) {
 	rows, err := s.db.Pool.Query(ctx,
 		//orgscope:ignore install-wide lifecycle reconcile sweep; each session is ended under the org of its own row
 		`SELECT s.id::text, s.org_id::text, COALESCE(s.user_id::text, ''), COALESCE(s.guac_connection_id, ''),
-		        COALESCE(s.guac_username, ''), COALESCE(e.reach_mode, ''), s.recording_path, p.idle_timeout_minutes
+		        COALESCE(s.guac_username, ''), COALESCE(s.broker, e.reach_mode, ''), s.recording_path, p.idle_timeout_minutes
 		   FROM pam_entry_sessions s
 		   JOIN pam_entries e ON e.id = s.entry_id AND e.org_id = s.org_id
 		   JOIN org_pam_policy p ON p.org_id = s.org_id

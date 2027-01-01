@@ -550,3 +550,59 @@ func TestTheLaunchRoutesActuallyCarryTheGate(t *testing.T) {
 		}
 	}
 }
+
+// The browser terminal is the one launch opened by a GET, which the census of
+// mutating routes does not see, and a browser cannot read why its handshake
+// failed, so its ticket asks for the factor first. Any other socket under a
+// privileged surface has to be classified here.
+func TestTheTerminalSocketAndItsTicketAreGated(t *testing.T) {
+	reSocket := regexp.MustCompile(`(?m)^\s*[A-Za-z_][A-Za-z0-9_]*\.GET\("(/[^"]*/ws)",(.*)$`)
+	classified := map[string]string{
+		"/pam/entries/:id/ws":                   "a launch: the handler asks for the fresh factor itself, checked below",
+		"/remote-support/sessions/:id/ws":       "joins a session whose start carried the step-up gate",
+		"/agent/remote-support/sessions/:id/ws": "the device's own side, authenticated as the device",
+	}
+	found := map[string]bool{}
+	var service string
+	files, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	for _, f := range files {
+		if !strings.HasSuffix(f.Name(), ".go") || strings.HasSuffix(f.Name(), "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Name() == "service.go" {
+			service = string(src)
+		}
+		for _, m := range reSocket.FindAllStringSubmatch(string(src), -1) {
+			for _, prefix := range privilegedSurfaces {
+				if !strings.HasPrefix(m[1], prefix) {
+					continue
+				}
+				found[m[1]] = true
+				if classified[m[1]] == "" && !strings.Contains(m[2], "requireFreshMFA") {
+					t.Errorf("GET %s in %s opens a socket on a privileged surface and is not classified", m[1], f.Name())
+				}
+			}
+		}
+	}
+	if !found["/pam/entries/:id/ws"] {
+		t.Error("the browser terminal's route was not found")
+	}
+	if !strings.Contains(service, `api.POST("/ws-tickets", svc.terminalTicketStepUp(), wsticket.Handler(`) {
+		t.Error("service.go no longer mounts POST /ws-tickets behind svc.terminalTicketStepUp()")
+	}
+	src, err := os.ReadFile("ws_connect.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, ok := strings.Cut(string(src), "func (s *Service) handlePamWSConnect(")
+	if body, _, _ = strings.Cut(body, "\nfunc "); !ok || !strings.Contains(body, `"pam.connect")`) || !strings.Contains(body, "s.freshFactor(") {
+		t.Error("handlePamWSConnect no longer asks freshFactor for pam.connect")
+	}
+}

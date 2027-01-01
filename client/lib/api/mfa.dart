@@ -2,6 +2,10 @@ import 'package:dio/dio.dart' show Options;
 
 import 'api_client.dart';
 
+/// A device secret and the id of the account the server issued it to. The app
+/// presents it for that account only.
+typedef PushDeviceSecret = ({String secret, String userId});
+
 /// MFA endpoints (identity service): TOTP setup/enroll/status and push
 /// register/challenge/verify. Mirrors the RN app's MFA surface.
 class MfaApi {
@@ -42,20 +46,43 @@ class MfaApi {
   /// to add another (internal/identity/factor_proof.go): pass the account
   /// password as [currentPassword]. Without it such an account is refused with
   /// 403 `reauthentication_required`.
-  Future<void> registerPush({
+  ///
+  /// Returns the device secret the server issued, to be kept in secure storage
+  /// and presented by [pushVerify] when approving, or null when it issued none.
+  Future<PushDeviceSecret?> registerPush({
     required String deviceToken,
     required String platform,
     String? currentPassword,
   }) async {
-    await _api.post<Map<String, dynamic>>(
+    final reply = await _api.post<Map<String, dynamic>>(
       '/api/v1/identity/mfa/push/register',
       data: {
         'device_token': deviceToken,
         'platform': platform,
+        // Without this the server issues no secret.
+        'device_secret_supported': true,
         if (currentPassword != null && currentPassword.isNotEmpty)
           'current_password': currentPassword,
       },
     );
+    final secret = reply['device_secret'];
+    if (secret is! String || secret.isEmpty) return null;
+    final owner = reply['user_id'];
+    return (secret: secret, userId: owner is String ? owner : '');
+  }
+
+  /// Whether the server is one that issues device secrets: such a server says
+  /// `has_device_secret` on each device of `GET .../mfa/push/devices`. False
+  /// when that cannot be told.
+  Future<bool> pushServerIssuesSecrets() async {
+    try {
+      final devices =
+          await _api.get<Object?>('/api/v1/identity/mfa/push/devices');
+      return devices is List &&
+          devices.any((d) => d is Map && d.containsKey('has_device_secret'));
+    } on ApiException {
+      return false;
+    }
   }
 
   /// `GET /api/v1/identity/mfa/push/challenge/{id}` — challenge context for the
@@ -71,7 +98,8 @@ class MfaApi {
   ///
   /// The server reads `{challenge_id, approved, challenge_code, reported}`
   /// (PushMFAChallengeResponse in internal/identity/pushmfa.go). Approving
-  /// needs [challengeCode], the two-digit number the sign-in screen shows. A
+  /// needs [challengeCode], the two-digit number the sign-in screen shows, and
+  /// sends [deviceSecret], which proves the approval comes from this phone. A
   /// deny or a report sends no number, because the person is refusing a prompt
   /// they did not start and may never have seen that screen.
   ///
@@ -81,6 +109,7 @@ class MfaApi {
     required String challengeId,
     required PushDecision decision,
     String? challengeCode,
+    String? deviceSecret,
   }) async {
     const path = '/api/v1/identity/mfa/push/verify';
     if (decision == PushDecision.approve) {
@@ -96,6 +125,8 @@ class MfaApi {
         'challenge_id': challengeId,
         'approved': true,
         'challenge_code': challengeCode,
+        if (deviceSecret != null && deviceSecret.isNotEmpty)
+          'device_secret': deviceSecret,
       });
       return;
     }
@@ -171,8 +202,12 @@ class PushChallenge {
     required this.ipAddress,
     required this.browser,
     required this.requestedAt,
+    this.userId = '',
   });
   final String id;
+
+  /// The account the request is for: the signed-in one.
+  final String userId;
   final String appName;
   final String location;
   final String ipAddress;
@@ -197,6 +232,7 @@ class PushChallenge {
     final id = j['id'];
     return PushChallenge(
       id: id is String ? id : '',
+      userId: pick('user_id'),
       appName: pick('app_name'),
       location: pick('location'),
       ipAddress: pick('ip_address'),

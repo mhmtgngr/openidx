@@ -135,6 +135,7 @@ func (s *Service) runLifecycleEnforcement(ctx context.Context) {
 	s.endPamEntrySessionsOfDisabledUsers(ctx)
 	s.endLapsedPamEntrySessions(ctx)
 	s.reconcileDisconnectedPamSessions(ctx)
+	s.cutEndedPamSessionConnections(ctx)
 	s.endIdlePamEntrySessions(ctx)
 	s.scanRiskyCommands(ctx)
 
@@ -143,7 +144,7 @@ func (s *Service) runLifecycleEnforcement(ctx context.Context) {
 	// unreachable Guacamole retries next tick instead of silently "succeeding".
 	rows, err := s.db.Pool.Query(ctx,
 		//orgscope:ignore install-wide lifecycle reconcile sweep (disabled/deleted users -> PAM teardown)
-		`SELECT gs.id, COALESCE(gs.guac_session_uuid, ''), gs.user_id
+		`SELECT gs.id, COALESCE(gs.guac_session_uuid, ''), gs.user_id, gs.org_id::text
 		   FROM guacamole_sessions gs
 		   LEFT JOIN users u ON u.id = gs.user_id
 		  WHERE gs.status = 'active' AND gs.user_id IS NOT NULL
@@ -153,11 +154,11 @@ func (s *Service) runLifecycleEnforcement(ctx context.Context) {
 		s.logger.Warn("lifecycle sweep: guacamole session query failed", zap.Error(err))
 		return
 	}
-	type sess struct{ rowID, uuid, userID string }
+	type sess struct{ rowID, uuid, userID, orgID string }
 	var doomed []sess
 	for rows.Next() {
 		var d sess
-		if err := rows.Scan(&d.rowID, &d.uuid, &d.userID); err == nil {
+		if err := rows.Scan(&d.rowID, &d.uuid, &d.userID, &d.orgID); err == nil {
 			doomed = append(doomed, d)
 		}
 	}
@@ -173,12 +174,10 @@ func (s *Service) runLifecycleEnforcement(ctx context.Context) {
 	}
 
 	for _, d := range doomed {
-		if d.uuid != "" {
-			if err := s.guacamoleClient.TerminateSession(ctx, d.uuid); err != nil {
-				s.logger.Warn("lifecycle sweep: guacamole terminate failed (will retry next tick)",
-					zap.String("user_id", d.userID), zap.Error(err))
-				continue
-			}
+		if err := s.cutGuacSessionRow(orgctx.With(ctx, orgctx.Org{ID: d.orgID}), d.orgID, d.rowID, d.uuid); err != nil {
+			s.logger.Warn("lifecycle sweep: guacamole terminate failed (will retry next tick)",
+				zap.String("user_id", d.userID), zap.Error(err))
+			continue
 		}
 		if _, err := s.db.Pool.Exec(ctx,
 			//orgscope:ignore keyed by primary key resolved from the annotated install-wide sweep above
@@ -269,7 +268,7 @@ func (s *Service) endLapsedPamEntrySessions(ctx context.Context) {
 	for orgID, ids := range byOrg {
 		octx := orgctx.With(ctx, orgctx.Org{ID: orgID})
 		rows, err := s.db.Pool.Query(octx,
-			`SELECT s.id, COALESCE(s.guac_connection_id, ''), COALESCE(s.guac_username, ''), COALESCE(e.reach_mode, '')
+			`SELECT s.id, COALESCE(s.guac_connection_id, ''), COALESCE(s.guac_username, ''), COALESCE(s.broker, e.reach_mode, '')
 			   FROM pam_entry_sessions s
 			   JOIN pam_entries e ON e.id = s.entry_id AND e.org_id = s.org_id
 			  WHERE s.id = ANY($1::uuid[]) AND s.org_id = $2 AND s.status = 'active'`, ids, orgID)

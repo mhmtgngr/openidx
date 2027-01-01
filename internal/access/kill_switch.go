@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -560,11 +561,9 @@ func (s *Service) terminateUserGuacSessions(ctx context.Context, orgID, userID s
 
 	killed := 0
 	for _, g := range sessions {
-		if g.uuid != "" {
-			if err := s.guacamoleClient.TerminateSession(ctx, g.uuid); err != nil {
-				warn("terminate_guac_session", err)
-				continue
-			}
+		if err := s.cutGuacSessionRow(ctx, orgID, g.rowID, g.uuid); err != nil {
+			warn("terminate_guac_session", err)
+			continue
 		}
 		if _, err := s.db.Pool.Exec(ctx,
 			`UPDATE guacamole_sessions SET status = 'terminated', ended_at = NOW()
@@ -581,6 +580,43 @@ var errGuacNotConfigured = &accessMapError{"guacamole not configured; active pri
 
 var errPamBrokerNotConfigured = &accessMapError{"PAM broker not configured; active PAM entry sessions were not terminated"}
 
+// cutGuacSessionRow ends, on the broker, what a guacamole_sessions row stands
+// for. A route launch records no active-session id, so the row's connection is
+// cut: the user's own broker account's sessions on it where they run under
+// one, and every session on it under the shared account.
+func (s *Service) cutGuacSessionRow(ctx context.Context, orgID, rowID, activeID string) error {
+	gc := s.guacamoleClient
+	if activeID != "" {
+		return gc.TerminateSession(ctx, activeID)
+	}
+	var connID, guacUser string
+	err := s.db.Pool.QueryRow(ctx, `
+		SELECT c.guacamole_connection_id, COALESCE(u.guac_username, '')
+		  FROM guacamole_sessions gs
+		  JOIN guacamole_connections c ON c.id = gs.connection_id AND c.org_id = gs.org_id
+		  LEFT JOIN guacamole_users u ON u.user_id = gs.user_id AND u.org_id = gs.org_id AND u.broker = $3
+		 WHERE gs.id = $1 AND gs.org_id = $2`, rowID, orgID, gc.component).Scan(&connID, &guacUser)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // its connection is gone, and its sessions with it
+	}
+	if err != nil {
+		return err
+	}
+	active, err := gc.ListActiveSessions(ctx)
+	if err != nil {
+		return err
+	}
+	for _, a := range active {
+		if a.ConnectionIdentifier != connID || (gc.perUserIdentities && guacUser != "" && a.Username != guacUser) {
+			continue
+		}
+		if err := gc.TerminateSession(ctx, a.Identifier); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // endUserPamEntrySessions ends the user's live PAM entry sessions: the ones
 // launched from a PAM entry (pam_entry_sessions), as opposed to the
 // route-based Guacamole sessions terminateUserGuacSessions handles. A ledger
@@ -594,14 +630,15 @@ var errPamBrokerNotConfigured = &accessMapError{"PAM broker not configured; acti
 // session's Guacamole username is this user's. Without them every session on
 // the broker runs as the shared broker account, so every live session on that
 // entry's connection is cut, and a warning says another user's session on the
-// same entry may have gone with it. An emergency control that cannot tell
+// same entry may have gone with it. So are the connections of the sessions
+// that ended in the last day. An emergency control that cannot tell
 // whose shell it is looking at cuts the shell rather than leaving it open.
 //
 // Each session it ends is published as pam.session.ended with reason, and
 // actorID when someone asked for it.
 func (s *Service) endUserPamEntrySessions(ctx context.Context, orgID, userID, reason, actorID string, warn func(string, error)) int {
 	rows, err := s.db.Pool.Query(ctx,
-		`SELECT s.id, COALESCE(s.guac_connection_id, ''), COALESCE(s.guac_username, ''), COALESCE(e.reach_mode, '')
+		`SELECT s.id, COALESCE(s.guac_connection_id, ''), COALESCE(s.guac_username, ''), COALESCE(s.broker, e.reach_mode, '')
 		   FROM pam_entry_sessions s
 		   JOIN pam_entries e ON e.id = s.entry_id AND e.org_id = s.org_id
 		  WHERE s.user_id = $1 AND s.org_id = $2 AND s.status = 'active'`, userID, orgID)
@@ -613,7 +650,96 @@ func (s *Service) endUserPamEntrySessions(ctx context.Context, orgID, userID, re
 	for _, id := range ended {
 		s.pamSessionEnded(orgID, id, reason, actorID)
 	}
+	// The lifecycle sweep comes back every tick for a row it cannot end; what
+	// it cuts beside another user's session it cuts once.
+	if reason == sessionEndKillSwitch || len(ended) > 0 {
+		recent, err := s.recentlyEndedPamRows(ctx, orgID, userID, "")
+		if err != nil {
+			warn("list_ended_pam_entry_sessions", err)
+		}
+		s.endPamEntrySessionRows(ctx, orgID, recent, warn)
+	}
 	return len(ended)
+}
+
+// endLivePamSessionsOfEntry ends an entry's live sessions before a change that
+// would lose track of them: its deletion, or a move to the other broker
+// (brokeredOnly, which leaves the browser terminal's). It answers 502 and
+// reports false when one could not be ended.
+func (s *Service) endLivePamSessionsOfEntry(c *gin.Context, orgID, entryID string, brokeredOnly bool) bool {
+	ctx := c.Request.Context()
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT s.id, COALESCE(s.guac_connection_id, ''), COALESCE(s.guac_username, ''), COALESCE(s.broker, e.reach_mode, '')
+		  FROM pam_entry_sessions s
+		  JOIN pam_entries e ON e.id = s.entry_id AND e.org_id = s.org_id
+		 WHERE s.entry_id::text = $1 AND s.org_id = $2 AND s.status = 'active'
+		   AND (NOT $3 OR COALESCE(s.guac_connection_id, '') <> '')`, entryID, orgID, brokeredOnly)
+	if err != nil {
+		s.logger.Error("listing an entry's live sessions failed", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list the entry's live sessions"})
+		return false
+	}
+	warn := func(step string, err error) {
+		s.logger.Warn("ending an entry's live sessions", zap.String("step", step),
+			zap.String("entry_id", logsafe.Clean(entryID)), zap.Error(err))
+	}
+	var live, noBroker []pamSessionRow
+	for _, g := range scanPamSessionRows(rows) {
+		if g.connID == "" || s.brokerFor(g.reach) != nil {
+			live = append(live, g)
+		} else {
+			noBroker = append(noBroker, g)
+		}
+	}
+	ended := s.endPamEntrySessionRows(ctx, orgID, live, warn)
+	for _, id := range ended {
+		s.logAuditEvent(c, "pam.session_ended", id, "pam_entry_session", map[string]interface{}{
+			"session_id": id, "entry_id": entryID, "reason": sessionEndRequested,
+		})
+		s.pamSessionEnded(orgID, id, sessionEndRequested, c.GetString("user_id"))
+	}
+	failed := len(ended) != len(live)
+	if !failed && !brokeredOnly {
+		// The ended rows go with the entry too, and with them what the sweep
+		// needs to cut a connection opened after its session ended.
+		recent, err := s.recentlyEndedPamRows(ctx, orgID, "", entryID)
+		if err != nil {
+			warn("list_ended_pam_entry_sessions", err)
+		}
+		failed = err != nil || len(s.endPamEntrySessionRows(ctx, orgID, recent, warn)) != len(recent)
+	}
+	// No broker is configured to ask, and trying again would not change that.
+	for i := 0; i < len(noBroker) && !failed; i++ {
+		failed = !s.endPamRowWithoutCut(ctx, orgID, noBroker[i].rowID, sessionEndNoBroker, c.GetString("user_id"))
+	}
+	if failed {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "a live session on this entry could not be ended, so nothing was changed; try again",
+			"code": "session_not_ended"})
+		return false
+	}
+	return true
+}
+
+// recentlyEndedPamWindow is how far back a connection of an ended session is
+// looked at for what was opened on it since.
+const recentlyEndedPamWindow = 24 * time.Hour
+
+// recentlyEndedPamRows reads the connections of a user's or an entry's ended
+// sessions, as rows with no id: a connect URL outlives the session it was
+// issued for. Those of a broker that is not configured are left out.
+func (s *Service) recentlyEndedPamRows(ctx context.Context, orgID, userID, entryID string) ([]pamSessionRow, error) {
+	rows, err := s.db.Pool.Query(ctx, `
+		SELECT DISTINCT '', s.guac_connection_id, COALESCE(s.guac_username, ''), COALESCE(s.broker, e.reach_mode, '')
+		  FROM pam_entry_sessions s
+		  JOIN pam_entries e ON e.id = s.entry_id AND e.org_id = s.org_id
+		 WHERE (s.user_id::text = $1 OR s.entry_id::text = $2) AND s.org_id = $3 AND s.status <> 'active'
+		   AND COALESCE(s.guac_connection_id, '') <> ''
+		   AND s.ended_at > NOW() - make_interval(secs => $4)`, userID, entryID, orgID, recentlyEndedPamWindow.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	out := slices.DeleteFunc(scanPamSessionRows(rows), func(g pamSessionRow) bool { return s.brokerFor(g.reach) == nil })
+	return out, rows.Err()
 }
 
 // pamSessionRow is one live pam_entry_sessions row, with what the broker needs
@@ -638,10 +764,33 @@ func scanPamSessionRows(rows pgx.Rows) []pamSessionRow {
 // their broker and marks each row ended once the broker no longer serves it.
 // It returns the rows it marked ended. A row with no broker connection (a
 // browser terminal, a website launch) is marked ended directly, and the
-// terminal's own watcher closes it (ws_connect.go).
+// terminal's own watcher closes it (ws_connect.go). A row with no id stands for
+// a connection to cut, and is returned as it is.
+//
+// The other sessions of its broker account on the connection are cut with it and
+// end too: the user's own, or under the shared account anyone's (pam_tunnel.go).
 func (s *Service) endPamEntrySessionRows(ctx context.Context, orgID string, sessions []pamSessionRow, warn func(string, error)) []string {
+	return s.cutPamEntrySessionRows(ctx, orgID, "ended", sessions, warn)
+}
+
+// cutPamEntrySessionRows is endPamEntrySessionRows marking the rows with status.
+func (s *Service) cutPamEntrySessionRows(ctx context.Context, orgID, status string, sessions []pamSessionRow, warn func(string, error)) []string {
 	if len(sessions) == 0 {
 		return nil
+	}
+
+	// The grants go first, so nothing reconnects between the listing and the
+	// cut. A row whose grant stays is cut all the same and left active.
+	granted := map[pamSessionRow]bool{}
+	ending := map[string]bool{}
+	for _, g := range sessions {
+		ending[g.rowID] = true
+		if broker := s.brokerFor(g.reach); g.connID != "" && g.guacUser != "" && broker != nil && broker.perUserIdentities {
+			if err := broker.revokeConnectionRead(ctx, g.guacUser, g.connID); err != nil {
+				warn("revoke_pam_connection_read", err)
+				granted[g] = true
+			}
+		}
 	}
 
 	// One listing per broker, however many sessions ride it.
@@ -673,12 +822,14 @@ func (s *Service) endPamEntrySessionRows(ctx context.Context, orgID string, sess
 				warn("list_pam_broker_sessions", err)
 				continue
 			}
-			cut := true
+			ledger, together, err := s.pamRowsBeside(ctx, orgID, g, ending)
+			if err != nil {
+				warn("list_pam_entry_sessions", err)
+				continue
+			}
+			cut, shared := true, g.guacUser == "" && len(together) > 0
 			for _, a := range active {
-				if a.ConnectionIdentifier != g.connID {
-					continue
-				}
-				if g.guacUser != "" && a.Username != g.guacUser {
+				if pamTunnelEndedBy(a, ledger, broker.username, true) == nil {
 					continue
 				}
 				if err := broker.TerminateSession(ctx, a.Identifier); err != nil {
@@ -686,25 +837,33 @@ func (s *Service) endPamEntrySessionRows(ctx context.Context, orgID string, sess
 					cut = false
 					continue
 				}
-				if g.guacUser == "" {
-					warn("terminate_pam_entry_session", &accessMapError{
-						"the broker runs every session as one shared account, so every live session on the entry's connection " + g.connID + " was cut, another user's included"})
-				}
+				shared = shared || g.guacUser == ""
+			}
+			if shared {
+				warn("terminate_pam_entry_session", &accessMapError{
+					"the broker runs every session as one shared account, so every live session on the entry's connection " + g.connID + " was cut, another user's included"})
+			}
+			if !cut || granted[g] {
+				continue
+			}
+			for _, r := range together {
+				cut = s.endPamRowWithoutCut(ctx, r.orgID, r.id, sessionEndSharedCut, "") && cut
 			}
 			if !cut {
 				continue
 			}
-			if g.guacUser != "" && broker.perUserIdentities {
-				if err := broker.revokeConnectionRead(ctx, g.guacUser, g.connID); err != nil {
-					warn("revoke_pam_connection_read", err)
-				}
-			}
 		}
-		if _, err := s.db.Pool.Exec(ctx,
-			`UPDATE pam_entry_sessions SET status = 'ended', ended_at = NOW()
-			  WHERE id = $1 AND org_id = $2 AND status = 'active'`, g.rowID, orgID); err != nil {
-			warn("mark_pam_entry_session", err)
-			continue
+		if g.rowID != "" {
+			tag, err := s.db.Pool.Exec(ctx,
+				`UPDATE pam_entry_sessions SET status = $3, ended_at = NOW()
+				  WHERE id = $1 AND org_id = $2 AND status = 'active'`, g.rowID, orgID, status)
+			if err != nil {
+				warn("mark_pam_entry_session", err)
+				continue
+			}
+			if tag.RowsAffected() == 0 {
+				continue // ended by someone else since it was read
+			}
 		}
 		ended = append(ended, g.rowID)
 	}

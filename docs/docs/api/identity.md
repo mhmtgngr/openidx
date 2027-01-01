@@ -148,6 +148,14 @@ carry proof that the account holder is making it, in its JSON body:
 | Link or unlink an external sign-in account | `POST /oauth/social/link/:provider_id/start` (oauth service), `DELETE /users/me/identity-links/:linkId` | password or TOTP code, when the account has a password or a second factor |
 | Change the account's address | `PUT /users/me` with a new `email` | password |
 
+A push registration that sends `"device_secret_supported": true` answers with
+`device_secret`, once. The phone presents it to approve: see `POST /mfa/push/verify`,
+which refuses a missing or wrong one with 403 and `code: push_device_secret_invalid`.
+A registration without the flag is issued none and changes none. An approval without a
+secret (only possible for a phone that holds none) completes a password sign-in and
+nothing that raises a session's assurance. Each device listed by
+`GET /mfa/push/devices` says `has_device_secret`.
+
 Routes are under `/api/v1/identity`. The first factor of an account that has
 none needs no proof. A request without the proof, or with a wrong one, gets
 403 with `error` set to `reauthentication_required` or

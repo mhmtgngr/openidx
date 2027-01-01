@@ -113,7 +113,7 @@ func seedGuacGrants(t *testing.T, pool *pgxpool.Pool, calls *atomic.Int64) (*Ser
 		CREATE TABLE pam_entries (id uuid primary key, reach_mode text);
 		CREATE TABLE pam_entry_sessions (
 			id uuid primary key, entry_id uuid NOT NULL, status text NOT NULL,
-			guac_username text, guac_connection_id text,
+			guac_username text, guac_connection_id text, broker text,
 			started_at timestamptz NOT NULL DEFAULT NOW(),
 			ended_at timestamptz, guac_revoked_at timestamptz);`)
 	require.NoError(t, err)

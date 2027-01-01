@@ -420,6 +420,8 @@ func (s *Service) handleSSHConnect(c *gin.Context) {
 	// uninitialized CA does not spend the caller's approval. Single-use and
 	// atomically consumed, as on the entry's connect; administrators (the
 	// approvers) pass it there and here.
+	spent := "" // the approval to give back if no certificate comes of it
+	defer func() { s.releasePamApproval(ctx, org.ID, spent) }()
 	if target.RequireApproval && !isAdmin {
 		consumed, gateErr := s.checkAndConsumePamApproval(ctx, target.EntryID, userID)
 		if gateErr != nil {
@@ -427,7 +429,7 @@ func (s *Service) handleSSHConnect(c *gin.Context) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "certificate requires approval"})
 			return
 		}
-		if !consumed {
+		if spent = consumed; spent == "" {
 			c.JSON(http.StatusForbidden, gin.H{
 				"error": "certificate requires approval", "approval_required": true, "entry_id": target.EntryID,
 			})
@@ -485,6 +487,7 @@ func (s *Service) handleSSHConnect(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to record session"})
 		return
 	}
+	spent = ""
 	s.logAuditEvent(c, "pam.ssh_cert_issued", sessionID, "brokered_session", map[string]interface{}{
 		"host": req.Host, "principal": req.Principal, "user_id": userID, "serial": serial, "ttl_minutes": int(ttl.Minutes()),
 		"entry_id": target.EntryID,

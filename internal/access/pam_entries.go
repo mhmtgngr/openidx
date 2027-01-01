@@ -1459,6 +1459,30 @@ func (s *Service) handlePamUpdateEntry(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"id": entryID})
 }
 
+// deletePamEntryConnections deletes the entry's brokered connections, found by
+// name on each broker: the brokers number their connections independently, so
+// a stored id names nothing on the other. Best-effort.
+func (s *Service) deletePamEntryConnections(ctx context.Context, entryID string) {
+	name := "pam-" + strings.ToLower(entryID)
+	for _, b := range s.guacBrokers() {
+		conns, err := b.client.ListConnections(ctx)
+		if err != nil {
+			s.logger.Warn("handlePamDeleteEntry: guacamole connections could not be listed",
+				zap.String("broker", b.name), zap.Error(err))
+			continue
+		}
+		for _, conn := range conns {
+			if conn.Name != name && !strings.HasPrefix(conn.Name, name+"-") {
+				continue
+			}
+			if err := b.client.DeleteConnection(conn.ID); err != nil {
+				s.logger.Warn("handlePamDeleteEntry: guacamole connection delete failed",
+					zap.String("guac_conn_id", conn.ID), zap.Error(err))
+			}
+		}
+	}
+}
+
 // handlePamDeleteEntry — DELETE /pam/entries/:id (admin). Deletes the vault
 // secret (cryptographic erasure) and the per-entry Guacamole connection.
 func (s *Service) handlePamDeleteEntry(c *gin.Context) {
@@ -1470,12 +1494,11 @@ func (s *Service) handlePamDeleteEntry(c *gin.Context) {
 		return
 	}
 
-	var secretID, guacConnID, zitiServiceName string
+	var secretID, zitiServiceName string
 	err = s.db.Pool.QueryRow(ctx,
-		`SELECT COALESCE(vault_secret_id::text,''), COALESCE(guacamole_connection_id,''),
-		        COALESCE(ziti_service_name,'')
+		`SELECT COALESCE(vault_secret_id::text,''), COALESCE(ziti_service_name,'')
 		   FROM pam_entries WHERE id = $1 AND org_id = $2`, entryID, org.ID).
-		Scan(&secretID, &guacConnID, &zitiServiceName)
+		Scan(&secretID, &zitiServiceName)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "entry not found"})
@@ -1483,6 +1506,12 @@ func (s *Service) handlePamDeleteEntry(c *gin.Context) {
 		}
 		s.logger.Error("handlePamDeleteEntry: lookup failed", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load entry"})
+		return
+	}
+
+	// The session rows go with the entry, and no control would find a session
+	// left running: they end first, or the entry stays.
+	if !s.endLivePamSessionsOfEntry(c, org.ID, entryID, false) {
 		return
 	}
 
@@ -1507,12 +1536,7 @@ func (s *Service) handlePamDeleteEntry(c *gin.Context) {
 				zap.String("secret_id", secretID), zap.Error(err))
 		}
 	}
-	if guacConnID != "" && s.guacamoleClient != nil {
-		if err := s.guacamoleClient.DeleteConnection(guacConnID); err != nil {
-			s.logger.Warn("handlePamDeleteEntry: guacamole connection delete failed",
-				zap.String("guac_conn_id", guacConnID), zap.Error(err))
-		}
-	}
+	s.deletePamEntryConnections(ctx, entryID)
 	// Tear down the per-entry OpenZiti overlay service (host.v1 + bind/dial/serp)
 	// so a ziti-reach entry leaves no orphaned service/policies on the controller.
 	if zitiServiceName != "" {
