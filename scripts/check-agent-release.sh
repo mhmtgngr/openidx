@@ -35,6 +35,13 @@
 #   h. only a release reads the signing key, in the release-signing environment.
 #      The package repository's key is read by package-repo only, a release job
 #      in the same environment; build-msi asks only whether there is one.
+#      The code-signing key is in the env of the signing steps alone, each of
+#      which removes the key file it writes, and no third-party tool is
+#      installed once the first of them has run. A signing step loads no
+#      PowerShell profile (pwsh -NoProfile) and no BASH_ENV, which an earlier
+#      install could have written.
+#   k. what is downloaded into a release is pinned: nfpm by SHA-256, the
+#      Chocolatey packages by version.
 #   g. install/upgrade/uninstall smoke jobs (msi-smoke, nfpm-smoke on
 #      debian:bookworm and rockylinux:9) still gate the packages.
 #
@@ -181,6 +188,11 @@ grep -qF 'latest.json | latest-linux-*.json) ;;' "$ROOT/.github/workflows/agent-
 grep -qF 'UPDATE_MANIFEST_URL="$UPDATE_MANIFEST_URL"' <<<"$body" ||
   finding "the Linux builds are not given the channel URL, so a packaged agent knows of no release"
 
+refresh="$ROOT/.github/workflows/agent-channel-refresh.yml"
+grep -qF 'bash scripts/newest-agent-release.sh "$channel"' "$refresh" 2>/dev/null &&
+  grep -qF 'agent/packaging/openidx-codesign.cer 90 "$newest"' "$refresh" ||
+  finding "the monthly refresh does not hold a channel to its newest release, so an old manifest can be renewed"
+
 # Only a release reads the signing key, in the release-signing environment.
 gate="(startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release))"
 grep -qF "environment: \${{ $gate && 'release-signing' || '' }}" <<<"$body" ||
@@ -198,6 +210,41 @@ grep -qxF "    environment: release-signing" <<<"$repojob" ||
 reads="$(grep -F 'secrets.AGENT_REPO_GPG_' "$wf" | grep -vxF "      repo_key: \${{ secrets.AGENT_REPO_GPG_KEY != '' }}" || true)"
 [ "$reads" = "$(grep -F 'secrets.AGENT_REPO_GPG_' <<<"$repojob" || true)" ] ||
   finding "a job other than package-repo reads the package repository's signing key"
+
+# Every step of a job sees the job's env, so the key and its password are only
+# ever in a step's own, and a step that writes cert.pfx removes it again.
+grep -qE '^      WINDOWS_CERT_(PFX_BASE64|PASSWORD):' <<<"$body" &&
+  finding "the signing key is in a job-level env, where third-party installers and tests read it"
+msijob="$(awk '/^  build-msi:$/{f=1;next} f&&/^  [a-z#]/{exit} f' "$wf")"
+problem="$(awk -v noprofileshell="        shell: pwsh -NoProfile -command \". '{0}'\"" -v emptyenv="          BASH_ENV: ''" '
+  function done_step() {
+    if (writes && !removes) print "the step \"" step "\" leaves cert.pfx on disk for later steps"
+    if (signs && !noprofile && !(bash && noenv))
+      print "the step \"" step "\" has the signing key and runs a profile or BASH_ENV an earlier step could write"
+    writes = removes = signs = noprofile = bash = noenv = 0
+  }
+  /^      - / { done_step(); step = $0; sub(/^      - (name: )?/, "", step) }
+  /^          WINDOWS_CERT_(PFX_BASE64|PASSWORD): .*secrets\./ { keyed = signs = 1 }
+  $0 == noprofileshell { noprofile = 1 }
+  /^        shell: bash$/ { bash = 1 }
+  $0 == emptyenv { noenv = 1 }
+  /WriteAllBytes\(\$pfxPath|>"\$pfx"/ { writes = 1 }
+  /Remove-Item \$pfxPath|trap .*rm -f .*"\$pfx"/ { removes = 1 }
+  keyed && /^[^#]*(choco install|vcpkg" install|dotnet tool install|wix extension add|uses: sigstore\/)/ {
+    print "the step \"" step "\" installs a third-party tool after a step was given the signing key" }
+  END { done_step() }
+' <<<"$msijob")"
+while IFS= read -r l; do
+  [ -z "$l" ] || finding "$l"
+done <<<"$problem"
+
+# k. Pinned downloads.
+grep -qE "^ +NFPM_SHA256: '[0-9a-f]{64}'$" <<<"$body" &&
+  grep -qF 'echo "$NFPM_SHA256  /tmp/nfpm.tar.gz" | sha256sum -c -' <<<"$body" ||
+  finding "nfpm is unpacked without checking its pinned SHA-256, and what it writes is signed as a release"
+if grep -E '^ +choco install' <<<"$body" | grep -qvE 'choco install -y [a-z0-9.-]+ --version [0-9][0-9A-Za-z.-]*$'; then
+  finding "a Chocolatey package is installed without one pinned version"
+fi
 
 # e. No URL at releases/latest/download for the agent.
 if hits=$(grep -rnE 'https://github\.com/[^[:space:]"]*/releases/latest/download/' \

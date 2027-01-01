@@ -210,3 +210,29 @@ func TestNoUngatedMintSite(t *testing.T) {
 		}
 	}
 }
+
+// Clientless device trust is judged inside assignmentGateAllows, so it covers
+// every mint site exactly as far as that gate does: each gated function in
+// mintSiteDisposition calls the gate (above), and the gate asks about the
+// device before any answer that lets a code be minted for a named client.
+func TestEveryMintSiteAsksClientlessDeviceTrust(t *testing.T) {
+	src, err := os.ReadFile("service.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, fn, ok := strings.Cut(string(src), "func (s *Service) assignmentGateAllows(")
+	if ok {
+		fn, _, ok = strings.Cut(fn, "\n}\n")
+	}
+	if !ok {
+		t.Fatal("assignmentGateAllows not found")
+	}
+	// The one return ahead of it: no client at all.
+	_, rest, ok := strings.Cut(fn, "if clientID == \"\" {\n\t\treturn true\n\t}\n")
+	if !ok {
+		t.Fatal("assignmentGateAllows no longer starts with the empty-client return")
+	}
+	if !strings.HasPrefix(strings.TrimSpace(rest), "if !s.clientlessDeviceGateAllows(c, clientID, userID) {\n\t\treturn false") {
+		t.Error("assignmentGateAllows must ask clientlessDeviceGateAllows first")
+	}
+}

@@ -133,6 +133,9 @@ paths:
     post:
       tags: [Self-Service]
       summary: Change own password
+      description: >-
+        A wrong current password counts against the account lockout, and a
+        locked account is refused. The route is in the sign-in rate-limit tier.
       operationId: changePassword
       requestBody:
         required: true
@@ -151,7 +154,11 @@ paths:
         '200':
           description: Password changed
         '400':
-          description: Password does not meet policy
+          description: >-
+            Password does not meet policy, the current password is wrong, or the
+            account is locked
+        '429':
+          description: Too many requests
 
   /api/v1/identity/users/me/mfa/setup:
     post:

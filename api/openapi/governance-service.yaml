@@ -295,6 +295,10 @@ paths:
       responses:
         '200':
           description: Decision recorded
+        '403':
+          description: >-
+            The caller may not decide this review, or is approving or flagging
+            their own access and is not the organization's only administrator
         '409':
           description: >-
             The review is not in progress, the item is already revoked, or the
@@ -326,7 +330,27 @@ paths:
                   type: string
       responses:
         '200':
-          description: Decisions recorded
+          description: >-
+            Decisions recorded. Items that would approve or flag the caller's own
+            access are left undecided and listed in `refused`, unless the caller
+            is the organization's only administrator.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  count:
+                    type: integer
+                    description: How many of the items were decided
+                  refused:
+                    type: array
+                    items:
+                      type: string
+                    description: Present when items were left undecided
+                  refused_reason:
+                    type: string
         '409':
           description: >-
             The review is not in progress, an item is already revoked, or the

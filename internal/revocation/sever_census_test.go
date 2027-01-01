@@ -86,7 +86,7 @@ var severRegister = map[string]struct{ verdict, reason string }{
 			"Verified by reading that caller."},
 
 	"internal/jitgrant/certified.go::RevokeCertified": {revokedByCaller,
-		"runs inside the caller's transaction. A reviewer's decision (internal/admin/attestation.go) and the due " +
+		"runs inside the caller's transaction, which also queues the overlay circuit severance. A reviewer's decision (internal/admin/attestation.go) and the due " +
 			"date (internal/governance/attestation_sweep.go) both cut the user's tokens after the commit, when " +
 			"TokenCarries says the token names what was removed."},
 

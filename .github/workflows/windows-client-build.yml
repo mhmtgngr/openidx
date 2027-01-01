@@ -159,10 +159,14 @@ jobs:
       - name: Install nfpm
         env:
           NFPM_VERSION: '2.41.3'
+          # Of nfpm_<version>_Linux_x86_64.tar.gz. What nfpm writes is signed as
+          # an OpenIDX release, so an asset that changed stops the build.
+          NFPM_SHA256: '22aa6d3bc2ec239d62d3d190bcb036a47f2b24e0c3c6edfccebb6a55fbb2078e'
         run: |
           set -euo pipefail
           bash scripts/ci-retry.sh 3 5 -- curl -fsSL -o /tmp/nfpm.tar.gz \
             "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+          echo "$NFPM_SHA256  /tmp/nfpm.tar.gz" | sha256sum -c -
           tar -xzf /tmp/nfpm.tar.gz -C /tmp nfpm
           sudo install -m 0755 /tmp/nfpm /usr/local/bin/nfpm
           nfpm --version
@@ -617,11 +621,12 @@ jobs:
       # release is already approved, so that a release without one does not
       # wait for a second approval.
       repo_key: ${{ secrets.AGENT_REPO_GPG_KEY != '' }}
-    # Job-level env so the signing steps' `if:` can read whether a cert secret
-    # is configured (step-level env isn't visible to that step's own `if`).
+    # Whether this run signs, never the key itself. Every step of the job sees
+    # this env, third-party installers included, so the certificate and its
+    # password are in the env of the signing steps alone, and the tools those
+    # steps do not need are installed before the first of them.
     env:
-      WINDOWS_CERT_PFX_BASE64: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && secrets.WINDOWS_CERT_PFX_BASE64 || '' }}
-      WINDOWS_CERT_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && secrets.WINDOWS_CERT_PASSWORD || '' }}
+      SIGNING: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
       # The agent's release channel: a release that never moves, whose assets
       # each agent release replaces. Not releases/latest/download/…, which is
       # where every default used to point: GitHub's "latest" is the newest
@@ -728,7 +733,8 @@ jobs:
           set -euo pipefail
           set -x
           # pkg-config + mingw gcc for the vpx cgo binding.
-          choco install -y pkgconfiglite mingw
+          choco install -y pkgconfiglite --version 0.28
+          choco install -y mingw --version 16.2.0
           # libvpx via the preinstalled vcpkg. Use the MINGW triplet — the Go
           # build links with mingw gcc, which cannot read vcpkg's default MSVC
           # (x64-windows) import libs ("file format not recognized"). The mingw
@@ -978,15 +984,27 @@ jobs:
             echo "::notice::pure-Go build (allowed): screen_capture=$sc"
           fi
 
+      - name: Install WiX
+        # Pin WiX v5: v6/v7 require accepting the OSMF EULA at build time
+        # (WIX7015), which fails unattended CI. v5 is free and uses the same
+        # v4/v5 .wxs schema. Also add the Util extension used by the enroll CA.
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+
+      - name: Install cosign
+        if: steps.ver.outputs.release == 'true'
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
       # Authenticode signing (optional): set WINDOWS_CERT_PFX_BASE64 +
-      # WINDOWS_CERT_PASSWORD repo secrets to enable. Decode the cert once and
-      # locate signtool (present via the Windows SDK on windows-latest but not
-      # on PATH). Skipped entirely when the secret is unset.
+      # WINDOWS_CERT_PASSWORD repo secrets to enable. Locate signtool (present
+      # via the Windows SDK on windows-latest but not on PATH). Skipped entirely
+      # when the secret is unset. Each signing step writes cert.pfx for itself
+      # and removes it, so no other step finds it on disk.
       - name: Prepare code-signing
-        if: ${{ env.WINDOWS_CERT_PFX_BASE64 != '' }}
+        if: env.SIGNING == 'true'
         shell: pwsh
         run: |
-          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
           $st = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
                 Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $st) { throw "signtool.exe not found" }
@@ -1002,21 +1020,22 @@ jobs:
             Import-Certificate -FilePath agent/packaging/openidx-codesign.cer -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
           }
 
+      # The signing steps load no PowerShell profile (and the bash one no
+      # BASH_ENV): an earlier install could write either and run inside them.
       - name: Sign openidx-agent.exe
-        if: ${{ env.WINDOWS_CERT_PFX_BASE64 != '' }}
-        shell: pwsh
+        if: env.SIGNING == 'true'
+        shell: pwsh -NoProfile -command ". '{0}'"
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && secrets.WINDOWS_CERT_PFX_BASE64 || '' }}
+          WINDOWS_CERT_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && secrets.WINDOWS_CERT_PASSWORD || '' }}
         run: |
-          & "$env:SIGNTOOL" sign /f "$env:RUNNER_TEMP\cert.pfx" /p "$env:WINDOWS_CERT_PASSWORD" `
-            /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 agent/dist/openidx-agent.exe
-          & "$env:SIGNTOOL" verify /pa agent/dist/openidx-agent.exe
-
-      - name: Install WiX
-        # Pin WiX v5: v6/v7 require accepting the OSMF EULA at build time
-        # (WIX7015), which fails unattended CI. v5 is free and uses the same
-        # v4/v5 .wxs schema. Also add the Util extension used by the enroll CA.
-        run: |
-          dotnet tool install --global wix --version 5.0.2
-          wix extension add -g WixToolset.Util.wixext/5.0.2
+          $pfxPath = "$env:RUNNER_TEMP\cert.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+            & "$env:SIGNTOOL" sign /f $pfxPath /p "$env:WINDOWS_CERT_PASSWORD" `
+              /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 agent/dist/openidx-agent.exe
+            & "$env:SIGNTOOL" verify /pa agent/dist/openidx-agent.exe
+          } finally { Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue }
 
       - name: Build MSI
         shell: bash
@@ -1142,14 +1161,20 @@ jobs:
       # Sign the packaged MSI (contains the already-signed exe). latest.json is
       # generated AFTER this so its sha256 matches the signed MSI.
       - name: Sign MSI
-        if: ${{ env.WINDOWS_CERT_PFX_BASE64 != '' }}
-        shell: pwsh
+        if: env.SIGNING == 'true'
+        shell: pwsh -NoProfile -command ". '{0}'"
         env:
+          WINDOWS_CERT_PFX_BASE64: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && secrets.WINDOWS_CERT_PFX_BASE64 || '' }}
+          WINDOWS_CERT_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && secrets.WINDOWS_CERT_PASSWORD || '' }}
           AGENT_VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          & "$env:SIGNTOOL" sign /f "$env:RUNNER_TEMP\cert.pfx" /p "$env:WINDOWS_CERT_PASSWORD" `
-            /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "dist/OpenIDX-$($env:AGENT_VERSION).msi"
-          & "$env:SIGNTOOL" verify /pa "dist/OpenIDX-$($env:AGENT_VERSION).msi"
+          $pfxPath = "$env:RUNNER_TEMP\cert.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+            & "$env:SIGNTOOL" sign /f $pfxPath /p "$env:WINDOWS_CERT_PASSWORD" `
+              /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "dist/OpenIDX-$($env:AGENT_VERSION).msi"
+            & "$env:SIGNTOOL" verify /pa "dist/OpenIDX-$($env:AGENT_VERSION).msi"
+          } finally { Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue }
 
       - name: Upload artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -1178,8 +1203,10 @@ jobs:
       # written — they are the message.
       - name: Generate and sign latest.json
         if: steps.ver.outputs.release == 'true'
-        shell: pwsh
+        shell: pwsh -NoProfile -command ". '{0}'"
         env:
+          WINDOWS_CERT_PFX_BASE64: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && secrets.WINDOWS_CERT_PFX_BASE64 || '' }}
+          WINDOWS_CERT_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && secrets.WINDOWS_CERT_PASSWORD || '' }}
           AGENT_VERSION: ${{ steps.ver.outputs.version }}
           GH_REPOSITORY: ${{ github.repository }}
           GH_REF_NAME: ${{ steps.ver.outputs.tag }}
@@ -1234,15 +1261,19 @@ jobs:
           # EphemeralKeySet keeps the private key out of the runner's key store.
           # It is not supported for every PFX, so fall back to the default flags
           # rather than failing a release over where a key is held for 200ms.
+          $pfxPath = "$env:RUNNER_TEMP\cert.pfx"
           try {
-            $pfx = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
-              "$env:RUNNER_TEMP\cert.pfx", $env:WINDOWS_CERT_PASSWORD,
-              [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
-          } catch {
-            Write-Host "ephemeral key load failed ($($_.Exception.Message)); retrying with default flags"
-            $pfx = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
-              "$env:RUNNER_TEMP\cert.pfx", $env:WINDOWS_CERT_PASSWORD)
-          }
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+            try {
+              $pfx = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
+                $pfxPath, $env:WINDOWS_CERT_PASSWORD,
+                [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
+            } catch {
+              Write-Host "ephemeral key load failed ($($_.Exception.Message)); retrying with default flags"
+              $pfx = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
+                $pfxPath, $env:WINDOWS_CERT_PASSWORD)
+            }
+          } finally { Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue }
           $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($pfx)
           if (-not $rsa) { throw "the signing certificate has no RSA private key" }
           $sig = $rsa.SignData($bytes,
@@ -1362,14 +1393,18 @@ jobs:
         if: steps.ver.outputs.release == 'true'
         shell: bash
         env:
+          BASH_ENV: ''
+          WINDOWS_CERT_PFX_BASE64: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && secrets.WINDOWS_CERT_PFX_BASE64 || '' }}
+          WINDOWS_CERT_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/agent-v') || (github.event_name == 'workflow_dispatch' && inputs.release)) && secrets.WINDOWS_CERT_PASSWORD || '' }}
           AGENT_VERSION: ${{ steps.ver.outputs.version }}
           AGENT_TAG: ${{ steps.ver.outputs.tag }}
         run: |
           set -euo pipefail
           umask 077
           key="$RUNNER_TEMP/manifest-key.pem"
-          trap 'rm -f "$key"' EXIT
           pfx="$RUNNER_TEMP/cert.pfx"
+          trap 'rm -f "$key" "$pfx"' EXIT
+          base64 -d <<<"$WINDOWS_CERT_PFX_BASE64" >"$pfx"
           openssl pkcs12 -in "$pfx" -nocerts -nodes -passin env:WINDOWS_CERT_PASSWORD -out "$key" 2>/dev/null ||
             openssl pkcs12 -legacy -in "$pfx" -nocerts -nodes -passin env:WINDOWS_CERT_PASSWORD -out "$key"
           bash scripts/linux-agent-manifests.sh "$AGENT_VERSION" "$AGENT_TAG" "$GITHUB_REPOSITORY" \
@@ -1377,10 +1412,6 @@ jobs:
           for f in dist/latest-linux-*.json; do
             bash scripts/check-agent-release.sh --manifest "$f" --version "$AGENT_VERSION"
           done
-
-      - name: Install cosign
-        if: steps.ver.outputs.release == 'true'
-        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
 
       # As in release.yml: one keyless signature over SHA256SUMS, whose
       # certificate names this workflow. Then SLSA provenance for each file the

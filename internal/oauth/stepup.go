@@ -94,7 +94,7 @@ func (s *Service) handleStepUpChallenge(c *gin.Context) {
 			)
 		} else {
 			for _, m := range []string{"totp", "sms", "email", "push", "webauthn"} {
-				if enrolled[m] && (m != "push" || s.hasProvenPush(ctx, userID)) {
+				if enrolled[m] && (m != "push" || s.pushCanStepUp(ctx, userID, sessionID)) {
 					availableMethods = append(availableMethods, m)
 				}
 			}
@@ -413,6 +413,18 @@ func (s *Service) hasProvenPush(ctx context.Context, userID string) bool {
 			zap.String("user_id", logsafe.Clean(userID)), zap.Error(err))
 	}
 	return has
+}
+
+// pushCanStepUp reports whether push can raise this session: not where a phone
+// is all it was opened with (stepUpKeyVerification refuses it too).
+func (s *Service) pushCanStepUp(ctx context.Context, userID, sessionID string) bool {
+	a, err := s.loadSessionAssurance(ctx, sessionID)
+	if err != nil {
+		s.logger.Warn("could not read how the session was opened; push is not offered",
+			zap.String("user_id", logsafe.Clean(userID)), zap.Error(err))
+		return false
+	}
+	return keyOnlyFactor(a.Methods) != "swk" && s.hasProvenPush(ctx, userID)
 }
 
 // verifyStepUpFactor verifies an MFA factor for step-up authentication using the

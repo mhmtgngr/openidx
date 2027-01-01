@@ -76,3 +76,18 @@ func TestExplainReadsAsOneSentence(t *testing.T) {
 		t.Errorf("legacy role / observe wording wrong: %s", got)
 	}
 }
+
+// A country that should be known and is not fails an allow list; one nobody
+// could know (no location service, a private address) is not judged.
+func TestAnUnknownCountryFailsAnAllowList(t *testing.T) {
+	c := Conditions{AllowedCountries: []string{"TR"}}
+	d := judgeConditions(Decision{Grant: GrantDirect}, c, Subject{KnowsSituation: true, CountryUnknown: true})
+	if len(d.Reasons) != 1 || d.Reasons[0] != ReasonCountryUnknown || d.Conditions[0].Observed != "unknown" {
+		t.Errorf("unknown country: %+v", d)
+	}
+	for _, s := range []Subject{{KnowsSituation: true}, {CountryUnknown: true}, {KnowsSituation: true, Country: "TR"}} {
+		if d := judgeConditions(Decision{Grant: GrantDirect}, c, s); len(d.Reasons) != 0 {
+			t.Errorf("%+v was refused: %v", s, d.Reasons)
+		}
+	}
+}

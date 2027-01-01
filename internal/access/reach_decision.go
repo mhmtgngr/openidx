@@ -102,6 +102,7 @@ type situation struct {
 	known         bool
 	deviceTrusted bool
 	country       string
+	noCountry     bool // the country should be known and is not
 	risk          int
 	mfaKnown      bool
 	freshMFA      bool
@@ -109,7 +110,7 @@ type situation struct {
 
 // situationOf reads the situation off a built access context.
 func situationOf(ac *AccessContext, risk int) situation {
-	return situation{known: true, deviceTrusted: ac.DeviceTrusted, country: ac.GeoCountry, risk: risk}
+	return situation{known: true, deviceTrusted: ac.DeviceTrusted, country: ac.GeoCountry, noCountry: ac.GeoUnknown, risk: risk}
 }
 
 // key tells situations apart in the decision cache: a decision taken for a
@@ -118,7 +119,7 @@ func (sit situation) key() string {
 	if !sit.known {
 		return "-"
 	}
-	return fmt.Sprintf("%t|%s|%d|%t|%t", sit.deviceTrusted, strings.ToUpper(sit.country), sit.risk, sit.mfaKnown, sit.freshMFA)
+	return fmt.Sprintf("%t|%s|%t|%d|%t|%t", sit.deviceTrusted, strings.ToUpper(sit.country), sit.noCountry, sit.risk, sit.mfaKnown, sit.freshMFA)
 }
 
 // reachDecision evaluates, records and, on a refusal, answers. ok is false
@@ -166,7 +167,7 @@ func (s *Service) reachDecision(c *gin.Context, route *ProxyRoute, session *Prox
 		d, err = accessdecision.Evaluate(orgctx.WithBypassRLS(ctx), s.db, binds,
 			accessdecision.Subject{
 				UserID: session.UserID, OrgID: appOrgID, Roles: session.Roles,
-				KnowsSituation: sit.known, DeviceTrusted: sit.deviceTrusted, Country: sit.country, RiskScore: sit.risk,
+				KnowsSituation: sit.known, DeviceTrusted: sit.deviceTrusted, Country: sit.country, CountryUnknown: sit.noCountry, RiskScore: sit.risk,
 				MFAKnown: sit.mfaKnown, FreshMFA: sit.freshMFA,
 			}, appID)
 		if err != nil {

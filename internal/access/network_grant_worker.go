@@ -208,6 +208,9 @@ func (s *Service) removeUserZitiAttribute(ctx context.Context, userID, attribute
 		return nil
 	}
 	attrs, err := zm.GetIdentityRoleAttributes(ctx, zitiID)
+	if errors.Is(err, errZitiIdentityGone) {
+		return nil // nothing carries the attribute
+	}
 	if err != nil {
 		s.logger.Warn("network grant: read attributes failed",
 			zap.String("ziti_id", zitiID), zap.Error(err))
@@ -225,7 +228,7 @@ func (s *Service) removeUserZitiAttribute(ctx context.Context, userID, attribute
 	if !removed {
 		return nil
 	}
-	if err := zm.PatchIdentityRoleAttributes(ctx, zitiID, next); err != nil {
+	if err := zm.PatchIdentityRoleAttributes(ctx, zitiID, next); err != nil && !errors.Is(err, errZitiIdentityGone) {
 		s.logger.Warn("network grant: remove attribute failed",
 			zap.String("ziti_id", zitiID), zap.String("attr", attribute), zap.Error(err))
 		return err
@@ -233,12 +236,14 @@ func (s *Service) removeUserZitiAttribute(ctx context.Context, userID, attribute
 	return nil
 }
 
-// userZitiID resolves the user's Ziti controller identity id.
+// userZitiID resolves the user's Ziti controller identity id: their own, ahead
+// of a device's.
 func (s *Service) userZitiID(ctx context.Context, userID string) string {
 	var zitiID string
 	if err := s.db.Pool.QueryRow(ctx,
 		//orgscope:ignore JIT network grant; resolves the request user's own Ziti identity by user_id on the grant/revocation worker
-		`SELECT ziti_id FROM ziti_identities WHERE user_id = $1 LIMIT 1`, userID).Scan(&zitiID); err != nil {
+		`SELECT ziti_id FROM ziti_identities WHERE user_id = $1 ORDER BY agent_id IS NOT NULL LIMIT 1`,
+		userID).Scan(&zitiID); err != nil {
 		return ""
 	}
 	return zitiID

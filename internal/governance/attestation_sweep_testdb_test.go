@@ -189,3 +189,40 @@ func TestAttestationRemindersAndEscalation(t *testing.T) {
 		t.Error("an item younger than the escalation days was escalated")
 	}
 }
+
+// A revocation at the due date queues the severing of the user's live circuits
+// with the revocation, and an engagement does not write the application again.
+func TestAnAttestationDueDateRevocationHolds(t *testing.T) {
+	f, cleanup := newCampaignFixture(t, -1)
+	if f == nil {
+		return
+	}
+	defer cleanup()
+	vendor := f.scalar(`INSERT INTO vendor_organizations (org_id, name) VALUES ($1, $2) RETURNING id::text`, f.org, "att-vendor-"+f.suffix)
+	f.person = f.externalUser("att-external", vendor, f.manager)
+	app := f.scalar(`INSERT INTO applications (org_id, name, client_id, type) VALUES ($1, $2, $2, 'web') RETURNING id::text`, f.org, "att-app-"+f.suffix)
+	eng := f.scalar(`INSERT INTO vendor_engagements (org_id, vendor_org_id, title, starts_at, ends_at)
+		VALUES ($1, $2, 'work', NOW() - interval '1 minute', NOW() + interval '1 day') RETURNING id::text`, f.org, vendor)
+	f.exec(`INSERT INTO vendor_engagement_targets (engagement_id, org_id, target_type, target_id)
+		VALUES ($1, $2, 'application', $3)`, eng, f.org, app)
+	f.exec(`INSERT INTO user_application_assignments (user_id, application_id, org_id) VALUES ($1, $2, $3)`, f.person, app, f.org)
+	f.exec(`INSERT INTO vendor_engagement_app_grants (engagement_id, org_id, user_id, application_id, written_until)
+		VALUES ($1, $2, $3, $4, NOW() + interval '1 day')`, eng, f.org, f.person, app)
+
+	due := f.attestationCampaign("-1 second", true)
+	item := f.attestationItem(due, "application", app, f.manager, "1 hour")
+	f.sweepAttestations()
+	if got := f.attestationState(due, item); got != "expired revoked" {
+		t.Fatalf("after the due date: %q, want expired revoked", got)
+	}
+	if got := f.count(`vendor_access_exclusions WHERE engagement_id = $1 AND user_id = $2 AND target_id = $3`, eng, f.person, app); got != "1" {
+		t.Errorf("%s exclusions, want 1", got)
+	}
+	if got := f.count(`vendor_engagement_app_grants WHERE user_id = $1`, f.person); got != "0" {
+		t.Errorf("%s engagement grants left, want 0", got)
+	}
+	if got := f.scalar(`SELECT string_agg(reason || ' ' || COALESCE(attribute, ''), ',') FROM network_revocation_queue
+		WHERE org_id = $1 AND user_id = $2`, f.org, f.person); got != "attestation app-"+app {
+		t.Errorf("queued severance = %q", got)
+	}
+}

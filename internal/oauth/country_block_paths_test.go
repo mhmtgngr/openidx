@@ -6,14 +6,16 @@ import (
 	"testing"
 )
 
-// TestCountryBlockOnEverySignInPath pins that the social and passkey sign-in
-// paths apply checkCountryBlock before a session is created, like the
+// TestCountryBlockOnEverySignInPath pins that the social, passkey and phone
+// sign-in paths apply checkCountryBlock before a session is created, like the
 // password login. Before this, a blocked country was refused only at the
 // password form.
 func TestCountryBlockOnEverySignInPath(t *testing.T) {
 	cases := []struct{ file, fn, session string }{
 		{"social_login.go", "func (s *Service) handleSocialLoginCallback(", "s.identityService.CreateSession("},
 		{"handlers_passwordless.go", "func (s *Service) handlePasskeyFinish(", "s.identityService.CreateSession("},
+		// Where a phone sign-in completes.
+		{"service.go", "func (s *Service) handleMFAVerify(", "s.identityService.CreateSession("},
 	}
 	for _, tc := range cases {
 		raw, err := os.ReadFile(tc.file)

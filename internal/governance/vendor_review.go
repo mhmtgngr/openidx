@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -43,8 +44,8 @@ const ReviewTypeVendorAccess ReviewType = "vendor_access"
 const reviewerStrategySponsor = "sponsor"
 
 // decisionRefusal is what a review does not take: a decision when it is not
-// open, on a revoked item or with a value a review does not know, and
-// completion while items are undecided.
+// open, on a revoked item or with a value a review does not know, keeping the
+// caller's own access, and completion while items are undecided.
 type decisionRefusal string
 
 func (e decisionRefusal) Error() string { return string(e) }
@@ -55,6 +56,7 @@ const (
 	errDecisionValue  = decisionRefusal("the decision must be approved, revoked or flagged")
 	errUndecidedItems = decisionRefusal("every item must be decided before the review is completed")
 
+	errSelfReview        = decisionRefusal("you cannot review your own access")
 	errLastAdministrator = decisionRefusal("this would leave the organization without an administrator: make someone else an administrator first")
 )
 
@@ -82,6 +84,47 @@ func checkReviewDecision(ctx context.Context, tx pgx.Tx, orgID, reviewID string,
 		return vendor, nil
 	}
 	return vendor, errDecisionValue
+}
+
+// refuseSelfReview refuses, with errSelfReview, a decision that keeps the
+// decider's own access; revoking it is always open to them. The organization's
+// only administrator may keep it, and the audit event written here marks that.
+// tx holds the item from here on.
+func refuseSelfReview(ctx context.Context, tx pgx.Tx, orgID, reviewID, itemID string, decision ReviewDecision, decidedBy string) error {
+	if decision == ReviewDecisionRevoked {
+		return nil
+	}
+	var userID, resourceType, resourceID string
+	err := tx.QueryRow(ctx, `
+		SELECT COALESCE(user_id::text, ''), resource_type, COALESCE(resource_id::text, '') FROM review_items
+		 WHERE id = $1 AND review_id = $2 AND org_id = $3 AND decision IS DISTINCT FROM 'revoked' FOR UPDATE`,
+		itemID, reviewID, orgID).Scan(&userID, &resourceType, &resourceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // the decision finds nothing to write
+	}
+	if err != nil {
+		return fmt.Errorf("load review item %s: %w", itemID, err)
+	}
+	if userID == "" || !strings.EqualFold(userID, decidedBy) {
+		return nil
+	}
+	only, err := jitgrant.OnlyAdministrator(ctx, tx, orgID, userID)
+	if err != nil {
+		return fmt.Errorf("look for another administrator: %w", err)
+	}
+	if !only {
+		return errSelfReview
+	}
+	details, _ := json.Marshal(map[string]any{
+		"review_item_id": itemID, "resource_type": resourceType, "resource_id": resourceID, "self_review": true,
+	})
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO audit_events (id, event_type, category, action, outcome, actor_id, actor_ip, target_id, target_type, details, created_at, org_id)
+		VALUES (gen_random_uuid(), 'access', 'governance', $1, 'success', $2, '0.0.0.0', $3, 'user', $4, NOW(), $5)
+	`, "access_review."+string(decision), decidedBy, userID, string(details), orgID); err != nil {
+		return fmt.Errorf("audit the self-review of item %s: %w", itemID, err)
+	}
+	return nil
 }
 
 // itemRevoked reports whether the item is revoked, by a reviewer or by the
@@ -296,19 +339,8 @@ func revokeVendorGrant(ctx context.Context, tx pgx.Tx, orgID, userID, kind, rid 
 		}
 		return nil
 	}
-	// An engagement would write the grant again, so it stops covering this
-	// target for this person.
 	exclude := func() error {
-		return exec("exclude from engagements", `
-			INSERT INTO vendor_access_exclusions (org_id, engagement_id, user_id, target_type, target_id)
-			SELECT e.org_id, e.id, u.id, t.target_type, t.target_id
-			  FROM vendor_engagements e
-			  JOIN vendor_engagement_targets t ON t.engagement_id = e.id AND t.org_id = e.org_id
-			  JOIN users u ON u.vendor_org_id = e.vendor_org_id AND u.org_id = e.org_id
-			 WHERE e.org_id = $1::uuid AND u.id = $2::uuid AND e.status = 'open' AND e.ends_at > NOW()
-			   AND (cardinality(e.member_user_ids) = 0 OR u.id = ANY (e.member_user_ids))
-			   AND t.target_type = $3 AND t.target_id = $4
-			ON CONFLICT DO NOTHING`, orgID, userID, kind, rid)
+		return jitgrant.ExcludeFromEngagements(ctx, tx, orgID, userID, kind, rid)
 	}
 	// The requests that granted it no longer count as access held.
 	endRequests := func(requestType string) error {
@@ -330,11 +362,6 @@ func revokeVendorGrant(ctx context.Context, tx pgx.Tx, orgID, userID, kind, rid 
 		steps = []func() error{revoke, func() error { return endRequests(kind) }}
 	case "application":
 		steps = []func() error{revoke, exclude,
-			func() error {
-				return exec("forget the engagement's assignment", `
-					DELETE FROM vendor_engagement_app_grants
-					 WHERE org_id = $1::uuid AND user_id = $2::uuid AND application_id = $3::uuid`, orgID, userID, rid)
-			},
 			func() error {
 				return exec("revoke refresh tokens", `
 					DELETE FROM oauth_refresh_tokens

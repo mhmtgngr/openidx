@@ -223,13 +223,13 @@ func TestTheRefreshedManifestVerifies(t *testing.T) {
 	}
 	key := write("key.pem", pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(pub.key)}))
 	cert := write("pub.cer", pub.cert.Raw)
-	refresh := func(m *Manifest) (*Manifest, error) {
+	refresh := func(m *Manifest, newest string) (*Manifest, error) {
 		b, err := json.Marshal(m)
 		if err != nil {
 			t.Fatal(err)
 		}
 		in := write("latest.json", b)
-		if out, err := exec.Command("bash", "../../../scripts/refresh-agent-manifest.sh", in, key, cert, "90").CombinedOutput(); err != nil {
+		if out, err := exec.Command("bash", "../../../scripts/refresh-agent-manifest.sh", in, key, cert, "90", newest).CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("%w: %s", err, out)
 		}
 		var got Manifest
@@ -245,7 +245,7 @@ func TestTheRefreshedManifestVerifies(t *testing.T) {
 	if err := Verify(old, pub.trust()); err == nil {
 		t.Fatal("a manifest without an expiry verifies")
 	}
-	got, err := refresh(old)
+	got, err := refresh(old, "1.2.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,12 @@ func TestTheRefreshedManifestVerifies(t *testing.T) {
 	}
 
 	forged := stranger.signedManifest(t, "9.9.9", "https://evil.example.com/a.msi", strings.Repeat("b", 64))
-	if _, err := refresh(forged); err == nil {
+	// An older release, put back on the channel, is not renewed.
+	if _, err := refresh(old, "1.3.0"); err == nil {
+		t.Error("the refresh renewed a release that is not the channel's newest")
+	}
+
+	if _, err := refresh(forged, forged.Version); err == nil {
 		t.Error("the refresh signed a manifest the publisher never signed")
 	}
 }

@@ -429,9 +429,10 @@ func TestAnAccessReviewRevocationKeepsTheLastAdministrator(t *testing.T) {
 	if err := f.s.SubmitReviewDecision(f.ctx, *run.ReviewID, first, ReviewDecisionRevoked, "left", f.manager); err != nil {
 		t.Fatalf("revoking one of two administrators: %v", err)
 	}
+	_, batchErr := f.s.BatchSubmitDecisions(f.ctx, *run.ReviewID, []string{other, last}, ReviewDecisionRevoked, "left", f.manager)
 	for name, err := range map[string]error{
 		"single": f.s.SubmitReviewDecision(f.ctx, *run.ReviewID, last, ReviewDecisionRevoked, "left", f.manager),
-		"batch":  f.s.BatchSubmitDecisions(f.ctx, *run.ReviewID, []string{other, last}, ReviewDecisionRevoked, "left", f.manager),
+		"batch":  batchErr,
 	} {
 		var refused decisionRefusal
 		if !errors.As(err, &refused) {

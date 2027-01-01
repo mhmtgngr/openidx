@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -14,8 +14,9 @@ vi.mock('../lib/api', () => ({
   },
 }))
 
+const toast = vi.fn()
 vi.mock('../hooks/use-toast', () => ({
-  useToast: () => ({ toast: vi.fn() }),
+  useToast: () => ({ toast }),
 }))
 
 import { ReviewDetailPage } from './review-detail'
@@ -149,6 +150,30 @@ describe('ReviewDetailPage', () => {
       screen.getAllByRole('checkbox').forEach((box) => expect(box).toBeDisabled())
       over.unmount()
     }
+  })
+
+  it('says why a batch left some items undecided', async () => {
+    vi.mocked(api.get).mockImplementation(((() =>
+      Promise.resolve({ ...pendingReview, status: 'in_progress' })) as unknown) as typeof api.get)
+    const open = [
+      { id: 'it-1', user_id: 'user-0001', resource_name: 'admin role', resource_type: 'role', decision: 'pending' },
+      { id: 'it-2', user_id: 'user-0002', resource_name: 'database access', resource_type: 'group', decision: 'pending' },
+    ]
+    serveItems(open)
+    vi.mocked(api.post).mockResolvedValueOnce({ count: 1, refused: ['it-1'], refused_reason: 'you cannot review your own access' })
+    render(<ReviewDetailPage />, { wrapper: createWrapper() })
+    await screen.findByText('admin role')
+
+    fireEvent.click(screen.getAllByRole('checkbox')[0])
+    fireEvent.click(screen.getByRole('button', { name: /approve selected/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /approve 2 items/i }))
+
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+        description: 'Recorded: 1. Not recorded: 1, because you cannot review your own access.',
+        variant: 'destructive',
+      })),
+    )
   })
 
   it('pages through every item and offers completion only when none is left', async () => {

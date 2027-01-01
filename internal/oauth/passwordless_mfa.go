@@ -82,19 +82,15 @@ func (s *Service) passwordlessNeedsMore(c *gin.Context, userID string, oauthPara
 	switch {
 	case ev.Challenge:
 		methods := narrowMFAMethodsForACR(oauthParams, ev.Methods)
-		if firstFactor == "hwk" {
-			// The same key again would prove possession twice, not two factors.
-			methods = slices.DeleteFunc(slices.Clone(methods), func(m string) bool { return m == "webauthn" })
-		}
-		// "swk" is a phone's QR approval, which rests on that phone's token:
-		// a push after it has to prove the device.
-		if firstFactor == "swk" {
-			oauthParams[paramRequireDeviceProof] = "1"
-			if !s.hasProvenPush(ctx, userID) {
-				methods = slices.DeleteFunc(slices.Clone(methods), func(m string) bool { return m == "push" })
-			}
-		}
+		// The same key or phone again would prove possession twice, not two
+		// factors.
+		used := map[string]string{"hwk": "webauthn", "swk": "push"}[firstFactor]
+		methods = slices.DeleteFunc(slices.Clone(methods), func(m string) bool { return m == used })
 		if len(methods) == 0 {
+			if firstFactor != "hwk" {
+				return refuse(http.StatusForbidden, "mfa_required",
+					"This account needs a second factor that this way of signing in cannot give. Sign in with your password.")
+			}
 			return refuse(http.StatusForbidden, "mfa_required",
 				"This passkey did not check your PIN or biometric. Sign in with your password, then use the passkey as the second factor.")
 		}

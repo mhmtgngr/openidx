@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -170,10 +171,10 @@ func (cv *ContinuousVerifier) verifyActiveSessions(ctx context.Context) {
 			Timestamp:     time.Now(),
 		}
 
-		// IP geo lookup
-		country, city := cv.svc.lookupIPGeo(ctx, sess.IPAddress)
-		ac.GeoCountry = country
-		ac.GeoCity = city
+		// IP geo lookup, only where this pass reads it.
+		if len(route.AllowedCountries) > 0 || policyReadsCountry(route.InlinePolicy) {
+			cv.svc.locate(ctx, ac)
+		}
 
 		// IP threat check
 		threatType, blocked := cv.svc.checkIPThreat(ctx, sess.IPAddress)
@@ -293,21 +294,28 @@ func (s *Service) severUserZitiCircuits(ctx context.Context, userID, reason stri
 		return nil
 	}
 	// Collect the user's own identity + any enrolled-device identities.
+	// Every identity row of theirs, not the first: device rows carry user_id too.
 	var zitiIDs []string
-	var userZitiID string
-	if err := s.db.Pool.QueryRow(ctx,
-		//orgscope:ignore mid-session network termination; resolves the session user's own Ziti identity by user_id on the continuous-verify sweep
-		`SELECT ziti_id FROM ziti_identities WHERE user_id = $1 LIMIT 1`, userID).Scan(&userZitiID); err == nil && userZitiID != "" {
-		zitiIDs = append(zitiIDs, userZitiID)
-	}
 	rows, err := s.db.Pool.Query(ctx,
+		//orgscope:ignore mid-session network termination; resolves the session user's own Ziti identities by user_id on the continuous-verify sweep
+		`SELECT ziti_id FROM ziti_identities WHERE user_id = $1`, userID)
+	if err == nil {
+		for rows.Next() {
+			var zid string
+			if err := rows.Scan(&zid); err == nil && zid != "" {
+				zitiIDs = append(zitiIDs, zid)
+			}
+		}
+		rows.Close()
+	}
+	rows, err = s.db.Pool.Query(ctx,
 		//orgscope:ignore mid-session network termination on the continuous-verify sweep; the agents are the session user's own, keyed by their user id, and the sweep carries no tenant of its own (v197: the row's org_id is the user's)
 		`SELECT ziti_identity_id FROM enrolled_agents
 		  WHERE enrolled_by_user_id = $1 AND ziti_identity_id IS NOT NULL AND ziti_identity_id <> ''`, userID)
 	if err == nil {
 		for rows.Next() {
 			var zid string
-			if err := rows.Scan(&zid); err == nil && zid != "" {
+			if err := rows.Scan(&zid); err == nil && zid != "" && !slices.Contains(zitiIDs, zid) {
 				zitiIDs = append(zitiIDs, zid)
 			}
 		}

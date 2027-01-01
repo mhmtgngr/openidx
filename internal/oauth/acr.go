@@ -284,7 +284,12 @@ func (s *Service) acrGateAllows(c *gin.Context, oauthParams map[string]string, u
 		return true
 	}
 
+	markKeyOnlySession(oauthParams, a)
 	methods := s.acrChallengeMethods(ctx, userID, demand.requested)
+	if oauthParams[paramFirstFactor] == "swk" {
+		// The phone that signed the person in cannot be their second factor.
+		methods = slices.DeleteFunc(methods, func(m string) bool { return m == "push" })
+	}
 	if len(methods) == 0 {
 		s.logAuditEvent(ctx, "authentication", "security", "acr_unmet", "failure",
 			userID, c.ClientIP(), oauthParams["client_id"], "client",
@@ -326,6 +331,28 @@ func (s *Service) acrGateAllows(c *gin.Context, oauthParams map[string]string, u
 		"can_trust_browser": false,
 	})
 	return false
+}
+
+// errKeyNotUserVerified refuses a key that only proved possession as the
+// second factor of a sign-in whose first factor was a key.
+var errKeyNotUserVerified = errors.New("the authenticator did not verify the user")
+
+// keyOnlyFactor is "hwk" or "swk" when a key or a phone is all the session
+// proved, and "" otherwise.
+func keyOnlyFactor(methods []string) string {
+	if len(methods) == 1 && (methods[0] == "hwk" || methods[0] == "swk") {
+		return methods[0]
+	}
+	return ""
+}
+
+// markKeyOnlySession carries such a session's factor into a further challenge
+// as its first factor. The same one again is not a second factor: a key must
+// then verify the person (mfa-verify), and a phone's push is not offered.
+func markKeyOnlySession(oauthParams map[string]string, a sessionAssurance) {
+	if f := keyOnlyFactor(a.Methods); a.Found && f != "" {
+		oauthParams[paramFirstFactor] = f
+	}
 }
 
 // acrOnlyPhishingResistant reports whether the request can only be satisfied
@@ -393,7 +420,7 @@ func narrowMFAMethodsForACR(oauthParams map[string]string, methods []string) []s
 // passkey adds "hwk" (RFC 8176), which is what urn:openidx:phishing-resistant
 // keys on.
 func mfaAuthMethods(firstFactor, method string) []string {
-	if method == "webauthn" {
+	if method == "webauthn" && firstFactor != "hwk" {
 		return []string{firstFactor, "hwk", "mfa"}
 	}
 	return []string{firstFactor, "mfa"}

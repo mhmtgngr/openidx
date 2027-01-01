@@ -4,13 +4,16 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/openidx/openidx/internal/common/config"
 )
 
 // The route API says which settings a route without sign-in leaves out, and
 // stops saying it once the route asks.
 func TestTheRouteAPINamesTheChecksARouteLeavesOut(t *testing.T) {
 	f := newAdminGateFixture(t)
-	e := f.serve(t, f.db)
+	// A location service is named, so allowed_countries draws no warning of its own.
+	e := f.serveWith(t, f.db, &config.Config{Environment: "production", GeoIPServiceURL: "http://geo.example.com"})
 	admin := e.caller(f.adminA, f.orgA, "admin")
 	warning := func(method, path, body string, want int) (string, string) {
 		t.Helper()

@@ -1739,11 +1739,11 @@ func RegisterRoutes(router *gin.Engine, svc *Service, clientMgmtAuth gin.Handler
 			oauth.POST("/stepup-challenge", append(flowAuth, svc.handleStepUpChallenge)...)
 			// stepup-verify answers with a signed step_up_token (noStore).
 			stepUpVerify := append([]gin.HandlerFunc{noStore}, flowAuth...)
-			oauth.POST("/stepup-verify", append(stepUpVerify, svc.handleStepUpVerify)...)
+			oauth.POST("/stepup-verify", append(stepUpVerify, svc.stepUpKeyVerification(), svc.handleStepUpVerify)...)
 			oauth.GET("/stepup-status/:id", append(flowAuth, svc.handleStepUpStatus)...)
 		} else {
 			oauth.POST("/stepup-challenge", svc.handleStepUpChallenge)
-			oauth.POST("/stepup-verify", noStore, svc.handleStepUpVerify)
+			oauth.POST("/stepup-verify", noStore, svc.stepUpKeyVerification(), svc.handleStepUpVerify)
 			oauth.GET("/stepup-status/:id", svc.handleStepUpStatus)
 		}
 
@@ -2247,8 +2247,8 @@ func (s *Service) handleAuthorizeV2(c *gin.Context) {
 // deviceTrustGateBlocks reports whether a login must be blocked for clientless
 // device trust: the feature is enabled, the login targets the clientless
 // (BrowZer) client, and the device is not trusted. The BrowZer data path does
-// not pass the proxy's forward-auth, so device trust is checked here at sign-in
-// and, under assignment enforcement, by the per-application Dial policy (AllOf
+// not pass the proxy's forward-auth, so device trust is checked at sign-in,
+// last of all where the code is minted (clientless_device_gate.go), and, under assignment enforcement, by the per-application Dial policy (AllOf
 // #device-trusted). See the clientless row in docs/THREAT-MODEL.md §4.4.
 func (s *Service) deviceTrustGateBlocks(clientID string, deviceTrusted bool) bool {
 	return s.config.RequireDeviceTrustForClientless &&
@@ -2718,6 +2718,9 @@ func authorizeAssignmentDecision(requiresAssignment, assigned, enforce bool) (is
 // Returns true when the request may proceed to mint a code. false means a
 // 403 has already been written and the caller must return without minting.
 //
+// Because every mint passes here, this is also where clientless device trust
+// binds (clientless_device_gate.go).
+//
 // The application row and the assignment check both run under c's ordinary
 // request context, scoped by the SAME org id (the resolved tenant's), so
 // they agree on RLS scope by construction — unlike the proxy's forward-auth
@@ -2727,6 +2730,9 @@ func authorizeAssignmentDecision(requiresAssignment, assigned, enforce bool) (is
 func (s *Service) assignmentGateAllows(c *gin.Context, clientID, userID string, redirectURI ...string) bool {
 	if clientID == "" {
 		return true
+	}
+	if !s.clientlessDeviceGateAllows(c, clientID, userID) {
+		return false
 	}
 	ctx := c.Request.Context()
 	org, err := orgctx.From(ctx)
@@ -3120,7 +3126,13 @@ func (s *Service) handleMFAVerify(c *gin.Context) {
 			return
 		}
 
-		_, verifyErr = s.identityService.FinishWebAuthnAuthentication(c.Request.Context(), user.UserName, parsedResponse)
+		// Where the first factor was a key, a second touch of it proves nothing
+		// new: the authenticator has to verify the person this time (acr.go).
+		if mfaData[paramFirstFactor] == "hwk" && !parsedResponse.Response.AuthenticatorData.Flags.HasUserVerified() {
+			verifyErr = errKeyNotUserVerified
+		} else {
+			_, verifyErr = s.identityService.FinishWebAuthnAuthentication(c.Request.Context(), user.UserName, parsedResponse)
+		}
 		if verifyErr == nil {
 			valid = true
 		}
@@ -3189,9 +3201,14 @@ func (s *Service) handleMFAVerify(c *gin.Context) {
 		userID, clientIP, userID, "user",
 		map[string]interface{}{"method": req.Method, "trust_browser": req.TrustBrowser})
 
-	// Handle trusted browser request
+	// A phone sign-in (passwordless_phone.go) reaches here with its first and
+	// only factor just proven.
+	phoneSignIn := mfaData["passwordless"] == "phone"
+
+	// Handle trusted browser request. A browser is remembered as a stand-in for
+	// a second factor, so one factor does not earn it.
 	var trustedBrowserID string
-	if req.TrustBrowser {
+	if req.TrustBrowser && !phoneSignIn {
 		browserHash := ""
 		if s.riskService != nil {
 			browserHash = s.riskService.ComputeDeviceFingerprint(clientIP, userAgent)
@@ -3221,12 +3238,36 @@ func (s *Service) handleMFAVerify(c *gin.Context) {
 		firstFactor = f
 	}
 	federatedIdP := oauthParams["idp"]
-	delete(oauthParams, paramFirstFactor)
-	delete(oauthParams, paramRequireDeviceProof)
-	delete(oauthParams, "idp")
+	// The restrictions belong to this challenge only: a further one (acr.go,
+	// below) pins its own.
+	for _, k := range []string{paramFirstFactor, paramRequireDeviceProof, paramPhoneLoginSession, "idp", "passwordless", "required_mfa_method", "allowed_methods"} {
+		delete(oauthParams, k)
+	}
+
+	methods := mfaAuthMethods(firstFactor, req.Method)
+	if phoneSignIn {
+		// The approval is one factor, not a password and a second factor, and
+		// the sign-in answers to the same country block, policy and risk as a
+		// passkey or QR sign-in.
+		if err := s.checkCountryBlock(c.Request.Context(), clientIP, userID, ""); err != nil {
+			c.JSON(403, gin.H{"error": "access_denied", "error_description": "Authentication is not available from your location."})
+			return
+		}
+		firstFactor, methods = "swk", []string{"swk"}
+		if s.passwordlessNeedsMore(c, userID, oauthParams, firstFactor, false) {
+			return
+		}
+		// A refusal from here on leaves the pending request usable with a
+		// password, as the ones above do.
+		defer func() {
+			if c.Writer.Status() < 400 {
+				s.redis.Client.Del(c.Request.Context(), "login_session:"+mfaData[paramPhoneLoginSession])
+			}
+		}()
+	}
 
 	if s.sessionLimitStops(c, userID, oauthParams, finishedSignIn{
-		methods: mfaAuthMethods(firstFactor, req.Method), idp: federatedIdP, trustedBrowser: trustedBrowserID,
+		methods: methods, idp: federatedIdP, trustedBrowser: trustedBrowserID,
 	}) {
 		return
 	}
@@ -3238,9 +3279,9 @@ func (s *Service) handleMFAVerify(c *gin.Context) {
 	}
 	if session != nil {
 		oauthParams["session_id"] = session.ID
-		// A second factor was verified in this flow → record the first factor
-		// + mfa so the token's amr activates device auto-trust.
-		s.recordSessionAuthMethods(c.Request.Context(), session.ID, mfaAuthMethods(firstFactor, req.Method))
+		// Where a second factor was verified in this flow, methods carries
+		// "mfa", so the token's amr activates device auto-trust.
+		s.recordSessionAuthMethods(c.Request.Context(), session.ID, methods)
 		if firstFactor == "fed" {
 			s.recordSessionIdP(c.Request.Context(), session.ID, federatedIdP)
 		}
@@ -3290,6 +3331,10 @@ func (s *Service) handleMFAWebAuthnBegin(c *gin.Context) {
 
 	// Begin WebAuthn authentication
 	options, err := s.identityService.BeginWebAuthnAuthentication(c.Request.Context(), user.UserName)
+	if err == nil && mfaData[paramFirstFactor] == "hwk" {
+		// mfa-verify checks for it; this has the browser ask for it.
+		options.Response.UserVerification = protocol.VerificationRequired
+	}
 	if err != nil {
 		s.logger.Error("Failed to begin WebAuthn authentication",
 			zap.String("user_id", userID),

@@ -101,7 +101,7 @@ func inlineEnrollMethods(ev mfaEvaluation, userType string, smsAvailable bool) [
 // refused with EnrollmentRequired. ok is false when the flag is off, nothing
 // the policy requires can be enrolled here, or the session could not be
 // stored; the caller then refuses as before. authMethod is the first factor's
-// amr value: "pwd" or "fed".
+// amr value: "pwd", "fed", "hwk" or "swk".
 func (s *Service) offerInlineEnrollment(ctx context.Context, user *identity.User, oauthParams map[string]string, ev mfaEvaluation, authMethod string) (string, []string, bool) {
 	if !ev.EnrollmentRequired || user == nil || oauthParams == nil || !s.inlineEnrollmentEnabled() {
 		return "", nil, false
@@ -454,7 +454,7 @@ func (s *Service) completeInlineEnrollment(c *gin.Context, data map[string]strin
 		}
 	}
 	firstFactor := data["auth_method"]
-	if firstFactor != "fed" {
+	if firstFactor != "fed" && firstFactor != "hwk" && firstFactor != "swk" {
 		firstFactor = "pwd"
 	}
 	if s.sessionLimitStops(c, userID, oauthParams, finishedSignIn{methods: mfaAuthMethods(firstFactor, method), backupCodes: codes}) {

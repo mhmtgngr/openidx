@@ -170,6 +170,7 @@ var routeCosts = []costRule{
 	{method: http.MethodPost, prefix: "/api/v1/identity/users/login", cost: CostCredential},
 	{method: http.MethodPost, prefix: "/api/v1/identity/users/forgot-password", cost: CostCredential},
 	{method: http.MethodPost, prefix: "/api/v1/identity/users/reset-password", cost: CostCredential},
+	{method: http.MethodPost, prefix: "/api/v1/identity/users/me/change-password", cost: CostCredential},
 
 	// -- Standard: a lookup, maybe a signature check, no KDF.
 	{prefix: "/oauth/introspect", cost: CostStandard},

@@ -75,6 +75,7 @@ func TestIsAuthPath_CoversSensitiveEndpoints(t *testing.T) {
 		"/api/v1/identity/users/login",
 		"/api/v1/identity/users/forgot-password",
 		"/api/v1/identity/users/reset-password",
+		"/api/v1/identity/users/me/change-password",
 	}
 	for _, p := range authy {
 		assert.Truef(t, isAuthPath(p), "expected %s to be treated as an auth path", p)

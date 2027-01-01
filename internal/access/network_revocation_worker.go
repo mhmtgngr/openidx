@@ -101,6 +101,15 @@ func (s *Service) drainNetworkRevocations(ctx context.Context) {
 				failure = err
 			}
 		}
+		// The overlay identities lose what was taken away before the circuits
+		// are cut: a client that reconnects at once must find the dial closed,
+		// and the user sync would only get there after the cut. A failed patch
+		// is retried, and cut again then.
+		if zm := s.ziti(); zm != nil {
+			if err := zm.resyncAfterRevocation(ctx, it.userID); err != nil && failure == nil {
+				failure = err
+			}
+		}
 		if err := s.severUserZitiCircuits(ctx, it.userID, "governance:"+it.reason); err != nil && failure == nil {
 			failure = err
 		}

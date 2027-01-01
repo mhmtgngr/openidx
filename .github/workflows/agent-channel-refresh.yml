@@ -3,7 +3,8 @@ name: Agent Channel Refresh
 # Agents refuse a channel's latest.json once it has expired, so that nobody can
 # hold a fleet on an old version by serving an old manifest. A release signs one
 # for 90 days; this signs the current one again each month, for the months
-# without a release. It changes the expiry and nothing else.
+# without a release. It changes the expiry and nothing else, and only for the
+# newest release of each channel: a channel serving anything else is refused.
 
 on:
   schedule:
@@ -46,6 +47,8 @@ jobs:
           base64 -d <<<"$PFX" >"$work/cert.pfx"
           openssl pkcs12 -in "$work/cert.pfx" -nocerts -nodes -passin env:PFX_PASSWORD -out "$work/key.pem" 2>/dev/null ||
             openssl pkcs12 -legacy -in "$work/cert.pfx" -nocerts -nodes -passin env:PFX_PASSWORD -out "$work/key.pem"
+          gh release list --limit 1000 --exclude-drafts --json tagName --jq '.[].tagName' >"$work/tags"
+          refused=0
           # latest.json names the MSI, latest-linux-*.json the Linux packages.
           for channel in agent-latest agent-beta; do
             if ! gh release view "$channel" --json assets --jq '.assets[].name' >"$work/assets" 2>/dev/null ||
@@ -53,11 +56,22 @@ jobs:
               echo "::notice::$channel publishes no latest.json"
               continue
             fi
+            if ! newest="$(bash scripts/newest-agent-release.sh "$channel" <"$work/tags")"; then
+              echo "::error::$channel publishes a manifest and has no agent release; not signing it"
+              refused=1
+              continue
+            fi
+            echo "$channel: the newest release is $newest"
             while read -r name; do
               case "$name" in latest.json | latest-linux-*.json) ;; *) continue ;; esac
               gh release download "$channel" --pattern "$name" --dir "$work" --clobber </dev/null
-              bash scripts/refresh-agent-manifest.sh "$work/$name" "$work/key.pem" agent/packaging/openidx-codesign.cer 90
-              bash scripts/check-agent-release.sh --manifest "$work/$name"
+              if ! bash scripts/refresh-agent-manifest.sh "$work/$name" "$work/key.pem" agent/packaging/openidx-codesign.cer 90 "$newest"; then
+                echo "::error::$channel/$name was not signed again"
+                refused=1
+                continue
+              fi
+              bash scripts/check-agent-release.sh --manifest "$work/$name" --version "$newest"
               gh release upload "$channel" --clobber "$work/$name" </dev/null
             done <"$work/assets"
           done
+          exit "$refused"

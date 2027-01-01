@@ -119,7 +119,7 @@ func (s *Service) handleGetUnsyncedUsers(c *gin.Context) {
 	rows, err := s.db.Pool.Query(c.Request.Context(), `
 		SELECT u.id, u.username, u.email, u.first_name, u.last_name
 		FROM users u
-		LEFT JOIN ziti_identities zi ON zi.user_id = u.id AND zi.org_id = u.org_id
+		LEFT JOIN ziti_identities zi ON zi.user_id = u.id AND zi.org_id = u.org_id AND zi.agent_id IS NULL
 		WHERE zi.id IS NULL AND u.enabled = true AND u.org_id = $1
 		ORDER BY u.username
 		LIMIT 50

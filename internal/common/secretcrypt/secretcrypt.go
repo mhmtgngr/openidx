@@ -27,6 +27,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -94,31 +95,33 @@ func NewKeyring(keys map[int][]byte, activeID int, legacyKey []byte) (*Cipher, e
 }
 
 // newKeyringFromEnv parses ENCRYPTION_KEYS ("id:base64,id:base64") +
-// ENCRYPTION_ACTIVE_KEK_ID into a keyring, with legacyKey reading encv1.
+// ENCRYPTION_ACTIVE_KEK_ID into a keyring, with legacyKey reading encv1. These
+// errors are logged, so they name an entry by position and never quote the
+// input: a mistyped entry is the key itself.
 func newKeyringFromEnv(keysStr, activeStr string, legacyKey []byte) (*Cipher, error) {
 	keys := map[int][]byte{}
-	for _, part := range strings.Split(keysStr, ",") {
+	for i, part := range strings.Split(keysStr, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
 		idStr, b64, ok := strings.Cut(part, ":")
 		if !ok {
-			return nil, fmt.Errorf("secretcrypt: ENCRYPTION_KEYS entry %q must be id:base64", part)
+			return nil, fmt.Errorf("secretcrypt: ENCRYPTION_KEYS entry %d must be id:base64", i+1)
 		}
 		id, err := strconv.Atoi(strings.TrimSpace(idStr))
 		if err != nil {
-			return nil, fmt.Errorf("secretcrypt: bad KEK id %q: %w", idStr, err)
+			return nil, fmt.Errorf("secretcrypt: ENCRYPTION_KEYS entry %d: the KEK id is not a number", i+1)
 		}
 		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
 		if err != nil {
-			return nil, fmt.Errorf("secretcrypt: KEK %d base64: %w", id, err)
+			return nil, fmt.Errorf("secretcrypt: ENCRYPTION_KEYS entry %d: base64: %w", i+1, err)
 		}
 		keys[id] = raw
 	}
 	activeID, err := strconv.Atoi(strings.TrimSpace(activeStr))
 	if err != nil {
-		return nil, fmt.Errorf("secretcrypt: ENCRYPTION_ACTIVE_KEK_ID invalid (%q): %w", activeStr, err)
+		return nil, errors.New("secretcrypt: ENCRYPTION_ACTIVE_KEK_ID is not a number")
 	}
 	if legacyKey != nil && len(legacyKey) != 32 {
 		legacyKey = nil

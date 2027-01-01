@@ -674,6 +674,9 @@ func (s *Service) SubmitReviewDecision(ctx context.Context, reviewID, itemID str
 	if err != nil {
 		return err
 	}
+	if err := refuseSelfReview(ctx, tx, org.ID, reviewID, itemID, decision, decidedBy); err != nil {
+		return err
+	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE review_items
 		SET decision = $2, comments = $3, decided_by = $4, decided_at = $5
@@ -1397,6 +1400,22 @@ func (s *Service) UpdateReviewStatus(ctx context.Context, reviewID string, newSt
 	if err != nil {
 		return err
 	}
+	review, given, err := s.updateReviewStatus(ctx, reviewID, newStatus)
+	if err != nil {
+		return err
+	}
+	s.tellReassigned(ctx, org.ID, review, given)
+	return nil
+}
+
+// updateReviewStatus is UpdateReviewStatus without telling the administrators
+// who were given the reviewer's own items: a campaign run tells its reviewers
+// itself. It answers the review as it was and how many items each was given.
+func (s *Service) updateReviewStatus(ctx context.Context, reviewID string, newStatus ReviewStatus) (*AccessReview, map[string]int, error) {
+	org, err := orgctx.From(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	s.logger.Info("Updating review status",
 		zap.String("review_id", reviewID),
@@ -1405,18 +1424,20 @@ func (s *Service) UpdateReviewStatus(ctx context.Context, reviewID string, newSt
 	// Get current review
 	review, err := s.GetAccessReview(ctx, reviewID)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	// Validate status transition
 	if !isValidStatusTransition(review.Status, newStatus) {
-		return ErrInvalidStatusTransition
+		return nil, nil, ErrInvalidStatusTransition
 	}
+
+	var given map[string]int
 
 	// Start transaction
 	tx, err := s.db.Pool.Begin(ctx)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	defer tx.Rollback(ctx)
 
@@ -1425,20 +1446,20 @@ func (s *Service) UpdateReviewStatus(ctx context.Context, reviewID string, newSt
 	var current ReviewStatus
 	if err := tx.QueryRow(ctx, `SELECT status FROM access_reviews WHERE id = $1 AND org_id = $2 FOR UPDATE`,
 		reviewID, org.ID).Scan(&current); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if current != review.Status {
-		return ErrInvalidStatusTransition
+		return nil, nil, ErrInvalidStatusTransition
 	}
 	if newStatus == ReviewStatusCompleted {
 		var undecided bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM review_items
 			WHERE review_id = $1 AND org_id = $2 AND COALESCE(decision, '') NOT IN ('approved', 'revoked', 'flagged'))`,
 			reviewID, org.ID).Scan(&undecided); err != nil {
-			return fmt.Errorf("look for undecided items: %w", err)
+			return nil, nil, fmt.Errorf("look for undecided items: %w", err)
 		}
 		if undecided {
-			return errUndecidedItems
+			return nil, nil, errUndecidedItems
 		}
 	}
 
@@ -1455,23 +1476,26 @@ func (s *Service) UpdateReviewStatus(ctx context.Context, reviewID string, newSt
 		WHERE id = $1 AND org_id = $4
 	`, reviewID, newStatus, completedAt, org.ID)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	// If starting review, populate review items
 	if newStatus == ReviewStatusInProgress && review.Status == ReviewStatusPending {
 		if err := s.populateReviewItems(ctx, tx, review); err != nil {
-			return err
+			return nil, nil, err
+		}
+		if given, err = reassignOwnItems(ctx, tx, org.ID, reviewID); err != nil {
+			return nil, nil, fmt.Errorf("reassign the reviewer's own items: %w", err)
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if review.Type == ReviewTypeVendorAccess && newStatus == ReviewStatusInProgress {
 		s.notifyVendorReviewers(ctx, org.ID, review)
 	}
-	return nil
+	return review, given, nil
 }
 
 // ListReviewItems returns the items for a specific review
@@ -1553,20 +1577,21 @@ func (s *Service) listReviewItemsFor(ctx context.Context, reviewID string, offse
 	return items, total, nil
 }
 
-// BatchSubmitDecisions submits decisions for multiple review items
-func (s *Service) BatchSubmitDecisions(ctx context.Context, reviewID string, itemIDs []string, decision ReviewDecision, comments string, decidedBy string) error {
+// BatchSubmitDecisions submits decisions for multiple review items. It returns
+// the items it left undecided because they would keep the decider's own access.
+func (s *Service) BatchSubmitDecisions(ctx context.Context, reviewID string, itemIDs []string, decision ReviewDecision, comments string, decidedBy string) ([]string, error) {
 	s.logger.Info("Batch submitting decisions",
 		zap.String("review_id", reviewID),
 		zap.Int("item_count", len(itemIDs)),
 		zap.String("decision", string(decision)))
 
 	if len(itemIDs) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	org, err := orgctx.From(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	now := time.Now()
@@ -1574,19 +1599,27 @@ func (s *Service) BatchSubmitDecisions(ctx context.Context, reviewID string, ite
 	// Use a transaction for batch update
 	tx, err := s.db.Pool.Begin(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback(ctx)
 
 	vendorReview, err := checkReviewDecision(ctx, tx, org.ID, reviewID, decision)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// Update each item, and for revocations remove the underlying access in the
 	// same transaction — otherwise a batch "revoke" only relabels rows.
-	var revokedUserIDs []string
+	var revokedUserIDs, refused []string
 	for _, itemID := range itemIDs {
+		err := refuseSelfReview(ctx, tx, org.ID, reviewID, itemID, decision, decidedBy)
+		if errors.Is(err, errSelfReview) {
+			refused = append(refused, itemID)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
 		tag, err := tx.Exec(ctx, `
 			UPDATE review_items
 			SET decision = $2, comments = $3, decided_by = $4, decided_at = $5
@@ -1594,36 +1627,36 @@ func (s *Service) BatchSubmitDecisions(ctx context.Context, reviewID string, ite
 			  AND decision IS DISTINCT FROM 'revoked'
 		`, itemID, decision, comments, decidedBy, now, reviewID, org.ID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if tag.RowsAffected() == 0 {
 			if vendorReview {
-				return errItemRevoked
+				return nil, errItemRevoked
 			}
 			if gone, err := itemRevoked(ctx, tx, org.ID, reviewID, itemID); err != nil {
-				return err
+				return nil, err
 			} else if gone {
-				return errItemRevoked
+				return nil, errItemRevoked
 			}
 		}
 		if decision == ReviewDecisionRevoked && tag.RowsAffected() > 0 {
 			uids, err := s.revokeItem(ctx, tx, reviewID, itemID, org.ID, decidedBy)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			revokedUserIDs = append(revokedUserIDs, uids...)
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return err
+		return nil, err
 	}
 
 	// Invalidate revoked users' sessions after the batch has committed.
 	for _, uid := range revokedUserIDs {
 		s.killUserSessions(ctx, uid, "access_review_batch")
 	}
-	return nil
+	return refused, nil
 }
 
 // populateReviewItems generates review items when a review is started
@@ -2302,7 +2335,8 @@ func (s *Service) handleBatchDecision(c *gin.Context) {
 		}
 	}
 
-	if err := s.BatchSubmitDecisions(c.Request.Context(), c.Param("id"), req.ItemIDs, req.Decision, req.Comments, decidedBy); err != nil {
+	refusedItems, err := s.BatchSubmitDecisions(c.Request.Context(), c.Param("id"), req.ItemIDs, req.Decision, req.Comments, decidedBy)
+	if err != nil {
 		var refused decisionRefusal
 		if errors.As(err, &refused) {
 			c.JSON(http.StatusConflict, gin.H{"error": refused.Error()})
@@ -2313,7 +2347,11 @@ func (s *Service) handleBatchDecision(c *gin.Context) {
 		return
 	}
 
-	c.JSON(200, gin.H{"status": "submitted", "count": len(req.ItemIDs)})
+	out := gin.H{"status": "submitted", "count": len(req.ItemIDs) - len(refusedItems)}
+	if len(refusedItems) > 0 {
+		out["refused"], out["refused_reason"] = refusedItems, errSelfReview.Error()
+	}
+	c.JSON(200, out)
 }
 
 func (s *Service) handleSubmitDecision(c *gin.Context) {
@@ -2342,7 +2380,11 @@ func (s *Service) handleSubmitDecision(c *gin.Context) {
 	if err := s.SubmitReviewDecision(c.Request.Context(), c.Param("id"), c.Param("itemId"), req.Decision, req.Comments, userIDStr); err != nil {
 		var refused decisionRefusal
 		if errors.As(err, &refused) {
-			c.JSON(http.StatusConflict, gin.H{"error": refused.Error()})
+			status := http.StatusConflict
+			if refused == errSelfReview {
+				status = http.StatusForbidden
+			}
+			c.JSON(status, gin.H{"error": refused.Error()})
 			return
 		}
 		s.logger.Error("failed to submit review decision", zap.String("item_id", c.Param("itemId")), zap.Error(err))
@@ -2728,7 +2770,7 @@ func (s *Service) RunCampaign(ctx context.Context, campaignID string) (*Campaign
 	}
 
 	// Start the review to populate items
-	if err := s.UpdateReviewStatus(ctx, review.ID, ReviewStatusInProgress); err != nil {
+	if _, _, err := s.updateReviewStatus(ctx, review.ID, ReviewStatusInProgress); err != nil {
 		if review.Type == ReviewTypeVendorAccess {
 			return nil, fmt.Errorf("start the vendor access review: %w", err)
 		}
@@ -2738,6 +2780,10 @@ func (s *Service) RunCampaign(ctx context.Context, campaignID string) (*Campaign
 	// An item left without a reviewer of its own is the administrator's.
 	if err := s.assignItemReviewers(ctx, org.ID, review.ID, campaign.ReviewerStrategy); err != nil {
 		s.logger.Warn("campaign run: assigning the item reviewers failed", zap.Error(err))
+	}
+	// Again, since that rewrote each item's reviewer, and before anyone is told.
+	if _, err := reassignOwnItems(ctx, s.db.Pool, org.ID, review.ID); err != nil {
+		s.logger.Warn("campaign run: reassigning the reviewer's own items failed", zap.Error(err))
 	}
 
 	// Count total items generated.

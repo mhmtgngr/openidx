@@ -128,6 +128,49 @@ func (s *Service) assignItemReviewers(ctx context.Context, orgID, reviewID, stra
 	return err
 }
 
+// reassignOwnItems gives every undecided item whose subject is the one to
+// decide it to another administrator, since nobody keeps their own access by
+// deciding on it. It leaves an item alone when there is nobody else, and
+// answers how many items each administrator was given.
+func reassignOwnItems(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, orgID, reviewID string) (map[string]int, error) {
+	rows, err := q.Query(ctx, `
+		UPDATE review_items i
+		   SET reviewer_id = (SELECT a.id::uuid FROM (`+administratorsSQL+`) a(id)
+		                       WHERE a.id <> i.user_id::text LIMIT 1)
+		  FROM access_reviews r
+		 WHERE r.id = i.review_id AND r.org_id = i.org_id
+		   AND i.org_id = $1 AND i.review_id = $2 AND i.decision = 'pending'
+		   AND i.user_id = COALESCE(i.reviewer_id, r.reviewer_id)
+		   AND EXISTS (SELECT 1 FROM (`+administratorsSQL+`) b(id) WHERE b.id <> i.user_id::text)
+		RETURNING i.reviewer_id::text`, orgID, reviewID)
+	if err != nil {
+		return nil, err
+	}
+	given := map[string]int{}
+	var id string
+	_, err = pgx.ForEachRow(rows, []any{&id}, func() error {
+		given[id]++
+		return nil
+	})
+	return given, err
+}
+
+// tellReassigned tells the administrators who were given a reviewer's own
+// items in a review made outside a campaign. Best-effort.
+func (s *Service) tellReassigned(ctx context.Context, orgID string, review *AccessReview, given map[string]int) {
+	notif := notifications.NewService(s.db, s.logger)
+	for id, n := range given {
+		if err := notif.CreateMultiChannelNotification(ctx, id, orgID, notifications.TypeApprovalPending,
+			"An access review waits for you",
+			fmt.Sprintf("Decide %d item(s) of the review %s. They are about their reviewer's own access, so they go to you as an administrator.", n, review.Name),
+			"/reviews/"+review.ID, map[string]interface{}{"review_id": review.ID}); err != nil {
+			s.logger.Warn("access review: telling an administrator failed", zap.String("user_id", logsafe.Clean(id)), zap.Error(err))
+		}
+	}
+}
+
 // notifyCampaignReviewers tells each person a run's review gives something to
 // decide how many items wait for them: an item's own reviewer, and the review's
 // reviewerID for the items without one. A vendor access review that names

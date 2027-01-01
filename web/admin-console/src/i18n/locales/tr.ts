@@ -3916,6 +3916,7 @@ const tr: typeof en = {
         decisionFailed: 'Karar kaydedilemedi: {{message}}',
         batchTitle: 'Kararlar Kaydedildi',
         batchDesc: '{{count}} öğe için kararlar başarıyla kaydedildi.',
+        batchRefused: 'Kaydedilen: {{recorded}}. Kaydedilmeyen: {{refused}}. Neden: {{reason}}.',
         batchFailed: 'Kararlar kaydedilemedi: {{message}}',
       },
     },

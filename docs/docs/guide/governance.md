@@ -145,6 +145,17 @@ overlay and the PAM broker, the user's reach shrinks with it.
 A revoked item is final: the access is already gone, so grant it again rather
 than changing the decision.
 
+Nobody keeps their own access by reviewing it. Approving or flagging the item
+about your own access is refused, whether you are the named reviewer, the
+item's reviewer or an administrator; you may still revoke it. A batch decides
+the other items and returns those in `refused`, with the reason. The
+organization's only administrator may keep their own access, and the audit
+event marks it as a self-review.
+
+When a review is started, the items about its reviewer's own access go to
+another administrator, who is told; with no other administrator they stay with
+the reviewer.
+
 To make it recur, create a scheduled campaign (`POST /campaigns`) with a
 `schedule`, a `reviewer_strategy`, and `auto_revoke` if undecided items should
 expire closed rather than open. That happens `grace_period_days` after the
@@ -180,6 +191,11 @@ audit event then marks it as a self-review.
 A revocation that
 would leave the organization with no administrator is refused and the item stays
 undecided.
+
+A revocation, by a reviewer or at the due date, also queues the cutting of the
+user's live overlay circuits when the item is a role, group, application or
+entitlement. Where a vendor engagement grants a revoked application, the
+engagement stops covering it for that person, so it is not granted again.
 
 The governance service acts on the campaign's time once an hour:
 

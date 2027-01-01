@@ -1863,7 +1863,10 @@ paths:
         403, unless they are the organization's only administrator; an item
         they were the reviewer of moves to another administrator, or to none.
         comments is the reason; the decision is written to
-        the audit log with it (attestation.certified, attestation.revoked).
+        the audit log with it (attestation.certified, attestation.revoked). A
+        revoked role, group, application or entitlement also queues the cutting
+        of the user's live overlay circuits, and a vendor engagement stops
+        granting a revoked application to that person.
       requestBody:
         required: false
         content:
@@ -8169,7 +8172,7 @@ components:
           nullable: true
         allowed_countries:
           type: array
-          description: ISO 3166-1 alpha-2 codes; empty allows any country
+          description: ISO 3166-1 alpha-2 codes; empty allows any country. With GEOIP_SERVICE_URL set, a public address whose country cannot be read is refused
           items:
             type: string
         require_step_up:
@@ -8191,6 +8194,10 @@ components:
         declared:
           type: boolean
           readOnly: true
+        warning:
+          type: string
+          readOnly: true
+          description: On a save, what is stored and not enforced (allowed_countries without GEOIP_SERVICE_URL)
     ApplicationSSOSettings:
       type: object
       properties:

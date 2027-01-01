@@ -41,6 +41,8 @@ type ApplicationConditions struct {
 	PostureProfileID   *string         `json:"posture_profile_id"`
 	LegacyRoles        []string        `json:"legacy_roles"`
 	Declared           bool            `json:"declared"`
+	// Warning says, in the answer to a save, what is stored and not enforced.
+	Warning string `json:"warning,omitempty"`
 }
 
 var countryCode = regexp.MustCompile(`^[A-Z]{2}$`)
@@ -208,5 +210,8 @@ func (s *Service) handlePutApplicationConditions(c *gin.Context) {
 		"update_application_conditions", "application", appID, "",
 		c.ClientIP(), c.Request.UserAgent(), c.GetString("request_id"),
 		before, after)
+	if len(after.AllowedCountries) > 0 && s.config.GeoIPServiceURL == "" {
+		after.Warning = "GEOIP_SERVICE_URL is not set, so no address is looked up and allowed_countries is not enforced."
+	}
 	c.JSON(http.StatusOK, after)
 }

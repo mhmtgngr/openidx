@@ -110,7 +110,7 @@ func TestARevocationThatWasCarriedOutIsFinal(t *testing.T) {
 	}
 	defer cleanup()
 
-	run := f.run(ScheduledCampaign{ReviewerStrategy: "specific_user", ReviewerID: &f.admin})
+	run := f.run(ScheduledCampaign{ReviewerStrategy: "specific_user", ReviewerID: &f.manager})
 	review := *run.ReviewID
 	item := func(user string) string {
 		return f.scalar(`SELECT id::text FROM review_items WHERE review_id = $1 AND user_id = $2 LIMIT 1`, review, user)
@@ -118,11 +118,11 @@ func TestARevocationThatWasCarriedOutIsFinal(t *testing.T) {
 	revoked, kept := item(f.person), item(f.admin)
 	path := "/reviews/" + review + "/items/"
 	decide := func(id, decision string) int {
-		return f.decide(f.admin, review, id, decision, "admin")
+		return f.decide(f.manager, review, id, decision)
 	}
 	batch := func(decision string, ids ...string) int {
-		code, _ := f.call(f.admin, "POST", path+"batch-decision",
-			`{"item_ids":["`+strings.Join(ids, `","`)+`"],"decision":"`+decision+`"}`, "admin")
+		code, _ := f.call(f.manager, "POST", path+"batch-decision",
+			`{"item_ids":["`+strings.Join(ids, `","`)+`"],"decision":"`+decision+`"}`)
 		return code
 	}
 
@@ -262,7 +262,7 @@ func TestAReviewWithUndecidedItemsIsNotCompleted(t *testing.T) {
 	}
 	defer cleanup()
 
-	run := f.run(ScheduledCampaign{ReviewerStrategy: "specific_user", ReviewerID: &f.admin})
+	run := f.run(ScheduledCampaign{ReviewerStrategy: "specific_user", ReviewerID: &f.manager})
 	review := *run.ReviewID
 	complete := func() (int, []byte) {
 		return f.call(f.admin, "PATCH", "/reviews/"+review+"/status", `{"status":"completed"}`, "admin")
@@ -272,7 +272,7 @@ func TestAReviewWithUndecidedItemsIsNotCompleted(t *testing.T) {
 		t.Fatalf("the review has %d items, want at least 2", len(ids))
 	}
 	for _, id := range ids[1:] {
-		if got := f.decide(f.admin, review, id, "approved", "admin"); got != 200 {
+		if got := f.decide(f.manager, review, id, "approved"); got != 200 {
 			t.Fatalf("approve: %d", got)
 		}
 	}

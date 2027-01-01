@@ -16,13 +16,13 @@ Settings reference: `docs/docs/deployment/configuration.md`, `internal/common/co
 | Second factor (`/oauth/mfa-verify`) | TOTP, WebAuthn, push, SMS, email code, backup or bypass code, as offered | Only methods the evaluation offered | Yes | `internal/oauth/service.go` |
 | Passkey, including native apps (`/oauth/passkey-*`, `/oauth/native/login-init`) | Passkey; with user verification it counts as two factors | Country block, MFA evaluation; a verified passkey is challenged further only by a policy that names methods without passkeys | Yes | `internal/oauth/handlers_passwordless.go`, `passwordless_mfa.go` |
 | Magic link | Mailbox (one factor) | MFA evaluation; refused when a second factor, enrollment or denial applies | Yes | `internal/oauth/handlers_passwordless.go` |
-| QR | Approval from a signed-in user | Country block, MFA evaluation | Yes | `internal/oauth/handlers_passwordless.go`, `internal/identity/passwordless.go` |
-| Phone sign-in | Push approval with number match on an enrolled device | Pinned to the push method | Yes, at verification | `internal/oauth/passwordless_phone.go` |
+| QR | Approval from a signed-in phone (one factor) | Country block, MFA evaluation. A further factor is one other than push | Yes | `internal/oauth/handlers_passwordless.go`, `internal/identity/passwordless.go` |
+| Phone sign-in | Push approval with number match on an enrolled device (one factor) | Pinned to the push method; after approval, country block, MFA evaluation and clientless device-trust gate. A further factor is one other than push | Yes, at verification | `internal/oauth/passwordless_phone.go`, `passwordless_mfa.go` |
 | Social provider | Provider sign-in, then a second factor when required | MFA evaluation | Yes, for a pending authorization request | `internal/oauth/social_login.go`, `external_signin_mfa.go` |
 | Upstream SSO (OIDC) | Provider sign-in, then a second factor when required | MFA evaluation | Yes | `internal/oauth/sso_federation.go` |
-| Existing browser session (`/oauth/authorize`) | Session cookie | Session live, `max_age`, application assignment gate | No new session | `internal/oauth/browser_session.go` |
+| Existing browser session (`/oauth/authorize`) | Session cookie | Session live, `max_age`, application assignment gate, clientless device-trust gate | No new session | `internal/oauth/browser_session.go` |
 | SAML IdP (SP- and IdP-initiated) | Existing browser session, or the sign-in page's methods | Off unless `SAML_IDP_ENABLED`; the same checks as `/oauth/authorize` for the service provider's application | As the method used | `internal/oauth/saml_sso.go` |
-| Device flow | A signed-in user approves a user code (10 minutes) | User must still be active at redemption | No session row is created | `internal/oauth/device_flow.go` |
+| Device flow | A signed-in user approves a user code (10 minutes) | User must still be active at redemption; the shared clientless client is refused | No session row is created | `internal/oauth/device_flow.go` |
 | Refresh token | Refresh token, plus client secret if the client has one | User active, session live, reuse revokes the token family, family lifetime cap | No new session | `internal/oauth/service.go` |
 | Client credentials | Confidential client secret | Registered scopes only | No session | `internal/oauth/service.go` |
 | Token exchange | Confidential client and a live access token | Client must hold the grant; audience and revocation checked | - | `internal/oauth/token_exchange.go` |
@@ -34,6 +34,8 @@ Settings reference: `docs/docs/deployment/configuration.md`, `internal/common/co
 - A SAML AuthnRequest is answered once, and only to the registered ACS URL (`internal/oauth/saml.go`, `saml_sso.go`).
 - SAML messages signed with RSA-SHA1, or with a SHA-1 digest, are refused unless `SAML_ALLOW_SHA1=true` (`internal/oauth/saml_signing.go`).
 - Application assignment is checked when a browser authorization code is issued (`internal/oauth/service.go`).
+- With `OPENIDX_REQUIRE_DEVICE_TRUST_FOR_CLIENTLESS`, device trust is checked at the same point, so it covers every sign-in method and an existing browser session (`internal/oauth/clientless_device_gate.go`).
+- A session whose only factor was a security key without user verification can use a key as its second factor, at sign-in or step-up, only when the authenticator verifies the user. After a phone or QR sign-in, neither a further sign-in challenge nor step-up offers or accepts push (`internal/oauth/acr.go`, `stepup_key_factor.go`).
 
 Password rule (`internal/identity/password_rules.go`): a minimum length (12 by default, set in the console, never below 8), a list of common passwords, a check against the username, the email address and the product name, and an optional check against known breaches (`PASSWORD_BREACH_CHECK`). There is no character-class rule.
 
@@ -42,7 +44,7 @@ Password rule (`internal/identity/password_rules.go`): a minimum length (12 by d
 | Control | Default | Source |
 |---|---|---|
 | Request limit per client address | 100 per 60 s (`RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW`) | `internal/common/middleware/ratelimit.go` |
-| Sign-in tier: password login, phone init, MFA verify and send, step-up verify, magic link, token, identity login/forgot/reset | 20 per 60 s (`RATE_LIMIT_AUTH_*`) | same |
+| Sign-in tier: password login, phone init, MFA verify and send, step-up verify, magic link, token, identity login/forgot/reset/change-password | 20 per 60 s (`RATE_LIMIT_AUTH_*`) | same |
 | Redis unavailable | Sign-in tier: per-replica local counter for up to 60 s, then 503. Other routes: allowed | `ratelimit.go`, `ratelimit_fallback.go` |
 | Per username on `/oauth/login` and `/eam/` | Off (`RATE_LIMIT_PER_USER`) | `internal/common/middleware/ratelimit_username.go` |
 | Status polls (push, QR) | Not counted | `ratelimit.go` |
@@ -58,7 +60,7 @@ How lockout by another person is limited:
 - The lock expires by itself.
 - The per-address sign-in limit slows a single source.
 - With `BOT_GATE=enforce`, a typed name with repeated failures is challenged before the password is checked; with no challenge verifier configured it waits out the window (`internal/botgate/botgate.go`).
-- A wrong password given as re-authentication proof counts against the same lockout (`internal/identity/factor_proof.go`).
+- A wrong password given as re-authentication proof, or as the current password of a password change, counts against the same lockout, and a locked account is refused (`internal/identity/factor_proof.go`, `password_change.go`).
 
 The client address depends on the trusted proxy configuration (`internal/common/middleware/trustedproxies.go`).
 

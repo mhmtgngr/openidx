@@ -560,6 +560,38 @@ func EvaluatePolicy(node PolicyNode, ctx *PolicyContext) (bool, error) {
 	return node.Evaluate(ctx)
 }
 
+// evaluateWithoutCountry evaluates a policy whose geo.country is unknown.
+// known is false when the result depends on the country.
+func evaluateWithoutCountry(n PolicyNode, ctx *PolicyContext) (value, known bool, err error) {
+	var left, right PolicyNode
+	var decides bool // the operand value that settles the result alone
+	switch v := n.(type) {
+	case *andNode:
+		left, right, decides = v.left, v.right, false
+	case *orNode:
+		left, right, decides = v.left, v.right, true
+	case *notNode:
+		value, known, err = evaluateWithoutCountry(v.child, ctx)
+		return known && !value, known, err
+	default:
+		if nodeReadsCountry(n) {
+			return false, false, nil
+		}
+		value, err = n.Evaluate(ctx)
+		return value, true, err
+	}
+	l, lKnown, err := evaluateWithoutCountry(left, ctx)
+	if err != nil || lKnown && l == decides {
+		return l, lKnown, err
+	}
+	r, rKnown, err := evaluateWithoutCountry(right, ctx)
+	if err != nil || rKnown && r == decides {
+		return r, rKnown, err
+	}
+	known = lKnown && rKnown
+	return known && !decides, known, nil
+}
+
 // EvaluatePolicyString parses and evaluates a policy expression in one call
 func EvaluatePolicyString(expr string, ctx *PolicyContext) (bool, error) {
 	node, err := ParsePolicy(expr)

@@ -29,6 +29,19 @@ Set the environment up once, under Settings > Environments:
    and delete the repository secrets of the same names. While they are
    repository secrets, a branch that changes the workflow can still read them.
 
+In CI the certificate and its password are in the environment of the signing
+steps only, and each removes the key file it writes. They share a runner with
+the build's third-party tools, which are pinned and installed first; the
+`release-signing` approval covers the whole job.
+
+The signing steps also load no PowerShell profile (`pwsh -NoProfile`), and the
+bash one an empty `BASH_ENV`. That closes those two hooks only. A third-party
+install runs elevated on the same runner and can still reach the key, for
+example through a process left running, a replaced tool or another environment
+variable. The full fix is a separate signing job: build the exe and the MSI
+payload in a job with no environment and no secrets, and sign on a fresh runner
+in `release-signing` that installs none of those tools. It is not done yet.
+
 ## Manifests expire
 
 `latest.json` carries `expires`, and `signature_v2` covers it. An agent refuses
@@ -39,6 +52,10 @@ old version. `signature` stays for agents that do not know the expiry.
   manifest again on the 3rd of each month and waits for the environment's
   reviewer. Approve at least one run in three. If the date passes, agents stay
   on their version and report the update as failed until the next signature.
+- Only the newest release of a channel is signed again: the highest `agent-v*`
+  release with a `-beta.` suffix for `agent-beta`, without one for
+  `agent-latest`. A channel serving anything else turns the run red and is left
+  to expire; the log names both versions. Release a new version to fix it.
 - The box mirror signs each answer for 7 days and needs nothing.
 - A version the server names (`update_pin_version`, a ring) installs from its
   own manifest whatever its age.

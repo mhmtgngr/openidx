@@ -265,6 +265,22 @@ func zitiServiceNameClaimed(ctx context.Context, db *database.PostgresDB, orgID,
 	return claimed, err
 }
 
+// holdsZitiServiceName reports whether orgID may dial the service called name:
+// one it holds, in its mirror or named by a route of its, that is not claimed
+// elsewhere. A name nobody holds here is not the organization's to dial.
+func (s *Service) holdsZitiServiceName(ctx context.Context, orgID, name string) (bool, error) {
+	claimed, err := zitiServiceNameClaimed(ctx, s.db, orgID, name)
+	if err != nil || claimed {
+		return false, err
+	}
+	var held bool
+	err = s.db.Pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM ziti_services WHERE name = $1 AND org_id = $2)
+		     OR EXISTS (SELECT 1 FROM proxy_routes WHERE ziti_service_name = $1 AND org_id = $2)`,
+		name, orgID).Scan(&held)
+	return held, err
+}
+
 // zitiEntityRef is the {id, name} reference the controller embeds for a
 // related object.
 type zitiEntityRef struct {

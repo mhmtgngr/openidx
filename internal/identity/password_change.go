@@ -9,7 +9,6 @@ import (
 
 	"github.com/openidx/openidx/internal/common/logsafe"
 	"github.com/openidx/openidx/internal/common/orgctx"
-	"github.com/openidx/openidx/internal/common/pwhash"
 )
 
 // PasswordChangeError is a refusal the person can act on. Message is shown to
@@ -43,16 +42,29 @@ func (s *Service) ChangeOwnPassword(ctx context.Context, userID, current, next, 
 	if err != nil {
 		return nil, err
 	}
-	var source, directoryID, passwordHash *string
+	var source, directoryID *string
 	var username, address string
 	if err := s.db.Pool.QueryRow(ctx, `
-		SELECT username, COALESCE(email, ''), source, directory_id, password_hash FROM users WHERE id = $1 AND org_id = $2
-	`, userID, org.ID).Scan(&username, &address, &source, &directoryID, &passwordHash); err != nil {
+		SELECT username, COALESCE(email, ''), source, directory_id FROM users WHERE id = $1 AND org_id = $2
+	`, userID, org.ID).Scan(&username, &address, &source, &directoryID); err != nil {
 		return nil, fmt.Errorf("read the account: %w", err)
 	}
 
 	if source != nil && *source == "azure_ad" {
 		return nil, &PasswordChangeError{"Password is managed by Azure Active Directory. Use the Azure AD portal or your organization's self-service password reset."}
+	}
+
+	// The current password is checked as at sign-in, local or directory: a
+	// wrong one counts against the account's lockout and a locked account is
+	// refused, so a stolen token is no way to guess it without limit.
+	ok, err := s.verifyAccountPassword(ctx, userID, current)
+	switch {
+	case errors.Is(err, ErrAccountLocked):
+		return nil, &PasswordChangeError{"Too many attempts. Try again later."}
+	case errors.Is(err, errNoAccountPassword), err == nil && !ok:
+		return nil, &PasswordChangeError{"current password is incorrect"}
+	case err != nil:
+		return nil, fmt.Errorf("check the current password: %w", err)
 	}
 
 	if source != nil && (*source == "ldap" || *source == "active_directory") && directoryID != nil && s.directoryService != nil {
@@ -87,18 +99,6 @@ func (s *Service) ChangeOwnPassword(ctx context.Context, userID, current, next, 
 		return warnings, nil
 	}
 
-	// Local user: Argon2id, or bcrypt for a credential not yet upgraded.
-	stored := ""
-	if passwordHash != nil {
-		stored = *passwordHash
-	}
-	if ok, _, verr := pwhash.Verify(stored, current); verr != nil || !ok {
-		if verr != nil {
-			s.logger.Error("Stored password hash is unreadable",
-				zap.String("user_id", logsafe.Clean(userID)), zap.Error(verr))
-		}
-		return nil, &PasswordChangeError{"current password is incorrect"}
-	}
 	err = s.UpdatePassword(ctx, userID, next, keepSessionID)
 	var refused *PasswordPolicyError
 	if errors.As(err, &refused) {
