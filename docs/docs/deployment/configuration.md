@@ -670,6 +670,7 @@ on any of:
 
 - a missing or placeholder `ENCRYPTION_KEY`, `ACCESS_SESSION_SECRET`,
   `AUDIT_CHAIN_SECRET` or `VAULT_KEK`;
+- an `ENCRYPTION_KEY` that is not exactly 32 bytes;
 - `CORS_ALLOWED_ORIGINS=*`;
 - `CSRF_ENABLED=false`;
 - `DATABASE_SSL_MODE=disable`;

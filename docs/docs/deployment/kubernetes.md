@@ -197,7 +197,7 @@ Or create a `values-production.yaml`:
 secrets:
   postgresPassword: "your-postgres-password"
   redisPassword: "your-redis-password"
-  encryptionKey: "your-32-byte-encryption-key!!!"
+  encryptionKey: "..."   # exactly 32 bytes: openssl rand -hex 16
 
 config:
   oauthIssuer: "https://auth.example.com"

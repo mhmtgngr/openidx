@@ -2251,12 +2251,14 @@ func (c *Config) ValidateProduction() error {
 	// Critical: Encryption key for sensitive data
 	if c.EncryptionKey == "" || strings.Contains(strings.ToLower(c.EncryptionKey), "change") {
 		criticalIssues = append(criticalIssues,
-			"encryption_key must be set to a secure random value (at least 32 bytes)")
-	}
-
-	// Critical: a keyring that is set and unusable would otherwise leave each
-	// service writing its secrets unencrypted, with only a warning.
-	if strings.TrimSpace(os.Getenv("ENCRYPTION_KEYS")) != "" {
+			"encryption_key must be set to a secure random value of exactly 32 bytes")
+	} else if n := len(c.EncryptionKey); n != 32 {
+		// Critical: AES-256 takes no other length, and each service would
+		// otherwise write its secrets unencrypted, with only a warning.
+		criticalIssues = append(criticalIssues,
+			fmt.Sprintf("encryption_key must be exactly 32 bytes, got %d; secrets would be stored unencrypted", n))
+	} else if strings.TrimSpace(os.Getenv("ENCRYPTION_KEYS")) != "" {
+		// Critical: the same for a keyring that is set and unusable.
 		if _, err := secretcrypt.New(c.EncryptionKey); err != nil {
 			criticalIssues = append(criticalIssues, "ENCRYPTION_KEYS is set and unusable: "+err.Error())
 		}

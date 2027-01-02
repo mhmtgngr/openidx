@@ -529,7 +529,7 @@ func TestProductionWarnings(t *testing.T) {
 	t.Run("No warnings for secure production config", func(t *testing.T) {
 		cfg := &Config{
 			Environment:         "production",
-			EncryptionKey:       "another-secure-key-32-bytes-long!!",
+			EncryptionKey:       "another-secure-key-32-bytes-long",
 			AccessSessionSecret: "secure-session-key-32-bytes-long!",
 			CORSAllowedOrigins:  "https://example.com,https://api.example.com",
 			CSRFEnabled:         true,
@@ -548,7 +548,7 @@ func TestProductionWarnings(t *testing.T) {
 	t.Run("Warns when no forwarding hop is trusted", func(t *testing.T) {
 		cfg := &Config{
 			Environment:         "production",
-			EncryptionKey:       "another-secure-key-32-bytes-long!!",
+			EncryptionKey:       "another-secure-key-32-bytes-long",
 			AccessSessionSecret: "secure-session-key-32-bytes-long!",
 			CORSAllowedOrigins:  "https://example.com",
 			CSRFEnabled:         true,
