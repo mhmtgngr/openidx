@@ -130,10 +130,12 @@ description = "Placeholder credentials that exist so the Helm chart can be rende
 regexes = [
   '''^ci-postgres-password$''',
   '''^ci-redis-password$''',
+  '''^ci-encryption-key-of-32-bytes-ok$''',
   '''^ci-encryption-key-exactly-32-byte$''',
   '''^ci-pgcat-password$''',
   '''^ci-pgcat-admin-password$''',
   '''^render-only-not-a-credential$''',
   '''^render-only-not-a-credential-000000$''',
+  '''^render-only-not-a-credential-32b$''',
   '''^render-only-not-a-credential32b$''',
 ]

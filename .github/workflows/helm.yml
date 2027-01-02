@@ -166,7 +166,7 @@ jobs:
           helm template openidx "$CHART" \
             --set secrets.postgresPassword=render-only-not-a-credential \
             --set secrets.redisPassword=render-only-not-a-credential \
-            --set secrets.encryptionKey=render-only-not-a-credential32b \
+            --set secrets.encryptionKey=render-only-not-a-credential-32b \
             --set config.oauthIssuer=https://auth.render-only.invalid \
             > /tmp/render-default.yaml
 
@@ -191,7 +191,7 @@ jobs:
           set -o pipefail
           fake=(--set secrets.postgresPassword=render-only-not-a-credential
                 --set secrets.redisPassword=render-only-not-a-credential
-                --set secrets.encryptionKey=render-only-not-a-credential32b
+                --set secrets.encryptionKey=render-only-not-a-credential-32b
                 --set config.oauthIssuer=https://auth.render-only.invalid)
           echo "default values"; go run ./tools/chartstart < /tmp/render-default.yaml
           echo "values-prod.yaml"; go run ./tools/chartstart < /tmp/render-prod.yaml
@@ -202,6 +202,11 @@ jobs:
             echo "a control that is off was not caught"; exit 1
           fi
           grep -q STEPUP_GATE /tmp/off.txt
+          # A key of another length is refused before the release changes.
+          if helm template openidx "$CHART" "${fake[@]}" --set secrets.encryptionKey=render-only-not-a-credential 2> /tmp/key.txt > /dev/null; then
+            echo "an encryption key of the wrong length was rendered"; exit 1
+          fi
+          grep -q 'must be exactly 32 bytes' /tmp/key.txt
 
       # Services that answer over TLS only are down to a monitor that asks over
       # HTTP, and a pod behind two selected Services is counted twice.
@@ -210,7 +215,7 @@ jobs:
           set -euo pipefail
           fake=(--set secrets.postgresPassword=render-only-not-a-credential
                 --set secrets.redisPassword=render-only-not-a-credential
-                --set secrets.encryptionKey=render-only-not-a-credential32b
+                --set secrets.encryptionKey=render-only-not-a-credential-32b
                 --set config.oauthIssuer=https://auth.render-only.invalid
                 --set monitoring.serviceMonitor.enabled=true)
           helm template openidx "$CHART" "${fake[@]}" > /tmp/monitor-tls.yaml
@@ -338,7 +343,7 @@ jobs:
             got=$(helm template openidx "$CHART" \
               --set secrets.postgresPassword=render-only-not-a-credential \
               --set secrets.redisPassword=render-only-not-a-credential \
-              --set secrets.encryptionKey=render-only-not-a-credential32b \
+              --set secrets.encryptionKey=render-only-not-a-credential-32b \
               --set config.oauthIssuer=https://auth.render-only.invalid \
               --set "$svc.replicaCount=0" \
               | grep -c '^  replicas: 0' || true)
@@ -358,7 +363,7 @@ jobs:
             helm template openidx "$CHART" \
               --set secrets.postgresPassword=render-only-not-a-credential \
               --set secrets.redisPassword=render-only-not-a-credential \
-              --set secrets.encryptionKey=render-only-not-a-credential32b \
+              --set secrets.encryptionKey=render-only-not-a-credential-32b \
               --set config.oauthIssuer=https://auth.render-only.invalid "$@"
           }
           grep -q 'AGENT_ENROLLMENT_QUOTA_PER_HOUR: "100"' <<<"$(render)" \
@@ -380,7 +385,7 @@ jobs:
             helm template openidx "$CHART" \
               --set secrets.postgresPassword=render-only-not-a-credential \
               --set secrets.redisPassword=render-only-not-a-credential \
-              --set secrets.encryptionKey=render-only-not-a-credential32b \
+              --set secrets.encryptionKey=render-only-not-a-credential-32b \
               --set config.oauthIssuer=https://auth.render-only.invalid "$@"
           }
           cm=$(render --show-only templates/opa-policy.yaml)
@@ -414,7 +419,7 @@ jobs:
             helm template openidx "$CHART" \
               --set secrets.postgresPassword=render-only-not-a-credential \
               --set secrets.redisPassword=render-only-not-a-credential \
-              --set secrets.encryptionKey=render-only-not-a-credential32b \
+              --set secrets.encryptionKey=render-only-not-a-credential-32b \
               --set config.oauthIssuer=https://auth.render-only.invalid "$@"
           }
           upgrade() {
@@ -462,7 +467,7 @@ jobs:
             helm template openidx "$CHART" \
               --set secrets.postgresPassword=render-only-not-a-credential \
               --set secrets.redisPassword=render-only-not-a-credential \
-              --set secrets.encryptionKey=render-only-not-a-credential32b \
+              --set secrets.encryptionKey=render-only-not-a-credential-32b \
               --set config.oauthIssuer=https://auth.render-only.invalid "$@"
           }
           # grep -q against a here-string, NOT `echo "$x" | grep -q`.
@@ -503,7 +508,7 @@ jobs:
             helm template openidx "$CHART" \
               --set secrets.postgresPassword=render-only-not-a-credential \
               --set secrets.redisPassword=render-only-not-a-credential \
-              --set secrets.encryptionKey=render-only-not-a-credential32b "$@"
+              --set secrets.encryptionKey=render-only-not-a-credential-32b "$@"
           }
           refuses() {
             local why="$1" want="$2" err; shift 2
@@ -555,7 +560,7 @@ jobs:
             helm template openidx "$CHART" \
               --set secrets.postgresPassword=render-only-not-a-credential \
               --set secrets.redisPassword=render-only-not-a-credential \
-              --set secrets.encryptionKey=render-only-not-a-credential32b "$@"
+              --set secrets.encryptionKey=render-only-not-a-credential-32b "$@"
           }
           render --set config.oauthIssuer=https://auth.example.com > /tmp/render-audit-edge.yaml
           render --set config.oauthIssuer=https://auth.example.com --set secrets.internalServiceToken=render-only-operator-token > /tmp/render-audit-token.yaml
@@ -627,7 +632,7 @@ jobs:
             helm template openidx "$CHART" \
               --set secrets.postgresPassword=render-only-not-a-credential \
               --set secrets.redisPassword=render-only-not-a-credential \
-              --set secrets.encryptionKey=render-only-not-a-credential32b \
+              --set secrets.encryptionKey=render-only-not-a-credential-32b \
               --set config.oauthIssuer=https://auth.render-only.invalid "$@"
           }
 
@@ -713,7 +718,7 @@ jobs:
           set -euo pipefail
           base=(--set secrets.postgresPassword=render-only
                 --set secrets.redisPassword=render-only
-                --set secrets.encryptionKey=render-only-not-a-credential32b
+                --set secrets.encryptionKey=render-only-not-a-credential-32b
                 --set config.oauthIssuer=https://auth.render-only.invalid)
           on=(--set nats.enabled=true --set nats.relayPassword=render-only
               --set nats.consumerPassword=render-only)
@@ -818,7 +823,7 @@ jobs:
           set -euo pipefail
           base=(--set secrets.postgresPassword=render-only
                 --set secrets.redisPassword=render-only
-                --set secrets.encryptionKey=render-only-not-a-credential32b
+                --set secrets.encryptionKey=render-only-not-a-credential-32b
                 --set config.oauthIssuer=https://auth.render-only.invalid)
           broker=(--set nats.enabled=true --set nats.relayPassword=render-only
                   --set nats.consumerPassword=render-only)
@@ -895,7 +900,7 @@ jobs:
           set -euo pipefail
           base=(--set secrets.postgresPassword=render-only
                 --set secrets.redisPassword=render-only
-                --set secrets.encryptionKey=render-only-not-a-credential32b
+                --set secrets.encryptionKey=render-only-not-a-credential-32b
                 --set config.oauthIssuer=https://auth.render-only.invalid)
 
           # Off by default: an install that never heard of cells must mint
@@ -955,7 +960,7 @@ jobs:
           set -euo pipefail
           base=(--set secrets.postgresPassword=render-only
                 --set secrets.redisPassword=render-only
-                --set secrets.encryptionKey=render-only-not-a-credential32b
+                --set secrets.encryptionKey=render-only-not-a-credential-32b
                 --set config.oauthIssuer=https://auth.render-only.invalid)
           render() { helm template openidx "$CHART" "${base[@]}" "$@"; }
 
@@ -1115,7 +1120,7 @@ jobs:
             helm template openidx "$CHART" \
               --set secrets.postgresPassword=render-only-not-a-credential \
               --set secrets.redisPassword=render-only-not-a-credential \
-              --set secrets.encryptionKey=render-only-not-a-credential32b \
+              --set secrets.encryptionKey=render-only-not-a-credential-32b \
               --set config.oauthIssuer=https://auth.render-only.invalid "$@"
           }
           safe=(--set config.rlsMode=local --set pgcat.enabled=true
@@ -1254,7 +1259,7 @@ jobs:
             helm template openidx "$CHART" \
               --set secrets.postgresPassword=render-only-not-a-credential \
               --set secrets.redisPassword=render-only-not-a-credential \
-              --set secrets.encryptionKey=render-only-not-a-credential32b \
+              --set secrets.encryptionKey=render-only-not-a-credential-32b \
               --set config.oauthIssuer=https://auth.render-only.invalid "$@"
           }
           on=(--set database.planeRoles.enabled=true
@@ -1364,7 +1369,7 @@ jobs:
             helm template openidx "$CHART" \
               --set secrets.postgresPassword=render-only-not-a-credential \
               --set secrets.redisPassword=render-only-not-a-credential \
-              --set secrets.encryptionKey=render-only-not-a-credential32b \
+              --set secrets.encryptionKey=render-only-not-a-credential-32b \
               --set config.oauthIssuer=https://auth.render-only.invalid \
               --set identityService.planeSplit.enabled=true "$@"
           }
@@ -1414,7 +1419,7 @@ jobs:
             helm template openidx "$CHART" \
               --set secrets.postgresPassword=render-only-not-a-credential \
               --set secrets.redisPassword=render-only-not-a-credential \
-              --set secrets.encryptionKey=render-only-not-a-credential32b \
+              --set secrets.encryptionKey=render-only-not-a-credential-32b \
               --set config.oauthIssuer=https://auth.render-only.invalid \
               --set ingress.enabled=true --set ingress.hosts[0].host=openidx.example "$@"
           }
@@ -1508,7 +1513,7 @@ jobs:
             helm template openidx "$CHART" \
               --set secrets.postgresPassword=render-only-not-a-credential \
               --set secrets.redisPassword=render-only-not-a-credential \
-              --set secrets.encryptionKey=render-only-not-a-credential32b \
+              --set secrets.encryptionKey=render-only-not-a-credential-32b \
               --set config.oauthIssuer=https://auth.render-only.invalid "$@"
           }
           # The chain is script -> role -> schema: the ConfigMap must exist
@@ -1565,7 +1570,7 @@ jobs:
             helm template openidx "$CHART" \
               --set secrets.postgresPassword=render-only-not-a-credential \
               --set secrets.redisPassword=render-only-not-a-credential \
-              --set secrets.encryptionKey=render-only-not-a-credential32b \
+              --set secrets.encryptionKey=render-only-not-a-credential-32b \
               --set config.oauthIssuer=https://auth.render-only.invalid \
               --set edge.originVerify.value=render-only-placeholder-override \
               $values \

@@ -97,7 +97,7 @@ secret store under `externalSecrets.remoteKeyPrefix` (default
 |---|---|---|
 | `database-url` | `DATABASE_URL` | full DSN; `sslmode=verify-full` in production |
 | `redis-url` | `REDIS_URL` | `rediss://` scheme in production |
-| `encryption-key` | `ENCRYPTION_KEY` | 32 random bytes or more. It encrypts the OAuth signing key at rest: **losing it costs every outstanding token** |
+| `encryption-key` | `ENCRYPTION_KEY` | exactly 32 bytes (`openssl rand -hex 16`). It encrypts the OAuth signing key at rest: **losing it costs every outstanding token** |
 | `postgres-password`, `redis-password` | `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | the datastore credentials |
 | `database-read-url` | `DATABASE_READ_URL` | only with `externalSecrets.readReplica=true` (§7) |
 | `redis-ratelimit-url`, `redis-revocation-url` | the two Redis roles | only with `externalSecrets.redisRoles=true` (§7) |
@@ -122,7 +122,8 @@ and the log names exactly what is wrong, when any of these hold:
 
 | Setting | Must be |
 |---|---|
-| `ACCESS_SESSION_SECRET`, `ENCRYPTION_KEY`, `AUDIT_CHAIN_SECRET` | set, random, 32 bytes or more, not a `change-me` default |
+| `ACCESS_SESSION_SECRET`, `AUDIT_CHAIN_SECRET` | set, random, 32 bytes or more, not a `change-me` default |
+| `ENCRYPTION_KEY` | set, random, exactly 32 bytes, not a `change-me` default ([a key of another length](#replacing-an-encryption-key-of-the-wrong-length)) |
 | `DATABASE_SSL_MODE` | `require`, `verify-ca` or `verify-full` |
 | `REDIS_TLS_ENABLED` | `true`, with `REDIS_TLS_SKIP_VERIFY=false` |
 | `TLS_ENABLED` | `true` (inter-service TLS) |
@@ -140,6 +141,25 @@ authenticates with it. Rotate it on first login (console, Users, admin, Set
 password). The full list with reasons is
 [`SECURITY-HARDENING.md`](https://github.com/mhmtgngr/openidx/blob/main/docs/SECURITY-HARDENING.md);
 the settings reference is [Configuration Reference](configuration.md).
+
+#### Replacing an encryption key of the wrong length
+
+Earlier releases accepted any key of 32 bytes or more and then stored secrets
+unencrypted, with only a warning in the log. Such an install no longer starts.
+To find out before you upgrade, run `printf %s "$ENCRYPTION_KEY" | wc -c`; it
+must print 32.
+
+1. Keep the old key. Backups encrypted with it (the chart uses it as
+   `BACKUP_ENCRYPTION_KEY`) need it to be restored.
+2. Generate a new one with `openssl rand -hex 16`, give every service the same
+   value and restart them all. Stored secrets stay readable.
+3. Treat the secrets stored until then as exposed to anyone who could read the
+   database or a backup. Rotate the signing key with
+   `POST /api/v1/admin/oauth/signing-keys/rotate`, then change and save again
+   the identity-provider, directory, SMTP and webhook credentials. A value is
+   encrypted when it is next saved.
+4. With `OIDC_PAIRWISE_SUBJECTS=true` the subject identifiers derive from this
+   key, so applications see new ones. Plan that change with their owners.
 
 ### 3.3 Decide the tenancy mode
 

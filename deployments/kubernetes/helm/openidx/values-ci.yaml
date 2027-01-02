@@ -43,12 +43,11 @@
 # anchored literal with the reason -- the secret scan blocks, and a real
 # credential added to this file still has to go red.
 #
-# encryptionKey carries 33 bytes: config.go:1430 requires at least 32, and a
-# string that says how long it is is easier to check than a counted one.
+# encryptionKey is exactly 32 bytes: production refuses any other length.
 secrets:
   postgresPassword: "ci-postgres-password"
   redisPassword: "ci-redis-password"
-  encryptionKey: "ci-encryption-key-exactly-32-byte"
+  encryptionKey: "ci-encryption-key-of-32-bytes-ok"
 
 # The chart requires an issuer (it used to default to a domain the project does
 # not own). This cluster has no public name, so it is the in-cluster Service,

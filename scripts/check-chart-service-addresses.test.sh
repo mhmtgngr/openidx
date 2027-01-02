@@ -24,7 +24,7 @@ fails=0
 BASE=(
   --set secrets.postgresPassword=render-only-not-a-credential
   --set secrets.redisPassword=render-only-not-a-credential
-  --set secrets.encryptionKey=render-only-not-a-credential32b
+  --set secrets.encryptionKey=render-only-not-a-credential-32b
   --set config.oauthIssuer=https://auth.render-only.invalid
 )
 
